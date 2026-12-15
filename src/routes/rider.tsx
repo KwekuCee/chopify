@@ -90,7 +90,7 @@ export const Route = createFileRoute("/rider")({
 });
 
 function RiderPortal() {
-  const { user } = useChopGate();
+  const { user, openAuthForRole } = useChopGate();
   const [balancePesewas, setBalancePesewas] = useState(5000); // GH¢50.00 initial preview credit
   const [online, setOnline] = useState(false);
   const [orderStates, setOrderStates] = useState<Record<string, RiderOrderState>>({});
@@ -239,6 +239,25 @@ function RiderPortal() {
           {online ? "Online · Taking runs" : "Go Online"}
         </button>
       </div>
+
+      {!user && (
+        <div className="portal-auth-banner">
+          <div>
+            <strong>Rider sign-in required for assigned runs</strong>
+            <p>
+              Sign in with your approved rider account to accept Parliament House runs and manage
+              your Rider Credit balance.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => openAuthForRole("rider")}
+          >
+            Sign in as Rider
+          </button>
+        </div>
+      )}
 
       {!canGoOnline && (
         <div className="preview-alert">

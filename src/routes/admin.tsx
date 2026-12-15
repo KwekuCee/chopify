@@ -78,7 +78,7 @@ export const Route = createFileRoute("/admin")({
 
 function AdminDashboard() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
-  const { user } = useChopGate();
+  const { user, openAuthForRole } = useChopGate();
   const [tab, setTab] = useState<"board" | "ledger" | "audit">("board");
   const [slotOpen, setSlotOpen] = useState(true);
   const [maxOrdersPerRun, setMaxOrdersPerRun] = useState(20);
@@ -209,6 +209,25 @@ function AdminDashboard() {
           {slotOpen ? "Sitting day · Slot open" : "Recess · Slots closed"}
         </span>
       </div>
+
+      {!user && (
+        <div className="portal-auth-banner">
+          <div>
+            <strong>Coordinator / Admin sign-in</strong>
+            <p>
+              Sign in with your coordinator account to manage live lunch slots, commission rates,
+              and review saved preview orders.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => openAuthForRole("admin")}
+          >
+            Sign in as Admin
+          </button>
+        </div>
+      )}
 
       <div className="preview-alert">
         <strong>

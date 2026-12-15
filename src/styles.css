@@ -147,9 +147,10 @@ p {
   border-right: 1px solid var(--border);
   background: var(--card);
   z-index: 30;
-  padding: 32px 22px 22px;
+  padding: 28px 20px 22px;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
 }
 .brand {
   display: flex;
@@ -256,36 +257,114 @@ p {
 .support-link svg:last-child {
   margin-left: auto;
 }
-.role-control {
-  position: relative;
-  margin-top: 10px;
+.portal-nav {
+  margin: 20px 0 14px;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
-}
-.role-button {
-  padding: 17px 5px;
   display: flex;
-  justify-content: space-between;
-  width: 100%;
-  font-size: 11px;
-  color: var(--muted-foreground);
+  flex-direction: column;
+  gap: 5px;
 }
-.role-menu {
+.portal-nav-label {
+  font-size: 8px;
+  letter-spacing: 1.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  padding: 0 12px 6px;
+}
+.portal-nav a {
+  height: 38px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  border-radius: 8px;
+}
+.portal-nav a.active {
+  background: var(--secondary);
+  color: var(--primary);
+  font-weight: 650;
+}
+.portal-nav a:hover {
+  background: var(--muted);
+}
+.portal-login-wrap {
+  position: relative;
+}
+.portal-login-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.portal-login-btn:hover {
+  background: var(--secondary);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.portal-login-menu {
   position: absolute;
-  bottom: 48px;
+  top: 44px;
+  right: 0;
+  width: 224px;
   background: var(--card);
-  box-shadow: var(--shadow-soft);
   border: 1px solid var(--border);
   border-radius: 10px;
-  width: 220px;
+  box-shadow: var(--shadow-soft);
   padding: 6px;
+  z-index: 50;
 }
-.role-menu a {
+.portal-menu-heading {
+  font-size: 9px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  padding: 6px 10px;
+}
+.portal-menu-item {
   display: flex;
+  align-items: center;
   gap: 9px;
-  padding: 12px;
+  padding: 9px 10px;
+  border-radius: 7px;
   font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground);
 }
-.role-menu a:hover {
+.portal-menu-item:hover {
+  background: var(--secondary);
+  color: var(--primary);
+}
+.portal-menu-divider {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.portal-menu-action {
+  text-align: left;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+}
+.portal-menu-action:hover {
   background: var(--secondary);
 }
 .sidebar-copy {
@@ -1629,6 +1708,50 @@ p {
 .auth-dialog .google-button {
   width: 100%;
 }
+.role-switcher {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+.role-pill.selected {
+  background: var(--secondary);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.portal-auth-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--primary);
+  background: var(--secondary);
+  margin-bottom: 18px;
+}
+.portal-auth-banner strong {
+  font-size: 13px;
+  color: var(--foreground);
+}
+.portal-auth-banner p {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  margin-top: 4px;
+}
 .empty-results {
   text-align: center;
   padding: 30px;
@@ -2081,6 +2204,21 @@ p {
   }
   .topbar-actions {
     gap: 8px;
+  }
+  .portal-login-btn {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 10px;
+  }
+  .portal-login-btn > svg:last-child {
+    display: none;
+  }
+  .portal-auth-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .role-switcher {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .sign-in-button {
     font-size: 11px;

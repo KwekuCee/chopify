@@ -12,19 +12,33 @@ import {
   Bike,
   Store,
   LayoutDashboard,
+  KeyRound,
 } from "lucide-react";
 import { useState } from "react";
-import { useChopGate } from "./provider";
+import { useChopGate, type PortalRole } from "./provider";
 import { AuthDialog } from "./auth-dialog";
 import { BRAND_NAME, PILOT_SITE, splitBrandParts } from "@/lib/catalog";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { user, setAuthOpen, cart } = useChopGate();
-  const [roles, setRoles] = useState(false);
+  const { user, cart, openAuthForRole } = useChopGate();
+  const [portalsOpen, setPortalsOpen] = useState(false);
   const [location, setLocation] = useState(false);
   const brand = splitBrandParts(BRAND_NAME);
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
+
+  const currentPageRole: PortalRole = path.startsWith("/vendor")
+    ? "vendor"
+    : path.startsWith("/rider")
+      ? "rider"
+      : path.startsWith("/admin")
+        ? "admin"
+        : "customer";
+
+  const handlePortalAuth = (role: PortalRole) => {
+    setPortalsOpen(false);
+    openAuthForRole(role);
+  };
 
   return (
     <div className="app-shell">
@@ -52,6 +66,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
             My account
           </Link>
         </nav>
+
+        <div className="portal-nav">
+          <div className="portal-nav-label">PARTNER &amp; OPS PORTALS</div>
+          <Link to="/vendor" className={path === "/vendor" ? "active" : ""}>
+            <Store size={17} />
+            Vendor portal
+          </Link>
+          <Link to="/rider" className={path === "/rider" ? "active" : ""}>
+            <Bike size={17} />
+            Rider portal
+          </Link>
+          <Link to="/admin" className={path === "/admin" ? "active" : ""}>
+            <LayoutDashboard size={17} />
+            Admin / Ops
+          </Link>
+        </div>
+
         <div className="sidebar-bottom">
           <div className="lunch-note">
             <span className="note-icon">
@@ -75,33 +106,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             Need a hand?
             <ArrowUpRight size={15} />
           </Link>
-          <div className="role-control">
-            <button
-              className="role-button"
-              type="button"
-              aria-expanded={roles}
-              onClick={() => setRoles(!roles)}
-            >
-              <span>Explore {BRAND_NAME}</span>
-              <ChevronDown size={15} />
-            </button>
-            {roles && (
-              <div className="role-menu">
-                <Link to="/vendor" onClick={() => setRoles(false)}>
-                  <Store size={16} />
-                  Vendor preview
-                </Link>
-                <Link to="/rider" onClick={() => setRoles(false)}>
-                  <Bike size={16} />
-                  Rider preview
-                </Link>
-                <Link to="/admin" onClick={() => setRoles(false)}>
-                  <LayoutDashboard size={16} />
-                  Coordinator preview
-                </Link>
-              </div>
-            )}
-          </div>
           <span className="sidebar-copy">Made for your lunch break.</span>
         </div>
       </aside>
@@ -132,6 +136,72 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <span />
               PILOT PREVIEW
             </span>
+            <div className="portal-login-wrap">
+              <button
+                type="button"
+                className="portal-login-btn"
+                aria-expanded={portalsOpen}
+                onClick={() => setPortalsOpen(!portalsOpen)}
+              >
+                <KeyRound size={15} />
+                <span>Staff &amp; Partner login</span>
+                <ChevronDown size={14} />
+              </button>
+              {portalsOpen && (
+                <div className="portal-login-menu">
+                  <div className="portal-menu-heading">Sign in or open portal</div>
+                  <Link
+                    to="/vendor"
+                    className="portal-menu-item"
+                    onClick={() => setPortalsOpen(false)}
+                  >
+                    <Store size={15} />
+                    <span>Vendor portal</span>
+                  </Link>
+                  <Link
+                    to="/rider"
+                    className="portal-menu-item"
+                    onClick={() => setPortalsOpen(false)}
+                  >
+                    <Bike size={15} />
+                    <span>Rider portal</span>
+                  </Link>
+                  <Link
+                    to="/admin"
+                    className="portal-menu-item"
+                    onClick={() => setPortalsOpen(false)}
+                  >
+                    <LayoutDashboard size={15} />
+                    <span>Admin / Coordinator</span>
+                  </Link>
+                  {!user && (
+                    <div className="portal-menu-divider">
+                      <button
+                        type="button"
+                        className="portal-menu-action"
+                        onClick={() => handlePortalAuth("vendor")}
+                      >
+                        Sign in as Vendor
+                      </button>
+                      <button
+                        type="button"
+                        className="portal-menu-action"
+                        onClick={() => handlePortalAuth("rider")}
+                      >
+                        Sign in as Rider
+                      </button>
+                      <button
+                        type="button"
+                        className="portal-menu-action"
+                        onClick={() => handlePortalAuth("admin")}
+                      >
+                        Sign in as Admin
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <Link to="/checkout" className="top-basket" aria-label={`Basket, ${basketCount} items`}>
               <ShoppingBag size={20} />
               {cart.length > 0 && <span>{basketCount}</span>}
@@ -141,7 +211,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {(user.email ?? "You").slice(0, 1).toUpperCase()}
               </Link>
             ) : (
-              <button className="sign-in-button" onClick={() => setAuthOpen(true)}>
+              <button className="sign-in-button" onClick={() => openAuthForRole(currentPageRole)}>
                 Sign in
                 <ArrowUpRight size={16} />
               </button>

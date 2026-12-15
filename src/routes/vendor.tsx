@@ -129,7 +129,7 @@ export const Route = createFileRoute("/vendor")({
 
 function VendorPortal() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
-  const { user } = useChopGate();
+  const { user, openAuthForRole } = useChopGate();
   const [selectedVendorId, setSelectedVendorId] = useState(catalog.vendors[0]?.id ?? "efua");
   const [tab, setTab] = useState<"orders" | "statements">("orders");
   const [showTicket, setShowTicket] = useState(false);
@@ -247,6 +247,25 @@ function VendorPortal() {
           </select>
         </div>
       </div>
+
+      {!user && (
+        <div className="portal-auth-banner">
+          <div>
+            <strong>Vendor sign-in required for live orders</strong>
+            <p>
+              Sign in with your approved kitchen account to sync your saved preview orders and
+              confirm MoMo payments.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => openAuthForRole("vendor")}
+          >
+            Sign in as Vendor
+          </button>
+        </div>
+      )}
 
       <div className="slot-strip">
         <div>

@@ -4,6 +4,29 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import type { MenuItem } from "@/lib/catalog";
 export type CartLine = MenuItem & { quantity: number };
+export type PortalRole = "customer" | "vendor" | "rider" | "admin";
+
+const ROLE_STORAGE_KEY = "chopgate_portal_role";
+
+function readStoredRole(): PortalRole {
+  try {
+    const raw =
+      typeof window !== "undefined" ? window.localStorage.getItem(ROLE_STORAGE_KEY) : null;
+    if (raw === "vendor" || raw === "rider" || raw === "admin" || raw === "customer") return raw;
+  } catch {
+    // Ignore storage read errors
+  }
+  return "customer";
+}
+
+function writeStoredRole(role: PortalRole): void {
+  try {
+    if (typeof window !== "undefined") window.localStorage.setItem(ROLE_STORAGE_KEY, role);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 type Store = {
   user: User | null;
   ready: boolean;
@@ -15,6 +38,11 @@ type Store = {
   clear: () => void;
   authOpen: boolean;
   setAuthOpen: (open: boolean) => void;
+  authRole: PortalRole;
+  setAuthRole: (role: PortalRole) => void;
+  activeRole: PortalRole;
+  setActiveRole: (role: PortalRole) => void;
+  openAuthForRole: (role: PortalRole) => void;
 };
 const Context = createContext<Store | null>(null);
 export function ChopGateProvider({ children }: { children: ReactNode }) {
@@ -23,7 +51,20 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [notes, setNotes] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
+  const [authRole, setAuthRole] = useState<PortalRole>("customer");
+  const [activeRole, setActiveRoleState] = useState<PortalRole>(() => readStoredRole());
   const loaded = useRef(false);
+
+  const setActiveRole = (role: PortalRole) => {
+    setActiveRoleState(role);
+    writeStoredRole(role);
+  };
+
+  const openAuthForRole = (role: PortalRole) => {
+    setAuthRole(role);
+    setAuthOpen(true);
+  };
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setUser(data.session?.user ?? null);
@@ -114,6 +155,11 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         },
         authOpen,
         setAuthOpen,
+        authRole,
+        setAuthRole,
+        activeRole,
+        setActiveRole,
+        openAuthForRole,
       }}
     >
       {children}

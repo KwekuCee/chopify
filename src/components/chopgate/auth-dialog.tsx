@@ -1,28 +1,89 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { LovableMark } from "@lovable.dev/cloud-auth-js/react";
 import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { useChopGate } from "./provider";
+import { useChopGate, type PortalRole } from "./provider";
 import { toast } from "sonner";
-import { Utensils } from "lucide-react";
+import { Utensils, Store, Bike, LayoutDashboard, UserRound } from "lucide-react";
+
+const ROLE_OPTIONS: Array<{
+  role: PortalRole;
+  label: string;
+  route: "/" | "/vendor" | "/rider" | "/admin";
+  title: string;
+  description: string;
+  note: string;
+  icon: typeof Utensils;
+}> = [
+  {
+    role: "customer",
+    label: "Customer",
+    route: "/",
+    title: "Good lunch starts here.",
+    description:
+      "Sign in to save your basket, place scheduled lunch orders, and view your 4-digit handover code.",
+    note: "Phone-code sign-in will be available when the SMS service is connected.",
+    icon: UserRound,
+  },
+  {
+    role: "vendor",
+    label: "Vendor",
+    route: "/vendor",
+    title: "Vendor kitchen sign in.",
+    description:
+      "Sign in to manage batch orders, prep counts, MoMo confirmations, and Friday commission statements.",
+    note: "Approved pilot kitchens receive vendor portal access after coordinator onboarding.",
+    icon: Store,
+  },
+  {
+    role: "rider",
+    label: "Rider",
+    route: "/rider",
+    title: "Rider dispatch sign in.",
+    description:
+      "Sign in to view Parliament House gate runs, Rider Credit balance, and verify 4-digit handover codes.",
+    note: "Approved riders require at least GH¢20.00 available Rider Credit to go online.",
+    icon: Bike,
+  },
+  {
+    role: "admin",
+    label: "Admin",
+    route: "/admin",
+    title: "Coordinator & admin sign in.",
+    description:
+      "Sign in to manage lunch slots (11:30 AM cut-off), vendor commission rates, and the order audit trail.",
+    note: "Restricted to authorized operations coordinators.",
+    icon: LayoutDashboard,
+  },
+];
+
 export function AuthDialog() {
-  const { authOpen, setAuthOpen } = useChopGate();
+  const { authOpen, setAuthOpen, authRole, setAuthRole, setActiveRole } = useChopGate();
   const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+
+  const currentRole = ROLE_OPTIONS.find((r) => r.role === authRole) ?? ROLE_OPTIONS[0]!;
+
   const signIn = async (provider: "google" | "lovable") => {
     setBusy(true);
     try {
+      setActiveRole(currentRole.role);
       if (!hasSupabaseConfig()) {
         await supabase.auth.setSession({
-          access_token: `preview-${provider}-token`,
+          access_token: `preview-${currentRole.role}-${provider}-token`,
           refresh_token: "preview-refresh-token",
         });
-        toast.success("Signed in to preview account.");
+        toast.success(`Signed in to ${currentRole.label} preview.`);
+        if (currentRole.route !== "/") {
+          void navigate({ to: currentRole.route });
+        }
         return;
       }
       const result = await lovable.auth.signInWithOAuth(provider, {
-        redirect_uri: window.location.origin,
+        redirect_uri: `${window.location.origin}${currentRole.route}`,
       });
       if (result.error) toast.error("Sign-in did not finish. Please try again.");
     } catch {
@@ -31,16 +92,36 @@ export function AuthDialog() {
       setBusy(false);
     }
   };
+
+  const RoleIcon = currentRole.icon;
+
   return (
     <Dialog open={authOpen} onOpenChange={setAuthOpen}>
       <DialogContent className="auth-dialog">
         <div className="brand-icon">
-          <Utensils size={24} />
+          <RoleIcon size={24} />
         </div>
-        <DialogTitle>Good lunch starts here.</DialogTitle>
-        <DialogDescription>
-          Sign in to save your basket and try a preview order. No payment will be taken.
-        </DialogDescription>
+        <div className="role-switcher" role="tablist" aria-label="Choose your account type">
+          {ROLE_OPTIONS.map((opt) => {
+            const Icon = opt.icon;
+            const selected = opt.role === currentRole.role;
+            return (
+              <button
+                key={opt.role}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`role-pill${selected ? " selected" : ""}`}
+                onClick={() => setAuthRole(opt.role)}
+              >
+                <Icon size={14} />
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        <DialogTitle>{currentRole.title}</DialogTitle>
+        <DialogDescription>{currentRole.description}</DialogDescription>
         <button className="google-button" disabled={busy} onClick={() => signIn("google")}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
             <path
@@ -60,15 +141,13 @@ export function AuthDialog() {
               d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
             />
           </svg>
-          Continue with Google
+          Continue with Google as {currentRole.label}
         </button>
         <button className="outline-button" disabled={busy} onClick={() => signIn("lovable")}>
           <LovableMark className="size-[18px]" />
-          Continue with Lovable
+          Continue with Lovable as {currentRole.label}
         </button>
-        <p className="small muted">
-          Phone-code sign-in will be available when the SMS service is connected.
-        </p>
+        <p className="small muted">{currentRole.note}</p>
       </DialogContent>
     </Dialog>
   );
