@@ -97,7 +97,9 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       setNotes("");
       try {
         window.localStorage.setItem("chopgate_cart_cleared_at", new Date().toISOString());
-      } catch {}
+      } catch {
+        // Storage can be unavailable; the in-memory cart still works.
+      }
     }, 30_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -122,7 +124,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user]);
   useEffect(() => {
     if (!user || !loaded.current) return;
     const timer = setTimeout(() => {
@@ -134,7 +136,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         });
     }, 400);
     return () => clearTimeout(timer);
-  }, [cart, notes, user?.id]);
+  }, [cart, notes, user]);
   const add = (item: MenuItem & { options?: string[]; itemNotes?: string }) => {
     if (!item.available) return;
     if (cart[0] && cart[0].vendor_id !== item.vendor_id) {
