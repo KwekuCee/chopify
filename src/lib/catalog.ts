@@ -7,10 +7,10 @@ import fufu from "@/assets/fufu.webp.asset.json";
 import banku from "@/assets/banku.webp.asset.json";
 
 /**
- * Centralized public brand name (working title, pending final choice).
+ * Centralized public brand name.
  * Changing this constant updates the wordmark, page titles, metadata, and UI copy across the app.
  */
-export const BRAND_NAME = "ChopGate";
+export const BRAND_NAME = "Chopify";
 export const PILOT_SITE = "Parliament House · Main gate";
 export const SLOT_CUTOFF_LABEL = "11:30 AM";
 export const SLOT_HANDOVER_LABEL = "12:30 PM";
@@ -18,6 +18,68 @@ export const SLOT_HANDOVER_LABEL = "12:30 PM";
 export type MenuItem = Database["public"]["Tables"]["menu_items"]["Row"];
 export type Vendor = Database["public"]["Tables"]["vendors"]["Row"];
 export type PreviewOrder = Database["public"]["Tables"]["preview_orders"]["Row"];
+export type VendorMenuMode = "daily" | "weekly";
+
+const VENDOR_MENU_MODE_KEY = "chopify_vendor_menu_modes";
+
+const DEFAULT_VENDOR_MENU_MODES: Record<string, VendorMenuMode> = {
+  efua: "daily",
+  waakye: "weekly",
+  mama: "daily",
+  grill: "weekly",
+};
+
+export function getVendorMenuMode(vendorId: string): VendorMenuMode {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(VENDOR_MENU_MODE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, VendorMenuMode>;
+        const mode = parsed[vendorId];
+        if (mode === "daily" || mode === "weekly") return mode;
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return DEFAULT_VENDOR_MENU_MODES[vendorId] ?? "weekly";
+}
+
+export function setVendorMenuMode(vendorId: string, mode: VendorMenuMode): void {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(VENDOR_MENU_MODE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, VendorMenuMode>) : {};
+      parsed[vendorId] = mode;
+      window.localStorage.setItem(VENDOR_MENU_MODE_KEY, JSON.stringify(parsed));
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function getVendorMenuSchedule(vendorId: string): {
+  mode: VendorMenuMode;
+  heading: string;
+  subtitle: string;
+  badge: string;
+} {
+  const mode = getVendorMenuMode(vendorId);
+  if (mode === "daily") {
+    return {
+      mode,
+      heading: "Today's menu",
+      subtitle: "Updated daily for today's lunch",
+      badge: "DAILY MENU",
+    };
+  }
+  return {
+    mode,
+    heading: "On the menu",
+    subtitle: "Same weekly menu · Made fresh for lunch",
+    badge: "WEEKLY MENU",
+  };
+}
 
 export const foodImages: Record<string, string> = {
   jollof: jollof.url,
@@ -38,9 +100,13 @@ export const vendorImage = (id: string) =>
   ];
 
 export function splitBrandParts(name = BRAND_NAME): { primary: string; accent: string } {
-  const match = /^([A-Z][a-z]+)(.+)$/.exec(name);
-  if (match && match[1] && match[2]) {
-    return { primary: match[1], accent: match[2] };
+  const camelMatch = /^([A-Z][a-z]+)([A-Z].*)$/.exec(name);
+  if (camelMatch && camelMatch[1] && camelMatch[2]) {
+    return { primary: camelMatch[1], accent: camelMatch[2] };
+  }
+  const suffixMatch = /^([A-Za-z]{4})(ify)$/i.exec(name);
+  if (suffixMatch && suffixMatch[1] && suffixMatch[2]) {
+    return { primary: suffixMatch[1], accent: suffixMatch[2] };
   }
   return { primary: name, accent: "" };
 }

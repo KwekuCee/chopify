@@ -16,10 +16,13 @@ import {
   BRAND_NAME,
   catalogOptions,
   getCutOffCountdown,
+  getVendorMenuMode,
   pageHead,
   PILOT_SITE,
+  setVendorMenuMode,
   SLOT_CUTOFF_LABEL,
   SLOT_HANDOVER_LABEL,
+  type VendorMenuMode,
 } from "@/lib/catalog";
 import { commission, money } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
@@ -137,6 +140,13 @@ function VendorPortal() {
   const [statusOverrides, setStatusOverrides] = useState<Record<string, VendorOrderStatus>>({});
   const [confirmedMomoIds, setConfirmedMomoIds] = useState<Record<string, boolean>>({});
   const [statementPaid, setStatementPaid] = useState(false);
+  const [menuMode, setMenuMode] = useState<VendorMenuMode>(() =>
+    getVendorMenuMode(selectedVendorId),
+  );
+
+  useEffect(() => {
+    setMenuMode(getVendorMenuMode(selectedVendorId));
+  }, [selectedVendorId]);
 
   const { data: userOrders } = useQuery({
     queryKey: ["orders", user?.id],
@@ -244,6 +254,24 @@ function VendorPortal() {
                 {v.name}
               </option>
             ))}
+          </select>
+          <select
+            aria-label="Menu schedule"
+            value={menuMode}
+            onChange={(e) => {
+              const next = e.target.value === "daily" ? "daily" : "weekly";
+              setVendorMenuMode(selectedVendorId, next);
+              setMenuMode(next);
+              toast.success(
+                next === "daily"
+                  ? "Customer page now shows “Today's menu” (updated daily)."
+                  : "Customer page now shows “On the menu” (weekly menu).",
+              );
+            }}
+            className="rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground"
+          >
+            <option value="daily">Daily menu (“Today's menu”)</option>
+            <option value="weekly">Weekly menu (“On the menu”)</option>
           </select>
         </div>
       </div>

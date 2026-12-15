@@ -164,14 +164,14 @@ function removeStorage(key: string): void {
   }
 }
 
-export function buildPreviewSession(email = "preview@chopgate.local"): Session {
+export function buildPreviewSession(email = "preview@chopify.local"): Session {
   const user: User = {
     id: "00000000-0000-4000-8000-000000000001",
     aud: "authenticated",
     role: "authenticated",
     email,
     app_metadata: { provider: "preview" },
-    user_metadata: { full_name: "ChopGate Preview User" },
+    user_metadata: { full_name: "Chopify Preview User" },
     created_at: new Date().toISOString(),
   };
 

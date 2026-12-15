@@ -1,7 +1,13 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowLeft, Star, Clock3, Plus, ShieldCheck } from "lucide-react";
-import { catalogOptions, foodImages, vendorImage, pageHead } from "@/lib/catalog";
+import {
+  catalogOptions,
+  foodImages,
+  getVendorMenuSchedule,
+  vendorImage,
+  pageHead,
+} from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
 import { money } from "@/lib/money";
@@ -34,6 +40,7 @@ function Menu() {
   const vendor = data.vendors.find((v) => v.id === vendorId);
   const { add } = useChopGate();
   if (!vendor) return null;
+  const menuSchedule = getVendorMenuSchedule(vendor.id);
   return (
     <div className="customer-layout">
       <section className="home-content">
@@ -72,8 +79,11 @@ function Menu() {
           <span className="cutoff-pill">GH¢4.00 cash to your rider</span>
         </div>
         <div className="section-heading">
-          <h2>On the menu</h2>
-          <span className="muted">Made fresh for lunch</span>
+          <div>
+            <h2>{menuSchedule.heading}</h2>
+            <p>{menuSchedule.subtitle}</p>
+          </div>
+          <span className="subtle-tag">{menuSchedule.badge}</span>
         </div>
         <div className="menu-items">
           {data.items

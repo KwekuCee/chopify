@@ -13,7 +13,13 @@ import {
   Flame,
   Sun,
 } from "lucide-react";
-import { catalogOptions, foodImages, vendorImage, pageHead } from "@/lib/catalog";
+import {
+  catalogOptions,
+  foodImages,
+  getVendorMenuSchedule,
+  vendorImage,
+  pageHead,
+} from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
 import { money } from "@/lib/money";
@@ -221,6 +227,7 @@ function Home() {
             {filtered.map((v) => {
               const items = data.items.filter((i) => i.vendor_id === v.id);
               const min = Math.min(...items.map((i) => i.price_pesewas));
+              const schedule = getVendorMenuSchedule(v.id);
               return (
                 <Link
                   to="/vendors/$vendorId"
@@ -253,7 +260,9 @@ function Home() {
                         {v.rating}
                       </span>
                     </div>
-                    <p>{v.cuisine}</p>
+                    <p>
+                      {v.cuisine} · {schedule.mode === "daily" ? "Today's menu" : "Weekly menu"}
+                    </p>
                     <div className="vendor-meta">
                       <span>
                         From <b>{money(min)}</b>

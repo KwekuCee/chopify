@@ -11,7 +11,17 @@ import {
   riderRunDeliveryCash,
   riderNetEarnings,
 } from "@/lib/money";
-describe("ChopGate business rules", () => {
+import { BRAND_NAME, getVendorMenuSchedule, splitBrandParts } from "@/lib/catalog";
+
+describe("Chopify business rules", () => {
+  it("uses Chopify as the centralized brand name and splits wordmark parts cleanly", () => {
+    expect(BRAND_NAME).toBe("Chopify");
+    expect(splitBrandParts("Chopify")).toEqual({ primary: "Chop", accent: "ify" });
+  });
+  it("shows Today's menu for daily kitchens and On the menu for weekly kitchens", () => {
+    expect(getVendorMenuSchedule("efua").heading).toBe("Today's menu");
+    expect(getVendorMenuSchedule("waakye").heading).toBe("On the menu");
+  });
   it("formats cedis with two decimals", () => expect(money(400)).toBe("GH¢4.00"));
   it("keeps the fixed delivery fee at GH¢4.00 (400 pesewas)", () =>
     expect(DELIVERY_FEE_PESEWAS).toBe(400));
