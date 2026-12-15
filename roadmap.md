@@ -1,4 +1,5 @@
 # ChopGate work
+
 - [ ] Customer home, search, vendor menus, cart and transparent checkout.
 - [ ] Cloud catalog, authenticated order placement and order history.
 - [ ] Clearly labelled vendor, rider and coordinator preview views.
