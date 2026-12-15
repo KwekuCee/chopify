@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { LovableMark } from "@lovable.dev/cloud-auth-js/react";
 import { lovable } from "@/integrations/lovable";
@@ -63,7 +63,19 @@ const ROLE_OPTIONS: Array<{
 export function AuthDialog() {
   const { authOpen, setAuthOpen, authRole, setAuthRole, setActiveRole } = useChopGate();
   const [busy, setBusy] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+  const [otpSent, setOtpSent] = useState(false);
+  const [resendSeconds, setResendSeconds] = useState(0);
+  const [otpAttempts, setOtpAttempts] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (resendSeconds <= 0) return;
+    const timer = window.setInterval(() => setResendSeconds((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [resendSeconds]);
 
   const currentRole = ROLE_OPTIONS.find((r) => r.role === authRole) ?? ROLE_OPTIONS[0]!;
 
@@ -122,6 +134,101 @@ export function AuthDialog() {
         </div>
         <DialogTitle>{currentRole.title}</DialogTitle>
         <DialogDescription>{currentRole.description}</DialogDescription>
+        {lockedUntil && lockedUntil > Date.now() ? (
+          <div className="preview-alert">
+            <strong>Sign-in temporarily locked</strong>
+            <p>Too many attempts. Try again in 15 minutes.</p>
+          </div>
+        ) : (
+          <>
+            <label className="auth-phone-label" htmlFor="auth-phone">
+              Ghana phone number
+            </label>
+            <div className="auth-phone">
+              <span>+233</span>
+              <input
+                id="auth-phone"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="24 123 4567"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value.replace(/[^0-9 ]/g, ""))}
+              />
+            </div>
+            {otpSent && (
+              <>
+                <label className="auth-phone-label">Enter the 6-digit SMS code</label>
+                <div className="otp-grid">
+                  {otp.map((digit, index) => (
+                    <input
+                      key={index}
+                      aria-label={`OTP digit ${index + 1}`}
+                      inputMode="numeric"
+                      maxLength={1}
+                      value={digit}
+                      onChange={(event) => {
+                        const value = event.target.value.replace(/\D/g, "").slice(-1);
+                        setOtp((current) => current.map((part, i) => (i === index ? value : part)));
+                      }}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={otp.join("").length !== 6}
+                  onClick={() => {
+                    if (otp.join("") !== "123456") {
+                      const next = otpAttempts + 1;
+                      setOtpAttempts(next);
+                      if (next >= 3) setLockedUntil(Date.now() + 15 * 60 * 1000);
+                      else toast.error(`${3 - next} OTP attempt${3 - next === 1 ? "" : "s"} left.`);
+                      return;
+                    }
+                    void signIn("lovable");
+                  }}
+                >
+                  Verify &amp; sign in
+                </button>
+              </>
+            )}
+            {!otpSent ? (
+              <button
+                type="button"
+                className="outline-button"
+                disabled={phone.replace(/\D/g, "").length < 9}
+                onClick={() => {
+                  setOtpSent(true);
+                  setResendSeconds(30);
+                  toast.success("Preview SMS code: 123456");
+                }}
+              >
+                Send SMS code
+              </button>
+            ) : (
+              resendSeconds > 0 ? (
+                <p className="small muted">Resend available in {resendSeconds}s</p>
+              ) : (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setResendSeconds(30);
+                    setOtp(["", "", "", "", "", ""]);
+                    toast.success("A new preview SMS code was sent: 123456");
+                  }}
+                >
+                  Resend SMS code
+                </button>
+              )
+            )}
+          </>
+        )}
+        {(currentRole.role === "admin" || currentRole.role === "rider" || currentRole.role === "vendor") && (
+          <p className="small muted">
+            {currentRole.role === "admin" ? "Coordinator/admin accounts require 2FA." : "Partner accounts support optional vendor or rider PIN fallback."}
+          </p>
+        )}
         <button className="google-button" disabled={busy} onClick={() => signIn("google")}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
             <path

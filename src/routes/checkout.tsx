@@ -39,6 +39,7 @@ function Checkout() {
   const { data: catalog } = useQuery(catalogOptions);
   const [mode, setMode] = useState<"momo" | "cash">("momo");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
+  const [momoPaid, setMomoPaid] = useState(false);
   const [consent, setConsent] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
@@ -78,6 +79,31 @@ function Checkout() {
         <span className="eyebrow">SAVED TO YOUR ACCOUNT</span>
         <h1>Your preview lunch is sorted.</h1>
         <p>This is a test order. No vendor or rider has been notified, and no payment is due.</p>
+        {order.payment_mode === "momo" ? (
+          <div className="pay-vendor-card">
+            <span className="eyebrow">PAY THE VENDOR DIRECTLY</span>
+            <h2>{vendorMomo}</h2>
+            <button
+              className="outline-button"
+              onClick={async () => {
+                await navigator.clipboard?.writeText(vendorMomo.replace(/\s/g, ""));
+                toast.success("Vendor MoMo number copied.");
+              }}
+            >
+              Copy MoMo number
+            </button>
+            <p>Send {money(order.food_total_pesewas)} with reference <strong>{order.order_number}</strong>.</p>
+            <button
+              className={momoPaid ? "primary-button" : "outline-button"}
+              onClick={() => {
+                setMomoPaid(true);
+                toast.success("Payment marked as sent. The vendor must confirm receipt.");
+              }}
+            >
+              {momoPaid ? "I have paid · Awaiting vendor confirmation" : "I have paid"}
+            </button>
+          </div>
+        ) : null}
         <div className="confirmation-card">
           <span>
             {order.order_number} · {confirmedVendor}

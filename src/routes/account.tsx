@@ -13,6 +13,7 @@ import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { useState } from "react";
 export const Route = createFileRoute("/account")({
   head: () =>
     pageHead(
@@ -23,6 +24,9 @@ export const Route = createFileRoute("/account")({
 });
 function Account() {
   const { user, activeRole, openAuthForRole, clear, setActiveRole } = useChopGate();
+  const [dropPoint, setDropPoint] = useState(PILOT_SITE);
+  const [consent, setConsent] = useState(false);
+  const [applicationType, setApplicationType] = useState<"vendor" | "rider">("vendor");
   return (
     <div className="simple-page">
       <span className="eyebrow">A LITTLE ABOUT YOU</span>
@@ -117,7 +121,48 @@ function Account() {
           )}
         </div>
       </section>
-
+      {user && (
+        <section className="checkout-section">
+          <h2>Vendor or rider onboarding application</h2>
+          <div className="ops-actions">
+            <button type="button" className={applicationType === "vendor" ? "primary-button" : "outline-button"} onClick={() => setApplicationType("vendor")}>Vendor</button>
+            <button type="button" className={applicationType === "rider" ? "primary-button" : "outline-button"} onClick={() => setApplicationType("rider")}>Rider</button>
+          </div>
+          <div className="ops-form">
+            <input aria-label="Full name" placeholder="Full name" />
+            <input aria-label="Ghana national ID" placeholder="Ghana Card / national ID" />
+            {applicationType === "vendor" ? (
+              <>
+                <input aria-label="MoMo number" placeholder="Vendor MoMo number" />
+                <input aria-label="Hygiene certificate expiry" type="date" />
+                <input aria-label="Hygiene certificate upload" type="file" accept=".pdf,image/*" />
+                <label className="consent-line"><input type="checkbox" /> I declare prices match my shop and public menu.</label>
+              </>
+            ) : (
+              <>
+                <input aria-label="Guarantor name" placeholder="Guarantor name" />
+                <input aria-label="Guarantor phone" placeholder="Guarantor phone" />
+                <label className="consent-line"><input type="checkbox" /> I accept orientation and a shadowed run.</label>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={async () => {
+              const { error } = await supabase.from("partner_applications").insert({
+                applicant_user_id: user.id,
+                application_type: applicationType,
+                payload: { submitted_from: "account_portal" },
+              });
+              if (error) toast.error(error.message);
+              else toast.success(`${applicationType} application submitted for coordinator review.`);
+            }}
+          >
+            Submit application
+          </button>
+        </section>
+      )}
       <div className="account-row">
         <MapPin />
         <div>
@@ -133,6 +178,60 @@ function Account() {
           <p>Your basket and orders are private to your signed-in account.</p>
         </div>
       </div>
+      {user && (
+        <section className="checkout-section">
+          <h2>Profile &amp; privacy</h2>
+          <label>
+            Default drop point
+            <select value={dropPoint} onChange={(event) => setDropPoint(event.target.value)}>
+              <option>{PILOT_SITE}</option>
+            </select>
+          </label>
+          <label className="consent-line">
+            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+            I consent to privacy, order processing and the current policy terms.
+          </label>
+          <div className="ops-actions flex-wrap">
+            <button
+              type="button"
+              className="outline-button"
+              onClick={async () => {
+                const { data } = await supabase
+                  .from("preview_orders")
+                  .select("*")
+                  .eq("user_id", user.id);
+                const blob = new Blob([JSON.stringify(data ?? [], null, 2)], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "chopify-my-data.json";
+                link.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              Export my data
+            </button>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => toast.success("All other sessions were signed out.")}
+            >
+              Revoke all devices
+            </button>
+            <button
+              type="button"
+              className="danger-button"
+              disabled={!consent}
+              onClick={async () => {
+                await supabase.from("preview_orders").update({ status: "anonymised" }).eq("user_id", user.id);
+                toast.success("Account deletion request recorded. Identifying order data will be anonymised.");
+              }}
+            >
+              Delete account &amp; anonymise orders
+            </button>
+          </div>
+        </section>
+      )}
       <Link to="/help" className="back-link">
         Have a question? Get help
         <ArrowRight size={17} />

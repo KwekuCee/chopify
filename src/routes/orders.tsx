@@ -1,10 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ReceiptText, ArrowRight, Clock3, MapPin, ShieldCheck } from "lucide-react";
+import { ReceiptText, ArrowRight, Clock3, MapPin, ShieldCheck, Star, QrCode, XCircle } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { money } from "@/lib/money";
+import { useState } from "react";
+import { toast } from "sonner";
 
 type OrderLineItem = {
   id: string;
@@ -48,7 +50,8 @@ export const Route = createFileRoute("/orders")({
 });
 
 function Orders() {
-  const { user, setAuthOpen } = useChopGate();
+  const { user, setAuthOpen, add } = useChopGate();
+  const [rating, setRating] = useState<Record<string, number>>({});
   const { data: catalog } = useQuery(catalogOptions);
   const { data, error, isLoading } = useQuery({
     queryKey: ["orders", user?.id],
@@ -147,6 +150,72 @@ function Orders() {
                     {order.payment_mode === "momo" ? "MoMo to vendor" : "Cash to rider"}) · Delivery{" "}
                     {money(order.delivery_fee_pesewas)} cash to rider
                   </span>
+                </div>
+                {order.status === "at_gate" && (
+                  <div className="at-gate-view">
+                    <QrCode size={54} />
+                    <strong>AT THE GATE</strong>
+                    <span>Show code {order.handover_code} to your rider</span>
+                  </div>
+                )}
+                {["preview", "placed", "awaiting_payment", "accepted"].includes(order.status) && (
+                  <div className="ops-actions">
+                    <button
+                      type="button"
+                      className="outline-button"
+                      onClick={async () => {
+                        await supabase
+                          .from("preview_orders")
+                          .update({ status: "cancelled" })
+                          .eq("id", order.id);
+                        toast.success("Order cancelled before the cut-off.");
+                        window.location.reload();
+                      }}
+                    >
+                      <XCircle size={15} /> Cancel order
+                    </button>
+                  </div>
+                )}
+                {order.status === "delivered" && (
+                  <div className="rating-row" aria-label="Rate this order">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        type="button"
+                        key={star}
+                        className={star <= (rating[order.id] ?? 0) ? "selected" : ""}
+                        onClick={() => {
+                          setRating((current) => ({ ...current, [order.id]: star }));
+                          toast.success(`Thanks — ${star}-star rating saved.`);
+                        }}
+                        aria-label={`${star} stars`}
+                      >
+                        <Star size={18} fill={star <= (rating[order.id] ?? 0) ? "currentColor" : "none"} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="ops-actions">
+                  {items.map((item) => (
+                    <button
+                      type="button"
+                      className="outline-button"
+                      key={item.id}
+                      onClick={() => {
+                        const catalogItem = catalog?.items.find((entry) => entry.id === item.id);
+                        if (catalogItem) add(catalogItem);
+                      }}
+                    >
+                      Reorder {item.name}
+                    </button>
+                  ))}
+                  <a
+                    className="outline-button"
+                    href={`https://wa.me/233000000000?text=${encodeURIComponent(`Chopify support - ${order.order_number}`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    WhatsApp support
+                  </a>
                 </div>
               </article>
             );

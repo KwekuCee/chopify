@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useChopGate } from "@/components/chopgate/provider";
+import { toast } from "sonner";
 export const Route = createFileRoute("/help")({
   head: () =>
     pageHead(
@@ -9,6 +13,9 @@ export const Route = createFileRoute("/help")({
   component: Help,
 });
 function Help() {
+  const { user } = useChopGate();
+  const [category, setCategory] = useState("payment");
+  const [description, setDescription] = useState("");
   return (
     <div className="simple-page">
       <span className="eyebrow">WE’RE HERE TO MAKE LUNCH EASY</span>
@@ -47,6 +54,55 @@ function Help() {
           </details>
         ))}
       </div>
+      <section className="checkout-section">
+        <h2>Submit a support ticket</h2>
+        <div className="ops-form">
+          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option value="missing_item">Missing item</option>
+            <option value="wrong_order">Wrong order</option>
+            <option value="food_safety">Food safety</option>
+            <option value="late_run">Late run</option>
+            <option value="payment">Payment</option>
+            <option value="other">Other</option>
+          </select>
+          <textarea
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            maxLength={1000}
+            placeholder="Tell us what happened"
+          />
+          <input type="file" accept="image/*" aria-label="Photo evidence" />
+        </div>
+        <div className="ops-actions">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={!user || !description.trim()}
+            onClick={async () => {
+              const { error } = await supabase.from("support_tickets").insert({
+                user_id: user!.id,
+                category,
+                description: description.trim(),
+              });
+              if (error) toast.error(error.message);
+              else {
+                setDescription("");
+                toast.success("Support ticket submitted.");
+              }
+            }}
+          >
+            Submit ticket
+          </button>
+          <a
+            className="outline-button"
+            href={`https://wa.me/233000000000?text=${encodeURIComponent("Chopify support")}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            WhatsApp support
+          </a>
+        </div>
+      </section>
     </div>
   );
 }

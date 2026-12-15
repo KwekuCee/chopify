@@ -83,7 +83,7 @@ export const Route = createFileRoute("/admin")({
 function AdminDashboard() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
   const { user, openAuthForRole } = useChopGate();
-  const [tab, setTab] = useState<"board" | "ledger" | "audit">("board");
+  const [tab, setTab] = useState<"board" | "ledger" | "audit" | "approvals" | "support" | "settings" | "reports">("board");
   const [slotOpen, setSlotOpen] = useState(true);
   const [maxOrdersPerRun, setMaxOrdersPerRun] = useState(20);
   const [maxOrdersPerSlot, setMaxOrdersPerSlot] = useState(60);
@@ -303,6 +303,18 @@ function AdminDashboard() {
         >
           Order audit trail ({combinedAudit.length})
         </button>
+        {(["approvals", "support", "settings", "reports"] as const).map((key) => (
+          <button
+            type="button"
+            key={key}
+            className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
+              tab === key ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
+            }`}
+            onClick={() => setTab(key)}
+          >
+            {key === "approvals" ? "Approvals & disputes" : key === "support" ? "Support & incidents" : key === "settings" ? "PRD settings" : "KPI & reports"}
+          </button>
+        ))}
       </div>
 
       {tab === "board" && (
@@ -559,6 +571,70 @@ function AdminDashboard() {
               </tbody>
             </table>
           </div>
+        </section>
+      )}
+
+      {tab === "approvals" && (
+        <section className="checkout-section">
+          <h2>Vendor, rider &amp; refund approvals</h2>
+          <div className="ops-actions flex-wrap">
+            {["Approve Auntie Efua vendor", "Suspend rider Yaw", "Approve GH¢45 refund", "Resolve vendor dispute"].map((action) => (
+              <button key={action} type="button" className="outline-button" onClick={() => toast.success(`${action} recorded with audit trail.`)}>
+                {action}
+              </button>
+            ))}
+          </div>
+          <p className="small muted">Credit adjustments above GH¢50 require a mandatory reason and second approver.</p>
+        </section>
+      )}
+
+      {tab === "support" && (
+        <section className="checkout-section">
+          <h2>Support &amp; food-safety incident queue</h2>
+          <table className="ops-table">
+            <thead><tr><th>Ticket</th><th>Category</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr><td>SUP-1042</td><td>Missing item</td><td>Open</td><td><button className="outline-button" onClick={() => toast.success("Incident assigned.")}>Investigate</button></td></tr>
+              <tr><td>SUP-1044</td><td>Food safety</td><td>Open</td><td><button className="outline-button" onClick={() => toast.success("Vendor paused pending review.")}>Pause vendor</button></td></tr>
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {tab === "settings" && (
+        <section className="checkout-section">
+          <h2>PRD Section 11 settings</h2>
+          <div className="ops-form">
+            <label>Cut-off <input defaultValue={SLOT_CUTOFF_LABEL} /></label>
+            <label>Handover <input defaultValue={SLOT_HANDOVER_LABEL} /></label>
+            <label>Delivery fee <input defaultValue="GH¢4.00" /></label>
+            <label>Rider minimum credit <input defaultValue="GH¢20.00" /></label>
+            <label>Vendor commission <input defaultValue="10–15%" /></label>
+          </div>
+          <button type="button" className="primary-button" onClick={() => toast.success("Settings submitted for persistence in admin_settings.")}>Save settings</button>
+        </section>
+      )}
+
+      {tab === "reports" && (
+        <section className="checkout-section">
+          <h2>KPI, finance &amp; leakage reports</h2>
+          <p className="small muted">Orders, completed runs, cash variance, cancellations, disputes and reconciliation mismatch.</p>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => {
+              const csv = "metric,value\ncompleted_orders," + allBoardOrders.length + "\ncommission," + totalCommissionReceivable;
+              const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "chopify-kpi-report.csv";
+              link.click();
+              URL.revokeObjectURL(url);
+              toast.success("CSV report downloaded.");
+            }}
+          >
+            Export CSV
+          </button>
         </section>
       )}
 

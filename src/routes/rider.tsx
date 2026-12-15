@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bike,
   Wallet,
@@ -126,6 +126,19 @@ function RiderPortal() {
     [],
   );
   const [cashSettledWithVendors, setCashSettledWithVendors] = useState(false);
+  const [offerSeconds, setOfferSeconds] = useState(180);
+  const [noShowSeconds, setNoShowSeconds] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!online || offerSeconds <= 0) return;
+    const timer = window.setInterval(() => setOfferSeconds((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [online, offerSeconds]);
+  useEffect(() => {
+    if (noShowSeconds === null || noShowSeconds <= 0) return;
+    const timer = window.setInterval(() => setNoShowSeconds((seconds) => seconds === null ? null : Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [noShowSeconds]);
 
   const balancePesewas = computeRiderLedgerBalance(ledger);
 
@@ -434,6 +447,31 @@ function RiderPortal() {
         </div>
       )}
 
+      {online && offerSeconds > 0 && (
+        <div className="run-offer-card">
+          <div>
+            <span className="eyebrow">NEW RUN OFFER · EXPIRES IN {Math.floor(offerSeconds / 60)}:{String(offerSeconds % 60).padStart(2, "0")}</span>
+            <h2>Parliament House gate · 12:30 PM</h2>
+            <p>20 orders maximum · 3-minute acceptance window</p>
+          </div>
+          <div className="ops-actions">
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => {
+                setOfferSeconds(0);
+                toast.success("Run accepted. Pickup checklist is now unlocked.");
+              }}
+            >
+              Accept run
+            </button>
+            <button type="button" className="outline-button" onClick={() => { setOfferSeconds(0); toast.info("Run declined."); }}>
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="metric-grid">
         <div className="metric-card">
           <span>
@@ -504,12 +542,25 @@ function RiderPortal() {
             type="button"
             className="outline-button"
             disabled={pendingOrders.length > 0 || availablePesewas < 200}
-            onClick={() => {
+            onClick={async () => {
               const fee = refundFee(availablePesewas);
               const net = Math.max(0, availablePesewas - fee);
-              toast.info(
-                `Refund preview: Available ${money(availablePesewas)} · Admin fee ${money(fee)} · Net to MoMo ${money(net)}.`,
-              );
+              const rider = user
+                ? await supabase.from("riders").select("id").eq("user_id", user.id).maybeSingle()
+                : { data: null, error: null };
+              if (rider.error || !rider.data) {
+                toast.info(`Refund calculated: ${money(net)} net; live rider record required.`);
+                return;
+              }
+              const { error } = await supabase.from("rider_credit_refunds").insert({
+                rider_id: rider.data.id,
+                requested_pesewas: availablePesewas,
+                admin_fee_pesewas: fee,
+                net_pesewas: net,
+                status: "requested",
+              });
+              if (error) toast.error(error.message);
+              else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
             }}
           >
             {pendingOrders.length > 0
@@ -604,9 +655,17 @@ function RiderPortal() {
                   <button
                     type="button"
                     className="outline-button shrink-0"
-                    onClick={() => handleNoShow(order)}
+                    onClick={() => {
+                      if (noShowSeconds === 0) handleNoShow(order);
+                      else {
+                        setNoShowSeconds(300);
+                        toast.info("No-show countdown started. Make two calls before marking no-show.");
+                      }
+                    }}
                   >
-                    No-show (5m)
+                    {noShowSeconds && noShowSeconds > 0
+                      ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
+                      : "No-show (5m)"}
                   </button>
                 </div>
               )}

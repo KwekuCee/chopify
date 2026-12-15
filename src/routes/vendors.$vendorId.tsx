@@ -1,12 +1,15 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowLeft, Star, Clock3, Plus, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {
   catalogOptions,
   foodImages,
   getVendorMenuSchedule,
   vendorImage,
   pageHead,
+  getCutOffCountdown,
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -37,6 +40,15 @@ export const Route = createFileRoute("/vendors/$vendorId")({
 function Menu() {
   const { vendorId } = Route.useParams();
   const { data } = useSuspenseQuery(catalogOptions);
+  const [countdown, setCountdown] = useState(() => getCutOffCountdown());
+  const [selectedItem, setSelectedItem] = useState<(typeof data.items)[number] | null>(null);
+  const [pepper, setPepper] = useState("Normal");
+  const [extraProtein, setExtraProtein] = useState("");
+  const [itemNotes, setItemNotes] = useState("");
+  useEffect(() => {
+    const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const vendor = data.vendors.find((v) => v.id === vendorId);
   const { add } = useChopGate();
   if (!vendor) return null;
@@ -75,7 +87,7 @@ function Menu() {
           </div>
         </div>
         <div className="slot-strip">
-          <strong>Order before 11:30 AM</strong>
+          <strong>{countdown.label}</strong>
           <span className="cutoff-pill">GH¢4.00 cash to your rider</span>
         </div>
         <div className="section-heading">
@@ -100,7 +112,12 @@ function Menu() {
                     <button
                       className="add-button"
                       disabled={!item.available}
-                      onClick={() => add(item)}
+                      onClick={() => {
+                        setSelectedItem(item);
+                        setPepper("Normal");
+                        setExtraProtein("");
+                        setItemNotes("");
+                      }}
                     >
                       {item.available ? "Add to basket" : "Sold out"}
                       <Plus size={17} />
@@ -115,6 +132,53 @@ function Menu() {
         </div>
       </section>
       <Basket />
+      <Dialog open={!!selectedItem} onOpenChange={(open) => !open && setSelectedItem(null)}>
+        <DialogContent className="item-option-dialog">
+          {selectedItem && (
+            <>
+              <DialogTitle>{selectedItem.name}</DialogTitle>
+              <DialogDescription>{selectedItem.description}</DialogDescription>
+              <label>
+                Pepper level
+                <select value={pepper} onChange={(event) => setPepper(event.target.value)}>
+                  <option>Normal</option>
+                  <option>Less pepper</option>
+                  <option>No pepper</option>
+                  <option>Extra pepper</option>
+                </select>
+              </label>
+              <label>
+                Extra protein
+                <select value={extraProtein} onChange={(event) => setExtraProtein(event.target.value)}>
+                  <option value="">None</option>
+                  <option value="Extra egg">Extra egg</option>
+                  <option value="Extra chicken">Extra chicken</option>
+                  <option value="Extra fish">Extra fish</option>
+                </select>
+              </label>
+              <label>
+                Notes for this item
+                <textarea
+                  maxLength={80}
+                  value={itemNotes}
+                  onChange={(event) => setItemNotes(event.target.value)}
+                  placeholder="e.g. sauce on the side"
+                />
+              </label>
+              <button
+                className="primary-button"
+                onClick={() => {
+                  const options = [pepper, extraProtein].filter(Boolean);
+                  add({ ...selectedItem, options, itemNotes });
+                  setSelectedItem(null);
+                }}
+              >
+                Add to basket · {money(selectedItem.price_pesewas)}
+              </button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
