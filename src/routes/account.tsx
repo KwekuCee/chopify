@@ -125,8 +125,20 @@ function Account() {
         <section className="checkout-section">
           <h2>Vendor or rider onboarding application</h2>
           <div className="ops-actions">
-            <button type="button" className={applicationType === "vendor" ? "primary-button" : "outline-button"} onClick={() => setApplicationType("vendor")}>Vendor</button>
-            <button type="button" className={applicationType === "rider" ? "primary-button" : "outline-button"} onClick={() => setApplicationType("rider")}>Rider</button>
+            <button
+              type="button"
+              className={applicationType === "vendor" ? "primary-button" : "outline-button"}
+              onClick={() => setApplicationType("vendor")}
+            >
+              Vendor
+            </button>
+            <button
+              type="button"
+              className={applicationType === "rider" ? "primary-button" : "outline-button"}
+              onClick={() => setApplicationType("rider")}
+            >
+              Rider
+            </button>
           </div>
           <div className="ops-form">
             <input aria-label="Full name" placeholder="Full name" />
@@ -136,13 +148,17 @@ function Account() {
                 <input aria-label="MoMo number" placeholder="Vendor MoMo number" />
                 <input aria-label="Hygiene certificate expiry" type="date" />
                 <input aria-label="Hygiene certificate upload" type="file" accept=".pdf,image/*" />
-                <label className="consent-line"><input type="checkbox" /> I declare prices match my shop and public menu.</label>
+                <label className="consent-line">
+                  <input type="checkbox" /> I declare prices match my shop and public menu.
+                </label>
               </>
             ) : (
               <>
                 <input aria-label="Guarantor name" placeholder="Guarantor name" />
                 <input aria-label="Guarantor phone" placeholder="Guarantor phone" />
-                <label className="consent-line"><input type="checkbox" /> I accept orientation and a shadowed run.</label>
+                <label className="consent-line">
+                  <input type="checkbox" /> I accept orientation and a shadowed run.
+                </label>
               </>
             )}
           </div>
@@ -156,7 +172,8 @@ function Account() {
                 payload: { submitted_from: "account_portal" },
               });
               if (error) toast.error(error.message);
-              else toast.success(`${applicationType} application submitted for coordinator review.`);
+              else
+                toast.success(`${applicationType} application submitted for coordinator review.`);
             }}
           >
             Submit application
@@ -188,7 +205,11 @@ function Account() {
             </select>
           </label>
           <label className="consent-line">
-            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(event) => setConsent(event.target.checked)}
+            />
             I consent to privacy, order processing and the current policy terms.
           </label>
           <div className="ops-actions flex-wrap">
@@ -200,7 +221,9 @@ function Account() {
                   .from("preview_orders")
                   .select("*")
                   .eq("user_id", user.id);
-                const blob = new Blob([JSON.stringify(data ?? [], null, 2)], { type: "application/json" });
+                const blob = new Blob([JSON.stringify(data ?? [], null, 2)], {
+                  type: "application/json",
+                });
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement("a");
                 link.href = url;
@@ -223,8 +246,13 @@ function Account() {
               className="danger-button"
               disabled={!consent}
               onClick={async () => {
-                await supabase.from("preview_orders").update({ status: "anonymised" }).eq("user_id", user.id);
-                toast.success("Account deletion request recorded. Identifying order data will be anonymised.");
+                await supabase
+                  .from("preview_orders")
+                  .update({ status: "anonymised" })
+                  .eq("user_id", user.id);
+                toast.success(
+                  "Account deletion request recorded. Identifying order data will be anonymised.",
+                );
               }}
             >
               Delete account &amp; anonymise orders

@@ -73,7 +73,10 @@ export function AuthDialog() {
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
-    const timer = window.setInterval(() => setResendSeconds((seconds) => Math.max(0, seconds - 1)), 1000);
+    const timer = window.setInterval(
+      () => setResendSeconds((seconds) => Math.max(0, seconds - 1)),
+      1000,
+    );
     return () => window.clearInterval(timer);
   }, [resendSeconds]);
 
@@ -205,28 +208,30 @@ export function AuthDialog() {
               >
                 Send SMS code
               </button>
+            ) : resendSeconds > 0 ? (
+              <p className="small muted">Resend available in {resendSeconds}s</p>
             ) : (
-              resendSeconds > 0 ? (
-                <p className="small muted">Resend available in {resendSeconds}s</p>
-              ) : (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => {
-                    setResendSeconds(30);
-                    setOtp(["", "", "", "", "", ""]);
-                    toast.success("A new preview SMS code was sent: 123456");
-                  }}
-                >
-                  Resend SMS code
-                </button>
-              )
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setResendSeconds(30);
+                  setOtp(["", "", "", "", "", ""]);
+                  toast.success("A new preview SMS code was sent: 123456");
+                }}
+              >
+                Resend SMS code
+              </button>
             )}
           </>
         )}
-        {(currentRole.role === "admin" || currentRole.role === "rider" || currentRole.role === "vendor") && (
+        {(currentRole.role === "admin" ||
+          currentRole.role === "rider" ||
+          currentRole.role === "vendor") && (
           <p className="small muted">
-            {currentRole.role === "admin" ? "Coordinator/admin accounts require 2FA." : "Partner accounts support optional vendor or rider PIN fallback."}
+            {currentRole.role === "admin"
+              ? "Coordinator/admin accounts require 2FA."
+              : "Partner accounts support optional vendor or rider PIN fallback."}
           </p>
         )}
         <button className="google-button" disabled={busy} onClick={() => signIn("google")}>

@@ -131,12 +131,18 @@ function RiderPortal() {
 
   useEffect(() => {
     if (!online || offerSeconds <= 0) return;
-    const timer = window.setInterval(() => setOfferSeconds((seconds) => Math.max(0, seconds - 1)), 1000);
+    const timer = window.setInterval(
+      () => setOfferSeconds((seconds) => Math.max(0, seconds - 1)),
+      1000,
+    );
     return () => window.clearInterval(timer);
   }, [online, offerSeconds]);
   useEffect(() => {
     if (noShowSeconds === null || noShowSeconds <= 0) return;
-    const timer = window.setInterval(() => setNoShowSeconds((seconds) => seconds === null ? null : Math.max(0, seconds - 1)), 1000);
+    const timer = window.setInterval(
+      () => setNoShowSeconds((seconds) => (seconds === null ? null : Math.max(0, seconds - 1))),
+      1000,
+    );
     return () => window.clearInterval(timer);
   }, [noShowSeconds]);
 
@@ -450,7 +456,10 @@ function RiderPortal() {
       {online && offerSeconds > 0 && (
         <div className="run-offer-card">
           <div>
-            <span className="eyebrow">NEW RUN OFFER · EXPIRES IN {Math.floor(offerSeconds / 60)}:{String(offerSeconds % 60).padStart(2, "0")}</span>
+            <span className="eyebrow">
+              NEW RUN OFFER · EXPIRES IN {Math.floor(offerSeconds / 60)}:
+              {String(offerSeconds % 60).padStart(2, "0")}
+            </span>
             <h2>Parliament House gate · 12:30 PM</h2>
             <p>20 orders maximum · 3-minute acceptance window</p>
           </div>
@@ -465,7 +474,14 @@ function RiderPortal() {
             >
               Accept run
             </button>
-            <button type="button" className="outline-button" onClick={() => { setOfferSeconds(0); toast.info("Run declined."); }}>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => {
+                setOfferSeconds(0);
+                toast.info("Run declined.");
+              }}
+            >
               Decline
             </button>
           </div>
@@ -659,7 +675,9 @@ function RiderPortal() {
                       if (noShowSeconds === 0) handleNoShow(order);
                       else {
                         setNoShowSeconds(300);
-                        toast.info("No-show countdown started. Make two calls before marking no-show.");
+                        toast.info(
+                          "No-show countdown started. Make two calls before marking no-show.",
+                        );
                       }
                     }}
                   >

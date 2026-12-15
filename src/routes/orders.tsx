@@ -1,6 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ReceiptText, ArrowRight, Clock3, MapPin, ShieldCheck, Star, QrCode, XCircle } from "lucide-react";
+import {
+  ReceiptText,
+  ArrowRight,
+  Clock3,
+  MapPin,
+  ShieldCheck,
+  Star,
+  QrCode,
+  XCircle,
+} from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -189,7 +198,10 @@ function Orders() {
                         }}
                         aria-label={`${star} stars`}
                       >
-                        <Star size={18} fill={star <= (rating[order.id] ?? 0) ? "currentColor" : "none"} />
+                        <Star
+                          size={18}
+                          fill={star <= (rating[order.id] ?? 0) ? "currentColor" : "none"}
+                        />
                       </button>
                     ))}
                   </div>

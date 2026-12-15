@@ -149,7 +149,10 @@ function Menu() {
               </label>
               <label>
                 Extra protein
-                <select value={extraProtein} onChange={(event) => setExtraProtein(event.target.value)}>
+                <select
+                  value={extraProtein}
+                  onChange={(event) => setExtraProtein(event.target.value)}
+                >
                   <option value="">None</option>
                   <option value="Extra egg">Extra egg</option>
                   <option value="Extra chicken">Extra chicken</option>

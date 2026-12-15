@@ -628,7 +628,10 @@ function VendorPortal() {
                     toast.error("Enter a dish name and valid price.");
                     return;
                   }
-                  const id = `${selectedVendorId}-${newItemName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Date.now()}`;
+                  const id = `${selectedVendorId}-${newItemName
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, "-")
+                    .replace(/^-|-$/g, "")}-${Date.now()}`;
                   const { error } = await supabase.from("menu_items").insert({
                     id,
                     vendor_id: selectedVendorId,

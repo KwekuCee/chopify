@@ -92,7 +92,10 @@ function Checkout() {
             >
               Copy MoMo number
             </button>
-            <p>Send {money(order.food_total_pesewas)} with reference <strong>{order.order_number}</strong>.</p>
+            <p>
+              Send {money(order.food_total_pesewas)} with reference{" "}
+              <strong>{order.order_number}</strong>.
+            </p>
             <button
               className={momoPaid ? "primary-button" : "outline-button"}
               onClick={() => {
