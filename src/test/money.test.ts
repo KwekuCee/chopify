@@ -1,7 +1,20 @@
 import { describe, it, expect } from "vitest";
-import { money, foodSubtotal, refundFee, canAcceptRun, commission, canPayCash } from "@/lib/money";
+import {
+  money,
+  foodSubtotal,
+  refundFee,
+  canAcceptRun,
+  commission,
+  canPayCash,
+  DELIVERY_FEE_PESEWAS,
+  riderRunServiceCharge,
+  riderRunDeliveryCash,
+  riderNetEarnings,
+} from "@/lib/money";
 describe("ChopGate business rules", () => {
   it("formats cedis with two decimals", () => expect(money(400)).toBe("GH¢4.00"));
+  it("keeps the fixed delivery fee at GH¢4.00 (400 pesewas)", () =>
+    expect(DELIVERY_FEE_PESEWAS).toBe(400));
   it("keeps food subtotal separate from the cash delivery fee", () =>
     expect(
       foodSubtotal([
@@ -16,6 +29,11 @@ describe("ChopGate business rules", () => {
   it("also requires enough credit for GH¢1.50 per order reserve", () => {
     expect(canAcceptRun(2000, 20)).toBe(false);
     expect(canAcceptRun(3000, 20)).toBe(true);
+  });
+  it("calculates rider run service charges, delivery cash, and net earnings in pesewas", () => {
+    expect(riderRunServiceCharge(12)).toBe(1800);
+    expect(riderRunDeliveryCash(12)).toBe(4800);
+    expect(riderNetEarnings(11)).toBe(2750);
   });
   it("uses a minimum GH¢2 refund admin fee", () => expect(refundFee(1000)).toBe(200));
   it("uses a 5 percent refund admin fee", () => expect(refundFee(10000)).toBe(500));

@@ -1,10 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Utensils, Bike, MapPin, ArrowRight } from "lucide-react";
-import { pageHead } from "@/lib/catalog";
+import { BRAND_NAME, pageHead } from "@/lib/catalog";
 export const Route = createFileRoute("/how-it-works")({
   head: () =>
     pageHead(
-      "How ChopGate works",
+      `How ${BRAND_NAME} works`,
       "Choose a local lunch, pre-order before 11:30 and meet your rider at Parliament House main gate.",
     ),
   component: How,

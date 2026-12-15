@@ -1,12 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { MapPin, UserRound, LogOut, ArrowRight, ShieldCheck } from "lucide-react";
-import { pageHead } from "@/lib/catalog";
+import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 export const Route = createFileRoute("/account")({
   head: () =>
-    pageHead("My account", "Manage your ChopGate account and Parliament House handover point."),
+    pageHead(
+      "My account",
+      `Manage your ${BRAND_NAME} account and Parliament House handover point.`,
+    ),
   component: Account,
 });
 function Account() {
@@ -15,7 +18,7 @@ function Account() {
     <div className="simple-page">
       <span className="eyebrow">A LITTLE ABOUT YOU</span>
       <h1>My account.</h1>
-      <p className="page-intro">Your own little corner of ChopGate.</p>
+      <p className="page-intro">Your own little corner of {BRAND_NAME}.</p>
       <div className="account-card">
         <span className="account-icon">
           <UserRound size={32} />
@@ -52,7 +55,7 @@ function Account() {
         <MapPin />
         <div>
           <strong>Your handover point</strong>
-          <p>Parliament House · Main gate</p>
+          <p>{PILOT_SITE}</p>
         </div>
         <span className="subtle-tag">PILOT SITE</span>
       </div>

@@ -14,6 +14,7 @@ import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
+import { BRAND_NAME } from "@/lib/catalog";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -84,13 +85,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "ChopGate · Your lunch, sorted" },
+      { title: `${BRAND_NAME} · Your lunch, sorted` },
       {
         name: "description",
         content: "Local favourites at shop prices, delivered to Parliament House main gate.",
       },
-      { name: "author", content: "ChopGate" },
-      { property: "og:title", content: "ChopGate · Your lunch, sorted" },
+      { name: "author", content: BRAND_NAME },
+      { property: "og:title", content: `${BRAND_NAME} · Your lunch, sorted` },
       {
         property: "og:description",
         content: "Local favourites at shop prices, delivered to Parliament House main gate.",

@@ -1,0 +1,526 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useSuspenseQuery, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import {
+  LayoutDashboard,
+  Clock3,
+  AlertTriangle,
+  ReceiptText,
+  FileCheck2,
+  ShieldCheck,
+  Calendar,
+} from "lucide-react";
+import {
+  catalogOptions,
+  pageHead,
+  PILOT_SITE,
+  SLOT_CUTOFF_LABEL,
+  SLOT_HANDOVER_LABEL,
+} from "@/lib/catalog";
+import { commission, money } from "@/lib/money";
+import { supabase } from "@/integrations/supabase/client";
+import { useChopGate } from "@/components/chopgate/provider";
+import { toast } from "sonner";
+
+type AuditEntry = {
+  id: string;
+  timestamp: string;
+  actor: string;
+  orderNumber: string;
+  event: string;
+  reason: string;
+};
+
+const BASE_AUDIT_LOG: AuditEntry[] = [
+  {
+    id: "aud-1",
+    timestamp: "11:30 GMT",
+    actor: "System (close-slot)",
+    orderNumber: "SLOT-1230",
+    event: "Lunch slot closed at cut-off",
+    reason: "Scheduled 11:30 AM cut-off reached; grouped into 1 batch run.",
+  },
+  {
+    id: "aud-2",
+    timestamp: "11:35 GMT",
+    actor: "System (runs-offer)",
+    orderNumber: "RUN-01",
+    event: "Batch run offered & accepted by Yaw",
+    reason: "GH¢4.50 service charge reserved on Rider Credit ledger.",
+  },
+  {
+    id: "aud-3",
+    timestamp: "11:42 GMT",
+    actor: "Auntie Efua’s Kitchen",
+    orderNumber: "CG-1043",
+    event: "Order marked Accepted",
+    reason: "Direct MoMo reference CG-1043 verified by vendor.",
+  },
+  {
+    id: "aud-4",
+    timestamp: "12:16 GMT",
+    actor: "Yaw (Rider)",
+    orderNumber: "CG-1045",
+    event: "Picked up from Mama’s Chop Bar",
+    reason: "Vendor pickup checklist completed.",
+  },
+];
+
+export const Route = createFileRoute("/admin")({
+  loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
+  head: () =>
+    pageHead(
+      "Coordinator operations dashboard",
+      "Lunch slot controls, live run board, vendor commission ledger, Friday statement generation, and order audit trail.",
+    ),
+  component: AdminDashboard,
+});
+
+function AdminDashboard() {
+  const { data: catalog } = useSuspenseQuery(catalogOptions);
+  const { user } = useChopGate();
+  const [tab, setTab] = useState<"board" | "ledger" | "audit">("board");
+  const [slotOpen, setSlotOpen] = useState(true);
+  const [maxOrdersPerRun, setMaxOrdersPerRun] = useState(20);
+  const [maxOrdersPerSlot, setMaxOrdersPerSlot] = useState(60);
+  const [ratesBps, setRatesBps] = useState<Record<string, number>>({});
+  const [statementsGenerated, setStatementsGenerated] = useState(false);
+  const [auditFilter, setAuditFilter] = useState("");
+
+  const { data: userOrders } = useQuery({
+    queryKey: ["orders", user?.id],
+    enabled: !!user,
+    queryFn: async () => {
+      const result = await supabase
+        .from("preview_orders")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (result.error) throw result.error;
+      return result.data;
+    },
+  });
+
+  const sampleBoardOrders = [
+    {
+      orderNumber: "CG-1042",
+      vendor: "Auntie Efua’s Kitchen",
+      rider: "Yaw",
+      totalPesewas: 11400,
+      column: "prep" as const,
+      status: "Awaiting MoMo",
+    },
+    {
+      orderNumber: "CG-1043",
+      vendor: "Auntie Efua’s Kitchen",
+      rider: "Yaw",
+      totalPesewas: 4400,
+      column: "prep" as const,
+      status: "Preparing",
+    },
+    {
+      orderNumber: "CG-1044",
+      vendor: "The Waakye Spot",
+      rider: "Yaw",
+      totalPesewas: 9900,
+      column: "gate" as const,
+      status: "At gate · Code 7309",
+    },
+    {
+      orderNumber: "CG-1045",
+      vendor: "Mama’s Chop Bar",
+      rider: "Kwesi",
+      totalPesewas: 9400,
+      column: "done" as const,
+      status: "Delivered",
+    },
+  ];
+
+  const userBoardOrders = (userOrders ?? []).map((o) => ({
+    orderNumber: o.order_number,
+    vendor: catalog.vendors.find((v) => v.id === o.vendor_id)?.name ?? o.vendor_id,
+    rider: "Unassigned (Preview)",
+    totalPesewas: o.food_total_pesewas + o.delivery_fee_pesewas,
+    column: "prep" as const,
+    status: `Preview · Code ${o.handover_code}`,
+  }));
+
+  const allBoardOrders = [...userBoardOrders, ...sampleBoardOrders];
+
+  const ledgerRows = catalog.vendors.map((v, idx) => {
+    const sampleWeekFood = [185000, 142000, 118000, 95000][idx] ?? 100000;
+    const extraUserFood = (userOrders ?? [])
+      .filter((o) => o.vendor_id === v.id)
+      .reduce((s, o) => s + o.food_total_pesewas, 0);
+    const foodValue = sampleWeekFood + extraUserFood;
+    const rate = ratesBps[v.id] ?? v.commission_bps;
+    const fee = commission(foodValue, rate);
+    return {
+      vendor: v,
+      ordersCount: 28 + idx * 4 + (userOrders ?? []).filter((o) => o.vendor_id === v.id).length,
+      foodValue,
+      rateBps: rate,
+      commissionPesewas: fee,
+      status: statementsGenerated
+        ? "Statement issued (Due Mon 10:00)"
+        : v.billing_status.toUpperCase(),
+    };
+  });
+
+  const totalCommissionReceivable = ledgerRows.reduce((s, r) => s + r.commissionPesewas, 0);
+
+  const combinedAudit: AuditEntry[] = [
+    ...(userOrders ?? []).map((o) => ({
+      id: `aud-${o.id}`,
+      timestamp:
+        new Date(o.created_at).toLocaleTimeString("en-GB", {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "UTC",
+        }) + " GMT",
+      actor: user?.email ?? "Customer",
+      orderNumber: o.order_number,
+      event: `Preview order saved (${o.payment_mode})`,
+      reason: `Food ${money(o.food_total_pesewas)} + GH¢4.00 cash delivery at ${o.drop_point}.`,
+    })),
+    ...BASE_AUDIT_LOG,
+  ].filter(
+    (entry) =>
+      !auditFilter ||
+      `${entry.orderNumber} ${entry.actor} ${entry.event} ${entry.reason}`
+        .toLowerCase()
+        .includes(auditFilter.toLowerCase()),
+  );
+
+  return (
+    <div className="simple-page">
+      <div className="ops-heading">
+        <div>
+          <span className="eyebrow">COORDINATOR &amp; OPERATIONS DASHBOARD · PILOT PREVIEW</span>
+          <h1>
+            Daily rhythm &amp; ledger<span className="heading-dot">.</span>
+          </h1>
+          <p className="page-intro">
+            {PILOT_SITE} · Single board for slots, runs, vendor commission, and immutable audit log.
+          </p>
+        </div>
+        <span className="status-pill">
+          <LayoutDashboard size={14} />
+          {slotOpen ? "Sitting day · Slot open" : "Recess · Slots closed"}
+        </span>
+      </div>
+
+      <div className="preview-alert">
+        <strong>
+          <AlertTriangle size={15} className="inline mr-1" />
+          Exceptions strip
+        </strong>
+        <p>
+          1 order awaiting MoMo confirmation (CG-1042) · 0 late runs (&gt;20m) · 0 cash
+          discrepancies.
+        </p>
+      </div>
+
+      <div className="metric-grid">
+        <div className="metric-card">
+          <span>Active slot orders</span>
+          <b>
+            {allBoardOrders.length} / {maxOrdersPerSlot}
+          </b>
+          <p>
+            Cut-off {SLOT_CUTOFF_LABEL} · Handover {SLOT_HANDOVER_LABEL}
+          </p>
+        </div>
+        <div className="metric-card">
+          <span>Weekly commission receivable</span>
+          <b>{money(totalCommissionReceivable)}</b>
+          <p>{statementsGenerated ? "Friday 17:30 statements issued" : "Closes Friday 17:30"}</p>
+        </div>
+        <div className="metric-card">
+          <span>Rider Credit liability (ring-fenced)</span>
+          <b>{money(24500)}</b>
+          <p>Sum of ledger deltas matches cached balances · Daily reconcile OK</p>
+        </div>
+      </div>
+
+      <div className="ops-tabs">
+        <button
+          type="button"
+          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
+            tab === "board" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
+          }`}
+          onClick={() => setTab("board")}
+        >
+          Run board &amp; lunch slots
+        </button>
+        <button
+          type="button"
+          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
+            tab === "ledger" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
+          }`}
+          onClick={() => setTab("ledger")}
+        >
+          Vendor commission ledger
+        </button>
+        <button
+          type="button"
+          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
+            tab === "audit" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
+          }`}
+          onClick={() => setTab("audit")}
+        >
+          Order audit trail ({combinedAudit.length})
+        </button>
+      </div>
+
+      {tab === "board" && (
+        <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <Calendar size={18} className="inline mr-2 text-primary" />
+                Lunch slot management
+              </h2>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => {
+                  setSlotOpen(!slotOpen);
+                  toast.info(
+                    !slotOpen
+                      ? "Sitting day active: 12:30 PM slot open until 11:30 AM."
+                      : "Recess / Holiday mode: slots disabled for customers and no statements generated.",
+                  );
+                }}
+              >
+                {slotOpen ? "Close slot (Recess / Holiday)" : "Re-open sitting day slot"}
+              </button>
+            </div>
+            <div className="metric-grid">
+              <div className="metric-card">
+                <span>
+                  <Clock3 size={14} className="inline mr-1" />
+                  Schedule
+                </span>
+                <b>
+                  {SLOT_CUTOFF_LABEL} → {SLOT_HANDOVER_LABEL}
+                </b>
+                <p>{PILOT_SITE}</p>
+              </div>
+              <div className="metric-card">
+                <span>Max orders per run</span>
+                <b>{maxOrdersPerRun}</b>
+                <div className="ops-actions">
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => setMaxOrdersPerRun((n) => Math.max(5, n - 5))}
+                  >
+                    -5
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => setMaxOrdersPerRun((n) => Math.min(40, n + 5))}
+                  >
+                    +5
+                  </button>
+                </div>
+              </div>
+              <div className="metric-card">
+                <span>Max orders per slot</span>
+                <b>{maxOrdersPerSlot}</b>
+                <div className="ops-actions">
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => setMaxOrdersPerSlot((n) => Math.max(20, n - 10))}
+                  >
+                    -10
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => setMaxOrdersPerSlot((n) => Math.min(120, n + 10))}
+                  >
+                    +10
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div className="run-board">
+            <div className="run-column">
+              <h2>Ordered &amp; Preparing</h2>
+              {allBoardOrders
+                .filter((o) => o.column === "prep")
+                .map((o) => (
+                  <div className="ops-order" key={o.orderNumber}>
+                    <h3>{o.orderNumber}</h3>
+                    <p>
+                      {o.vendor} · Rider: {o.rider}
+                    </p>
+                    <p>Total: {money(o.totalPesewas)}</p>
+                    <span className="status-pill">{o.status}</span>
+                  </div>
+                ))}
+            </div>
+            <div className="run-column">
+              <h2>Picked Up &amp; At Gate</h2>
+              {allBoardOrders
+                .filter((o) => o.column === "gate")
+                .map((o) => (
+                  <div className="ops-order" key={o.orderNumber}>
+                    <h3>{o.orderNumber}</h3>
+                    <p>
+                      {o.vendor} · Rider: {o.rider}
+                    </p>
+                    <p>Total: {money(o.totalPesewas)}</p>
+                    <span className="status-pill">{o.status}</span>
+                  </div>
+                ))}
+            </div>
+            <div className="run-column">
+              <h2>Delivered &amp; Resolved</h2>
+              {allBoardOrders
+                .filter((o) => o.column === "done")
+                .map((o) => (
+                  <div className="ops-order" key={o.orderNumber}>
+                    <h3>{o.orderNumber}</h3>
+                    <p>
+                      {o.vendor} · Rider: {o.rider}
+                    </p>
+                    <p>Total: {money(o.totalPesewas)}</p>
+                    <span className="status-pill">{o.status}</span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {tab === "ledger" && (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>
+              <ReceiptText size={18} className="inline mr-2 text-primary" />
+              Vendor commission ledger (10%–15%)
+            </h2>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => {
+                setStatementsGenerated(true);
+                toast.success(
+                  "Friday 17:30 statements generated. Vendors notified; payment due Monday 10:00 (grace to 10:30).",
+                );
+              }}
+            >
+              <FileCheck2 size={16} />
+              {statementsGenerated
+                ? "Friday 17:30 statements issued"
+                : "Generate Friday 17:30 statements"}
+            </button>
+          </div>
+          <p className="small muted mb-4">
+            Rate in force at order time is snapshotted on each order (allowed range 1000–1500 bps /
+            10%–15%). Adjusting a rate applies to new orders only.
+          </p>
+          <table className="ops-table">
+            <thead>
+              <tr>
+                <th>Vendor</th>
+                <th>Orders</th>
+                <th>Food subtotal</th>
+                <th>Rate</th>
+                <th>Commission</th>
+                <th>Billing status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ledgerRows.map((row) => (
+                <tr key={row.vendor.id}>
+                  <td>
+                    <strong>{row.vendor.name}</strong>
+                  </td>
+                  <td>{row.ordersCount}</td>
+                  <td>{money(row.foodValue)}</td>
+                  <td>
+                    <select
+                      aria-label={`Commission rate for ${row.vendor.name}`}
+                      value={row.rateBps}
+                      onChange={(e) =>
+                        setRatesBps((prev) => ({
+                          ...prev,
+                          [row.vendor.id]: Number(e.target.value),
+                        }))
+                      }
+                      className="rounded border border-border bg-background px-2 py-1 text-xs"
+                    >
+                      <option value={1000}>10% (1000 bps)</option>
+                      <option value={1200}>12% (1200 bps)</option>
+                      <option value={1500}>15% (1500 bps)</option>
+                    </select>
+                  </td>
+                  <td>
+                    <strong>{money(row.commissionPesewas)}</strong>
+                  </td>
+                  <td>{row.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="checkout-info">
+            <ShieldCheck size={19} />
+            <span>
+              Billing cycle: Monday 00:00 to Friday 17:00. Statements issue Friday 17:30; unpaid
+              vendors move to Grace Monday 10:00 and Paused at Monday 10:30.
+            </span>
+          </div>
+        </section>
+      )}
+
+      {tab === "audit" && (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>Order &amp; financial audit trail</h2>
+            <span className="subtle-tag">APPEND-ONLY · READ ONLY</span>
+          </div>
+          <div className="ops-form">
+            <input
+              type="text"
+              placeholder="Filter audit events by order number, actor, or reason..."
+              value={auditFilter}
+              onChange={(e) => setAuditFilter(e.target.value)}
+            />
+          </div>
+          <table className="ops-table mt-4">
+            <thead>
+              <tr>
+                <th>Time (Africa/Accra)</th>
+                <th>Actor</th>
+                <th>Order / Ref</th>
+                <th>Event</th>
+                <th>Reason / Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {combinedAudit.map((entry) => (
+                <tr key={entry.id}>
+                  <td>{entry.timestamp}</td>
+                  <td>{entry.actor}</td>
+                  <td>
+                    <strong>{entry.orderNumber}</strong>
+                  </td>
+                  <td>{entry.event}</td>
+                  <td>{entry.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+    </div>
+  );
+}

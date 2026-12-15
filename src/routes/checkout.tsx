@@ -12,10 +12,11 @@ import {
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
-import { pageHead, type PreviewOrder } from "@/lib/catalog";
+import { BRAND_NAME, PILOT_SITE, pageHead, type PreviewOrder } from "@/lib/catalog";
 import { supabase } from "@/integrations/supabase/client";
-import { canPayCash, foodSubtotal, money } from "@/lib/money";
+import { canPayCash, DELIVERY_FEE_PESEWAS, foodSubtotal, money } from "@/lib/money";
 import { toast } from "sonner";
+
 export const Route = createFileRoute("/checkout")({
   head: () =>
     pageHead(
@@ -24,6 +25,7 @@ export const Route = createFileRoute("/checkout")({
     ),
   component: Checkout,
 });
+
 function Checkout() {
   const { cart, notes, setNotes, user, setAuthOpen, clear } = useChopGate();
   const [mode, setMode] = useState<"momo" | "cash">("momo");
@@ -31,6 +33,7 @@ function Checkout() {
   const [consent, setConsent] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
+
   const mutation = useMutation({
     mutationFn: async () => {
       const { data, error } = await supabase.rpc("place_preview_order", {
@@ -48,7 +51,9 @@ function Checkout() {
     },
     onError: (error) => toast.error(error.message),
   });
-  if (order)
+
+  if (order) {
+    const totalPesewas = order.food_total_pesewas + order.delivery_fee_pesewas;
     return (
       <div className="simple-page confirmation">
         <span className="confirmation-icon">
@@ -63,10 +68,12 @@ function Checkout() {
           <strong className="handover-code">{order.handover_code}</strong>
           <p>
             <MapPin size={16} />
-            Parliament House · Main gate
+            {order.drop_point}
           </p>
           <span>
-            Food {money(order.food_total_pesewas)} · Delivery {money(400)} cash to rider
+            Food {money(order.food_total_pesewas)} (
+            {order.payment_mode === "momo" ? "MoMo to vendor" : "Cash to rider"}) · Delivery{" "}
+            {money(order.delivery_fee_pesewas)} cash to rider · Total {money(totalPesewas)}
           </span>
         </div>
         <Link to="/orders" className="primary-button">
@@ -75,7 +82,9 @@ function Checkout() {
         </Link>
       </div>
     );
-  if (!cart.length)
+  }
+
+  if (!cart.length) {
     return (
       <div className="simple-page">
         <h1>Your lunch basket is empty.</h1>
@@ -86,6 +95,8 @@ function Checkout() {
         </Link>
       </div>
     );
+  }
+
   return (
     <div className="customer-layout">
       <section className="home-content">
@@ -101,13 +112,13 @@ function Checkout() {
           <label>
             Lunch slot
             <select defaultValue="12:30">
-              <option value="12:30">Next open slot · 12:30 PM</option>
+              <option value="12:30">Next open slot · 12:30 PM (order by 11:30 AM)</option>
             </select>
           </label>
           <label>
             Handover point
             <select defaultValue="gate">
-              <option value="gate">Parliament House · Main gate</option>
+              <option value="gate">{PILOT_SITE}</option>
             </select>
           </label>
           <p className="small muted">
@@ -124,7 +135,8 @@ function Checkout() {
             <span>
               <strong>MoMo, directly to the vendor</strong>
               <small>
-                Food {money(subtotal)} to the kitchen. Delivery {money(400)} cash to the rider.
+                Food {money(subtotal)} to the kitchen. Delivery {money(DELIVERY_FEE_PESEWAS)} cash
+                to the rider.
               </small>
             </span>
             <span className="radio-dot" />
@@ -139,7 +151,7 @@ function Checkout() {
               <strong>Cash at the gate</strong>
               <small>
                 {canPayCash(subtotal)
-                  ? `Pay ${money(subtotal + 400)} to your rider, including food and delivery.`
+                  ? `Pay ${money(subtotal + DELIVERY_FEE_PESEWAS)} to your rider, including food and delivery.`
                   : "Food orders above GH¢300.00 cannot be paid in cash."}
               </small>
             </span>
@@ -148,8 +160,8 @@ function Checkout() {
           <div className="checkout-info">
             <ShieldCheck size={19} />
             <span>
-              ChopGate never collects your food or delivery money. You pay the shop price, with no
-              platform fee.
+              {BRAND_NAME} never collects your food or delivery money. You pay the shop price, with
+              no platform fee.
             </span>
           </div>
         </section>

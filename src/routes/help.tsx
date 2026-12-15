@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { pageHead } from "@/lib/catalog";
+import { BRAND_NAME, pageHead } from "@/lib/catalog";
 export const Route = createFileRoute("/help")({
   head: () =>
     pageHead(
       "A little help with lunch",
-      "Answers about lunch slots, gate collection, shop prices and the ChopGate pilot preview.",
+      `Answers about lunch slots, gate collection, shop prices and the ${BRAND_NAME} pilot preview.`,
     ),
   component: Help,
 });
@@ -17,7 +17,7 @@ function Help() {
       <div className="faq-list">
         {[
           [
-            "Is ChopGate taking real orders?",
+            `Is ${BRAND_NAME} taking real orders?`,
             "Not yet. This version lets you explore sample kitchens and save preview orders. No money is collected, and no vendor or rider is notified.",
           ],
           [

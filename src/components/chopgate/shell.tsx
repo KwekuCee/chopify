@@ -9,14 +9,23 @@ import {
   ArrowUpRight,
   Headphones,
   ShoppingBag,
+  Bike,
+  Store,
+  LayoutDashboard,
 } from "lucide-react";
 import { useState } from "react";
 import { useChopGate } from "./provider";
 import { AuthDialog } from "./auth-dialog";
+import { BRAND_NAME, PILOT_SITE, splitBrandParts } from "@/lib/catalog";
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const { user, setAuthOpen, cart } = useChopGate();
+  const [roles, setRoles] = useState(false);
   const [location, setLocation] = useState(false);
+  const brand = splitBrandParts(BRAND_NAME);
+  const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -24,7 +33,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <span className="brand-icon">
             <Utensils size={22} />
           </span>
-          Chop<span>Gate</span>
+          {brand.primary}
+          {brand.accent && <span>{brand.accent}</span>}
           <span className="brand-dot">.</span>
         </Link>
         <div className="sidebar-label">YOUR LUNCH, SORTED.</div>
@@ -57,7 +67,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               Right at your gate.
             </p>
             <Link to="/how-it-works">
-              How ChopGate works <ArrowUpRight size={15} />
+              How {BRAND_NAME} works <ArrowUpRight size={15} />
             </Link>
           </div>
           <Link className="support-link" to="/help">
@@ -65,6 +75,33 @@ export function Shell({ children }: { children: React.ReactNode }) {
             Need a hand?
             <ArrowUpRight size={15} />
           </Link>
+          <div className="role-control">
+            <button
+              className="role-button"
+              type="button"
+              aria-expanded={roles}
+              onClick={() => setRoles(!roles)}
+            >
+              <span>Explore {BRAND_NAME}</span>
+              <ChevronDown size={15} />
+            </button>
+            {roles && (
+              <div className="role-menu">
+                <Link to="/vendor" onClick={() => setRoles(false)}>
+                  <Store size={16} />
+                  Vendor preview
+                </Link>
+                <Link to="/rider" onClick={() => setRoles(false)}>
+                  <Bike size={16} />
+                  Rider preview
+                </Link>
+                <Link to="/admin" onClick={() => setRoles(false)}>
+                  <LayoutDashboard size={16} />
+                  Coordinator preview
+                </Link>
+              </div>
+            )}
+          </div>
           <span className="sidebar-copy">Made for your lunch break.</span>
         </div>
       </aside>
@@ -85,7 +122,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </button>
             {location && (
               <div className="location-popover">
-                <strong>Parliament House · Main gate</strong>
+                <strong>{PILOT_SITE}</strong>
                 <p>Our pilot has one handover point. Meet your rider here at 12:30 PM.</p>
               </div>
             )}
@@ -95,13 +132,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <span />
               PILOT PREVIEW
             </span>
-            <Link
-              to="/checkout"
-              className="top-basket"
-              aria-label={`Basket, ${cart.reduce((a, b) => a + b.quantity, 0)} items`}
-            >
+            <Link to="/checkout" className="top-basket" aria-label={`Basket, ${basketCount} items`}>
               <ShoppingBag size={20} />
-              {cart.length > 0 && <span>{cart.reduce((a, b) => a + b.quantity, 0)}</span>}
+              {cart.length > 0 && <span>{basketCount}</span>}
             </Link>
             {user ? (
               <Link to="/account" className="avatar" aria-label="Your account">
@@ -118,7 +151,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <main>{children}</main>
         <footer className="page-footer">
           <span>Good food. Fair prices. A better lunch break.</span>
-          <span>ChopGate · Parliament House pilot</span>
+          <span>{BRAND_NAME} · Parliament House pilot</span>
         </footer>
       </div>
       <nav className="mobile-nav">
