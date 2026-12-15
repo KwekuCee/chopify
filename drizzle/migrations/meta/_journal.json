@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797323249359,
+      "tag": "0000_chopgate_preview_catalog_and_orders",
+      "breakpoints": true
+    }
+  ]
+}

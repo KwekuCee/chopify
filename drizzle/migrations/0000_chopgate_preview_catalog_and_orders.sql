@@ -1,0 +1,46 @@
+CREATE TABLE public.vendors (id text PRIMARY KEY, name text NOT NULL, description text NOT NULL, cuisine text NOT NULL, rating numeric(2,1) NOT NULL, review_count integer NOT NULL DEFAULT 0, billing_status text NOT NULL DEFAULT 'active', is_open boolean NOT NULL DEFAULT true, is_demo boolean NOT NULL DEFAULT true, commission_bps integer NOT NULL DEFAULT 1000 CHECK (commission_bps BETWEEN 1000 AND 1500));
+GRANT SELECT ON public.vendors TO anon, authenticated; GRANT ALL ON public.vendors TO service_role;
+ALTER TABLE public.vendors ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Read available vendors" ON public.vendors FOR SELECT TO anon, authenticated USING (is_open AND billing_status = 'active');
+CREATE TABLE public.menu_items (id text PRIMARY KEY, vendor_id text NOT NULL REFERENCES public.vendors(id), name text NOT NULL, description text NOT NULL, price_pesewas integer NOT NULL CHECK (price_pesewas > 0), category text NOT NULL, image_key text NOT NULL, available boolean NOT NULL DEFAULT true);
+CREATE INDEX menu_items_vendor_idx ON public.menu_items(vendor_id);
+GRANT SELECT ON public.menu_items TO anon, authenticated; GRANT ALL ON public.menu_items TO service_role;
+ALTER TABLE public.menu_items ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Read visible menu" ON public.menu_items FOR SELECT TO anon, authenticated USING (EXISTS (SELECT 1 FROM public.vendors v WHERE v.id = vendor_id AND v.is_open AND v.billing_status = 'active'));
+CREATE TABLE public.customer_carts (user_id uuid PRIMARY KEY, items jsonb NOT NULL DEFAULT '[]', notes text NOT NULL DEFAULT '' CHECK (char_length(notes) <= 140), updated_at timestamptz NOT NULL DEFAULT now());
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.customer_carts TO authenticated; GRANT ALL ON public.customer_carts TO service_role;
+ALTER TABLE public.customer_carts ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Read own cart" ON public.customer_carts FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
+CREATE POLICY "Create own cart" ON public.customer_carts FOR INSERT TO authenticated WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "Update own cart" ON public.customer_carts FOR UPDATE TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "Delete own cart" ON public.customer_carts FOR DELETE TO authenticated USING (user_id = (SELECT auth.uid()));
+CREATE TABLE public.preview_orders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, vendor_id text NOT NULL REFERENCES public.vendors(id), order_number text NOT NULL, items jsonb NOT NULL, food_total_pesewas integer NOT NULL, delivery_fee_pesewas integer NOT NULL DEFAULT 400, payment_mode text NOT NULL CHECK (payment_mode IN ('momo','cash')), notes text NOT NULL DEFAULT '', drop_point text NOT NULL DEFAULT 'Parliament House · Main gate', handover_code text NOT NULL, status text NOT NULL DEFAULT 'preview', created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX preview_orders_user_created_idx ON public.preview_orders(user_id, created_at DESC); CREATE INDEX preview_orders_vendor_idx ON public.preview_orders(vendor_id);
+GRANT SELECT ON public.preview_orders TO authenticated; GRANT ALL ON public.preview_orders TO service_role;
+ALTER TABLE public.preview_orders ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Read own preview orders" ON public.preview_orders FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
+INSERT INTO public.vendors (id,name,description,cuisine,rating,review_count) VALUES ('efua','Auntie Efua’s Kitchen','Home-style favourites, made with love.','Ghanaian · Rice & stews',4.9,128),('waakye','The Waakye Spot','Your favourite waakye, all the trimmings.','Ghanaian · Waakye',4.8,96),('mama','Mama’s Chop Bar','Good soup. Real comfort.','Ghanaian · Local dishes',4.7,84),('grill','Osu Grill House','Fresh off the grill, full of flavour.','Ghanaian · Grills',4.8,112);
+INSERT INTO public.menu_items (id,vendor_id,name,description,price_pesewas,category,image_key) VALUES ('jollof','efua','Jollof & grilled chicken','Smoky jollof rice, grilled chicken, fried plantain and a fresh side salad.',4000,'Rice dishes','jollof'),('plantain','efua','Jollof & plantain','Our signature jollof with golden fried plantain and fresh vegetables.',3000,'Rice dishes','jollof'),('waakye-special','waakye','Waakye special','Rice and beans, egg, spaghetti, fish and our signature shito.',3500,'Waakye','waakye'),('waakye-egg','waakye','Waakye & egg','Classic waakye, boiled egg, spaghetti and rich pepper sauce.',2500,'Waakye','waakye'),('fufu','mama','Fufu & light soup','Freshly pounded fufu in fragrant light soup with tender chicken.',4500,'Local dishes','fufu'),('banku','grill','Banku & grilled tilapia','Soft banku, whole grilled tilapia and fresh pepper sauce.',5500,'Grills','banku');
+CREATE FUNCTION public.place_preview_order(p_items jsonb, p_notes text, p_payment_mode text) RETURNS public.preview_orders LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE uid uuid := auth.uid(); line jsonb; item public.menu_items; vendor text; subtotal integer := 0; qty integer; normalized jsonb := '[]'::jsonb; result public.preview_orders;
+BEGIN
+IF uid IS NULL THEN RAISE EXCEPTION 'Sign in to save your preview order'; END IF;
+IF jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 OR jsonb_array_length(p_items) > 20 THEN RAISE EXCEPTION 'Choose between 1 and 20 menu lines'; END IF;
+IF char_length(p_notes) > 140 OR p_payment_mode NOT IN ('momo','cash') THEN RAISE EXCEPTION 'Invalid checkout details'; END IF;
+FOR line IN SELECT value FROM jsonb_array_elements(p_items) LOOP
+qty := (line->>'quantity')::integer;
+IF qty IS NULL OR qty < 1 OR qty > 20 THEN RAISE EXCEPTION 'Quantity must be between 1 and 20'; END IF;
+SELECT m.* INTO item FROM public.menu_items m JOIN public.vendors v ON v.id = m.vendor_id WHERE m.id = line->>'id' AND m.available AND v.is_open AND v.billing_status = 'active' AND v.is_demo;
+IF NOT FOUND THEN RAISE EXCEPTION 'This item is no longer available'; END IF;
+IF vendor IS NOT NULL AND vendor <> item.vendor_id THEN RAISE EXCEPTION 'Order from one vendor at a time'; END IF;
+vendor := item.vendor_id;
+subtotal := subtotal + item.price_pesewas * qty;
+normalized := normalized || jsonb_build_array(jsonb_build_object('id',item.id,'name',item.name,'quantity',qty,'price_pesewas',item.price_pesewas));
+END LOOP;
+IF p_payment_mode = 'cash' AND subtotal > 30000 THEN RAISE EXCEPTION 'Cash food orders cannot exceed GH¢300.00'; END IF;
+INSERT INTO public.preview_orders(user_id,vendor_id,order_number,items,food_total_pesewas,payment_mode,notes,handover_code) VALUES (uid,vendor,'CG-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,6)),normalized,subtotal,p_payment_mode,p_notes,lpad(floor(random()*10000)::text,4,'0')) RETURNING * INTO result;
+DELETE FROM public.customer_carts WHERE user_id = uid;
+RETURN result;
+END; $$;
+REVOKE EXECUTE ON FUNCTION public.place_preview_order(jsonb,text,text) FROM PUBLIC,anon; GRANT EXECUTE ON FUNCTION public.place_preview_order(jsonb,text,text) TO authenticated;
+COMMENT ON TABLE public.preview_orders IS 'Fictional pilot preview orders only. Does not collect payment or dispatch any real vendor or rider.';
