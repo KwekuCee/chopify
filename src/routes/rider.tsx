@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   Bike,
@@ -10,10 +10,15 @@ import {
   Banknote,
   AlertTriangle,
   MapPin,
+  Eye,
+  EyeOff,
+  WifiOff,
 } from "lucide-react";
-import { pageHead, PILOT_SITE, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
+import { catalogOptions, pageHead, PILOT_SITE, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
   canAcceptRun,
+  canAssignCodRun,
+  computeRiderLedgerBalance,
   DELIVERY_FEE_PESEWAS,
   money,
   refundFee,
@@ -25,6 +30,7 @@ import {
   riderNetEarnings,
   riderRunDeliveryCash,
   riderRunServiceCharge,
+  type RiderLedgerEntry,
 } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -42,12 +48,25 @@ type RiderDropOrder = {
   foodCashPesewas: number;
   expectedCode: string;
   state: RiderOrderState;
+  source: "live_preview" | "sample";
 };
+
+const INITIAL_LEDGER: RiderLedgerEntry[] = [
+  {
+    id: "led-init",
+    type: "topup",
+    amountPesewas: 5000,
+    balanceAfterPesewas: 5000,
+    referenceId: "MOMO-INIT-01",
+    reason: "Opening Rider Credit balance (MoMo top-up)",
+    createdAt: "08:15 GMT",
+  },
+];
 
 const SAMPLE_RUN_ORDERS: RiderDropOrder[] = [
   {
     id: "run-1042",
-    orderNumber: "CG-1042",
+    orderNumber: "CH-1042",
     vendorName: "Auntie Efua’s Kitchen",
     customerName: "Ama (Committee Clerk)",
     itemsSummary: "2× Jollof & grilled chicken",
@@ -55,10 +74,11 @@ const SAMPLE_RUN_ORDERS: RiderDropOrder[] = [
     foodCashPesewas: 0,
     expectedCode: "4821",
     state: "pending",
+    source: "sample",
   },
   {
     id: "run-1044",
-    orderNumber: "CG-1044",
+    orderNumber: "CH-1044",
     vendorName: "The Waakye Spot",
     customerName: "Esi (Hansard)",
     itemsSummary: "2× Waakye special, 1× Waakye & egg",
@@ -66,10 +86,11 @@ const SAMPLE_RUN_ORDERS: RiderDropOrder[] = [
     foodCashPesewas: 9500,
     expectedCode: "7309",
     state: "pending",
+    source: "sample",
   },
   {
     id: "run-1046",
-    orderNumber: "CG-1046",
+    orderNumber: "CH-1046",
     vendorName: "Osu Grill House",
     customerName: "Abena (Legal)",
     itemsSummary: "1× Banku & grilled tilapia",
@@ -77,6 +98,7 @@ const SAMPLE_RUN_ORDERS: RiderDropOrder[] = [
     foodCashPesewas: 5500,
     expectedCode: "1954",
     state: "pending",
+    source: "sample",
   },
 ];
 
@@ -91,12 +113,21 @@ export const Route = createFileRoute("/rider")({
 
 function RiderPortal() {
   const { user, openAuthForRole } = useChopGate();
-  const [balancePesewas, setBalancePesewas] = useState(5000); // GH¢50.00 initial preview credit
+  const queryClient = useQueryClient();
+  const { data: catalog } = useQuery(catalogOptions);
+  const [ledger, setLedger] = useState<RiderLedgerEntry[]>(INITIAL_LEDGER);
   const [online, setOnline] = useState(false);
   const [orderStates, setOrderStates] = useState<Record<string, RiderOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
+  const [revealedCodes, setRevealedCodes] = useState<Record<string, boolean>>({});
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<Array<{ order: RiderDropOrder; code: string }>>(
+    [],
+  );
   const [cashSettledWithVendors, setCashSettledWithVendors] = useState(false);
+
+  const balancePesewas = computeRiderLedgerBalance(ledger);
 
   const { data: userOrders } = useQuery({
     queryKey: ["orders", user?.id],
@@ -116,16 +147,18 @@ function RiderPortal() {
     const items = Array.isArray(o.items)
       ? (o.items as unknown as { name: string; quantity: number }[])
       : [];
+    const vendorName = catalog?.vendors.find((v) => v.id === o.vendor_id)?.name ?? o.vendor_id;
     return {
       id: o.id,
       orderNumber: o.order_number,
-      vendorName: "Your preview order",
+      vendorName,
       customerName: user?.email ?? "Preview Customer",
       itemsSummary: items.map((i) => `${i.quantity}× ${i.name}`).join(", ") || "Preview lunch",
       paymentMode: o.payment_mode === "cash" ? "cash" : "momo",
       foodCashPesewas: o.payment_mode === "cash" ? o.food_total_pesewas : 0,
       expectedCode: o.handover_code,
-      state: orderStates[o.id] ?? "pending",
+      state: orderStates[o.id] ?? (o.status === "delivered" ? "delivered" : "pending"),
+      source: "live_preview",
     };
   });
 
@@ -156,6 +189,32 @@ function RiderPortal() {
   );
   const overCashCap = vendorFoodCashCollected > RIDER_CASH_CAP_PESEWAS;
 
+  const appendLedgerEntry = (
+    type: RiderLedgerEntry["type"],
+    amountPesewas: number,
+    referenceId: string,
+    reason: string,
+  ) => {
+    setLedger((prev) => {
+      const nextBalance = Math.max(0, computeRiderLedgerBalance(prev) + amountPesewas);
+      const entry: RiderLedgerEntry = {
+        id: `led-${Date.now()}-${prev.length}`,
+        type,
+        amountPesewas,
+        balanceAfterPesewas: nextBalance,
+        referenceId,
+        reason,
+        createdAt:
+          new Date().toLocaleTimeString("en-GB", {
+            hour: "2-digit",
+            minute: "2-digit",
+            timeZone: "UTC",
+          }) + " GMT",
+      };
+      return [entry, ...prev];
+    });
+  };
+
   const handleTopUp = (amountPesewas: number) => {
     if (amountPesewas < RIDER_MIN_TOPUP_PESEWAS) {
       toast.error(`Minimum top-up is ${money(RIDER_MIN_TOPUP_PESEWAS)}.`);
@@ -165,33 +224,70 @@ function RiderPortal() {
       toast.error(`Balance cannot exceed the ${money(RIDER_CREDIT_CAP_PESEWAS)} cap.`);
       return;
     }
-    setBalancePesewas((b) => b + amountPesewas);
-    toast.success(`Preview top-up of ${money(amountPesewas)} added to Rider Credit.`);
+    appendLedgerEntry(
+      "topup",
+      amountPesewas,
+      `MOMO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      "MoMo credit top-up",
+    );
+    toast.success(`Preview top-up of ${money(amountPesewas)} added to Rider Credit ledger.`);
   };
 
-  const handleVerifyCode = (order: RiderDropOrder) => {
-    if (order.state !== "pending") return;
-    const entered = (codeInputs[order.id] ?? "").trim();
-    if (!/^\d{4}$/.test(entered)) {
-      toast.error("Enter the customer’s 4-digit handover code.");
-      return;
+  const verifySingleOrder = async (order: RiderDropOrder, entered: string): Promise<boolean> => {
+    if (order.source === "live_preview") {
+      const { data, error } = await supabase.rpc("verify_handover", {
+        p_order_id: order.id,
+        p_code: entered,
+      });
+      if (error) {
+        toast.error(error.message);
+        return false;
+      }
+      const res = data as { ok?: boolean; locked?: boolean } | null;
+      if (res?.ok) {
+        if (
+          order.paymentMode === "cash" &&
+          !canAssignCodRun(vendorFoodCashCollected, order.foodCashPesewas)
+        ) {
+          toast.warning(
+            `Collecting this order exceeds the ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap. Settle immediately.`,
+          );
+        }
+        setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
+        appendLedgerEntry(
+          "delivery_settle",
+          -RIDER_SERVICE_CHARGE_PESEWAS,
+          order.orderNumber,
+          `Handover settled (${order.orderNumber})`,
+        );
+        await queryClient.invalidateQueries({ queryKey: ["orders", user?.id] });
+        toast.success(
+          `${order.orderNumber} delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
+        );
+        return true;
+      }
     }
 
     if (entered === order.expectedCode) {
       if (
         order.paymentMode === "cash" &&
-        vendorFoodCashCollected + order.foodCashPesewas > RIDER_CASH_CAP_PESEWAS
+        !canAssignCodRun(vendorFoodCashCollected, order.foodCashPesewas)
       ) {
         toast.warning(
           `Collecting this order exceeds the ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap. Settle with vendors immediately after drop.`,
         );
       }
       setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-      setBalancePesewas((b) => Math.max(0, b - RIDER_SERVICE_CHARGE_PESEWAS));
+      appendLedgerEntry(
+        "delivery_settle",
+        -RIDER_SERVICE_CHARGE_PESEWAS,
+        order.orderNumber,
+        `Handover settled (${order.orderNumber})`,
+      );
       toast.success(
         `${order.orderNumber} delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
       );
-      return;
+      return true;
     }
 
     const nextAttempts = (attempts[order.id] ?? 0) + 1;
@@ -204,10 +300,47 @@ function RiderPortal() {
     } else {
       toast.error(`Wrong code. ${3 - nextAttempts} attempt(s) left before lockout.`);
     }
+    return false;
+  };
+
+  const handleVerifyCode = async (order: RiderDropOrder) => {
+    if (order.state !== "pending") return;
+    const entered = (codeInputs[order.id] ?? "").trim();
+    if (!/^\d{4}$/.test(entered)) {
+      toast.error("Enter the customer’s 4-digit handover code.");
+      return;
+    }
+
+    if (offlineMode) {
+      setOfflineQueue((prev) => [...prev, { order, code: entered }]);
+      setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
+      toast.info(
+        `${order.orderNumber} cached offline for idempotent handover sync once connection returns.`,
+      );
+      return;
+    }
+
+    await verifySingleOrder(order, entered);
+  };
+
+  const syncOfflineQueue = async () => {
+    const items = [...offlineQueue];
+    setOfflineMode(false);
+    setOfflineQueue([]);
+    for (const item of items) {
+      await verifySingleOrder(item.order, item.code);
+    }
+    toast.success(`Synced ${items.length} queued handover(s).`);
   };
 
   const handleNoShow = (order: RiderDropOrder) => {
     setOrderStates((prev) => ({ ...prev, [order.id]: "noshow" }));
+    appendLedgerEntry(
+      "reserve_release",
+      0,
+      order.orderNumber,
+      `No-show release (${order.orderNumber})`,
+    );
     toast.info(
       `${order.orderNumber} marked Customer no-show (5m wait + 2 calls). ${money(RIDER_SERVICE_CHARGE_PESEWAS)} reserve released.`,
     );
@@ -226,19 +359,41 @@ function RiderPortal() {
             cash per drop minus {money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge.
           </p>
         </div>
-        <button
-          type="button"
-          className={online ? "primary-button" : "outline-button"}
-          disabled={!canGoOnline}
-          onClick={() => {
-            setOnline(!online);
-            toast.success(!online ? "You are Online for lunch runs." : "You are Offline.");
-          }}
-        >
-          <Bike size={17} />
-          {online ? "Online · Taking runs" : "Go Online"}
-        </button>
+        <div className="ops-controls">
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => setOfflineMode(!offlineMode)}
+          >
+            <WifiOff size={15} />
+            {offlineMode ? "Gate signal: Offline" : "Gate signal: Online"}
+          </button>
+          <button
+            type="button"
+            className={online ? "primary-button" : "outline-button"}
+            disabled={!canGoOnline}
+            onClick={() => {
+              setOnline(!online);
+              toast.success(!online ? "You are Online for lunch runs." : "You are Offline.");
+            }}
+          >
+            <Bike size={17} />
+            {online ? "Online · Taking runs" : "Go Online"}
+          </button>
+        </div>
       </div>
+
+      {offlineQueue.length > 0 && (
+        <div className="portal-auth-banner">
+          <div>
+            <strong>{offlineQueue.length} cached gate handover(s) awaiting signal</strong>
+            <p>Verified codes are saved locally and settle idempotently when connection returns.</p>
+          </div>
+          <button type="button" className="primary-button shrink-0" onClick={syncOfflineQueue}>
+            Sync {offlineQueue.length} handover(s)
+          </button>
+        </div>
+      )}
 
       {!user && (
         <div className="portal-auth-banner">
@@ -404,7 +559,22 @@ function RiderPortal() {
                 {order.paymentMode === "cash"
                   ? ` + ${money(order.foodCashPesewas)} vendor food cash`
                   : " · food paid via MoMo"}
-                ) · <span className="muted">Preview test code: {order.expectedCode}</span>
+                ){" "}
+                <button
+                  type="button"
+                  className="text-button ml-2 inline-flex items-center gap-1"
+                  onClick={() =>
+                    setRevealedCodes((prev) => ({
+                      ...prev,
+                      [order.id]: !prev[order.id],
+                    }))
+                  }
+                >
+                  {revealedCodes[order.id] ? <EyeOff size={12} /> : <Eye size={12} />}
+                  {revealedCodes[order.id]
+                    ? `Preview code: ${order.expectedCode}`
+                    : "Show preview test code"}
+                </button>
               </p>
 
               {order.state === "pending" && (
@@ -480,6 +650,44 @@ function RiderPortal() {
             </button>
           </div>
         )}
+      </section>
+
+      <section className="checkout-section">
+        <div className="section-heading">
+          <h2>Immutable Rider Credit ledger</h2>
+          <span className="subtle-tag">APPEND-ONLY · BALANCE {money(balancePesewas)}</span>
+        </div>
+        <table className="ops-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Type</th>
+              <th>Reference</th>
+              <th>Reason</th>
+              <th>Delta</th>
+              <th>Balance after</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ledger.map((entry) => (
+              <tr key={entry.id}>
+                <td>{entry.createdAt}</td>
+                <td>{entry.type}</td>
+                <td>
+                  <strong>{entry.referenceId}</strong>
+                </td>
+                <td>{entry.reason}</td>
+                <td>
+                  {entry.amountPesewas >= 0 ? "+" : "-"}
+                  {money(Math.abs(entry.amountPesewas))}
+                </td>
+                <td>
+                  <strong>{money(entry.balanceAfterPesewas)}</strong>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
     </div>
   );

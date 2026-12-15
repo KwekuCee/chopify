@@ -32,3 +32,56 @@ export function riderRunDeliveryCash(orderCount: number) {
 export function riderNetEarnings(orderCount: number) {
   return orderCount * (DELIVERY_FEE_PESEWAS - RIDER_SERVICE_CHARGE_PESEWAS);
 }
+
+export type RiderLedgerEntryType =
+  | "topup"
+  | "run_reserve"
+  | "delivery_settle"
+  | "reserve_release"
+  | "refund_debit"
+  | "admin_adjustment";
+
+export type RiderLedgerEntry = {
+  id: string;
+  type: RiderLedgerEntryType;
+  amountPesewas: number;
+  balanceAfterPesewas: number;
+  referenceId: string;
+  reason: string;
+  createdAt: string;
+};
+
+export function computeRiderLedgerBalance(entries: Pick<RiderLedgerEntry, "amountPesewas">[]) {
+  return Math.max(
+    0,
+    entries.reduce((sum, entry) => sum + entry.amountPesewas, 0),
+  );
+}
+
+export function canAssignCodRun(cashHeldPesewas: number, incomingCodPesewas: number) {
+  return cashHeldPesewas + incomingCodPesewas <= RIDER_CASH_CAP_PESEWAS;
+}
+
+export function calculateVendorStatement(
+  orders: { foodTotalPesewas: number; commissionBps: number }[],
+  adjustmentsPesewas = 0,
+) {
+  const foodSubtotalPesewas = orders.reduce((sum, o) => sum + o.foodTotalPesewas, 0);
+  const grossCommissionPesewas = orders.reduce(
+    (sum, o) => sum + commission(o.foodTotalPesewas, o.commissionBps),
+    0,
+  );
+  const netDuePesewas = Math.max(0, grossCommissionPesewas + adjustmentsPesewas);
+  return {
+    orderCount: orders.length,
+    foodSubtotalPesewas,
+    grossCommissionPesewas,
+    adjustmentsPesewas,
+    netDuePesewas,
+  };
+}
+
+export function isPriceParityWarning(oldPricePesewas: number, newPricePesewas: number) {
+  if (oldPricePesewas <= 0) return false;
+  return (newPricePesewas - oldPricePesewas) / oldPricePesewas > 0.1;
+}

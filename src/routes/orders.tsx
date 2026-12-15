@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ReceiptText, ArrowRight, Clock3, MapPin, ShieldCheck } from "lucide-react";
-import { pageHead, PILOT_SITE } from "@/lib/catalog";
+import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { money } from "@/lib/money";
@@ -14,7 +14,7 @@ type OrderLineItem = {
 };
 
 const STATUS_LABELS: Record<string, string> = {
-  preview: "Preview · Not dispatched",
+  preview: "Preview · Ordered",
   placed: "Ordered",
   awaiting_payment: "Awaiting MoMo",
   accepted: "Accepted by kitchen",
@@ -25,6 +25,22 @@ const STATUS_LABELS: Record<string, string> = {
   delivered: "Delivered",
 };
 
+const STEPPER_STAGES = [
+  { key: "ordered", label: "Ordered" },
+  { key: "accepted", label: "Accepted" },
+  { key: "cooking", label: "Cooking" },
+  { key: "picked_up", label: "Picked up" },
+  { key: "at_gate", label: "At gate" },
+];
+
+function getStepIndex(status: string): number {
+  if (status === "delivered" || status === "at_gate") return 4;
+  if (status === "picked_up") return 3;
+  if (status === "preparing" || status === "ready") return 2;
+  if (status === "accepted") return 1;
+  return 0;
+}
+
 export const Route = createFileRoute("/orders")({
   head: () =>
     pageHead("My lunch orders", "Your private lunch order history and gate handover details."),
@@ -33,6 +49,7 @@ export const Route = createFileRoute("/orders")({
 
 function Orders() {
   const { user, setAuthOpen } = useChopGate();
+  const { data: catalog } = useQuery(catalogOptions);
   const { data, error, isLoading } = useQuery({
     queryKey: ["orders", user?.id],
     enabled: !!user,
@@ -76,15 +93,31 @@ function Orders() {
             const items = Array.isArray(order.items)
               ? (order.items as unknown as OrderLineItem[])
               : [];
-            const statusLabel = STATUS_LABELS[order.status] ?? "Preview · Not dispatched";
+            const vendorName =
+              catalog?.vendors.find((v) => v.id === order.vendor_id)?.name ?? order.vendor_id;
+            const statusLabel = STATUS_LABELS[order.status] ?? "Preview · Ordered";
+            const activeStep = getStepIndex(order.status);
             return (
               <article className="order-card" key={order.id}>
                 <div className="section-heading">
-                  <strong>{order.order_number}</strong>
+                  <div>
+                    <strong>{order.order_number}</strong>
+                    <span className="small muted ml-2">· {vendorName}</span>
+                  </div>
                   <span className="status-pill">
                     <ShieldCheck size={13} />
                     {statusLabel}
                   </span>
+                </div>
+                <div className="order-stepper" aria-label="Order progress">
+                  {STEPPER_STAGES.map((stage, idx) => (
+                    <span
+                      key={stage.key}
+                      className={`order-step ${idx <= activeStep ? "done" : ""}`}
+                    >
+                      {stage.label}
+                    </span>
+                  ))}
                 </div>
                 <p>
                   {new Date(order.created_at).toLocaleDateString("en-GB", {

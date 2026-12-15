@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery, useQuery } from "@tanstack/react-query";
+import { useSuspenseQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   Clock3,
@@ -11,12 +11,14 @@ import {
   ChefHat,
   ShieldCheck,
   AlertCircle,
+  UtensilsCrossed,
 } from "lucide-react";
 import {
   BRAND_NAME,
   catalogOptions,
   getCutOffCountdown,
   getVendorMenuMode,
+  getVendorMomoNumber,
   pageHead,
   PILOT_SITE,
   setVendorMenuMode,
@@ -24,7 +26,7 @@ import {
   SLOT_HANDOVER_LABEL,
   type VendorMenuMode,
 } from "@/lib/catalog";
-import { commission, money } from "@/lib/money";
+import { commission, isPriceParityWarning, money } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { toast } from "sonner";
@@ -49,7 +51,7 @@ type BatchOrder = {
 const INITIAL_SAMPLE_ORDERS: BatchOrder[] = [
   {
     id: "sample-1042",
-    orderNumber: "CG-1042",
+    orderNumber: "CH-1042",
     vendorId: "efua",
     customerLabel: "Ama · Committee Clerk",
     items: [
@@ -65,7 +67,7 @@ const INITIAL_SAMPLE_ORDERS: BatchOrder[] = [
   },
   {
     id: "sample-1043",
-    orderNumber: "CG-1043",
+    orderNumber: "CH-1043",
     vendorId: "efua",
     customerLabel: "Kofi · MP Aide",
     items: [{ id: "jollof", name: "Jollof & grilled chicken", quantity: 1, price_pesewas: 4000 }],
@@ -78,7 +80,7 @@ const INITIAL_SAMPLE_ORDERS: BatchOrder[] = [
   },
   {
     id: "sample-1044",
-    orderNumber: "CG-1044",
+    orderNumber: "CH-1044",
     vendorId: "waakye",
     customerLabel: "Esi · Hansard",
     items: [
@@ -94,7 +96,7 @@ const INITIAL_SAMPLE_ORDERS: BatchOrder[] = [
   },
   {
     id: "sample-1045",
-    orderNumber: "CG-1045",
+    orderNumber: "CH-1045",
     vendorId: "mama",
     customerLabel: "Kwame · Research",
     items: [{ id: "fufu", name: "Fufu & light soup", quantity: 2, price_pesewas: 4500 }],
@@ -107,7 +109,7 @@ const INITIAL_SAMPLE_ORDERS: BatchOrder[] = [
   },
   {
     id: "sample-1046",
-    orderNumber: "CG-1046",
+    orderNumber: "CH-1046",
     vendorId: "grill",
     customerLabel: "Abena · Legal",
     items: [{ id: "banku", name: "Banku & grilled tilapia", quantity: 1, price_pesewas: 5500 }],
@@ -132,14 +134,16 @@ export const Route = createFileRoute("/vendor")({
 
 function VendorPortal() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
+  const queryClient = useQueryClient();
   const { user, openAuthForRole } = useChopGate();
   const [selectedVendorId, setSelectedVendorId] = useState(catalog.vendors[0]?.id ?? "efua");
-  const [tab, setTab] = useState<"orders" | "statements">("orders");
+  const [tab, setTab] = useState<"orders" | "menu" | "statements">("orders");
   const [showTicket, setShowTicket] = useState(false);
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
   const [statusOverrides, setStatusOverrides] = useState<Record<string, VendorOrderStatus>>({});
   const [confirmedMomoIds, setConfirmedMomoIds] = useState<Record<string, boolean>>({});
   const [statementPaid, setStatementPaid] = useState(false);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [menuMode, setMenuMode] = useState<VendorMenuMode>(() =>
     getVendorMenuMode(selectedVendorId),
   );
@@ -168,6 +172,8 @@ function VendorPortal() {
   }, []);
 
   const vendor = catalog.vendors.find((v) => v.id === selectedVendorId) ?? catalog.vendors[0];
+  const vendorItems = catalog.items.filter((item) => item.vendor_id === selectedVendorId);
+  const vendorMomo = getVendorMomoNumber(selectedVendorId);
 
   const liveOrders: BatchOrder[] = (userOrders ?? [])
     .filter((o) => o.vendor_id === selectedVendorId)
@@ -224,6 +230,45 @@ function VendorPortal() {
     setConfirmedMomoIds((prev) => ({ ...prev, [order.id]: true }));
     setStatusOverrides((prev) => ({ ...prev, [order.id]: "accepted" }));
     toast.success(`MoMo confirmed for ${order.orderNumber} — moved to Accepted.`);
+  };
+
+  const toggleItemAvailability = async (itemId: string, nextAvailable: boolean, name: string) => {
+    const res = await supabase
+      .from("menu_items")
+      .update({ available: nextAvailable })
+      .eq("id", itemId);
+    if (res.error) {
+      toast.error(res.error.message);
+      return;
+    }
+    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    toast.success(`${name} is now ${nextAvailable ? "Available" : "Sold out"} to customers.`);
+  };
+
+  const updateItemPrice = async (itemId: string, oldPricePesewas: number, name: string) => {
+    const raw = (priceDrafts[itemId] ?? "").trim();
+    const parsedCedis = Number(raw);
+    if (!Number.isFinite(parsedCedis) || parsedCedis <= 0) {
+      toast.error("Enter a valid shop price in cedis.");
+      return;
+    }
+    const nextPesewas = Math.round(parsedCedis * 100);
+    const res = await supabase
+      .from("menu_items")
+      .update({ price_pesewas: nextPesewas })
+      .eq("id", itemId);
+    if (res.error) {
+      toast.error(res.error.message);
+      return;
+    }
+    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+    if (isPriceParityWarning(oldPricePesewas, nextPesewas)) {
+      toast.warning(
+        `Price updated to ${money(nextPesewas)} (>10% weekly jump). Parity warning sent to coordinator.`,
+      );
+    } else {
+      toast.success(`${name} price updated to ${money(nextPesewas)}.`);
+    }
   };
 
   return (
@@ -306,7 +351,8 @@ function VendorPortal() {
               {SLOT_HANDOVER_LABEL} handover
             </strong>
             <small>
-              {PILOT_SITE} · Billing closes Friday 17:30 · Pay by Monday 10:00 (grace to 10:30)
+              {PILOT_SITE} · Kitchen MoMo {vendorMomo} · Billing closes Friday 17:30 (grace Mon
+              10:30)
             </small>
           </span>
         </div>
@@ -316,7 +362,7 @@ function VendorPortal() {
         </span>
       </div>
 
-      <div className="ops-tabs">
+      <div className="ops-tabs flex-wrap">
         <button
           type="button"
           className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
@@ -329,11 +375,20 @@ function VendorPortal() {
         <button
           type="button"
           className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
+            tab === "menu" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
+          }`}
+          onClick={() => setTab("menu")}
+        >
+          Menu &amp; stock ({vendorItems.length})
+        </button>
+        <button
+          type="button"
+          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
             tab === "statements" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
           }`}
           onClick={() => setTab("statements")}
         >
-          Weekly commission & payment
+          Weekly commission &amp; payment
         </button>
         <button
           type="button"
@@ -529,6 +584,74 @@ function VendorPortal() {
             </article>
           ))}
         </>
+      ) : tab === "menu" ? (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>
+              <UtensilsCrossed size={18} className="inline mr-2 text-primary" />
+              Live menu availability &amp; shop price parity
+            </h2>
+            <span className="subtle-tag">
+              {menuMode === "daily" ? "DAILY MENU · TODAY'S MENU" : "WEEKLY MENU · ON THE MENU"}
+            </span>
+          </div>
+          <p className="small muted mb-4">
+            Toggle items sold out to remove them from customer ordering right away. Price increases
+            above 10% in a week raise a coordinator parity warning.
+          </p>
+          {vendorItems.map((item) => {
+            const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
+            const draftPesewas = Math.round(Number(draftValue || 0) * 100);
+            const willWarnParity =
+              Number.isFinite(draftPesewas) &&
+              isPriceParityWarning(item.price_pesewas, draftPesewas);
+
+            return (
+              <article className="ops-order" key={item.id}>
+                <div className="section-heading">
+                  <div>
+                    <h3>{item.name}</h3>
+                    <p>
+                      Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
+                      {item.available ? "Visible to customers" : "Hidden (Sold out)"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className={item.available ? "outline-button" : "primary-button"}
+                    onClick={() => toggleItemAvailability(item.id, !item.available, item.name)}
+                  >
+                    {item.available ? "Mark Sold out" : "Mark Available"}
+                  </button>
+                </div>
+                <div className="ops-form">
+                  <input
+                    type="number"
+                    step="0.50"
+                    min="1"
+                    aria-label={`Price in cedis for ${item.name}`}
+                    value={draftValue}
+                    onChange={(e) =>
+                      setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="outline-button shrink-0"
+                    onClick={() => updateItemPrice(item.id, item.price_pesewas, item.name)}
+                  >
+                    Update shop price (GH¢)
+                  </button>
+                </div>
+                {willWarnParity && (
+                  <p className="small text-destructive mt-2">
+                    Heads up: increasing by more than 10% flags a coordinator price-parity review.
+                  </p>
+                )}
+              </article>
+            );
+          })}
+        </section>
       ) : (
         <>
           <div className="metric-grid">

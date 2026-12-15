@@ -169,6 +169,196 @@ export type Database = {
         };
         Relationships: [];
       };
+      lunch_slots: {
+        Row: {
+          created_at: string;
+          cutoff_at: string;
+          drop_point: string;
+          handover_at: string;
+          id: string;
+          max_orders_per_run: number;
+          max_orders_per_slot: number;
+          slot_date: string;
+          status: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          cutoff_at: string;
+          drop_point?: string;
+          handover_at: string;
+          id?: string;
+          max_orders_per_run?: number;
+          max_orders_per_slot?: number;
+          slot_date: string;
+          status?: string;
+        };
+        Update: {
+          cutoff_at?: string;
+          drop_point?: string;
+          handover_at?: string;
+          max_orders_per_run?: number;
+          max_orders_per_slot?: number;
+          status?: string;
+        };
+        Relationships: [];
+      };
+      orders: {
+        Row: {
+          commission_bps_snapshot: number;
+          created_at: string;
+          delivered_at: string | null;
+          delivery_fee_pesewas: number;
+          drop_point: string;
+          failure_reason: string | null;
+          food_total_pesewas: number;
+          handover_code: string;
+          handover_locked: boolean;
+          id: string;
+          items: NonNullable<Json>;
+          momo_confirmed_at: string | null;
+          notes: string;
+          order_number: string;
+          payment_mode: string;
+          rider_id: string | null;
+          run_id: string | null;
+          slot_id: string;
+          status: string;
+          user_id: string;
+          vendor_id: string;
+          wrong_code_attempts: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          commission_bps_snapshot: number;
+          delivery_fee_pesewas?: number;
+          drop_point?: string;
+          food_total_pesewas: number;
+          handover_code: string;
+          items: NonNullable<Json>;
+          notes?: string;
+          order_number: string;
+          payment_mode: string;
+          slot_id: string;
+          status?: string;
+          user_id: string;
+          vendor_id: string;
+        };
+        Update: {
+          momo_confirmed_at?: string | null;
+          rider_id?: string | null;
+          run_id?: string | null;
+          status?: string;
+        };
+        Relationships: [];
+      };
+      riders: {
+        Row: {
+          available_credit_pesewas: number;
+          cash_held_pesewas: number;
+          created_at: string;
+          full_name: string;
+          guarantor_name: string;
+          id: string;
+          is_online: boolean;
+          momo_number: string;
+          national_id_ref: string;
+          reserved_credit_pesewas: number;
+          status: string;
+          strikes_30d: number;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          full_name: string;
+          momo_number: string;
+          user_id: string;
+        };
+        Update: {
+          is_online?: boolean;
+          status?: string;
+        };
+        Relationships: [];
+      };
+      rider_ledger_entries: {
+        Row: {
+          amount_pesewas: number;
+          balance_after_pesewas: number;
+          created_at: string;
+          created_by: string | null;
+          entry_type: string;
+          id: string;
+          idempotency_key: string | null;
+          reason: string;
+          reference_id: string | null;
+          rider_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          amount_pesewas: number;
+          balance_after_pesewas: number;
+          entry_type: string;
+          reason?: string;
+          reference_id?: string | null;
+          rider_id: string;
+        };
+        Update: never;
+        Relationships: [];
+      };
+      vendor_statements: {
+        Row: {
+          adjustments_pesewas: number;
+          commission_pesewas: number;
+          due_at: string;
+          food_subtotal_pesewas: number;
+          grace_until: string;
+          id: string;
+          issued_at: string;
+          order_count: number;
+          paid_at: string | null;
+          paid_pesewas: number;
+          status: string;
+          vendor_id: string;
+          week_end: string;
+          week_start: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          due_at: string;
+          grace_until: string;
+          vendor_id: string;
+          week_end: string;
+          week_start: string;
+        };
+        Update: {
+          paid_at?: string | null;
+          paid_pesewas?: number;
+          status?: string;
+        };
+        Relationships: [];
+      };
+      order_audit_log: {
+        Row: {
+          actor_label: string;
+          actor_user_id: string | null;
+          created_at: string;
+          event: string;
+          id: string;
+          metadata: NonNullable<Json>;
+          order_id: string | null;
+          order_number: string;
+          reason: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          actor_label: string;
+          event: string;
+          order_number: string;
+          reason?: string;
+        };
+        Update: never;
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -197,6 +387,10 @@ export type Database = {
           isOneToOne: true;
           isSetofReturn: false;
         };
+      };
+      verify_handover: {
+        Args: { p_order_id: string; p_code: string };
+        Returns: Json;
       };
     };
     Enums: {

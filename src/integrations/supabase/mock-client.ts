@@ -6,7 +6,7 @@ type MenuItemRow = Database["public"]["Tables"]["menu_items"]["Row"];
 type CartRow = Database["public"]["Tables"]["customer_carts"]["Row"];
 type PreviewOrderRow = Database["public"]["Tables"]["preview_orders"]["Row"];
 
-const SEED_VENDORS: VendorRow[] = [
+export const SEED_VENDORS: VendorRow[] = [
   {
     id: "efua",
     name: "Auntie Efua’s Kitchen",
@@ -57,7 +57,7 @@ const SEED_VENDORS: VendorRow[] = [
   },
 ];
 
-const SEED_MENU_ITEMS: MenuItemRow[] = [
+export const SEED_MENU_ITEMS: MenuItemRow[] = [
   {
     id: "jollof",
     vendor_id: "efua",
@@ -120,9 +120,16 @@ const SEED_MENU_ITEMS: MenuItemRow[] = [
   },
 ];
 
-const STORAGE_SESSION_KEY = "chopgate_preview_session";
-const STORAGE_CARTS_KEY = "chopgate_preview_carts";
-const STORAGE_ORDERS_KEY = "chopgate_preview_orders";
+const STORAGE_SESSION_KEY = "chopify_preview_session";
+const STORAGE_CARTS_KEY = "chopify_preview_carts";
+const STORAGE_ORDERS_KEY = "chopify_preview_orders";
+const STORAGE_MENU_OVERRIDES_KEY = "chopify_menu_overrides";
+const STORAGE_SLOT_OPEN_KEY = "chopify_lunch_slot_open";
+
+type MenuOverride = {
+  available?: boolean;
+  price_pesewas?: number;
+};
 
 const memoryStore = new Map<string, string>();
 
@@ -162,6 +169,19 @@ function removeStorage(key: string): void {
   } catch {
     // Ignore storage removal errors
   }
+}
+
+function getEffectiveMenuItems(): MenuItemRow[] {
+  const overrides = readStorage<Record<string, MenuOverride>>(STORAGE_MENU_OVERRIDES_KEY, {});
+  return SEED_MENU_ITEMS.map((item) => {
+    const ov = overrides[item.id];
+    if (!ov) return item;
+    return {
+      ...item,
+      available: ov.available ?? item.available,
+      price_pesewas: ov.price_pesewas ?? item.price_pesewas,
+    };
+  });
 }
 
 export function buildPreviewSession(email = "preview@chopify.local"): Session {
@@ -206,7 +226,10 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
   private orderBy: { column: string; ascending: boolean } | null = null;
   private rowLimit: number | null = null;
   private singleMode: "none" | "maybe" | "one" = "none";
-  private pendingWrite: { kind: "upsert"; payload: Record<string, unknown> } | null = null;
+  private pendingWrite:
+    | { kind: "upsert"; payload: Record<string, unknown> }
+    | { kind: "update"; payload: Record<string, unknown> }
+    | null = null;
 
   constructor(table: string) {
     this.table = table;
@@ -246,6 +269,11 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
     return this.execute() as Promise<QueryResult<Row[]>>;
   }
 
+  update(values: Record<string, unknown>): this {
+    this.pendingWrite = { kind: "update", payload: values };
+    return this;
+  }
+
   then<TResult1 = QueryResult<Row[]>, TResult2 = never>(
     onfulfilled?: ((value: QueryResult<Row[]>) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
@@ -268,6 +296,25 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
       return { data: [nextCart], error: null };
     }
 
+    if (this.pendingWrite?.kind === "update" && this.table === "menu_items") {
+      const overrides = readStorage<Record<string, MenuOverride>>(STORAGE_MENU_OVERRIDES_KEY, {});
+      const updatedRows = getEffectiveMenuItems().filter((r) =>
+        this.filters.every((fn) => fn(r as unknown as Row)),
+      );
+      for (const row of updatedRows) {
+        const nextOv: MenuOverride = { ...(overrides[row.id] ?? {}) };
+        if (typeof this.pendingWrite.payload["available"] === "boolean") {
+          nextOv.available = this.pendingWrite.payload["available"];
+        }
+        if (typeof this.pendingWrite.payload["price_pesewas"] === "number") {
+          nextOv.price_pesewas = this.pendingWrite.payload["price_pesewas"];
+        }
+        overrides[row.id] = nextOv;
+      }
+      writeStorage(STORAGE_MENU_OVERRIDES_KEY, overrides);
+      return { data: updatedRows, error: null };
+    }
+
     let rows: Row[] = [];
     if (this.table === "vendors") {
       rows = SEED_VENDORS.filter(
@@ -277,7 +324,7 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
       const openVendorIds = new Set(
         SEED_VENDORS.filter((v) => v.is_open && v.billing_status === "active").map((v) => v.id),
       );
-      rows = SEED_MENU_ITEMS.filter((item) =>
+      rows = getEffectiveMenuItems().filter((item) =>
         openVendorIds.has(item.vendor_id),
       ) as unknown as Row[];
     } else if (this.table === "customer_carts") {
@@ -335,8 +382,32 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
       return new MockQueryBuilder(table);
     },
     async rpc(fnName: string, args?: Record<string, unknown>) {
+      if (fnName === "verify_handover") {
+        const orderId = String(args?.["p_order_id"] ?? "");
+        const code = String(args?.["p_code"] ?? "").trim();
+        const orders = readStorage<PreviewOrderRow[]>(STORAGE_ORDERS_KEY, []);
+        const target = orders.find((o) => o.id === orderId);
+        if (!target) {
+          return { data: null, error: { message: "Order not found" } };
+        }
+        if (target.handover_code === code) {
+          const updated = orders.map((o) => (o.id === orderId ? { ...o, status: "delivered" } : o));
+          writeStorage(STORAGE_ORDERS_KEY, updated);
+          return { data: { ok: true, status: "delivered" }, error: null };
+        }
+        return { data: { ok: false, locked: false }, error: null };
+      }
+
       if (fnName !== "place_preview_order") {
         return { data: null, error: { message: `Unknown RPC: ${fnName}` } };
+      }
+
+      const slotOpen = readStorage<boolean>(STORAGE_SLOT_OPEN_KEY, true);
+      if (!slotOpen) {
+        return {
+          data: null,
+          error: { message: "Lunch slots are currently closed (Recess / Holiday)." },
+        };
       }
 
       const session = readStorage<Session | null>(STORAGE_SESSION_KEY, null);
@@ -366,13 +437,14 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
         quantity: number;
         price_pesewas: number;
       }> = [];
+      const effectiveItems = getEffectiveMenuItems();
 
       for (const line of rawItems) {
         const qty = Number(line.quantity);
         if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
           return { data: null, error: { message: "Quantity must be between 1 and 20" } };
         }
-        const item = SEED_MENU_ITEMS.find((m) => m.id === line.id && m.available);
+        const item = effectiveItems.find((m) => m.id === line.id && m.available);
         const vendor = item
           ? SEED_VENDORS.find((v) => v.id === item.vendor_id && v.is_open && v.is_demo)
           : undefined;
@@ -396,7 +468,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
         return { data: null, error: { message: "Cash food orders cannot exceed GH¢300.00" } };
       }
 
-      const orderNumber = `CG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      const orderNumber = `CH-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       const handoverCode = String(Math.floor(Math.random() * 10000)).padStart(4, "0");
       const order: PreviewOrderRow = {
         id: crypto.randomUUID(),

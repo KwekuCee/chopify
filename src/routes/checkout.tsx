@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   ArrowLeft,
@@ -12,7 +12,15 @@ import {
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
-import { BRAND_NAME, PILOT_SITE, pageHead, type PreviewOrder } from "@/lib/catalog";
+import {
+  BRAND_NAME,
+  catalogOptions,
+  getLunchSlotOpen,
+  getVendorMomoNumber,
+  PILOT_SITE,
+  pageHead,
+  type PreviewOrder,
+} from "@/lib/catalog";
 import { supabase } from "@/integrations/supabase/client";
 import { canPayCash, DELIVERY_FEE_PESEWAS, foodSubtotal, money } from "@/lib/money";
 import { toast } from "sonner";
@@ -28,11 +36,17 @@ export const Route = createFileRoute("/checkout")({
 
 function Checkout() {
   const { cart, notes, setNotes, user, setAuthOpen, clear } = useChopGate();
+  const { data: catalog } = useQuery(catalogOptions);
   const [mode, setMode] = useState<"momo" | "cash">("momo");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
   const [consent, setConsent] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
+  const slotOpen = getLunchSlotOpen();
+  const vendorId = cart[0]?.vendor_id ?? "efua";
+  const vendorName =
+    catalog?.vendors.find((v) => v.id === vendorId)?.name ?? "your selected kitchen";
+  const vendorMomo = getVendorMomoNumber(vendorId);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -54,6 +68,8 @@ function Checkout() {
 
   if (order) {
     const totalPesewas = order.food_total_pesewas + order.delivery_fee_pesewas;
+    const confirmedVendor =
+      catalog?.vendors.find((v) => v.id === order.vendor_id)?.name ?? vendorName;
     return (
       <div className="simple-page confirmation">
         <span className="confirmation-icon">
@@ -63,7 +79,9 @@ function Checkout() {
         <h1>Your preview lunch is sorted.</h1>
         <p>This is a test order. No vendor or rider has been notified, and no payment is due.</p>
         <div className="confirmation-card">
-          <span>{order.order_number}</span>
+          <span>
+            {order.order_number} · {confirmedVendor}
+          </span>
           <h3>Sample handover code</h3>
           <strong className="handover-code">{order.handover_code}</strong>
           <p>
@@ -72,7 +90,7 @@ function Checkout() {
           </p>
           <span>
             Food {money(order.food_total_pesewas)} (
-            {order.payment_mode === "momo" ? "MoMo to vendor" : "Cash to rider"}) · Delivery{" "}
+            {order.payment_mode === "momo" ? `MoMo to ${vendorMomo}` : "Cash to rider"}) · Delivery{" "}
             {money(order.delivery_fee_pesewas)} cash to rider · Total {money(totalPesewas)}
           </span>
         </div>
@@ -106,13 +124,29 @@ function Checkout() {
         </Link>
         <span className="eyebrow">ONE LAST THING BEFORE LUNCH</span>
         <h1>Your lunch, your way.</h1>
-        <p className="page-intro">A clear total. A simple handover. No surprises.</p>
+        <p className="page-intro">
+          Ordering from <strong>{vendorName}</strong>. A clear total. A simple handover. No
+          surprises.
+        </p>
+        {!slotOpen && (
+          <div className="preview-alert">
+            <strong>Lunch slots are closed for Recess / Holiday.</strong>
+            <p>
+              Orders are paused by the coordinator. Re-open the sitting day slot in /admin to test
+              placing a preview order.
+            </p>
+          </div>
+        )}
         <section className="checkout-section">
           <h2>1. Where and when</h2>
           <label>
             Lunch slot
-            <select defaultValue="12:30">
-              <option value="12:30">Next open slot · 12:30 PM (order by 11:30 AM)</option>
+            <select defaultValue="12:30" disabled={!slotOpen}>
+              <option value="12:30">
+                {slotOpen
+                  ? "Next open slot · 12:30 PM (order by 11:30 AM)"
+                  : "Closed · Recess / Holiday"}
+              </option>
             </select>
           </label>
           <label>
@@ -133,10 +167,10 @@ function Checkout() {
           >
             <Smartphone size={22} />
             <span>
-              <strong>MoMo, directly to the vendor</strong>
+              <strong>MoMo, directly to {vendorName}</strong>
               <small>
-                Food {money(subtotal)} to the kitchen. Delivery {money(DELIVERY_FEE_PESEWAS)} cash
-                to the rider.
+                Send food {money(subtotal)} to {vendorMomo} with your order reference. Delivery{" "}
+                {money(DELIVERY_FEE_PESEWAS)} is cash to the rider.
               </small>
             </span>
             <span className="radio-dot" />
@@ -189,14 +223,16 @@ function Checkout() {
         </label>
         <button
           className="primary-button place-order"
-          disabled={!consent || mutation.isPending}
+          disabled={!consent || !slotOpen || mutation.isPending}
           onClick={() => (user ? mutation.mutate() : setAuthOpen(true))}
         >
           {mutation.isPending
             ? "Saving your preview…"
-            : user
-              ? "Save preview order"
-              : "Sign in to save preview order"}
+            : !slotOpen
+              ? "Slot closed"
+              : user
+                ? "Save preview order"
+                : "Sign in to save preview order"}
           <ArrowRight size={18} />
         </button>
       </section>

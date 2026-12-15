@@ -21,6 +21,7 @@ export type PreviewOrder = Database["public"]["Tables"]["preview_orders"]["Row"]
 export type VendorMenuMode = "daily" | "weekly";
 
 const VENDOR_MENU_MODE_KEY = "chopify_vendor_menu_modes";
+const LUNCH_SLOT_OPEN_KEY = "chopify_lunch_slot_open";
 
 const DEFAULT_VENDOR_MENU_MODES: Record<string, VendorMenuMode> = {
   efua: "daily",
@@ -28,6 +29,40 @@ const DEFAULT_VENDOR_MENU_MODES: Record<string, VendorMenuMode> = {
   mama: "daily",
   grill: "weekly",
 };
+
+const DEFAULT_VENDOR_MOMO: Record<string, string> = {
+  efua: "024 555 0101",
+  waakye: "024 555 0102",
+  mama: "024 555 0103",
+  grill: "024 555 0104",
+};
+
+export function getVendorMomoNumber(vendorId: string): string {
+  return DEFAULT_VENDOR_MOMO[vendorId] ?? "024 555 0100";
+}
+
+export function getLunchSlotOpen(): boolean {
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem(LUNCH_SLOT_OPEN_KEY);
+      if (raw === "false") return false;
+      if (raw === "true") return true;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return true;
+}
+
+export function setLunchSlotOpen(open: boolean): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LUNCH_SLOT_OPEN_KEY, open ? "true" : "false");
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 export function getVendorMenuMode(vendorId: string): VendorMenuMode {
   try {

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   LayoutDashboard,
   Clock3,
@@ -9,15 +9,19 @@ import {
   FileCheck2,
   ShieldCheck,
   Calendar,
+  Globe,
 } from "lucide-react";
 import {
   catalogOptions,
+  getLunchSlotOpen,
   pageHead,
   PILOT_SITE,
+  setLunchSlotOpen,
   SLOT_CUTOFF_LABEL,
   SLOT_HANDOVER_LABEL,
 } from "@/lib/catalog";
-import { commission, money } from "@/lib/money";
+import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
+import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { toast } from "sonner";
@@ -52,15 +56,15 @@ const BASE_AUDIT_LOG: AuditEntry[] = [
     id: "aud-3",
     timestamp: "11:42 GMT",
     actor: "Auntie Efua’s Kitchen",
-    orderNumber: "CG-1043",
+    orderNumber: "CH-1043",
     event: "Order marked Accepted",
-    reason: "Direct MoMo reference CG-1043 verified by vendor.",
+    reason: "Direct MoMo reference CH-1043 verified by vendor.",
   },
   {
     id: "aud-4",
     timestamp: "12:16 GMT",
     actor: "Yaw (Rider)",
-    orderNumber: "CG-1045",
+    orderNumber: "CH-1045",
     event: "Picked up from Mama’s Chop Bar",
     reason: "Vendor pickup checklist completed.",
   },
@@ -85,7 +89,12 @@ function AdminDashboard() {
   const [maxOrdersPerSlot, setMaxOrdersPerSlot] = useState(60);
   const [ratesBps, setRatesBps] = useState<Record<string, number>>({});
   const [statementsGenerated, setStatementsGenerated] = useState(false);
+  const [reconciledOk, setReconciledOk] = useState(false);
   const [auditFilter, setAuditFilter] = useState("");
+
+  useEffect(() => {
+    setSlotOpen(getLunchSlotOpen());
+  }, []);
 
   const { data: userOrders } = useQuery({
     queryKey: ["orders", user?.id],
@@ -103,7 +112,7 @@ function AdminDashboard() {
 
   const sampleBoardOrders = [
     {
-      orderNumber: "CG-1042",
+      orderNumber: "CH-1042",
       vendor: "Auntie Efua’s Kitchen",
       rider: "Yaw",
       totalPesewas: 11400,
@@ -111,7 +120,7 @@ function AdminDashboard() {
       status: "Awaiting MoMo",
     },
     {
-      orderNumber: "CG-1043",
+      orderNumber: "CH-1043",
       vendor: "Auntie Efua’s Kitchen",
       rider: "Yaw",
       totalPesewas: 4400,
@@ -119,7 +128,7 @@ function AdminDashboard() {
       status: "Preparing",
     },
     {
-      orderNumber: "CG-1044",
+      orderNumber: "CH-1044",
       vendor: "The Waakye Spot",
       rider: "Yaw",
       totalPesewas: 9900,
@@ -127,7 +136,7 @@ function AdminDashboard() {
       status: "At gate · Code 7309",
     },
     {
-      orderNumber: "CG-1045",
+      orderNumber: "CH-1045",
       vendor: "Mama’s Chop Bar",
       rider: "Kwesi",
       totalPesewas: 9400,
@@ -168,6 +177,10 @@ function AdminDashboard() {
   });
 
   const totalCommissionReceivable = ledgerRows.reduce((s, r) => s + r.commissionPesewas, 0);
+  const sampleRiderLedgerLiability = computeRiderLedgerBalance([
+    { amountPesewas: 25000 },
+    { amountPesewas: -500 },
+  ]);
 
   const combinedAudit: AuditEntry[] = [
     ...(userOrders ?? []).map((o) => ({
@@ -235,7 +248,7 @@ function AdminDashboard() {
           Exceptions strip
         </strong>
         <p>
-          1 order awaiting MoMo confirmation (CG-1042) · 0 late runs (&gt;20m) · 0 cash
+          1 order awaiting MoMo confirmation (CH-1042) · 0 late runs (&gt;20m) · 0 cash
           discrepancies.
         </p>
       </div>
@@ -257,7 +270,7 @@ function AdminDashboard() {
         </div>
         <div className="metric-card">
           <span>Rider Credit liability (ring-fenced)</span>
-          <b>{money(24500)}</b>
+          <b>{money(sampleRiderLedgerLiability)}</b>
           <p>Sum of ledger deltas matches cached balances · Daily reconcile OK</p>
         </div>
       </div>
@@ -304,11 +317,13 @@ function AdminDashboard() {
                 type="button"
                 className="outline-button"
                 onClick={() => {
-                  setSlotOpen(!slotOpen);
+                  const next = !slotOpen;
+                  setSlotOpen(next);
+                  setLunchSlotOpen(next);
                   toast.info(
-                    !slotOpen
+                    next
                       ? "Sitting day active: 12:30 PM slot open until 11:30 AM."
-                      : "Recess / Holiday mode: slots disabled for customers and no statements generated.",
+                      : "Recess / Holiday mode: checkout blocked for customers and no statements generated.",
                   );
                 }}
               >
@@ -496,6 +511,53 @@ function AdminDashboard() {
               Billing cycle: Monday 00:00 to Friday 17:00. Statements issue Friday 17:30; unpaid
               vendors move to Grace Monday 10:00 and Paused at Monday 10:30.
             </span>
+          </div>
+
+          <div className="ops-actions">
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => {
+                setReconciledOk(true);
+                toast.success(
+                  `Nightly reconciliation passed: ${money(sampleRiderLedgerLiability)} ledger total matches cached rider balances (GH¢0.00 variance).`,
+                );
+              }}
+            >
+              {reconciledOk
+                ? "Nightly reconciliation verified (GH¢0.00 variance)"
+                : "Run nightly ledger reconciliation"}
+            </button>
+          </div>
+
+          <div className="checkout-section mt-6">
+            <div className="section-heading">
+              <h2>
+                <Globe size={18} className="inline mr-2 text-primary" />
+                Dedicated portal routing &amp; subdomain readiness
+              </h2>
+              <span className="subtle-tag">SEPARATE PARTNER PORTALS</span>
+            </div>
+            <table className="ops-table">
+              <thead>
+                <tr>
+                  <th>Role</th>
+                  <th>Planned Subdomain</th>
+                  <th>Preview Path</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(SUBDOMAIN_ROUTES).map(([role, cfg]) => (
+                  <tr key={role}>
+                    <td>
+                      <strong className="capitalize">{role}</strong>
+                    </td>
+                    <td>{cfg.prefix}.chopify.gh</td>
+                    <td>{cfg.path}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       )}

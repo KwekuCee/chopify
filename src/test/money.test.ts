@@ -10,8 +10,13 @@ import {
   riderRunServiceCharge,
   riderRunDeliveryCash,
   riderNetEarnings,
+  computeRiderLedgerBalance,
+  canAssignCodRun,
+  calculateVendorStatement,
+  isPriceParityWarning,
 } from "@/lib/money";
 import { BRAND_NAME, getVendorMenuSchedule, splitBrandParts } from "@/lib/catalog";
+import { resolveSubdomainRole } from "@/lib/portal";
 
 describe("Chopify business rules", () => {
   it("uses Chopify as the centralized brand name and splits wordmark parts cleanly", () => {
@@ -21,6 +26,12 @@ describe("Chopify business rules", () => {
   it("shows Today's menu for daily kitchens and On the menu for weekly kitchens", () => {
     expect(getVendorMenuSchedule("efua").heading).toBe("Today's menu");
     expect(getVendorMenuSchedule("waakye").heading).toBe("On the menu");
+  });
+  it("resolves portal role from custom subdomains", () => {
+    expect(resolveSubdomainRole("vendor.chopify.gh")).toBe("vendor");
+    expect(resolveSubdomainRole("rider.chopify.gh")).toBe("rider");
+    expect(resolveSubdomainRole("admin.chopify.gh")).toBe("admin");
+    expect(resolveSubdomainRole("chopify.gh")).toBe("customer");
   });
   it("formats cedis with two decimals", () => expect(money(400)).toBe("GH¢4.00"));
   it("keeps the fixed delivery fee at GH¢4.00 (400 pesewas)", () =>
@@ -45,12 +56,46 @@ describe("Chopify business rules", () => {
     expect(riderRunDeliveryCash(12)).toBe(4800);
     expect(riderNetEarnings(11)).toBe(2750);
   });
+  it("computes immutable rider ledger balance without allowing negatives", () => {
+    expect(
+      computeRiderLedgerBalance([
+        { amountPesewas: 5000 },
+        { amountPesewas: -150 },
+        { amountPesewas: -150 },
+      ]),
+    ).toBe(4700);
+    expect(computeRiderLedgerBalance([{ amountPesewas: -500 }])).toBe(0);
+  });
+  it("enforces GH¢300 cumulative vendor COD cash cap per run", () => {
+    expect(canAssignCodRun(20000, 10000)).toBe(true);
+    expect(canAssignCodRun(25000, 5001)).toBe(false);
+  });
   it("uses a minimum GH¢2 refund admin fee", () => expect(refundFee(1000)).toBe(200));
   it("uses a 5 percent refund admin fee", () => expect(refundFee(10000)).toBe(500));
   it("caps the refund admin fee at GH¢15", () => expect(refundFee(50000)).toBe(1500));
   it("calculates 10 percent commission on food only", () =>
     expect(commission(560000, 1000)).toBe(56000));
   it("supports 15 percent commission", () => expect(commission(560000, 1500)).toBe(84000));
+  it("calculates vendor weekly statement using snapshotted rates and adjustments", () => {
+    const stmt = calculateVendorStatement(
+      [
+        { foodTotalPesewas: 4000, commissionBps: 1000 },
+        { foodTotalPesewas: 10000, commissionBps: 1500 },
+      ],
+      -200,
+    );
+    expect(stmt).toEqual({
+      orderCount: 2,
+      foodSubtotalPesewas: 14000,
+      grossCommissionPesewas: 1900,
+      adjustmentsPesewas: -200,
+      netDuePesewas: 1700,
+    });
+  });
+  it("flags price jumps above 10 percent for parity review", () => {
+    expect(isPriceParityWarning(4000, 4400)).toBe(false);
+    expect(isPriceParityWarning(4000, 4500)).toBe(true);
+  });
   it("caps cash food orders at GH¢300", () => {
     expect(canPayCash(30000)).toBe(true);
     expect(canPayCash(30001)).toBe(false);
