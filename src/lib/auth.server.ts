@@ -1,0 +1,726 @@
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  randomInt,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import QRCode from "qrcode";
+import type {
+  AccountProfile,
+  AdminTotpStatus,
+  AuthSessionPayload,
+  CourierProfileData,
+  PortalRole,
+  UserPortalRole,
+  VendorProfileData,
+} from "./auth-types";
+
+type StoredAccount = AccountProfile & {
+  passwordHash: string | null;
+};
+
+type OtpChallenge = {
+  role: UserPortalRole;
+  phone: string;
+  fullName: string;
+  salt: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  lockedUntil: number | null;
+};
+
+type AdminAuthRecord = {
+  username: "admin";
+  totpSecretBase32: string;
+  enrolled: boolean;
+  lastUsedStep: number | null;
+  failedAttempts: number;
+  lockedUntil: number | null;
+};
+
+type AuthDatabase = {
+  accounts: StoredAccount[];
+  otpChallenges: Record<string, OtpChallenge>;
+  admin: AdminAuthRecord;
+};
+
+type TokenClaims = {
+  sub: string;
+  role: PortalRole;
+  temporary: boolean;
+  exp: number;
+};
+
+const DATA_DIR = path.resolve(process.cwd(), ".data");
+const DATA_FILE = path.resolve(DATA_DIR, "chopify-auth.json");
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+const SESSION_SIGNING_SECRET =
+  process.env["AUTH_SESSION_SECRET"] || randomBytes(32).toString("hex");
+
+function encodeBase32(bytes: Uint8Array): string {
+  let bits = 0;
+  let value = 0;
+  let output = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31] ?? "";
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[(value << (5 - bits)) & 31] ?? "";
+  }
+  return output;
+}
+
+function decodeBase32(input: string): Buffer {
+  const clean = input.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function generateTotpCode(secretBase32: string, step: number): string {
+  const key = decodeBase32(secretBase32);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step), 0);
+  const hmac = createHmac("sha1", key).update(counter).digest();
+  const offset = (hmac[hmac.length - 1] ?? 0) & 0x0f;
+  const binary =
+    (((hmac[offset] ?? 0) & 0x7f) << 24) |
+    (((hmac[offset + 1] ?? 0) & 0xff) << 16) |
+    (((hmac[offset + 2] ?? 0) & 0xff) << 8) |
+    ((hmac[offset + 3] ?? 0) & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
+
+function verifyTotpCode(
+  secretBase32: string,
+  code: string,
+  lastUsedStep: number | null,
+): { valid: boolean; step: number } {
+  const clean = code.replace(/\D/g, "");
+  if (clean.length !== 6) return { valid: false, step: 0 };
+  const currentStep = Math.floor(Date.now() / 1000 / 30);
+  for (const delta of [-1, 0, 1]) {
+    const candidateStep = currentStep + delta;
+    if (lastUsedStep !== null && candidateStep <= lastUsedStep) continue;
+    const expected = generateTotpCode(secretBase32, candidateStep);
+    const a = Buffer.from(expected, "utf8");
+    const b = Buffer.from(clean, "utf8");
+    if (a.length === b.length && timingSafeEqual(a, b)) {
+      return { valid: true, step: candidateStep };
+    }
+  }
+  return { valid: false, step: 0 };
+}
+
+function defaultDatabase(): AuthDatabase {
+  return {
+    accounts: [],
+    otpChallenges: {},
+    admin: {
+      username: "admin",
+      totpSecretBase32: encodeBase32(randomBytes(20)),
+      enrolled: false,
+      lastUsedStep: null,
+      failedAttempts: 0,
+      lockedUntil: null,
+    },
+  };
+}
+
+let memoryDb: AuthDatabase | null = null;
+
+function readDb(): AuthDatabase {
+  if (memoryDb) return memoryDb;
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, "utf8");
+      const parsed = JSON.parse(raw) as Partial<AuthDatabase>;
+      memoryDb = {
+        accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
+        otpChallenges:
+          parsed.otpChallenges && typeof parsed.otpChallenges === "object"
+            ? parsed.otpChallenges
+            : {},
+        admin:
+          parsed.admin && parsed.admin.totpSecretBase32 ? parsed.admin : defaultDatabase().admin,
+      };
+      return memoryDb;
+    }
+  } catch {
+    // Fall back to fresh in-memory store if disk is unreadable
+  }
+  memoryDb = defaultDatabase();
+  writeDb(memoryDb);
+  return memoryDb;
+}
+
+function writeDb(db: AuthDatabase): void {
+  memoryDb = db;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const target = path.resolve(DATA_DIR, "chopify-auth.json");
+    if (!target.startsWith(DATA_DIR + path.sep)) return;
+    fs.writeFileSync(target, JSON.stringify(db, null, 2), "utf8");
+  } catch {
+    // Ignore filesystem persistence failure in read-only environments
+  }
+}
+
+export function normalizeGhanaPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("233") && digits.length >= 12) {
+    return `+${digits.slice(0, 12)}`;
+  }
+  if (digits.startsWith("0") && digits.length >= 10) {
+    return `+233${digits.slice(1, 10)}`;
+  }
+  if (digits.length === 9) {
+    return `+233${digits}`;
+  }
+  return digits.length >= 9 ? `+233${digits.slice(-9)}` : "";
+}
+
+function hashSecret(value: string, salt = randomBytes(16).toString("hex")): string {
+  const derived = scryptSync(value, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifySecret(value: string, stored: string): boolean {
+  const [salt, expectedHex] = stored.split(":");
+  if (!salt || !expectedHex) return false;
+  const actual = scryptSync(value, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function hashOtp(code: string, salt: string): string {
+  return createHash("sha256").update(`${salt}:${code}`).digest("hex");
+}
+
+function signToken(claims: Omit<TokenClaims, "exp">, ttlMs = 12 * 60 * 60 * 1000): string {
+  const payload: TokenClaims = {
+    ...claims,
+    exp: Date.now() + ttlMs,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = createHmac("sha256", SESSION_SIGNING_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token: string | null | undefined): TokenClaims | null {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = createHmac("sha256", SESSION_SIGNING_SECRET)
+    .update(encoded)
+    .digest("base64url");
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as TokenClaims;
+    if (!claims.sub || !claims.role || typeof claims.exp !== "number") return null;
+    if (claims.exp < Date.now()) return null;
+    return claims;
+  } catch {
+    return null;
+  }
+}
+
+function toPublicAccount(account: StoredAccount): AccountProfile {
+  const { passwordHash: _ignored, ...rest } = account;
+  return rest;
+}
+
+export async function requestSmsOtp(input: {
+  role: UserPortalRole;
+  fullName: string;
+  phone: string;
+}): Promise<{
+  ok: true;
+  phone: string;
+  delivery: "notify" | "preview";
+  previewCode?: string;
+}> {
+  const fullName = input.fullName.trim();
+  if (fullName.length < 2) {
+    throw new Error("Please enter your full name first.");
+  }
+  const normalizedPhone = normalizeGhanaPhone(input.phone);
+  if (!normalizedPhone || normalizedPhone.length < 13) {
+    throw new Error("Enter a valid 9-digit Ghana phone number.");
+  }
+
+  const db = readDb();
+  const key = `${input.role}:${normalizedPhone}`;
+  const existing = db.otpChallenges[key];
+  if (existing?.lockedUntil && existing.lockedUntil > Date.now()) {
+    throw new Error("Too many failed OTP attempts. Try again in 15 minutes.");
+  }
+
+  const code = String(randomInt(100000, 1000000));
+  const salt = randomBytes(16).toString("hex");
+  db.otpChallenges[key] = {
+    role: input.role,
+    phone: normalizedPhone,
+    fullName,
+    salt,
+    codeHash: hashOtp(code, salt),
+    expiresAt: Date.now() + 10 * 60 * 1000,
+    attempts: 0,
+    lockedUntil: null,
+  };
+  writeDb(db);
+
+  const notifyApiKey = process.env["NOTIFY_API_KEY"]?.trim();
+  if (notifyApiKey) {
+    const senderId = process.env["NOTIFY_SENDER_ID"]?.trim() || "Chopify";
+    const baseUrl =
+      process.env["NOTIFY_API_URL"]?.trim() || "https://api.mnotify.com/api/sms/quick";
+    const url = new URL(baseUrl);
+    url.searchParams.set("key", notifyApiKey);
+
+    const recipient = normalizedPhone.replace(/^\+/, "");
+    const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
+
+    const response = await fetch(url.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipient: [recipient],
+        sender: senderId,
+        message,
+        is_schedule: false,
+        schedule_date: "",
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        "Notify Bulk SMS could not send the verification code. Check your API settings.",
+      );
+    }
+
+    return { ok: true, phone: normalizedPhone, delivery: "notify" };
+  }
+
+  return {
+    ok: true,
+    phone: normalizedPhone,
+    delivery: "preview",
+    previewCode: code,
+  };
+}
+
+export function verifySmsOtp(input: {
+  role: UserPortalRole;
+  fullName: string;
+  phone: string;
+  code: string;
+}): AuthSessionPayload {
+  const normalizedPhone = normalizeGhanaPhone(input.phone);
+  const cleanCode = input.code.replace(/\D/g, "");
+  if (!normalizedPhone || cleanCode.length !== 6) {
+    throw new Error("Enter the 6-digit SMS code.");
+  }
+
+  const db = readDb();
+  const key = `${input.role}:${normalizedPhone}`;
+  const challenge = db.otpChallenges[key];
+  if (!challenge) {
+    throw new Error("Request a new SMS verification code first.");
+  }
+  if (challenge.lockedUntil && challenge.lockedUntil > Date.now()) {
+    throw new Error("Too many failed attempts. Try again in 15 minutes.");
+  }
+  if (challenge.expiresAt < Date.now()) {
+    delete db.otpChallenges[key];
+    writeDb(db);
+    throw new Error("This SMS code has expired. Request a new code.");
+  }
+
+  const candidateHash = hashOtp(cleanCode, challenge.salt);
+  const match =
+    candidateHash.length === challenge.codeHash.length &&
+    timingSafeEqual(Buffer.from(candidateHash, "hex"), Buffer.from(challenge.codeHash, "hex"));
+
+  if (!match) {
+    const nextAttempts = challenge.attempts + 1;
+    challenge.attempts = nextAttempts;
+    if (nextAttempts >= 3) {
+      challenge.lockedUntil = Date.now() + 15 * 60 * 1000;
+      writeDb(db);
+      throw new Error("Too many failed attempts. Sign-in locked for 15 minutes.");
+    }
+    writeDb(db);
+    const left = 3 - nextAttempts;
+    throw new Error(`Invalid SMS code. ${left} attempt${left === 1 ? "" : "s"} remaining.`);
+  }
+
+  delete db.otpChallenges[key];
+
+  let account = db.accounts.find((a) => a.role === input.role && a.phone === normalizedPhone);
+  if (!account) {
+    const chosenName = input.fullName.trim() || challenge.fullName;
+    account = {
+      id: randomUUID(),
+      role: input.role,
+      fullName: chosenName,
+      fullNameLocked: Boolean(chosenName),
+      phone: normalizedPhone,
+      email: "",
+      passwordHash: null,
+      passwordSet: false,
+      profileCompleted: false,
+      onboardingStatus: "temporary",
+      updatedAt: new Date().toISOString(),
+    };
+    db.accounts.push(account);
+  } else if (!account.fullName && (input.fullName.trim() || challenge.fullName)) {
+    account.fullName = input.fullName.trim() || challenge.fullName;
+    account.fullNameLocked = true;
+    account.updatedAt = new Date().toISOString();
+  }
+  writeDb(db);
+
+  const token = signToken({
+    sub: account.id,
+    role: account.role,
+    temporary: !account.passwordSet || !account.profileCompleted,
+  });
+
+  return {
+    token,
+    role: account.role,
+    account: toPublicAccount(account),
+  };
+}
+
+export function signInWithPassword(input: {
+  role: UserPortalRole;
+  identifier: string;
+  password: string;
+}): AuthSessionPayload {
+  const idClean = input.identifier.trim();
+  const normalizedPhone = normalizeGhanaPhone(idClean);
+  const db = readDb();
+
+  const account = db.accounts.find(
+    (a) =>
+      a.role === input.role &&
+      ((normalizedPhone && a.phone === normalizedPhone) ||
+        (a.email && a.email.toLowerCase() === idClean.toLowerCase())),
+  );
+
+  if (!account || !account.passwordHash || !verifySecret(input.password, account.passwordHash)) {
+    throw new Error("Invalid phone/email or password for this account role.");
+  }
+
+  const token = signToken({
+    sub: account.id,
+    role: account.role,
+    temporary: !account.profileCompleted,
+  });
+
+  return {
+    token,
+    role: account.role,
+    account: toPublicAccount(account),
+  };
+}
+
+export function bridgeGoogleAccount(input: {
+  role: UserPortalRole;
+  email?: string | undefined;
+  fullName?: string | undefined;
+}): AuthSessionPayload {
+  const cleanEmail = (input.email ?? "").trim().toLowerCase();
+  const cleanName = (input.fullName ?? "").trim();
+  const db = readDb();
+
+  let account = cleanEmail
+    ? db.accounts.find((a) => a.role === input.role && a.email.toLowerCase() === cleanEmail)
+    : undefined;
+
+  if (!account) {
+    account = {
+      id: randomUUID(),
+      role: input.role,
+      fullName: cleanName,
+      fullNameLocked: Boolean(cleanName),
+      phone: "",
+      email: cleanEmail,
+      passwordHash: null,
+      passwordSet: false,
+      profileCompleted: false,
+      onboardingStatus: "temporary",
+      updatedAt: new Date().toISOString(),
+    };
+    db.accounts.push(account);
+    writeDb(db);
+  }
+
+  const token = signToken({
+    sub: account.id,
+    role: account.role,
+    temporary: !account.passwordSet || !account.profileCompleted,
+  });
+
+  return {
+    token,
+    role: account.role,
+    account: toPublicAccount(account),
+  };
+}
+
+export function getAccountFromToken(token: string | null | undefined): {
+  role: PortalRole;
+  account?: AccountProfile;
+  adminUsername?: string;
+} | null {
+  const claims = verifySessionToken(token);
+  if (!claims) return null;
+  if (claims.role === "admin") {
+    return { role: "admin", adminUsername: "admin" };
+  }
+  const db = readDb();
+  const account = db.accounts.find((a) => a.id === claims.sub);
+  if (!account) return null;
+  return { role: account.role, account: toPublicAccount(account) };
+}
+
+export function saveAccountOnboarding(
+  token: string | null | undefined,
+  input: {
+    fullName?: string | undefined;
+    phone?: string | undefined;
+    email?: string | undefined;
+    newPassword?: string | undefined;
+    vendorProfile?: VendorProfileData | undefined;
+    courierProfile?: CourierProfileData | undefined;
+  },
+): AuthSessionPayload {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to save your profile.");
+  }
+
+  const db = readDb();
+  const account = db.accounts.find((a) => a.id === claims.sub);
+  if (!account) {
+    throw new Error("Account session not found. Please sign in again.");
+  }
+
+  if (!account.fullNameLocked) {
+    const nextName = (input.fullName ?? "").trim();
+    if (nextName.length < 2) {
+      throw new Error("Please provide your full name.");
+    }
+    account.fullName = nextName;
+    account.fullNameLocked = true;
+  }
+
+  if (typeof input.phone === "string" && input.phone.trim()) {
+    const normalized = normalizeGhanaPhone(input.phone);
+    if (!normalized || normalized.length < 13) {
+      throw new Error("Enter a valid Ghana phone number.");
+    }
+    account.phone = normalized;
+  } else if (!account.phone) {
+    throw new Error("A contact phone number is required.");
+  }
+
+  if (typeof input.email === "string") {
+    const trimmedEmail = input.email.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      throw new Error("Enter a valid email address.");
+    }
+    account.email = trimmedEmail;
+  }
+
+  if (input.newPassword && input.newPassword.length > 0) {
+    if (input.newPassword.length < 8) {
+      throw new Error("Password must be at least 8 characters.");
+    }
+    account.passwordHash = hashSecret(input.newPassword);
+    account.passwordSet = true;
+  } else if (!account.passwordSet) {
+    throw new Error("Set a password (at least 8 characters) to finish temporary access setup.");
+  }
+
+  if (account.role === "vendor" && input.vendorProfile) {
+    if (!input.vendorProfile.shopName.trim()) {
+      throw new Error("Enter your shop or kitchen name.");
+    }
+    if (input.vendorProfile.shopLat === null || input.vendorProfile.shopLng === null) {
+      throw new Error("Pick your shop location on Google Maps.");
+    }
+    account.vendorProfile = input.vendorProfile;
+  }
+
+  if (account.role === "courier" && input.courierProfile) {
+    if (!input.courierProfile.ghanaCardId.trim()) {
+      throw new Error("Enter your Ghana Card / national ID.");
+    }
+    account.courierProfile = input.courierProfile;
+  }
+
+  account.profileCompleted = true;
+  account.onboardingStatus = "active";
+  account.updatedAt = new Date().toISOString();
+  writeDb(db);
+
+  const nextToken = signToken({
+    sub: account.id,
+    role: account.role,
+    temporary: false,
+  });
+
+  return {
+    token: nextToken,
+    role: account.role,
+    account: toPublicAccount(account),
+  };
+}
+
+export async function getAdminTotpStatus(): Promise<AdminTotpStatus> {
+  const db = readDb();
+  if (db.admin.enrolled) {
+    return { enrolled: true };
+  }
+  const otpauthUri = `otpauth://totp/Chopify:admin?secret=${db.admin.totpSecretBase32}&issuer=Chopify&algorithm=SHA1&digits=6&period=30`;
+  const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+    width: 220,
+    margin: 2,
+  });
+  return {
+    enrolled: false,
+    setup: {
+      qrDataUrl,
+      manualKey: db.admin.totpSecretBase32,
+      issuer: "Chopify",
+      accountName: "admin",
+    },
+  };
+}
+
+export function verifyAdminTotpLogin(input: {
+  username: string;
+  code: string;
+}): AuthSessionPayload {
+  const db = readDb();
+  const cleanUser = input.username.trim().toLowerCase();
+  if (cleanUser !== "admin") {
+    throw new Error("Invalid admin username. Use username: admin.");
+  }
+
+  if (db.admin.lockedUntil && db.admin.lockedUntil > Date.now()) {
+    throw new Error("Too many invalid authenticator codes. Try again in 5 minutes.");
+  }
+
+  const check = verifyTotpCode(db.admin.totpSecretBase32, input.code, db.admin.lastUsedStep);
+  if (!check.valid) {
+    db.admin.failedAttempts += 1;
+    if (db.admin.failedAttempts >= 5) {
+      db.admin.lockedUntil = Date.now() + 5 * 60 * 1000;
+      writeDb(db);
+      throw new Error("Too many invalid codes. Admin login locked for 5 minutes.");
+    }
+    writeDb(db);
+    throw new Error(
+      "Invalid 6-digit authenticator code. Check your Google or Microsoft Authenticator app.",
+    );
+  }
+
+  db.admin.enrolled = true;
+  db.admin.lastUsedStep = check.step;
+  db.admin.failedAttempts = 0;
+  db.admin.lockedUntil = null;
+  writeDb(db);
+
+  const token = signToken({
+    sub: "admin",
+    role: "admin",
+    temporary: false,
+  });
+
+  return {
+    token,
+    role: "admin",
+    adminUsername: "admin",
+  };
+}
+
+export async function reverseGeocodeCoordinates(input: { lat: number; lng: number }): Promise<{
+  formattedAddress: string;
+  placeId: string;
+  quotaExceeded: boolean;
+}> {
+  const apiKey =
+    process.env["GOOGLE_MAPS_API_KEY"]?.trim() || process.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim();
+  const fallbackLabel = `Accra (${input.lat.toFixed(5)}, ${input.lng.toFixed(5)})`;
+
+  if (!apiKey) {
+    return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: false };
+  }
+
+  try {
+    const url = new URL("https://maps.googleapis.com/maps/api/geocode/json");
+    url.searchParams.set("latlng", `${input.lat},${input.lng}`);
+    url.searchParams.set("key", apiKey);
+
+    const res = await fetch(url.toString());
+    if (res.status === 429) {
+      return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: true };
+    }
+
+    const payload = (await res.json()) as {
+      status?: string;
+      results?: Array<{ formatted_address?: string; place_id?: string }>;
+    };
+
+    if (payload.status === "OVER_QUERY_LIMIT" || payload.status === "RESOURCE_EXHAUSTED") {
+      return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: true };
+    }
+
+    const first = payload.results?.[0];
+    if (payload.status === "OK" && first?.formatted_address) {
+      return {
+        formattedAddress: first.formatted_address,
+        placeId: first.place_id ?? "",
+        quotaExceeded: false,
+      };
+    }
+  } catch {
+    // Fall back to coordinate label when reverse geocoding service is unreachable
+  }
+
+  return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: false };
+}

@@ -1,0 +1,64 @@
+export type PortalRole = "customer" | "vendor" | "courier" | "admin";
+export type UserPortalRole = "customer" | "vendor" | "courier";
+
+export type VendorProfileData = {
+  shopName: string;
+  shopDescription: string;
+  cuisine: string;
+  momoNumber: string;
+  momoAccountName: string;
+  menuMode: "daily" | "weekly";
+  dailyCapacity: number;
+  openingHours: string;
+  ghanaCardId: string;
+  hygieneCertNumber: string;
+  hygieneCertExpiry: string;
+  shopAddress: string;
+  shopPlaceId: string;
+  shopLat: number | null;
+  shopLng: number | null;
+  priceParityDeclared: boolean;
+};
+
+export type CourierProfileData = {
+  vehicleType: "motorbike" | "bicycle" | "foot";
+  plateNumber: string;
+  ghanaCardId: string;
+  momoNumber: string;
+  guarantorName: string;
+  guarantorPhone: string;
+  preferredZone: string;
+  orientationAccepted: boolean;
+};
+
+export type AccountProfile = {
+  id: string;
+  role: UserPortalRole;
+  fullName: string;
+  fullNameLocked: boolean;
+  phone: string;
+  email: string;
+  passwordSet: boolean;
+  profileCompleted: boolean;
+  onboardingStatus: "temporary" | "active";
+  vendorProfile?: VendorProfileData;
+  courierProfile?: CourierProfileData;
+  updatedAt: string;
+};
+
+export type AuthSessionPayload = {
+  token: string;
+  role: PortalRole;
+  account?: AccountProfile;
+  adminUsername?: string;
+};
+
+export type AdminTotpStatus = {
+  enrolled: boolean;
+  setup?: {
+    qrDataUrl: string;
+    manualKey: string;
+    issuer: string;
+    accountName: string;
+  };
+};

@@ -78,7 +78,7 @@ function Checkout() {
         </span>
         <span className="eyebrow">SAVED TO YOUR ACCOUNT</span>
         <h1>Your preview lunch is sorted.</h1>
-        <p>This is a test order. No vendor or rider has been notified, and no payment is due.</p>
+        <p>This is a test order. No vendor or courier has been notified, and no payment is due.</p>
         {order.payment_mode === "momo" ? (
           <div className="pay-vendor-card">
             <span className="eyebrow">PAY THE VENDOR DIRECTLY</span>
@@ -119,8 +119,9 @@ function Checkout() {
           </p>
           <span>
             Food {money(order.food_total_pesewas)} (
-            {order.payment_mode === "momo" ? `MoMo to ${vendorMomo}` : "Cash to rider"}) · Delivery{" "}
-            {money(order.delivery_fee_pesewas)} cash to rider · Total {money(totalPesewas)}
+            {order.payment_mode === "momo" ? `MoMo to ${vendorMomo}` : "Cash to courier"}) ·
+            Delivery {money(order.delivery_fee_pesewas)} cash to courier · Total{" "}
+            {money(totalPesewas)}
           </span>
         </div>
         <Link to="/orders" className="primary-button">
@@ -199,7 +200,7 @@ function Checkout() {
               <strong>MoMo, directly to {vendorName}</strong>
               <small>
                 Send food {money(subtotal)} to {vendorMomo} with your order reference. Delivery{" "}
-                {money(DELIVERY_FEE_PESEWAS)} is cash to the rider.
+                {money(DELIVERY_FEE_PESEWAS)} is cash to the courier.
               </small>
             </span>
             <span className="radio-dot" />
@@ -214,7 +215,7 @@ function Checkout() {
               <strong>Cash at the gate</strong>
               <small>
                 {canPayCash(subtotal)
-                  ? `Pay ${money(subtotal + DELIVERY_FEE_PESEWAS)} to your rider, including food and delivery.`
+                  ? `Pay ${money(subtotal + DELIVERY_FEE_PESEWAS)} to your courier, including food and delivery.`
                   : "Food orders above GH¢300.00 cannot be paid in cash."}
               </small>
             </span>

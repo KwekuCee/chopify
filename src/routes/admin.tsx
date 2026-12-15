@@ -10,6 +10,10 @@ import {
   ShieldCheck,
   Calendar,
   Globe,
+  KeyRound,
+  Copy,
+  LogOut,
+  Lock,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -24,6 +28,8 @@ import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
+import { getAdminTotpStatusFn, verifyAdminTotpFn } from "@/lib/auth.functions";
+import type { AdminTotpStatus } from "@/lib/auth-types";
 import { toast } from "sonner";
 
 type AuditEntry = {
@@ -50,7 +56,7 @@ const BASE_AUDIT_LOG: AuditEntry[] = [
     actor: "System (runs-offer)",
     orderNumber: "RUN-01",
     event: "Batch run offered & accepted by Yaw",
-    reason: "GH¢4.50 service charge reserved on Rider Credit ledger.",
+    reason: "GH¢4.50 service charge reserved on Courier Credit ledger.",
   },
   {
     id: "aud-3",
@@ -63,7 +69,7 @@ const BASE_AUDIT_LOG: AuditEntry[] = [
   {
     id: "aud-4",
     timestamp: "12:16 GMT",
-    actor: "Yaw (Rider)",
+    actor: "Yaw (Courier)",
     orderNumber: "CH-1045",
     event: "Picked up from Mama’s Chop Bar",
     reason: "Vendor pickup checklist completed.",
@@ -75,14 +81,193 @@ export const Route = createFileRoute("/admin")({
   head: () =>
     pageHead(
       "Coordinator operations dashboard",
-      "Lunch slot controls, live run board, vendor commission ledger, Friday statement generation, and order audit trail.",
+      "Admin 2FA sign-in, lunch slot controls, live run board, vendor commission ledger, and order audit trail.",
     ),
-  component: AdminDashboard,
+  component: AdminRouteGate,
 });
+
+function AdminLoginGate() {
+  const { applyAuthSession } = useChopGate();
+  const [username, setUsername] = useState("admin");
+  const [code, setCode] = useState("");
+  const [totpStatus, setTotpStatus] = useState<AdminTotpStatus | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+  const [verifying, setVerifying] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getAdminTotpStatusFn()
+      .then((res) => {
+        if (!cancelled) setTotpStatus(res);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Could not load admin authenticator status.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingStatus(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleVerifyAuthenticator = async () => {
+    const cleanCode = code.replace(/\D/g, "");
+    if (cleanCode.length !== 6) {
+      toast.error("Enter the 6-digit code from Google or Microsoft Authenticator.");
+      return;
+    }
+    setVerifying(true);
+    try {
+      const session = await verifyAdminTotpFn({
+        data: {
+          username: username.trim(),
+          code: cleanCode,
+        },
+      });
+      applyAuthSession(session);
+      toast.success("Admin authenticator verified.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Invalid authenticator code.");
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  return (
+    <div className="simple-page max-w-xl">
+      <div className="checkout-section">
+        <div className="flex items-center gap-3 mb-4">
+          <span className="brand-icon">
+            <Lock size={20} />
+          </span>
+          <div>
+            <span className="eyebrow mb-1">RESTRICTED OPERATIONS ACCESS</span>
+            <h1>Admin Sign In</h1>
+          </div>
+        </div>
+        <p className="small muted mb-5">
+          Admin access requires your username and a 6-digit verification code from Google
+          Authenticator or Microsoft Authenticator.
+        </p>
+
+        {loadingStatus ? (
+          <p className="small muted">Checking authenticator registration...</p>
+        ) : (
+          <div className="space-y-4">
+            {!totpStatus?.enrolled && totpStatus?.setup ? (
+              <div className="rounded-xl border border-border bg-background p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-xs">First-time Authenticator Setup</strong>
+                  <span className="subtle-tag">SCAN ONCE</span>
+                </div>
+                <p className="small muted">
+                  Scan this QR code with <strong>Google Authenticator</strong> or{" "}
+                  <strong>Microsoft Authenticator</strong>, then enter the 6-digit code below to
+                  complete registration.
+                </p>
+                <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-4">
+                  <img
+                    src={totpStatus.setup.qrDataUrl}
+                    alt="Admin 2FA QR Code for Google or Microsoft Authenticator"
+                    width={190}
+                    height={190}
+                    className="rounded-md"
+                  />
+                  <div className="text-center">
+                    <span className="small muted block">Manual setup key</span>
+                    <div className="mt-1 flex items-center justify-center gap-2">
+                      <code className="rounded bg-muted px-2 py-1 text-xs font-mono font-semibold">
+                        {totpStatus.setup.manualKey}
+                      </code>
+                      <button
+                        type="button"
+                        className="text-button inline-flex items-center gap-1 py-0"
+                        onClick={async () => {
+                          await navigator.clipboard?.writeText(totpStatus.setup!.manualKey);
+                          toast.success("Setup key copied.");
+                        }}
+                      >
+                        <Copy size={12} /> Copy
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="checkout-info my-0">
+                <ShieldCheck size={18} />
+                <span>
+                  Authenticator 2FA is active for <strong>admin</strong>. Open Google Authenticator
+                  or Microsoft Authenticator to get your current 6-digit code.
+                </span>
+              </div>
+            )}
+
+            <div>
+              <label className="auth-phone-label" htmlFor="admin-username">
+                Admin username
+              </label>
+              <input
+                id="admin-username"
+                className="auth-text-input mt-1.5"
+                type="text"
+                autoComplete="username"
+                placeholder="admin"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="auth-phone-label" htmlFor="admin-totp-code">
+                Authenticator 6-digit code
+              </label>
+              <input
+                id="admin-totp-code"
+                className="auth-text-input mt-1.5 font-mono text-lg tracking-widest"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                autoComplete="one-time-code"
+                placeholder="000000"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && code.length === 6) {
+                    void handleVerifyAuthenticator();
+                  }
+                }}
+              />
+            </div>
+
+            <button
+              type="button"
+              className="primary-button w-full"
+              disabled={verifying || !username.trim() || code.length !== 6}
+              onClick={handleVerifyAuthenticator}
+            >
+              <KeyRound size={16} />
+              {verifying ? "Verifying..." : "Verify with Google / Microsoft Authenticator"}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AdminRouteGate() {
+  const { adminAuthenticated } = useChopGate();
+  if (!adminAuthenticated) {
+    return <AdminLoginGate />;
+  }
+  return <AdminDashboard />;
+}
 
 function AdminDashboard() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
-  const { user, openAuthForRole } = useChopGate();
+  const { user, signOutSession } = useChopGate();
   const [tab, setTab] = useState<
     "board" | "ledger" | "audit" | "approvals" | "support" | "settings" | "reports"
   >("board");
@@ -116,7 +301,7 @@ function AdminDashboard() {
     {
       orderNumber: "CH-1042",
       vendor: "Auntie Efua’s Kitchen",
-      rider: "Yaw",
+      courier: "Yaw",
       totalPesewas: 11400,
       column: "prep" as const,
       status: "Awaiting MoMo",
@@ -124,7 +309,7 @@ function AdminDashboard() {
     {
       orderNumber: "CH-1043",
       vendor: "Auntie Efua’s Kitchen",
-      rider: "Yaw",
+      courier: "Yaw",
       totalPesewas: 4400,
       column: "prep" as const,
       status: "Preparing",
@@ -132,7 +317,7 @@ function AdminDashboard() {
     {
       orderNumber: "CH-1044",
       vendor: "The Waakye Spot",
-      rider: "Yaw",
+      courier: "Yaw",
       totalPesewas: 9900,
       column: "gate" as const,
       status: "At gate · Code 7309",
@@ -140,7 +325,7 @@ function AdminDashboard() {
     {
       orderNumber: "CH-1045",
       vendor: "Mama’s Chop Bar",
-      rider: "Kwesi",
+      courier: "Kwesi",
       totalPesewas: 9400,
       column: "done" as const,
       status: "Delivered",
@@ -150,7 +335,7 @@ function AdminDashboard() {
   const userBoardOrders = (userOrders ?? []).map((o) => ({
     orderNumber: o.order_number,
     vendor: catalog.vendors.find((v) => v.id === o.vendor_id)?.name ?? o.vendor_id,
-    rider: "Unassigned (Preview)",
+    courier: "Unassigned (Preview)",
     totalPesewas: o.food_total_pesewas + o.delivery_fee_pesewas,
     column: "prep" as const,
     status: `Preview · Code ${o.handover_code}`,
@@ -179,7 +364,7 @@ function AdminDashboard() {
   });
 
   const totalCommissionReceivable = ledgerRows.reduce((s, r) => s + r.commissionPesewas, 0);
-  const sampleRiderLedgerLiability = computeRiderLedgerBalance([
+  const sampleCourierLedgerLiability = computeRiderLedgerBalance([
     { amountPesewas: 25000 },
     { amountPesewas: -500 },
   ]);
@@ -219,30 +404,24 @@ function AdminDashboard() {
             {PILOT_SITE} · Single board for slots, runs, vendor commission, and immutable audit log.
           </p>
         </div>
-        <span className="status-pill">
-          <LayoutDashboard size={14} />
-          {slotOpen ? "Sitting day · Slot open" : "Recess · Slots closed"}
-        </span>
-      </div>
-
-      {!user && (
-        <div className="portal-auth-banner">
-          <div>
-            <strong>Coordinator / Admin sign-in</strong>
-            <p>
-              Sign in with your coordinator account to manage live lunch slots, commission rates,
-              and review saved preview orders.
-            </p>
-          </div>
+        <div className="ops-controls">
+          <span className="status-pill">
+            <LayoutDashboard size={14} />
+            {slotOpen ? "Sitting day · Slot open" : "Recess · Slots closed"}
+          </span>
           <button
             type="button"
-            className="primary-button shrink-0"
-            onClick={() => openAuthForRole("admin")}
+            className="outline-button"
+            onClick={async () => {
+              await signOutSession();
+              toast.success("Admin session locked.");
+            }}
           >
-            Sign in as Admin
+            <LogOut size={15} />
+            Lock admin
           </button>
         </div>
-      )}
+      </div>
 
       <div className="preview-alert">
         <strong>
@@ -271,13 +450,13 @@ function AdminDashboard() {
           <p>{statementsGenerated ? "Friday 17:30 statements issued" : "Closes Friday 17:30"}</p>
         </div>
         <div className="metric-card">
-          <span>Rider Credit liability (ring-fenced)</span>
-          <b>{money(sampleRiderLedgerLiability)}</b>
+          <span>Courier Credit liability (ring-fenced)</span>
+          <b>{money(sampleCourierLedgerLiability)}</b>
           <p>Sum of ledger deltas matches cached balances · Daily reconcile OK</p>
         </div>
       </div>
 
-      <div className="ops-tabs">
+      <div className="ops-tabs flex-wrap">
         <button
           type="button"
           className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
@@ -413,7 +592,7 @@ function AdminDashboard() {
                   <div className="ops-order" key={o.orderNumber}>
                     <h3>{o.orderNumber}</h3>
                     <p>
-                      {o.vendor} · Rider: {o.rider}
+                      {o.vendor} · Courier: {o.courier}
                     </p>
                     <p>Total: {money(o.totalPesewas)}</p>
                     <span className="status-pill">{o.status}</span>
@@ -428,7 +607,7 @@ function AdminDashboard() {
                   <div className="ops-order" key={o.orderNumber}>
                     <h3>{o.orderNumber}</h3>
                     <p>
-                      {o.vendor} · Rider: {o.rider}
+                      {o.vendor} · Courier: {o.courier}
                     </p>
                     <p>Total: {money(o.totalPesewas)}</p>
                     <span className="status-pill">{o.status}</span>
@@ -443,7 +622,7 @@ function AdminDashboard() {
                   <div className="ops-order" key={o.orderNumber}>
                     <h3>{o.orderNumber}</h3>
                     <p>
-                      {o.vendor} · Rider: {o.rider}
+                      {o.vendor} · Courier: {o.courier}
                     </p>
                     <p>Total: {money(o.totalPesewas)}</p>
                     <span className="status-pill">{o.status}</span>
@@ -540,7 +719,7 @@ function AdminDashboard() {
               onClick={() => {
                 setReconciledOk(true);
                 toast.success(
-                  `Nightly reconciliation passed: ${money(sampleRiderLedgerLiability)} ledger total matches cached rider balances (GH¢0.00 variance).`,
+                  `Nightly reconciliation passed: ${money(sampleCourierLedgerLiability)} ledger total matches cached courier balances (GH¢0.00 variance).`,
                 );
               }}
             >
@@ -584,11 +763,11 @@ function AdminDashboard() {
 
       {tab === "approvals" && (
         <section className="checkout-section">
-          <h2>Vendor, rider &amp; refund approvals</h2>
+          <h2>Vendor, courier &amp; refund approvals</h2>
           <div className="ops-actions flex-wrap">
             {[
               "Approve Auntie Efua vendor",
-              "Suspend rider Yaw",
+              "Suspend courier Yaw",
               "Approve GH¢45 refund",
               "Resolve vendor dispute",
             ].map((action) => (
@@ -666,7 +845,7 @@ function AdminDashboard() {
               Delivery fee <input defaultValue="GH¢4.00" />
             </label>
             <label>
-              Rider minimum credit <input defaultValue="GH¢20.00" />
+              Courier minimum credit <input defaultValue="GH¢20.00" />
             </label>
             <label>
               Vendor commission <input defaultValue="10–15%" />

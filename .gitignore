@@ -20,6 +20,8 @@ dist-ssr
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
+.data/
+.gmp_cache/
 
 # Editor directories and files
 .vscode/*

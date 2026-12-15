@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   AlertCircle,
   UtensilsCrossed,
+  Store,
 } from "lucide-react";
 import {
   BRAND_NAME,
@@ -29,6 +30,12 @@ import {
 import { commission, isPriceParityWarning, money } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
+import { IdentityFields } from "@/components/chopgate/identity-fields";
+import {
+  VendorLocationPicker,
+  type VendorLocationValue,
+} from "@/components/chopgate/vendor-location-picker";
+import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import { toast } from "sonner";
 
 type VendorOrderStatus =
@@ -127,7 +134,7 @@ export const Route = createFileRoute("/vendor")({
   head: () =>
     pageHead(
       "Vendor kitchen portal",
-      "Preview incoming lunch batch orders, prep counts, 11:30 AM cut-off, and weekly commission statements.",
+      "Manage incoming lunch batch orders, shop profile & Google Maps pin, prep counts, and weekly commission statements.",
     ),
   component: VendorPortal,
 });
@@ -135,9 +142,12 @@ export const Route = createFileRoute("/vendor")({
 function VendorPortal() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
   const queryClient = useQueryClient();
-  const { user, openAuthForRole } = useChopGate();
+  const { user, account, openAuthForRole, updateAccountProfile } = useChopGate();
   const [selectedVendorId, setSelectedVendorId] = useState(catalog.vendors[0]?.id ?? "efua");
-  const [tab, setTab] = useState<"orders" | "menu" | "statements">("orders");
+  const isIncompleteVendor = account?.role === "vendor" && !account.profileCompleted;
+  const [tab, setTab] = useState<"orders" | "menu" | "statements" | "profile">(() =>
+    isIncompleteVendor ? "profile" : "orders",
+  );
   const [showTicket, setShowTicket] = useState(false);
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
   const [statusOverrides, setStatusOverrides] = useState<Record<string, VendorOrderStatus>>({});
@@ -150,6 +160,76 @@ function VendorPortal() {
   const [newItemName, setNewItemName] = useState("");
   const [newItemPrice, setNewItemPrice] = useState("");
   const [slotCapacity, setSlotCapacity] = useState<Record<string, number>>({});
+
+  // Vendor onboarding & shop location state
+  const [fullName, setFullName] = useState(account?.fullName ?? "");
+  const [phone, setPhone] = useState(account?.phone ?? "");
+  const [email, setEmail] = useState(account?.email ?? "");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [shopName, setShopName] = useState(account?.vendorProfile?.shopName ?? "");
+  const [shopDescription, setShopDescription] = useState(
+    account?.vendorProfile?.shopDescription ?? "",
+  );
+  const [cuisine, setCuisine] = useState(account?.vendorProfile?.cuisine ?? "Ghanaian local");
+  const [momoNumber, setMomoNumber] = useState(account?.vendorProfile?.momoNumber ?? "");
+  const [momoAccountName, setMomoAccountName] = useState(
+    account?.vendorProfile?.momoAccountName ?? "",
+  );
+  const [shopMenuMode, setShopMenuMode] = useState<"daily" | "weekly">(
+    account?.vendorProfile?.menuMode ?? "daily",
+  );
+  const [dailyCapacity, setDailyCapacity] = useState(account?.vendorProfile?.dailyCapacity ?? 40);
+  const [openingHours, setOpeningHours] = useState(
+    account?.vendorProfile?.openingHours ?? "08:00 – 15:00",
+  );
+  const [ghanaCardId, setGhanaCardId] = useState(account?.vendorProfile?.ghanaCardId ?? "");
+  const [hygieneCertNumber, setHygieneCertNumber] = useState(
+    account?.vendorProfile?.hygieneCertNumber ?? "",
+  );
+  const [hygieneCertExpiry, setHygieneCertExpiry] = useState(
+    account?.vendorProfile?.hygieneCertExpiry ?? "",
+  );
+  const [priceParityDeclared, setPriceParityDeclared] = useState(
+    account?.vendorProfile?.priceParityDeclared ?? false,
+  );
+  const [shopLocation, setShopLocation] = useState<VendorLocationValue>({
+    address: account?.vendorProfile?.shopAddress ?? "",
+    placeId: account?.vendorProfile?.shopPlaceId ?? "",
+    lat: account?.vendorProfile?.shopLat ?? null,
+    lng: account?.vendorProfile?.shopLng ?? null,
+  });
+  const [savingShop, setSavingShop] = useState(false);
+
+  useEffect(() => {
+    if (!account) return;
+    setFullName(account.fullName);
+    setPhone(account.phone);
+    setEmail(account.email);
+    if (account.role === "vendor" && !account.profileCompleted) {
+      setTab("profile");
+    }
+    if (account.vendorProfile) {
+      setShopName(account.vendorProfile.shopName);
+      setShopDescription(account.vendorProfile.shopDescription);
+      setCuisine(account.vendorProfile.cuisine);
+      setMomoNumber(account.vendorProfile.momoNumber);
+      setMomoAccountName(account.vendorProfile.momoAccountName);
+      setShopMenuMode(account.vendorProfile.menuMode);
+      setDailyCapacity(account.vendorProfile.dailyCapacity);
+      setOpeningHours(account.vendorProfile.openingHours);
+      setGhanaCardId(account.vendorProfile.ghanaCardId);
+      setHygieneCertNumber(account.vendorProfile.hygieneCertNumber);
+      setHygieneCertExpiry(account.vendorProfile.hygieneCertExpiry);
+      setPriceParityDeclared(account.vendorProfile.priceParityDeclared);
+      setShopLocation({
+        address: account.vendorProfile.shopAddress,
+        placeId: account.vendorProfile.shopPlaceId,
+        lat: account.vendorProfile.shopLat,
+        lng: account.vendorProfile.shopLng,
+      });
+    }
+  }, [account]);
 
   useEffect(() => {
     setMenuMode(getVendorMenuMode(selectedVendorId));
@@ -220,7 +300,7 @@ function VendorPortal() {
   const rateBps = vendor?.commission_bps ?? 1000;
   const weeklyOrdersCount = activeBatchOrders.length + 12;
   const batchFoodPesewas = activeBatchOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
-  const priorWeekSampleFoodPesewas = 48000; // GH¢480.00 sample prior delivered days
+  const priorWeekSampleFoodPesewas = 48000;
   const weeklyFoodPesewas = batchFoodPesewas + priorWeekSampleFoodPesewas;
   const weeklyCommissionPesewas = commission(weeklyFoodPesewas, rateBps);
 
@@ -274,17 +354,81 @@ function VendorPortal() {
     }
   };
 
+  const handleSaveVendorShop = async () => {
+    if (!account) {
+      openAuthForRole("vendor");
+      return;
+    }
+    if (password && password !== confirmPassword) {
+      toast.error("Passwords do not match.");
+      return;
+    }
+    if (!account.passwordSet && password.length < 8) {
+      toast.error("Set a password of at least 8 characters to finish temporary access.");
+      return;
+    }
+    if (!shopName.trim()) {
+      toast.error("Enter your shop or kitchen name.");
+      return;
+    }
+    if (shopLocation.lat === null || shopLocation.lng === null) {
+      toast.error("Pin your shop location on Google Maps.");
+      return;
+    }
+
+    setSavingShop(true);
+    try {
+      const res = await saveAccountOnboardingFn({
+        data: {
+          fullName: account.fullNameLocked ? undefined : fullName,
+          phone,
+          email,
+          newPassword: password || undefined,
+          vendorProfile: {
+            shopName: shopName.trim(),
+            shopDescription: shopDescription.trim(),
+            cuisine: cuisine.trim(),
+            momoNumber: momoNumber.trim(),
+            momoAccountName: momoAccountName.trim(),
+            menuMode: shopMenuMode,
+            dailyCapacity: Number(dailyCapacity) || 40,
+            openingHours: openingHours.trim(),
+            ghanaCardId: ghanaCardId.trim(),
+            hygieneCertNumber: hygieneCertNumber.trim(),
+            hygieneCertExpiry,
+            shopAddress: shopLocation.address,
+            shopPlaceId: shopLocation.placeId,
+            shopLat: shopLocation.lat,
+            shopLng: shopLocation.lng,
+            priceParityDeclared,
+          },
+        },
+      });
+      if (res.account) {
+        updateAccountProfile(res.account);
+      }
+      setPassword("");
+      setConfirmPassword("");
+      toast.success("Vendor shop profile, password, and map location saved.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save vendor profile.");
+    } finally {
+      setSavingShop(false);
+    }
+  };
+
   return (
     <div className="simple-page">
       <div className="ops-heading">
         <div>
           <span className="eyebrow">VENDOR KITCHEN PORTAL · PILOT PREVIEW</span>
           <h1>
-            {vendor?.name ?? "Kitchen portal"}
+            {account?.vendorProfile?.shopName || vendor?.name || "Kitchen portal"}
             <span className="heading-dot">.</span>
           </h1>
           <p className="page-intro">
-            One lunch batch, clear prep counts, and transparent weekly commission.
+            One lunch batch, clear prep counts, pinned kitchen location, and transparent weekly
+            commission.
           </p>
         </div>
         <div className="ops-controls">
@@ -324,13 +468,13 @@ function VendorPortal() {
         </div>
       </div>
 
-      {!user && (
+      {!user && !account && (
         <div className="portal-auth-banner">
           <div>
-            <strong>Vendor sign-in required for live orders</strong>
+            <strong>Vendor sign-in required for live orders &amp; shop setup</strong>
             <p>
-              Sign in with your approved kitchen account to sync your saved preview orders and
-              confirm MoMo payments.
+              Sign in with your full name and phone number to register your kitchen, pin your shop
+              on Google Maps, and confirm MoMo payments.
             </p>
           </div>
           <button
@@ -340,6 +484,16 @@ function VendorPortal() {
           >
             Sign in as Vendor
           </button>
+        </div>
+      )}
+
+      {isIncompleteVendor && (
+        <div className="preview-alert">
+          <strong>Temporary vendor access — finish your shop &amp; location setup</strong>
+          <p>
+            Complete your password, kitchen details, and pin your shop location on Google Maps in
+            the Shop profile &amp; location tab below.
+          </p>
         </div>
       )}
 
@@ -354,8 +508,8 @@ function VendorPortal() {
               {SLOT_HANDOVER_LABEL} handover
             </strong>
             <small>
-              {PILOT_SITE} · Kitchen MoMo {vendorMomo} · Billing closes Friday 17:30 (grace Mon
-              10:30)
+              {PILOT_SITE} · Kitchen MoMo {account?.vendorProfile?.momoNumber || vendorMomo} ·
+              Billing closes Friday 17:30 (grace Mon 10:30)
             </small>
           </span>
         </div>
@@ -395,6 +549,15 @@ function VendorPortal() {
         </button>
         <button
           type="button"
+          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
+            tab === "profile" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
+          }`}
+          onClick={() => setTab("profile")}
+        >
+          Shop profile &amp; map
+        </button>
+        <button
+          type="button"
           className="outline-button ml-auto"
           onClick={() => setShowTicket(!showTicket)}
         >
@@ -407,7 +570,7 @@ function VendorPortal() {
         <div className="checkout-section">
           <div className="section-heading">
             <h2>Printable Batch Ticket · {SLOT_HANDOVER_LABEL}</h2>
-            <span className="subtle-tag">A4 & 58MM THERMAL PREVIEW</span>
+            <span className="subtle-tag">A4 &amp; 58MM THERMAL PREVIEW</span>
           </div>
           <p className="small muted">
             Drop point: {PILOT_SITE} · Cut-off: {SLOT_CUTOFF_LABEL}
@@ -429,7 +592,7 @@ function VendorPortal() {
                   </td>
                   <td>{o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}</td>
                   <td>{o.notes || "—"}</td>
-                  <td>{o.paymentMode === "momo" ? "MoMo to vendor" : "Cash via rider"}</td>
+                  <td>{o.paymentMode === "momo" ? "MoMo to vendor" : "Cash via courier"}</td>
                 </tr>
               ))}
             </tbody>
@@ -437,7 +600,228 @@ function VendorPortal() {
         </div>
       )}
 
-      {tab === "orders" ? (
+      {tab === "profile" ? (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>
+              <Store size={18} className="inline mr-2 text-primary" />
+              Vendor onboarding, shop details &amp; Google Maps pin
+            </h2>
+            <span className="subtle-tag">
+              {account?.profileCompleted ? "ACTIVE KITCHEN" : "ONBOARDING SETUP"}
+            </span>
+          </div>
+          {!account ? (
+            <div className="portal-auth-banner mb-0">
+              <div>
+                <strong>Sign in as a Vendor to save your shop profile</strong>
+                <p>
+                  Verify your full name and phone number via SMS or Google to configure your shop
+                  details and location pin.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                onClick={() => openAuthForRole("vendor")}
+              >
+                Sign in as Vendor
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <IdentityFields
+                fullName={fullName}
+                onFullNameChange={setFullName}
+                fullNameLocked={account.fullNameLocked}
+                phone={phone}
+                onPhoneChange={setPhone}
+                email={email}
+                onEmailChange={setEmail}
+                password={password}
+                onPasswordChange={setPassword}
+                confirmPassword={confirmPassword}
+                onConfirmPasswordChange={setConfirmPassword}
+                passwordAlreadySet={account.passwordSet}
+              />
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-shop-name">
+                    Shop / Kitchen name
+                  </label>
+                  <input
+                    id="vendor-shop-name"
+                    className="auth-text-input mt-1.5"
+                    placeholder="e.g. Auntie Efua’s Kitchen"
+                    value={shopName}
+                    onChange={(e) => setShopName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-cuisine">
+                    Cuisine &amp; specialty
+                  </label>
+                  <input
+                    id="vendor-cuisine"
+                    className="auth-text-input mt-1.5"
+                    placeholder="e.g. Jollof, Waakye, Banku & Tilapia"
+                    value={cuisine}
+                    onChange={(e) => setCuisine(e.target.value)}
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="auth-phone-label" htmlFor="vendor-description">
+                    Kitchen description
+                  </label>
+                  <textarea
+                    id="vendor-description"
+                    className="mt-1.5"
+                    placeholder="Short description shown to customers before lunch..."
+                    value={shopDescription}
+                    onChange={(e) => setShopDescription(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-momo">
+                    Vendor MoMo number
+                  </label>
+                  <input
+                    id="vendor-momo"
+                    className="auth-text-input mt-1.5"
+                    placeholder="024 000 0000"
+                    value={momoNumber}
+                    onChange={(e) => setMomoNumber(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-momo-name">
+                    MoMo registered account name
+                  </label>
+                  <input
+                    id="vendor-momo-name"
+                    className="auth-text-input mt-1.5"
+                    placeholder="Exact name shown on MoMo prompt"
+                    value={momoAccountName}
+                    onChange={(e) => setMomoAccountName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-menu-mode">
+                    Menu mode
+                  </label>
+                  <select
+                    id="vendor-menu-mode"
+                    value={shopMenuMode}
+                    onChange={(e) =>
+                      setShopMenuMode(e.target.value === "weekly" ? "weekly" : "daily")
+                    }
+                  >
+                    <option value="daily">Daily menu (“Today's menu”)</option>
+                    <option value="weekly">Weekly menu (“On the menu”)</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="auth-phone-label" htmlFor="vendor-capacity">
+                      Daily plate capacity
+                    </label>
+                    <input
+                      id="vendor-capacity"
+                      className="auth-text-input mt-1.5"
+                      type="number"
+                      min={5}
+                      value={dailyCapacity}
+                      onChange={(e) => setDailyCapacity(Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="auth-phone-label" htmlFor="vendor-hours">
+                      Kitchen hours
+                    </label>
+                    <input
+                      id="vendor-hours"
+                      className="auth-text-input mt-1.5"
+                      placeholder="08:00 – 15:00"
+                      value={openingHours}
+                      onChange={(e) => setOpeningHours(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-ghana-card">
+                    Owner Ghana Card / National ID
+                  </label>
+                  <input
+                    id="vendor-ghana-card"
+                    className="auth-text-input mt-1.5"
+                    placeholder="GHA-XXXXXXXXX-X"
+                    value={ghanaCardId}
+                    onChange={(e) => setGhanaCardId(e.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="auth-phone-label" htmlFor="vendor-hygiene-no">
+                      Hygiene / FDA cert #
+                    </label>
+                    <input
+                      id="vendor-hygiene-no"
+                      className="auth-text-input mt-1.5"
+                      placeholder="Certificate number"
+                      value={hygieneCertNumber}
+                      onChange={(e) => setHygieneCertNumber(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="auth-phone-label" htmlFor="vendor-hygiene-exp">
+                      Hygiene cert expiry
+                    </label>
+                    <input
+                      id="vendor-hygiene-exp"
+                      className="auth-text-input mt-1.5"
+                      type="date"
+                      value={hygieneCertExpiry}
+                      onChange={(e) => setHygieneCertExpiry(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="auth-phone-label block">
+                  Pin your shop pickup location on Google Maps
+                </span>
+                <p className="small muted">
+                  Search for your kitchen street/landmark, drag the pin, or click the map so
+                  couriers know exactly where to pick up lunch batches.
+                </p>
+                <VendorLocationPicker value={shopLocation} onChange={setShopLocation} />
+              </div>
+
+              <label className="consent-line">
+                <input
+                  type="checkbox"
+                  checked={priceParityDeclared}
+                  onChange={(e) => setPriceParityDeclared(e.target.checked)}
+                />
+                I declare Chopify prices match my walk-in shop and public menu.
+              </label>
+
+              <div className="ops-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={savingShop}
+                  onClick={handleSaveVendorShop}
+                >
+                  {savingShop ? "Saving shop profile..." : "Save shop profile & location"}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : tab === "orders" ? (
         <>
           <div className="metric-grid">
             <div className="metric-card">
@@ -526,8 +910,8 @@ function VendorPortal() {
                 ) : (
                   <>
                     <Banknote size={14} className="inline mr-1" />
-                    Cash on delivery · Rider collects {money(order.foodTotalPesewas)} food + GH¢4.00
-                    fee and settles with you after the run.
+                    Cash on delivery · Courier collects {money(order.foodTotalPesewas)} food +
+                    GH¢4.00 fee and settles with you after the run.
                   </>
                 )}
               </p>
@@ -574,14 +958,14 @@ function VendorPortal() {
                   <button
                     className="primary-button"
                     onClick={() =>
-                      updateOrderStatus(order.id, "ready", `${order.orderNumber} ready for rider`)
+                      updateOrderStatus(order.id, "ready", `${order.orderNumber} ready for courier`)
                     }
                   >
                     Mark ready for pickup
                   </button>
                 )}
                 {order.status === "ready" && (
-                  <span className="small muted">Ready for 12:15 PM rider pickup</span>
+                  <span className="small muted">Ready for 12:15 PM courier pickup</span>
                 )}
               </div>
             </article>

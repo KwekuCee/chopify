@@ -11,24 +11,27 @@ import {
   ShoppingBag,
 } from "lucide-react";
 import { useState } from "react";
-import { useChopGate, type PortalRole } from "./provider";
+import { useChopGate, type UserPortalRole } from "./provider";
 import { AuthDialog } from "./auth-dialog";
 import { BRAND_NAME, PILOT_SITE, splitBrandParts } from "@/lib/catalog";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { user, cart, openAuthForRole } = useChopGate();
+  const { user, account, adminAuthenticated, cart, openAuthForRole } = useChopGate();
   const [location, setLocation] = useState(false);
   const brand = splitBrandParts(BRAND_NAME);
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
 
-  const currentPageRole: PortalRole = path.startsWith("/vendor")
+  const isAdminPath = path.startsWith("/admin");
+  const currentPageRole: UserPortalRole = path.startsWith("/vendor")
     ? "vendor"
-    : path.startsWith("/rider")
-      ? "rider"
-      : path.startsWith("/admin")
-        ? "admin"
-        : "customer";
+    : path.startsWith("/courier") || path.startsWith("/rider")
+      ? "courier"
+      : "customer";
+
+  const signedInInitial = (account?.fullName || account?.email || user?.email || "Y")
+    .slice(0, 1)
+    .toUpperCase();
 
   return (
     <div className="app-shell">
@@ -101,7 +104,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             {location && (
               <div className="location-popover">
                 <strong>{PILOT_SITE}</strong>
-                <p>Our pilot has one handover point. Meet your rider here at 12:30 PM.</p>
+                <p>Our pilot has one handover point. Meet your courier here at 12:30 PM.</p>
               </div>
             )}
           </div>
@@ -114,9 +117,27 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <ShoppingBag size={20} />
               {cart.length > 0 && <span>{basketCount}</span>}
             </Link>
-            {user ? (
-              <Link to="/account" className="avatar" aria-label="Your account">
-                {(user.email ?? "You").slice(0, 1).toUpperCase()}
+            {isAdminPath ? (
+              adminAuthenticated ? (
+                <span className="avatar" aria-label="Admin signed in">
+                  A
+                </span>
+              ) : (
+                <span className="subtle-tag">ADMIN 2FA</span>
+              )
+            ) : account || user ? (
+              <Link
+                to={
+                  account?.role === "vendor"
+                    ? "/vendor"
+                    : account?.role === "courier"
+                      ? "/courier"
+                      : "/account"
+                }
+                className="avatar"
+                aria-label="Your account"
+              >
+                {signedInInitial}
               </Link>
             ) : (
               <button className="sign-in-button" onClick={() => openAuthForRole(currentPageRole)}>

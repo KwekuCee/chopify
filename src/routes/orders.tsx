@@ -31,7 +31,7 @@ const STATUS_LABELS: Record<string, string> = {
   accepted: "Accepted by kitchen",
   preparing: "Cooking",
   ready: "Ready for pickup",
-  picked_up: "Picked up by rider",
+  picked_up: "Picked up by courier",
   at_gate: "At gate",
   delivered: "Delivered",
 };
@@ -156,15 +156,15 @@ function Orders() {
                   Handover code <strong>{order.handover_code}</strong>
                   <span>
                     Food {money(order.food_total_pesewas)} (
-                    {order.payment_mode === "momo" ? "MoMo to vendor" : "Cash to rider"}) · Delivery{" "}
-                    {money(order.delivery_fee_pesewas)} cash to rider
+                    {order.payment_mode === "momo" ? "MoMo to vendor" : "Cash to courier"}) ·
+                    Delivery {money(order.delivery_fee_pesewas)} cash to courier
                   </span>
                 </div>
                 {order.status === "at_gate" && (
                   <div className="at-gate-view">
                     <QrCode size={54} />
                     <strong>AT THE GATE</strong>
-                    <span>Show code {order.handover_code} to your rider</span>
+                    <span>Show code {order.handover_code} to your courier</span>
                   </div>
                 )}
                 {["preview", "placed", "awaiting_payment", "accepted"].includes(order.status) && (

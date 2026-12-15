@@ -1,0 +1,83 @@
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
+import type { CourierProfileData, UserPortalRole, VendorProfileData } from "./auth-types";
+
+function extractBearerToken(): string | null {
+  const req = getRequest();
+  const header = req?.headers?.get("x-chopify-auth") || req?.headers?.get("authorization");
+  if (!header || !header.startsWith("Bearer ")) return null;
+  return header.slice("Bearer ".length).trim() || null;
+}
+
+export const requestSmsOtpFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { role: UserPortalRole; fullName: string; phone: string }) => data)
+  .handler(async ({ data }) => {
+    const { requestSmsOtp } = await import("./auth.server");
+    return requestSmsOtp(data);
+  });
+
+export const verifySmsOtpFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { role: UserPortalRole; fullName: string; phone: string; code: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { verifySmsOtp } = await import("./auth.server");
+    return verifySmsOtp(data);
+  });
+
+export const passwordSignInFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { role: UserPortalRole; identifier: string; password: string }) => data)
+  .handler(async ({ data }) => {
+    const { signInWithPassword } = await import("./auth.server");
+    return signInWithPassword(data);
+  });
+
+export const googleSessionBridgeFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { role: UserPortalRole; email?: string | undefined; fullName?: string | undefined }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { bridgeGoogleAccount } = await import("./auth.server");
+    return bridgeGoogleAccount(data);
+  });
+
+export const getMyAccountFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getAccountFromToken } = await import("./auth.server");
+  return getAccountFromToken(extractBearerToken());
+});
+
+export const saveAccountOnboardingFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      fullName?: string | undefined;
+      phone?: string | undefined;
+      email?: string | undefined;
+      newPassword?: string | undefined;
+      vendorProfile?: VendorProfileData | undefined;
+      courierProfile?: CourierProfileData | undefined;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { saveAccountOnboarding } = await import("./auth.server");
+    return saveAccountOnboarding(extractBearerToken(), data);
+  });
+
+export const getAdminTotpStatusFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getAdminTotpStatus } = await import("./auth.server");
+  return getAdminTotpStatus();
+});
+
+export const verifyAdminTotpFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { username: string; code: string }) => data)
+  .handler(async ({ data }) => {
+    const { verifyAdminTotpLogin } = await import("./auth.server");
+    return verifyAdminTotpLogin(data);
+  });
+
+export const reverseGeocodeFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { lat: number; lng: number }) => data)
+  .handler(async ({ data }) => {
+    const { reverseGeocodeCoordinates } = await import("./auth.server");
+    return reverseGeocodeCoordinates(data);
+  });

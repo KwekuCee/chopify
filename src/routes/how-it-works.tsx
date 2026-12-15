@@ -5,7 +5,7 @@ export const Route = createFileRoute("/how-it-works")({
   head: () =>
     pageHead(
       `How ${BRAND_NAME} works`,
-      "Choose a local lunch, pre-order before 11:30 and meet your rider at Parliament House main gate.",
+      "Choose a local lunch, pre-order before 11:30 and meet your courier at Parliament House main gate.",
     ),
   component: How,
 });
@@ -25,12 +25,12 @@ function How() {
           {
             Icon: Bike,
             title: "One run. Fresh lunch.",
-            text: "The kitchen cooks your order with the lunch batch. Your rider picks it up for the scheduled run.",
+            text: "The kitchen cooks your order with the lunch batch. Your courier picks it up for the scheduled run.",
           },
           {
             Icon: MapPin,
             title: "Meet us at the gate.",
-            text: "Collect at 12:30 PM at Parliament House main gate. Show your four-digit code and pay GH¢4.00 cash to your rider.",
+            text: "Collect at 12:30 PM at Parliament House main gate. Show your four-digit code and pay GH¢4.00 cash to your courier.",
           },
         ].map(({ Icon, title, text }, i) => (
           <article key={title}>
@@ -44,7 +44,7 @@ function How() {
         ))}
       </div>
       <div className="checkout-info">
-        Pay food directly to the vendor by MoMo, or cash to the rider where available. No platform
+        Pay food directly to the vendor by MoMo, or cash to the courier where available. No platform
         fee. Current screens are a pilot preview; no real lunch is dispatched.
       </div>
       <Link to="/" className="primary-button">

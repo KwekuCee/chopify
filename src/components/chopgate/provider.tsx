@@ -4,12 +4,21 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import type { MenuItem } from "@/lib/catalog";
 import { getCutOffCountdown } from "@/lib/catalog";
+import type {
+  AccountProfile,
+  AuthSessionPayload,
+  PortalRole,
+  UserPortalRole,
+} from "@/lib/auth-types";
+import { setMemoryAuthToken } from "@/lib/auth-memory";
+
+export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
+
 export type CartLine = MenuItem & {
   quantity: number;
   options?: string[];
   itemNotes?: string;
 };
-export type PortalRole = "customer" | "vendor" | "rider" | "admin";
 
 const ROLE_STORAGE_KEY = "chopgate_portal_role";
 
@@ -17,7 +26,8 @@ function readStoredRole(): PortalRole {
   try {
     const raw =
       typeof window !== "undefined" ? window.localStorage.getItem(ROLE_STORAGE_KEY) : null;
-    if (raw === "vendor" || raw === "rider" || raw === "admin" || raw === "customer") return raw;
+    if (raw === "vendor" || raw === "courier" || raw === "admin" || raw === "customer") return raw;
+    if (raw === "rider") return "courier";
   } catch {
     // Ignore storage read errors
   }
@@ -34,6 +44,8 @@ function writeStoredRole(role: PortalRole): void {
 
 type Store = {
   user: User | null;
+  account: AccountProfile | null;
+  adminAuthenticated: boolean;
   ready: boolean;
   cart: CartLine[];
   notes: string;
@@ -43,20 +55,27 @@ type Store = {
   clear: () => void;
   authOpen: boolean;
   setAuthOpen: (open: boolean) => void;
-  authRole: PortalRole;
-  setAuthRole: (role: PortalRole) => void;
+  authRole: UserPortalRole;
+  setAuthRole: (role: UserPortalRole) => void;
   activeRole: PortalRole;
   setActiveRole: (role: PortalRole) => void;
-  openAuthForRole: (role: PortalRole) => void;
+  openAuthForRole: (role: UserPortalRole) => void;
+  applyAuthSession: (payload: AuthSessionPayload) => void;
+  updateAccountProfile: (account: AccountProfile) => void;
+  signOutSession: () => Promise<void>;
 };
+
 const Context = createContext<Store | null>(null);
+
 export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [account, setAccount] = useState<AccountProfile | null>(null);
+  const [adminAuthenticated, setAdminAuthenticated] = useState(false);
   const [ready, setReady] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [notes, setNotes] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
-  const [authRole, setAuthRole] = useState<PortalRole>("customer");
+  const [authRole, setAuthRole] = useState<UserPortalRole>("customer");
   const [activeRole, setActiveRoleState] = useState<PortalRole>(() => readStoredRole());
   const loaded = useRef(false);
 
@@ -65,9 +84,38 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     writeStoredRole(role);
   };
 
-  const openAuthForRole = (role: PortalRole) => {
+  const openAuthForRole = (role: UserPortalRole) => {
     setAuthRole(role);
     setAuthOpen(true);
+  };
+
+  const applyAuthSession = (payload: AuthSessionPayload) => {
+    setMemoryAuthToken(payload.token);
+    if (payload.role === "admin") {
+      setAdminAuthenticated(true);
+      setActiveRole("admin");
+      return;
+    }
+    if (payload.account) {
+      setAccount(payload.account);
+      setActiveRole(payload.account.role);
+    }
+    setAuthOpen(false);
+  };
+
+  const updateAccountProfile = (nextAccount: AccountProfile) => {
+    setAccount(nextAccount);
+    setActiveRole(nextAccount.role);
+  };
+
+  const signOutSession = async () => {
+    setMemoryAuthToken(null);
+    setAccount(null);
+    setAdminAuthenticated(false);
+    setActiveRole("customer");
+    setCart([]);
+    setNotes("");
+    await supabase.auth.signOut();
   };
 
   useEffect(() => {
@@ -82,6 +130,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     });
     return () => data.subscription.unsubscribe();
   }, []);
+
   useEffect(() => {
     let clearedForToday = false;
     const timer = window.setInterval(() => {
@@ -103,6 +152,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     }, 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
   useEffect(() => {
     loaded.current = false;
     if (!user) return;
@@ -125,6 +175,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [user]);
+
   useEffect(() => {
     if (!user || !loaded.current) return;
     const timer = setTimeout(() => {
@@ -137,6 +188,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     }, 400);
     return () => clearTimeout(timer);
   }, [cart, notes, user]);
+
   const add = (item: MenuItem & { options?: string[]; itemNotes?: string }) => {
     if (!item.available) return;
     if (cart[0] && cart[0].vendor_id !== item.vendor_id) {
@@ -166,6 +218,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     );
     toast.success(`${item.name} added to your basket`);
   };
+
   const change = (id: string, delta: number) =>
     setCart((prev) =>
       prev
@@ -174,10 +227,13 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         )
         .filter((line) => line.quantity > 0),
     );
+
   return (
     <Context.Provider
       value={{
         user,
+        account,
+        adminAuthenticated,
         ready,
         cart,
         notes,
@@ -195,12 +251,16 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         activeRole,
         setActiveRole,
         openAuthForRole,
+        applyAuthSession,
+        updateAccountProfile,
+        signOutSession,
       }}
     >
       {children}
     </Context.Provider>
   );
 }
+
 export function useChopGate() {
   const store = useContext(Context);
   if (!store) throw new Error("ChopGateProvider required");

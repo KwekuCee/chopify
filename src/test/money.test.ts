@@ -29,7 +29,8 @@ describe("Chopify business rules", () => {
   });
   it("resolves portal role from custom subdomains", () => {
     expect(resolveSubdomainRole("vendor.chopify.gh")).toBe("vendor");
-    expect(resolveSubdomainRole("rider.chopify.gh")).toBe("rider");
+    expect(resolveSubdomainRole("courier.chopify.gh")).toBe("courier");
+    expect(resolveSubdomainRole("rider.chopify.gh")).toBe("courier");
     expect(resolveSubdomainRole("admin.chopify.gh")).toBe("admin");
     expect(resolveSubdomainRole("chopify.gh")).toBe("customer");
   });

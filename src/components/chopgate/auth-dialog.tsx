@@ -1,31 +1,36 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { LovableMark } from "@lovable.dev/cloud-auth-js/react";
 import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { useChopGate, type PortalRole } from "./provider";
+import { useChopGate, type UserPortalRole } from "./provider";
+import {
+  googleSessionBridgeFn,
+  passwordSignInFn,
+  requestSmsOtpFn,
+  verifySmsOtpFn,
+} from "@/lib/auth.functions";
 import { toast } from "sonner";
-import { Utensils, Store, Bike, LayoutDashboard, UserRound } from "lucide-react";
+import { Store, Bike, UserRound, KeyRound } from "lucide-react";
 
 const ROLE_OPTIONS: Array<{
-  role: PortalRole;
+  role: UserPortalRole;
   label: string;
-  route: "/" | "/vendor" | "/rider" | "/admin";
+  route: "/" | "/account" | "/vendor" | "/courier";
   title: string;
   description: string;
   note: string;
-  icon: typeof Utensils;
+  icon: typeof UserRound;
 }> = [
   {
     role: "customer",
     label: "Customer",
-    route: "/",
+    route: "/account",
     title: "Good lunch starts here.",
     description:
-      "Sign in to save your basket, place scheduled lunch orders, and view your 4-digit handover code.",
-    note: "Phone-code sign-in will be available when the SMS service is connected.",
+      "Enter your full name and phone number to verify with SMS and set up your account.",
+    note: "You will get temporary access to complete your profile and set your password.",
     icon: UserRound,
   },
   {
@@ -34,41 +39,34 @@ const ROLE_OPTIONS: Array<{
     route: "/vendor",
     title: "Vendor kitchen sign in.",
     description:
-      "Sign in to manage batch orders, prep counts, MoMo confirmations, and Friday commission statements.",
-    note: "Approved pilot kitchens receive vendor portal access after coordinator onboarding.",
+      "Enter your full name and phone number to sign in, register your shop details, and pin your kitchen on Google Maps.",
+    note: "You will receive temporary access to complete your shop profile and set a password.",
     icon: Store,
   },
   {
-    role: "rider",
-    label: "Rider",
-    route: "/rider",
-    title: "Rider dispatch sign in.",
+    role: "courier",
+    label: "Courier",
+    route: "/courier",
+    title: "Courier dispatch sign in.",
     description:
-      "Sign in to view Parliament House gate runs, Rider Credit balance, and verify 4-digit handover codes.",
-    note: "Approved riders require at least GH¢20.00 available Rider Credit to go online.",
+      "Enter your full name and phone number to verify via SMS and complete your courier onboarding.",
+    note: "Approved couriers require at least GH¢20.00 available Courier Credit to go online.",
     icon: Bike,
-  },
-  {
-    role: "admin",
-    label: "Admin",
-    route: "/admin",
-    title: "Coordinator & admin sign in.",
-    description:
-      "Sign in to manage lunch slots (11:30 AM cut-off), vendor commission rates, and the order audit trail.",
-    note: "Restricted to authorized operations coordinators.",
-    icon: LayoutDashboard,
   },
 ];
 
 export function AuthDialog() {
-  const { authOpen, setAuthOpen, authRole, setAuthRole, setActiveRole } = useChopGate();
+  const { authOpen, setAuthOpen, authRole, setAuthRole, applyAuthSession } = useChopGate();
+  const [authMode, setAuthMode] = useState<"otp" | "password">("otp");
   const [busy, setBusy] = useState(false);
+  const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
-  const [otpAttempts, setOtpAttempts] = useState(0);
-  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+  const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -81,34 +79,154 @@ export function AuthDialog() {
   }, [resendSeconds]);
 
   const currentRole = ROLE_OPTIONS.find((r) => r.role === authRole) ?? ROLE_OPTIONS[0]!;
+  const RoleIcon = currentRole.icon;
 
-  const signIn = async (provider: "google" | "lovable") => {
+  const resetOtpFlow = () => {
+    setOtpSent(false);
+    setOtp(["", "", "", "", "", ""]);
+    setPreviewOtpCode(null);
+    setResendSeconds(0);
+  };
+
+  const completeSession = async (
+    session: Awaited<ReturnType<typeof verifySmsOtpFn>>,
+    successMessage: string,
+  ) => {
+    applyAuthSession(session);
+    if (!hasSupabaseConfig()) {
+      await supabase.auth.setSession({
+        access_token: session.token,
+        refresh_token: "preview-refresh-token",
+      });
+    }
+    toast.success(successMessage);
+    resetOtpFlow();
+
+    if (session.role === "vendor") {
+      void navigate({ to: "/vendor" });
+    } else if (session.role === "courier") {
+      void navigate({ to: "/courier" });
+    } else if (session.account && !session.account.profileCompleted) {
+      void navigate({ to: "/account" });
+    }
+  };
+
+  const handleSendOtp = async () => {
+    if (fullName.trim().length < 2) {
+      toast.error("Please enter your full name before requesting an SMS code.");
+      return;
+    }
+    if (phone.replace(/\D/g, "").length < 9) {
+      toast.error("Enter a valid 9-digit Ghana phone number.");
+      return;
+    }
+
     setBusy(true);
     try {
-      setActiveRole(currentRole.role);
-      if (!hasSupabaseConfig()) {
-        await supabase.auth.setSession({
-          access_token: `preview-${currentRole.role}-${provider}-token`,
-          refresh_token: "preview-refresh-token",
-        });
-        toast.success(`Signed in to ${currentRole.label} preview.`);
-        if (currentRole.route !== "/") {
-          void navigate({ to: currentRole.route });
-        }
-        return;
-      }
-      const result = await lovable.auth.signInWithOAuth(provider, {
-        redirect_uri: `${window.location.origin}${currentRole.route}`,
+      const res = await requestSmsOtpFn({
+        data: {
+          role: currentRole.role,
+          fullName: fullName.trim(),
+          phone,
+        },
       });
-      if (result.error) toast.error("Sign-in did not finish. Please try again.");
-    } catch {
-      toast.error("Sign-in could not connect. Please try again.");
+      setOtpSent(true);
+      setOtp(["", "", "", "", "", ""]);
+      setResendSeconds(30);
+      if (res.delivery === "preview" && res.previewCode) {
+        setPreviewOtpCode(res.previewCode);
+        toast.success(`Preview SMS code: ${res.previewCode}`);
+      } else {
+        setPreviewOtpCode(null);
+        toast.success("SMS verification code sent via Notify Bulk SMS.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not send SMS code.");
     } finally {
       setBusy(false);
     }
   };
 
-  const RoleIcon = currentRole.icon;
+  const handleVerifyOtp = async () => {
+    const code = otp.join("");
+    if (code.length !== 6) return;
+    setBusy(true);
+    try {
+      const session = await verifySmsOtpFn({
+        data: {
+          role: currentRole.role,
+          fullName: fullName.trim(),
+          phone,
+          code,
+        },
+      });
+      const needsOnboarding = !session.account?.profileCompleted;
+      await completeSession(
+        session,
+        needsOnboarding
+          ? "Temporary access granted. Complete your profile and set your password."
+          : `Signed in as ${currentRole.label}.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Invalid SMS code.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordSignIn = async () => {
+    if (!identifier.trim() || !password) {
+      toast.error("Enter your phone or email and password.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const session = await passwordSignInFn({
+        data: {
+          role: currentRole.role,
+          identifier: identifier.trim(),
+          password,
+        },
+      });
+      await completeSession(session, `Signed in as ${currentRole.label}.`);
+      setPassword("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Sign-in failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signInWithGoogle = async () => {
+    setBusy(true);
+    try {
+      if (!hasSupabaseConfig()) {
+        const session = await googleSessionBridgeFn({
+          data: {
+            role: currentRole.role,
+            email: `google.${currentRole.role}@chopify.gh`,
+            fullName: fullName.trim() || undefined,
+          },
+        });
+        await completeSession(session, "Signed in with Google.");
+        return;
+      }
+      const targetRoute =
+        currentRole.role === "vendor"
+          ? "/vendor"
+          : currentRole.role === "courier"
+            ? "/courier"
+            : "/account";
+      const result = await lovable.auth.signInWithOAuth("google", {
+        redirect_uri: `${window.location.origin}${targetRoute}`,
+      });
+      if (result.error) toast.error("Google sign-in did not finish. Please try again.");
+    } catch {
+      toast.error("Google sign-in could not connect. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Dialog open={authOpen} onOpenChange={setAuthOpen}>
@@ -127,7 +245,10 @@ export function AuthDialog() {
                 role="tab"
                 aria-selected={selected}
                 className={`role-pill${selected ? " selected" : ""}`}
-                onClick={() => setAuthRole(opt.role)}
+                onClick={() => {
+                  setAuthRole(opt.role);
+                  resetOtpFlow();
+                }}
               >
                 <Icon size={14} />
                 {opt.label}
@@ -137,13 +258,41 @@ export function AuthDialog() {
         </div>
         <DialogTitle>{currentRole.title}</DialogTitle>
         <DialogDescription>{currentRole.description}</DialogDescription>
-        {lockedUntil && lockedUntil > Date.now() ? (
-          <div className="preview-alert">
-            <strong>Sign-in temporarily locked</strong>
-            <p>Too many attempts. Try again in 15 minutes.</p>
-          </div>
-        ) : (
+
+        <div className="auth-mode-switch" role="tablist" aria-label="Sign-in method">
+          <button
+            type="button"
+            className={authMode === "otp" ? "selected" : ""}
+            onClick={() => setAuthMode("otp")}
+          >
+            SMS Verification
+          </button>
+          <button
+            type="button"
+            className={authMode === "password" ? "selected" : ""}
+            onClick={() => setAuthMode("password")}
+          >
+            <KeyRound size={13} />
+            Password
+          </button>
+        </div>
+
+        {authMode === "otp" ? (
           <>
+            <label className="auth-phone-label" htmlFor="auth-full-name">
+              Full name
+            </label>
+            <input
+              id="auth-full-name"
+              className="auth-text-input"
+              type="text"
+              autoComplete="name"
+              placeholder="e.g. Kwame Mensah"
+              value={fullName}
+              disabled={otpSent}
+              onChange={(event) => setFullName(event.target.value)}
+            />
+
             <label className="auth-phone-label" htmlFor="auth-phone">
               Ghana phone number
             </label>
@@ -155,12 +304,19 @@ export function AuthDialog() {
                 autoComplete="tel"
                 placeholder="24 123 4567"
                 value={phone}
+                disabled={otpSent}
                 onChange={(event) => setPhone(event.target.value.replace(/[^0-9 ]/g, ""))}
               />
             </div>
+
             {otpSent && (
               <>
                 <label className="auth-phone-label">Enter the 6-digit SMS code</label>
+                {previewOtpCode && (
+                  <p className="small muted">
+                    Preview SMS code (Notify API key not set): <strong>{previewOtpCode}</strong>
+                  </p>
+                )}
                 <div className="otp-grid">
                   {otp.map((digit, index) => (
                     <input
@@ -179,62 +335,83 @@ export function AuthDialog() {
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={otp.join("").length !== 6}
-                  onClick={() => {
-                    if (otp.join("") !== "123456") {
-                      const next = otpAttempts + 1;
-                      setOtpAttempts(next);
-                      if (next >= 3) setLockedUntil(Date.now() + 15 * 60 * 1000);
-                      else toast.error(`${3 - next} OTP attempt${3 - next === 1 ? "" : "s"} left.`);
-                      return;
-                    }
-                    void signIn("lovable");
-                  }}
+                  disabled={busy || otp.join("").length !== 6}
+                  onClick={handleVerifyOtp}
                 >
-                  Verify &amp; sign in
+                  Verify &amp; continue
                 </button>
               </>
             )}
+
             {!otpSent ? (
               <button
                 type="button"
-                className="outline-button"
-                disabled={phone.replace(/\D/g, "").length < 9}
-                onClick={() => {
-                  setOtpSent(true);
-                  setResendSeconds(30);
-                  toast.success("Preview SMS code: 123456");
-                }}
+                className="primary-button"
+                disabled={busy || fullName.trim().length < 2 || phone.replace(/\D/g, "").length < 9}
+                onClick={handleSendOtp}
               >
                 Send SMS code
               </button>
             ) : resendSeconds > 0 ? (
-              <p className="small muted">Resend available in {resendSeconds}s</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="small muted">Resend available in {resendSeconds}s</p>
+                <button type="button" className="text-button" onClick={resetOtpFlow}>
+                  Change details
+                </button>
+              </div>
             ) : (
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => {
-                  setResendSeconds(30);
-                  setOtp(["", "", "", "", "", ""]);
-                  toast.success("A new preview SMS code was sent: 123456");
-                }}
-              >
-                Resend SMS code
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  onClick={handleSendOtp}
+                >
+                  Resend SMS code
+                </button>
+                <button type="button" className="text-button" onClick={resetOtpFlow}>
+                  Change details
+                </button>
+              </div>
             )}
           </>
+        ) : (
+          <>
+            <label className="auth-phone-label" htmlFor="auth-identifier">
+              Phone number or email
+            </label>
+            <input
+              id="auth-identifier"
+              className="auth-text-input"
+              type="text"
+              placeholder="+233 24 123 4567 or email"
+              value={identifier}
+              onChange={(event) => setIdentifier(event.target.value)}
+            />
+            <label className="auth-phone-label" htmlFor="auth-password">
+              Password
+            </label>
+            <input
+              id="auth-password"
+              className="auth-text-input"
+              type="password"
+              autoComplete="current-password"
+              placeholder="Enter your password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+            <button
+              type="button"
+              className="primary-button"
+              disabled={busy || !identifier.trim() || !password}
+              onClick={handlePasswordSignIn}
+            >
+              Sign in
+            </button>
+          </>
         )}
-        {(currentRole.role === "admin" ||
-          currentRole.role === "rider" ||
-          currentRole.role === "vendor") && (
-          <p className="small muted">
-            {currentRole.role === "admin"
-              ? "Coordinator/admin accounts require 2FA."
-              : "Partner accounts support optional vendor or rider PIN fallback."}
-          </p>
-        )}
-        <button className="google-button" disabled={busy} onClick={() => signIn("google")}>
+
+        <button className="google-button" disabled={busy} onClick={signInWithGoogle}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
             <path
               fill="#4285F4"
@@ -253,11 +430,7 @@ export function AuthDialog() {
               d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
             />
           </svg>
-          Continue with Google as {currentRole.label}
-        </button>
-        <button className="outline-button" disabled={busy} onClick={() => signIn("lovable")}>
-          <LovableMark className="size-[18px]" />
-          Continue with Lovable as {currentRole.label}
+          Continue with Google
         </button>
         <p className="small muted">{currentRole.note}</p>
       </DialogContent>

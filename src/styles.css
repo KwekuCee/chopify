@@ -1621,7 +1621,7 @@ p {
 }
 .role-switcher {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 .role-pill {
@@ -1638,7 +1638,43 @@ p {
   font-size: 11px;
   font-weight: 600;
 }
+.auth-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+}
+.auth-mode-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.auth-mode-switch button.selected {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px oklch(0.15 0.01 25 / 0.06);
+}
 .auth-phone-label { font-size: 12px; font-weight: 700; }
+.auth-text-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  padding: 11px 12px;
+  outline: none;
+}
+.auth-text-input:focus {
+  border-color: var(--primary);
+}
 .auth-phone { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .auth-phone span { padding: 12px; background: var(--muted); font-weight: 800; }
 .auth-phone input { width: 100%; border: 0; background: var(--background); padding: 12px; outline: none; }

@@ -87,7 +87,7 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
           </div>
           <div>
             <span>
-              Delivery fee <span className="cash-label">Cash to rider</span>
+              Delivery fee <span className="cash-label">Cash to courier</span>
             </span>
             <strong>{money(400)}</strong>
           </div>
@@ -123,7 +123,7 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
           <p>
             You pay what you’d pay at the shop.
             <br />
-            Just add GH¢4.00 cash for your rider.
+            Just add GH¢4.00 cash for your courier.
           </p>
         </div>
       </div>
