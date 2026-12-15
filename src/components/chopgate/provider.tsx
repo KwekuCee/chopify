@@ -3,7 +3,12 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import type { MenuItem } from "@/lib/catalog";
-export type CartLine = MenuItem & { quantity: number };
+import { getCutOffCountdown } from "@/lib/catalog";
+export type CartLine = MenuItem & {
+  quantity: number;
+  options?: string[];
+  itemNotes?: string;
+};
 export type PortalRole = "customer" | "vendor" | "rider" | "admin";
 
 const ROLE_STORAGE_KEY = "chopgate_portal_role";
@@ -33,7 +38,7 @@ type Store = {
   cart: CartLine[];
   notes: string;
   setNotes: (notes: string) => void;
-  add: (item: MenuItem) => void;
+  add: (item: MenuItem & { options?: string[]; itemNotes?: string }) => void;
   change: (id: string, delta: number) => void;
   clear: () => void;
   authOpen: boolean;
@@ -78,6 +83,27 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, []);
   useEffect(() => {
+    let clearedForToday = false;
+    const timer = window.setInterval(() => {
+      const countdown = getCutOffCountdown();
+      if (!countdown.isClosed || clearedForToday) return;
+      clearedForToday = true;
+      setCart((current) => {
+        if (current.length) {
+          toast.warning("The 11:30 AM cut-off has passed. Your basket was cleared.");
+        }
+        return [];
+      });
+      setNotes("");
+      try {
+        window.localStorage.setItem("chopgate_cart_cleared_at", new Date().toISOString());
+      } catch {
+        // Storage can be unavailable; the in-memory cart still works.
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
     loaded.current = false;
     if (!user) return;
     let cancelled = false;
@@ -98,7 +124,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user]);
   useEffect(() => {
     if (!user || !loaded.current) return;
     const timer = setTimeout(() => {
@@ -110,14 +136,19 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         });
     }, 400);
     return () => clearTimeout(timer);
-  }, [cart, notes, user?.id]);
-  const add = (item: MenuItem) => {
+  }, [cart, notes, user]);
+  const add = (item: MenuItem & { options?: string[]; itemNotes?: string }) => {
     if (!item.available) return;
     if (cart[0] && cart[0].vendor_id !== item.vendor_id) {
       toast.info("One kitchen per order. Clear your basket to try another.");
       return;
     }
-    const existing = cart.find((line) => line.id === item.id);
+    const existing = cart.find(
+      (line) =>
+        line.id === item.id &&
+        JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
+        (line.itemNotes ?? "") === (item.itemNotes ?? ""),
+    );
     if (existing && existing.quantity >= 20) {
       toast.info("Maximum 20 of one meal.");
       return;
@@ -125,7 +156,11 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     setCart((prev) =>
       existing
         ? prev.map((line) =>
-            line.id === item.id ? { ...line, quantity: line.quantity + 1 } : line,
+            line.id === item.id &&
+            JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
+            (line.itemNotes ?? "") === (item.itemNotes ?? "")
+              ? { ...line, quantity: line.quantity + 1 }
+              : line,
           )
         : [...prev, { ...item, quantity: 1 }],
     );

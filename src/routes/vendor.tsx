@@ -147,6 +147,9 @@ function VendorPortal() {
   const [menuMode, setMenuMode] = useState<VendorMenuMode>(() =>
     getVendorMenuMode(selectedVendorId),
   );
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemPrice, setNewItemPrice] = useState("");
+  const [slotCapacity, setSlotCapacity] = useState<Record<string, number>>({});
 
   useEffect(() => {
     setMenuMode(getVendorMenuMode(selectedVendorId));
@@ -599,6 +602,56 @@ function VendorPortal() {
             Toggle items sold out to remove them from customer ordering right away. Price increases
             above 10% in a week raise a coordinator parity warning.
           </p>
+          <div className="checkout-section">
+            <h3>Add a dish</h3>
+            <div className="ops-form">
+              <input
+                value={newItemName}
+                onChange={(event) => setNewItemName(event.target.value)}
+                placeholder="Dish name"
+                aria-label="New dish name"
+              />
+              <input
+                value={newItemPrice}
+                onChange={(event) => setNewItemPrice(event.target.value)}
+                placeholder="Price in GH¢"
+                inputMode="decimal"
+                aria-label="New dish price"
+              />
+              <input type="file" accept="image/*" aria-label="Dish photo" />
+              <button
+                type="button"
+                className="primary-button"
+                onClick={async () => {
+                  const price = Math.round(Number(newItemPrice) * 100);
+                  if (!newItemName.trim() || price <= 0) {
+                    toast.error("Enter a dish name and valid price.");
+                    return;
+                  }
+                  const id = `${selectedVendorId}-${newItemName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Date.now()}`;
+                  const { error } = await supabase.from("menu_items").insert({
+                    id,
+                    vendor_id: selectedVendorId,
+                    name: newItemName.trim(),
+                    description: "Vendor-created dish",
+                    price_pesewas: price,
+                    category: "Local dishes",
+                    image_key: "jollof",
+                    available: true,
+                  });
+                  if (error) toast.error(error.message);
+                  else {
+                    setNewItemName("");
+                    setNewItemPrice("");
+                    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                    toast.success("Dish added to the menu.");
+                  }
+                }}
+              >
+                Add item
+              </button>
+            </div>
+          </div>
           {vendorItems.map((item) => {
             const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
             const draftPesewas = Math.round(Number(draftValue || 0) * 100);
@@ -641,6 +694,36 @@ function VendorPortal() {
                     onClick={() => updateItemPrice(item.id, item.price_pesewas, item.name)}
                   >
                     Update shop price (GH¢)
+                  </button>
+                </div>
+                <div className="ops-form">
+                  <input
+                    type="number"
+                    min="0"
+                    value={slotCapacity[item.id] ?? item.stock_limit ?? ""}
+                    onChange={(event) =>
+                      setSlotCapacity((prev) => ({
+                        ...prev,
+                        [item.id]: Number(event.target.value),
+                      }))
+                    }
+                    aria-label={`Daily slot capacity for ${item.name}`}
+                  />
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={async () => {
+                      const stockLimit = slotCapacity[item.id];
+                      if (stockLimit === undefined) return;
+                      const { error } = await supabase
+                        .from("menu_items")
+                        .update({ stock_limit: stockLimit })
+                        .eq("id", item.id);
+                      if (error) toast.error(error.message);
+                      else toast.success(`Daily slot capacity set to ${stockLimit}.`);
+                    }}
+                  >
+                    Save daily slot capacity
                   </button>
                 </div>
                 {willWarnParity && (

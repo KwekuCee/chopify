@@ -11,10 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as HelpRouteImport } from './routes/help'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
 import { Route as OrdersRouteImport } from './routes/orders'
+import { Route as RiderRouteImport } from './routes/rider'
+import { Route as VendorRouteImport } from './routes/vendor'
 import { Route as VendorsVendorIdRouteImport } from './routes/vendors.$vendorId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -25,6 +28,11 @@ const IndexRoute = IndexRouteImport.update({
 const AccountRoute = AccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CheckoutRoute = CheckoutRouteImport.update({
@@ -47,6 +55,16 @@ const OrdersRoute = OrdersRouteImport.update({
   path: '/orders',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RiderRoute = RiderRouteImport.update({
+  id: '/rider',
+  path: '/rider',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VendorRoute = VendorRouteImport.update({
+  id: '/vendor',
+  path: '/vendor',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VendorsVendorIdRoute = VendorsVendorIdRouteImport.update({
   id: '/vendors/$vendorId',
   path: '/vendors/$vendorId',
@@ -56,29 +74,38 @@ const VendorsVendorIdRoute = VendorsVendorIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/admin': typeof AdminRoute
   '/checkout': typeof CheckoutRoute
   '/help': typeof HelpRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
+  '/rider': typeof RiderRoute
+  '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/admin': typeof AdminRoute
   '/checkout': typeof CheckoutRoute
   '/help': typeof HelpRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
+  '/rider': typeof RiderRoute
+  '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/admin': typeof AdminRoute
   '/checkout': typeof CheckoutRoute
   '/help': typeof HelpRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
+  '/rider': typeof RiderRoute
+  '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
 }
 export interface FileRouteTypes {
@@ -86,38 +113,50 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/account'
+    | '/admin'
     | '/checkout'
     | '/help'
     | '/how-it-works'
     | '/orders'
+    | '/rider'
+    | '/vendor'
     | '/vendors/$vendorId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/account'
+    | '/admin'
     | '/checkout'
     | '/help'
     | '/how-it-works'
     | '/orders'
+    | '/rider'
+    | '/vendor'
     | '/vendors/$vendorId'
   id:
     | '__root__'
     | '/'
     | '/account'
+    | '/admin'
     | '/checkout'
     | '/help'
     | '/how-it-works'
     | '/orders'
+    | '/rider'
+    | '/vendor'
     | '/vendors/$vendorId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
+  AdminRoute: typeof AdminRoute
   CheckoutRoute: typeof CheckoutRoute
   HelpRoute: typeof HelpRoute
   HowItWorksRoute: typeof HowItWorksRoute
   OrdersRoute: typeof OrdersRoute
+  RiderRoute: typeof RiderRoute
+  VendorRoute: typeof VendorRoute
   VendorsVendorIdRoute: typeof VendorsVendorIdRoute
 }
 
@@ -135,6 +174,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account'
       preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/checkout': {
@@ -165,6 +211,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrdersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/rider': {
+      id: '/rider'
+      path: '/rider'
+      fullPath: '/rider'
+      preLoaderRoute: typeof RiderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vendor': {
+      id: '/vendor'
+      path: '/vendor'
+      fullPath: '/vendor'
+      preLoaderRoute: typeof VendorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vendors/$vendorId': {
       id: '/vendors/$vendorId'
       path: '/vendors/$vendorId'
@@ -178,10 +238,13 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  AdminRoute: AdminRoute,
   CheckoutRoute: CheckoutRoute,
   HelpRoute: HelpRoute,
   HowItWorksRoute: HowItWorksRoute,
   OrdersRoute: OrdersRoute,
+  RiderRoute: RiderRoute,
+  VendorRoute: VendorRoute,
   VendorsVendorIdRoute: VendorsVendorIdRoute,
 }
 export const routeTree = rootRouteImport

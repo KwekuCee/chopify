@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import {
   Search,
   ArrowRight,
@@ -19,6 +20,7 @@ import {
   getVendorMenuSchedule,
   vendorImage,
   pageHead,
+  getCutOffCountdown,
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -52,6 +54,11 @@ export const Route = createFileRoute("/")({
 });
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
+  const [countdown, setCountdown] = useState(() => getCutOffCountdown());
+  useEffect(() => {
+    const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const { add } = useChopGate();
@@ -151,7 +158,7 @@ function Home() {
           </div>
           <span className="cutoff-pill">
             <Clock3 size={14} />
-            Order cut-off · 11:30 AM
+            {countdown.label}
           </span>
         </div>
         <section className="usual-section">
