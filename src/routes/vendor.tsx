@@ -506,7 +506,11 @@ function VendorPortal() {
 
   const handleSaveVendorShop = async () => {
     if (!account) {
-      openAuthForRole("vendor");
+      openAuthForRole("vendor", "signin");
+      return;
+    }
+    if (!email.trim()) {
+      toast.error("Enter your email address to activate permanent access and confirmation email.");
       return;
     }
     if (password && password !== confirmPassword) {
@@ -532,7 +536,7 @@ function VendorPortal() {
         data: {
           fullName: account.fullNameLocked ? undefined : fullName,
           phone,
-          email,
+          email: email.trim(),
           newPassword: password || undefined,
           vendorProfile: {
             shopName: shopName.trim(),
@@ -559,7 +563,13 @@ function VendorPortal() {
       }
       setPassword("");
       setConfirmPassword("");
-      toast.success("Vendor shop profile, password, and map location saved.");
+      if (res.welcomeEmail?.sent) {
+        toast.success(`Vendor shop saved & confirmation email sent to ${res.welcomeEmail.to}.`);
+      } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
+        toast.warning(res.welcomeEmail.message);
+      } else {
+        toast.success("Vendor shop profile, email, password, and map location saved.");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save vendor profile.");
     } finally {

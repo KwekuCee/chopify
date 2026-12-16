@@ -121,6 +121,16 @@ export const checkMnotifySmsBalanceFn = createServerFn({ method: "GET" }).handle
   return checkMnotifySmsBalance(extractBearerToken());
 });
 
+export const resendWelcomeEmailFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { resendWelcomeEmail } = await import("./auth.server");
+  return resendWelcomeEmail(extractBearerToken());
+});
+
+export const getResendEmailStatusFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getResendEmailStatus } = await import("./auth.server");
+  return getResendEmailStatus(extractBearerToken());
+});
+
 export const reverseGeocodeFn = createServerFn({ method: "POST" })
   .inputValidator((data: { lat: number; lng: number }) => data)
   .handler(async ({ data }) => {

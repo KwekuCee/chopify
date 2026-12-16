@@ -33,6 +33,7 @@ import {
   ExternalLink,
   RotateCcw,
   Megaphone,
+  MailCheck,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
@@ -43,6 +44,7 @@ import {
   checkMnotifySmsBalanceFn,
   getAdminTotpStatusFn,
   getAuthenticatedAdminQrSetupFn,
+  getResendEmailStatusFn,
   resetAdminTotpWithPasscodeFn,
   rotateAuthenticatedAdminTotpFn,
   setAdminRecoveryPasscodeFn,
@@ -383,6 +385,13 @@ function AdminDashboard() {
     queryFn: () => getAdminDashboardDataFn(),
     refetchInterval: 10_000,
     retry: 1,
+  });
+
+  const { data: resendStatus } = useQuery({
+    queryKey: ["admin-resend-status"],
+    queryFn: () => getResendEmailStatusFn(),
+    enabled: adminTab === "settings",
+    staleTime: 30_000,
   });
 
   // Admin 2FA QR & backup passcode state (Settings tab)
@@ -2377,6 +2386,15 @@ function AdminDashboard() {
                   {balanceResult.bonus !== null ? ` (Bonus: ${balanceResult.bonus})` : ""}
                 </span>
               )}
+            </div>
+            <div className="checkout-info mt-4 mb-0">
+              <MailCheck size={18} />
+              <span>
+                <strong>Resend Welcome Email:</strong>{" "}
+                {resendStatus?.configured
+                  ? `Active (From: ${resendStatus.fromEmail}) — sends branded Chopify confirmation emails when accounts complete permanent setup.`
+                  : "Preview mode (add RESEND_API_KEY and optional RESEND_FROM_EMAIL in Environment Secrets to send live confirmation emails)."}
+              </span>
             </div>
           </section>
 

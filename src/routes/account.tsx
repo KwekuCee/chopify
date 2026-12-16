@@ -11,11 +11,13 @@ import {
   CheckCircle2,
   Clock3,
   Building2,
+  MailCheck,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
-import { saveAccountOnboardingFn } from "@/lib/auth.functions";
+import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
+import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -58,6 +60,8 @@ function Account() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [welcomeNotice, setWelcomeNotice] = useState<WelcomeEmailResult | null>(null);
 
   useEffect(() => {
     if (account) {
@@ -88,7 +92,11 @@ function Account() {
 
   const handleSaveProfile = async () => {
     if (!account) {
-      toast.info("Sign in via SMS or Google above first to save your account credentials.");
+      toast.info("Register or sign in first to save your account credentials.");
+      return;
+    }
+    if (!email.trim()) {
+      toast.error("Enter your email address to activate permanent access and confirmation email.");
       return;
     }
     if (password && password !== confirmPassword) {
@@ -105,7 +113,7 @@ function Account() {
         data: {
           fullName: account.fullNameLocked ? undefined : fullName,
           phone,
-          email,
+          email: email.trim(),
           newPassword: password || undefined,
           customerPreferences: {
             defaultDeliveryType,
@@ -118,13 +126,46 @@ function Account() {
       if (res.account) {
         updateAccountProfile(res.account);
       }
+      if (res.welcomeEmail) {
+        setWelcomeNotice(res.welcomeEmail);
+      }
       setPassword("");
       setConfirmPassword("");
-      toast.success("Account details, delivery preference, and password saved.");
+      if (res.welcomeEmail?.sent) {
+        toast.success(
+          `Permanent access active! Confirmation email sent to ${res.welcomeEmail.to}.`,
+        );
+      } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
+        toast.warning(res.welcomeEmail.message);
+      } else if (res.welcomeEmail?.channel === "preview") {
+        toast.success(
+          "Account saved! Add RESEND_API_KEY on the server to send live welcome emails.",
+        );
+      } else {
+        toast.success("Account details, delivery preference, and password saved.");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save profile.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResendWelcomeEmail = async () => {
+    setResendingEmail(true);
+    try {
+      const res = await resendWelcomeEmailFn();
+      updateAccountProfile(res.account);
+      setWelcomeNotice(res.welcomeEmail);
+      if (res.welcomeEmail.sent) {
+        toast.success(`Chopify confirmation email sent to ${res.welcomeEmail.to}.`);
+      } else {
+        toast.warning(res.welcomeEmail.message);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not send confirmation email.");
+    } finally {
+      setResendingEmail(false);
     }
   };
 
@@ -153,10 +194,23 @@ function Account() {
             : "Sign in as a customer, vendor, or courier using SMS verification or Google."}
         </p>
         {!isSignedIn ? (
-          <button className="primary-button" onClick={() => openAuthForRole("customer")}>
-            Sign in
-            <ArrowRight size={18} />
-          </button>
+          <div className="ops-actions mt-0 flex-wrap">
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => openAuthForRole("customer", "signin")}
+            >
+              Sign in
+              <ArrowRight size={18} />
+            </button>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => openAuthForRole("customer", "register")}
+            >
+              Register new account
+            </button>
+          </div>
         ) : (
           <button
             className="outline-button"
@@ -262,6 +316,17 @@ function Account() {
             >
               {saving ? "Saving..." : "Save account & delivery details"}
             </button>
+            {account.profileCompleted && account.email && (
+              <button
+                type="button"
+                className="outline-button"
+                disabled={resendingEmail}
+                onClick={handleResendWelcomeEmail}
+              >
+                <MailCheck size={16} />
+                {resendingEmail ? "Sending confirmation..." : "Resend confirmation email"}
+              </button>
+            )}
             {account.role === "vendor" && (
               <Link to="/vendor" className="outline-button">
                 <Store size={16} />
@@ -275,6 +340,17 @@ function Account() {
               </Link>
             )}
           </div>
+
+          {(welcomeNotice || account.welcomeEmailSentAt) && (
+            <div className="checkout-info mt-4 mb-0">
+              <MailCheck size={18} />
+              <span>
+                {welcomeNotice
+                  ? welcomeNotice.message
+                  : `Chopify welcome & confirmation email sent to ${account.email}.`}
+              </span>
+            </div>
+          )}
         </section>
       )}
 

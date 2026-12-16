@@ -334,7 +334,11 @@ export function CourierPortal() {
 
   const handleSaveCourierProfile = async () => {
     if (!account) {
-      openAuthForRole("courier");
+      openAuthForRole("courier", "signin");
+      return;
+    }
+    if (!email.trim()) {
+      toast.error("Enter your email address to activate permanent access and confirmation email.");
       return;
     }
     if (password && password !== confirmPassword) {
@@ -355,7 +359,7 @@ export function CourierPortal() {
         data: {
           fullName: account.fullNameLocked ? undefined : fullName,
           phone,
-          email,
+          email: email.trim(),
           newPassword: password || undefined,
           courierProfile: {
             vehicleType,
@@ -375,7 +379,13 @@ export function CourierPortal() {
       setPassword("");
       setConfirmPassword("");
       setCourierTab("runs");
-      toast.success("Courier profile saved! Your phone is subscribed to live SMS order alerts.");
+      if (res.welcomeEmail?.sent) {
+        toast.success(`Courier profile saved & confirmation email sent to ${res.welcomeEmail.to}.`);
+      } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
+        toast.warning(res.welcomeEmail.message);
+      } else {
+        toast.success("Courier profile saved! Your phone is subscribed to live SMS order alerts.");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save courier profile.");
     } finally {

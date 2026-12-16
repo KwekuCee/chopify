@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
@@ -12,14 +12,15 @@ import {
   verifySmsOtpFn,
 } from "@/lib/auth.functions";
 import { toast } from "sonner";
-import { Store, Bike, UserRound, KeyRound } from "lucide-react";
+import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 
 const ROLE_OPTIONS: Array<{
   role: UserPortalRole;
   label: string;
   route: "/" | "/account" | "/vendor" | "/courier";
   title: string;
-  description: string;
+  signInDescription: string;
+  registerDescription: string;
   note: string;
   icon: typeof UserRound;
 }> = [
@@ -28,27 +29,33 @@ const ROLE_OPTIONS: Array<{
     label: "Customer",
     route: "/account",
     title: "Good lunch starts here.",
-    description:
-      "Enter your full name and phone number to verify with SMS and set up your account.",
-    note: "You will get temporary access to complete your profile and set your password.",
+    signInDescription:
+      "Sign in with your phone number or email and the password you set on your account.",
+    registerDescription:
+      "Enter your full name and phone number to get an SMS code. You will add your email and password next.",
+    note: "After SMS registration, add your email and password in My account to unlock permanent sign-in.",
     icon: UserRound,
   },
   {
     role: "vendor",
     label: "Vendor",
     route: "/vendor",
-    title: "Vendor kitchen sign in.",
-    description:
-      "Enter your full name and phone number to sign in, register your shop details, and pin your kitchen on Google Maps.",
-    note: "You will receive temporary access to complete your shop profile and set a password.",
+    title: "Vendor kitchen portal.",
+    signInDescription:
+      "Sign in with your registered phone number or email and password to manage orders and menu parity.",
+    registerDescription:
+      "Enter your full name and phone number to verify via SMS, then add your email, password, and kitchen pin.",
+    note: "You will receive temporary access to complete your shop profile, email, and password.",
     icon: Store,
   },
   {
     role: "courier",
     label: "Courier",
     route: "/courier",
-    title: "Courier dispatch sign in.",
-    description:
+    title: "Courier dispatch portal.",
+    signInDescription:
+      "Sign in with your registered phone number or email and password to view live dispatch runs.",
+    registerDescription:
       "Enter your full name and phone number to verify via SMS and complete your courier onboarding.",
     note: "Approved couriers require at least GH¢20.00 available Courier Credit to go online.",
     icon: Bike,
@@ -56,8 +63,8 @@ const ROLE_OPTIONS: Array<{
 ];
 
 export function AuthDialog() {
-  const { authOpen, setAuthOpen, authRole, setAuthRole, applyAuthSession } = useChopGate();
-  const [authMode, setAuthMode] = useState<"otp" | "password">("otp");
+  const { authOpen, setAuthOpen, authMode, setAuthMode, authRole, setAuthRole, applyAuthSession } =
+    useChopGate();
   const [busy, setBusy] = useState(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
@@ -68,6 +75,7 @@ export function AuthDialog() {
   const [formError, setFormError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -79,6 +87,14 @@ export function AuthDialog() {
     return () => window.clearInterval(timer);
   }, [resendSeconds]);
 
+  useEffect(() => {
+    if (!otpSent) return;
+    const frame = window.requestAnimationFrame(() => {
+      otpInputRefs.current[0]?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [otpSent]);
+
   const currentRole = ROLE_OPTIONS.find((r) => r.role === authRole) ?? ROLE_OPTIONS[0]!;
   const RoleIcon = currentRole.icon;
 
@@ -88,6 +104,86 @@ export function AuthDialog() {
     setPreviewOtpCode(null);
     setResendSeconds(0);
     setFormError(null);
+  };
+
+  const focusOtpIndex = (idx: number) => {
+    const target = otpInputRefs.current[Math.max(0, Math.min(5, idx))];
+    if (target) {
+      target.focus();
+      target.select();
+    }
+  };
+
+  const applyOtpDigits = (startIndex: number, rawDigits: string) => {
+    const clean = rawDigits.replace(/\D/g, "");
+    if (!clean) return;
+    const start = clean.length >= 6 ? 0 : startIndex;
+    const chars = clean.slice(0, 6 - start).split("");
+    setOtp((current) => {
+      const next = [...current];
+      chars.forEach((ch, offset) => {
+        if (start + offset < 6) {
+          next[start + offset] = ch;
+        }
+      });
+      return next;
+    });
+    const nextFocus = Math.min(5, start + chars.length);
+    window.requestAnimationFrame(() => {
+      otpInputRefs.current[nextFocus]?.focus();
+    });
+  };
+
+  const handleOtpChange = (index: number, rawValue: string) => {
+    const digits = rawValue.replace(/\D/g, "");
+    if (!digits) {
+      setOtp((current) => current.map((part, i) => (i === index ? "" : part)));
+      return;
+    }
+    if (digits.length > 1) {
+      applyOtpDigits(index, digits);
+      return;
+    }
+    setOtp((current) => current.map((part, i) => (i === index ? digits : part)));
+    if (index < 5) {
+      window.requestAnimationFrame(() => {
+        focusOtpIndex(index + 1);
+      });
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Backspace") {
+      if (!otp[index] && index > 0) {
+        event.preventDefault();
+        setOtp((current) => current.map((part, i) => (i === index - 1 ? "" : part)));
+        window.requestAnimationFrame(() => {
+          focusOtpIndex(index - 1);
+        });
+      }
+      return;
+    }
+    if (event.key === "ArrowLeft" && index > 0) {
+      event.preventDefault();
+      focusOtpIndex(index - 1);
+      return;
+    }
+    if (event.key === "ArrowRight" && index < 5) {
+      event.preventDefault();
+      focusOtpIndex(index + 1);
+      return;
+    }
+    if (event.key === "Enter" && otp.join("").length === 6 && !busy) {
+      event.preventDefault();
+      void handleVerifyOtp();
+    }
+  };
+
+  const handleOtpPaste = (index: number, event: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData("text").replace(/\D/g, "");
+    if (!pasted) return;
+    event.preventDefault();
+    applyOtpDigits(pasted.length >= 6 ? 0 : index, pasted);
   };
 
   const completeSession = async (
@@ -174,7 +270,7 @@ export function AuthDialog() {
       await completeSession(
         session,
         needsOnboarding
-          ? "Temporary access granted. Complete your profile and set your password."
+          ? "Temporary access granted. Add your email and set your password to finish setup."
           : `Signed in as ${currentRole.label}.`,
       );
     } catch (error) {
@@ -189,7 +285,7 @@ export function AuthDialog() {
   const handlePasswordSignIn = async () => {
     setFormError(null);
     if (!identifier.trim() || !password) {
-      const msg = "Enter your phone or email and password.";
+      const msg = "Enter your phone number or email and password.";
       setFormError(msg);
       toast.error(msg);
       return;
@@ -274,74 +370,150 @@ export function AuthDialog() {
           })}
         </div>
         <DialogTitle>{currentRole.title}</DialogTitle>
-        <DialogDescription>{currentRole.description}</DialogDescription>
+        <DialogDescription>
+          {authMode === "signin" ? currentRole.signInDescription : currentRole.registerDescription}
+        </DialogDescription>
 
-        <div className="auth-mode-switch" role="tablist" aria-label="Sign-in method">
+        <div className="auth-mode-switch" role="tablist" aria-label="Choose Sign in or Register">
           <button
             type="button"
-            className={authMode === "otp" ? "selected" : ""}
+            role="tab"
+            aria-selected={authMode === "signin"}
+            className={authMode === "signin" ? "selected" : ""}
             onClick={() => {
               setFormError(null);
-              setAuthMode("otp");
+              setAuthMode("signin");
             }}
           >
-            SMS Verification
+            <LogIn size={13} />
+            Sign in
           </button>
           <button
             type="button"
-            className={authMode === "password" ? "selected" : ""}
+            role="tab"
+            aria-selected={authMode === "register"}
+            className={authMode === "register" ? "selected" : ""}
             onClick={() => {
               setFormError(null);
-              setAuthMode("password");
+              setAuthMode("register");
             }}
           >
-            <KeyRound size={13} />
-            Password
+            <UserPlus size={13} />
+            Register
           </button>
         </div>
 
         {formError && (
           <div className="preview-alert my-0" role="alert">
-            <strong>Could not complete sign in</strong>
+            <strong>{authMode === "signin" ? "Sign-in issue" : "Registration issue"}</strong>
             <p>{formError}</p>
           </div>
         )}
 
-        {authMode === "otp" ? (
-          <>
-            <label className="auth-phone-label" htmlFor="auth-full-name">
-              Full name
-            </label>
-            <input
-              id="auth-full-name"
-              className="auth-text-input"
-              type="text"
-              autoComplete="name"
-              placeholder="e.g. Kwame Mensah"
-              value={fullName}
-              disabled={otpSent}
-              onChange={(event) => setFullName(event.target.value)}
-            />
-
-            <label className="auth-phone-label" htmlFor="auth-phone">
-              Ghana phone number
-            </label>
-            <div className="auth-phone">
-              <span>+233</span>
+        {authMode === "signin" ? (
+          <form
+            className="grid gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handlePasswordSignIn();
+            }}
+          >
+            <div>
+              <label className="auth-phone-label" htmlFor="auth-identifier">
+                Phone number or email
+              </label>
               <input
-                id="auth-phone"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="24 123 4567"
-                value={phone}
+                id="auth-identifier"
+                className="auth-text-input mt-1.5"
+                type="text"
+                autoComplete="username"
+                placeholder="024 123 4567 or you@example.com"
+                value={identifier}
+                onChange={(event) => setIdentifier(event.target.value)}
+              />
+            </div>
+            <div>
+              <label className="auth-phone-label" htmlFor="auth-password">
+                Password
+              </label>
+              <input
+                id="auth-password"
+                className="auth-text-input mt-1.5"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </div>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={busy || !identifier.trim() || !password}
+            >
+              {busy ? "Signing in..." : "Sign in"}
+            </button>
+            <p className="small muted text-center">
+              New here?{" "}
+              <button
+                type="button"
+                className="text-button py-0"
+                onClick={() => {
+                  setFormError(null);
+                  setAuthMode("register");
+                }}
+              >
+                Register with name &amp; phone
+              </button>
+            </p>
+          </form>
+        ) : (
+          <div className="grid gap-3">
+            <div>
+              <label className="auth-phone-label" htmlFor="auth-full-name">
+                Full name
+              </label>
+              <input
+                id="auth-full-name"
+                className="auth-text-input mt-1.5"
+                type="text"
+                autoComplete="name"
+                placeholder="e.g. Kwame Mensah"
+                value={fullName}
                 disabled={otpSent}
-                onChange={(event) => setPhone(event.target.value.replace(/[^0-9 ]/g, ""))}
+                onChange={(event) => setFullName(event.target.value)}
               />
             </div>
 
+            <div>
+              <label className="auth-phone-label" htmlFor="auth-phone">
+                Ghana phone number
+              </label>
+              <div className="auth-phone mt-1.5">
+                <span>+233</span>
+                <input
+                  id="auth-phone"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="24 123 4567"
+                  value={phone}
+                  disabled={otpSent}
+                  onChange={(event) => setPhone(event.target.value.replace(/[^0-9 ]/g, ""))}
+                />
+              </div>
+            </div>
+
             {otpSent && (
-              <>
-                <label className="auth-phone-label">Enter the 6-digit SMS code</label>
+              <form
+                className="grid gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleVerifyOtp();
+                }}
+              >
+                <label className="auth-phone-label" htmlFor="otp-digit-0">
+                  Enter or paste the 6-digit SMS code
+                </label>
                 {previewOtpCode && (
                   <p className="small muted">
                     Preview SMS code (Notify API key not set): <strong>{previewOtpCode}</strong>
@@ -351,26 +523,31 @@ export function AuthDialog() {
                   {otp.map((digit, index) => (
                     <input
                       key={index}
-                      aria-label={`OTP digit ${index + 1}`}
-                      inputMode="numeric"
-                      maxLength={1}
-                      value={digit}
-                      onChange={(event) => {
-                        const value = event.target.value.replace(/\D/g, "").slice(-1);
-                        setOtp((current) => current.map((part, i) => (i === index ? value : part)));
+                      id={`otp-digit-${index}`}
+                      ref={(el) => {
+                        otpInputRefs.current[index] = el;
                       }}
+                      aria-label={`OTP digit ${index + 1}`}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete={index === 0 ? "one-time-code" : "off"}
+                      value={digit}
+                      onFocus={(event) => event.target.select()}
+                      onChange={(event) => handleOtpChange(index, event.target.value)}
+                      onKeyDown={(event) => handleOtpKeyDown(index, event)}
+                      onPaste={(event) => handleOtpPaste(index, event)}
                     />
                   ))}
                 </div>
                 <button
-                  type="button"
+                  type="submit"
                   className="primary-button"
                   disabled={busy || otp.join("").length !== 6}
-                  onClick={handleVerifyOtp}
                 >
-                  Verify &amp; continue
+                  {busy ? "Verifying..." : "Verify & continue"}
                 </button>
-              </>
+              </form>
             )}
 
             {!otpSent ? (
@@ -380,7 +557,7 @@ export function AuthDialog() {
                 disabled={busy || fullName.trim().length < 2 || phone.replace(/\D/g, "").length < 9}
                 onClick={handleSendOtp}
               >
-                Send SMS code
+                {busy ? "Sending SMS..." : "Send SMS code"}
               </button>
             ) : resendSeconds > 0 ? (
               <div className="flex items-center justify-between gap-2">
@@ -404,41 +581,21 @@ export function AuthDialog() {
                 </button>
               </div>
             )}
-          </>
-        ) : (
-          <>
-            <label className="auth-phone-label" htmlFor="auth-identifier">
-              Phone number or email
-            </label>
-            <input
-              id="auth-identifier"
-              className="auth-text-input"
-              type="text"
-              placeholder="+233 24 123 4567 or email"
-              value={identifier}
-              onChange={(event) => setIdentifier(event.target.value)}
-            />
-            <label className="auth-phone-label" htmlFor="auth-password">
-              Password
-            </label>
-            <input
-              id="auth-password"
-              className="auth-text-input"
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            <button
-              type="button"
-              className="primary-button"
-              disabled={busy || !identifier.trim() || !password}
-              onClick={handlePasswordSignIn}
-            >
-              Sign in
-            </button>
-          </>
+
+            <p className="small muted text-center">
+              Already configured a password?{" "}
+              <button
+                type="button"
+                className="text-button py-0"
+                onClick={() => {
+                  setFormError(null);
+                  setAuthMode("signin");
+                }}
+              >
+                Sign in with phone or email
+              </button>
+            </p>
+          </div>
         )}
 
         <button className="google-button" disabled={busy} onClick={signInWithGoogle}>

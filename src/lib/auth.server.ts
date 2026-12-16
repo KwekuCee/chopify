@@ -19,6 +19,7 @@ import type {
   PortalRole,
   UserPortalRole,
   VendorProfileData,
+  WelcomeEmailResult,
 } from "./auth-types";
 
 type StoredAccount = AccountProfile & {
@@ -859,13 +860,14 @@ export function signInWithPassword(input: {
   password: string;
 }): AuthSessionPayload {
   const idClean = input.identifier.trim();
-  const normalizedPhone = normalizeGhanaPhone(idClean);
+  const isEmailLogin = idClean.includes("@");
+  const normalizedPhone = isEmailLogin ? "" : normalizeGhanaPhone(idClean);
   const db = readDb();
 
   const account = db.accounts.find(
     (a) =>
       a.role === input.role &&
-      ((normalizedPhone && a.phone === normalizedPhone) ||
+      ((!isEmailLogin && normalizedPhone && a.phone === normalizedPhone) ||
         (a.email && a.email.toLowerCase() === idClean.toLowerCase())),
   );
 
@@ -946,7 +948,254 @@ export function getAccountFromToken(token: string | null | undefined): {
   return { role: account.role, account: toPublicAccount(account) };
 }
 
-export function saveAccountOnboarding(
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function resolveResendConfig() {
+  const apiKey = cleanEnvSecret(process.env["RESEND_API_KEY"]);
+  const fromEmail =
+    cleanEnvSecret(process.env["RESEND_FROM_EMAIL"]) || "Chopify <onboarding@resend.dev>";
+  return { apiKey, fromEmail };
+}
+
+export function getResendEmailStatus(token?: string | null): {
+  configured: boolean;
+  fromEmail: string;
+} {
+  if (token !== undefined) {
+    const claims = verifySessionToken(token);
+    if (!claims || claims.role !== "admin") {
+      throw new Error("Admin authentication required.");
+    }
+  }
+  const cfg = resolveResendConfig();
+  return {
+    configured: Boolean(cfg.apiKey),
+    fromEmail: cfg.fromEmail,
+  };
+}
+
+function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const roleLabel =
+    account.role === "vendor"
+      ? "Vendor Kitchen Partner"
+      : account.role === "courier"
+        ? "Courier Dispatch Partner"
+        : "Customer";
+  const safeName = escapeHtml(account.fullName || "Lunch Lover");
+  const safeEmail = escapeHtml(account.email);
+  const safePhone = escapeHtml(account.phone || "Not set");
+  const safeRole = escapeHtml(roleLabel);
+
+  const nextNote =
+    account.role === "vendor"
+      ? "Your kitchen portal is ready for daily or weekly menu management, Google Maps pickup coordinates, and lunch batch prep."
+      : account.role === "courier"
+        ? "Your courier dispatch profile is active. Ensure at least GH¢20.00 Courier Credit to go online and claim Parliament House runs."
+        : "You can now sign in anytime using your Ghana phone number or email address and password, and place lunch orders before the 11:30 AM cut-off.";
+
+  const subject = `Welcome to Chopify — Your ${roleLabel} account is confirmed`;
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#faf7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f1614;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#faf7f4;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #eadfd9;border-radius:16px;overflow:hidden;">
+            <tr>
+              <td style="background-color:#9e2a2b;padding:28px 32px;color:#ffffff;">
+                <div style="font-size:26px;font-weight:800;letter-spacing:-0.8px;">
+                  Chop<span style="color:#facc15;">ify</span><span style="color:#facc15;">.</span>
+                </div>
+                <div style="margin-top:6px;font-size:12px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.9;">
+                  Your lunch, sorted · Account Confirmed
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:32px;">
+                <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#1f1614;">
+                  Welcome to Chopify, ${safeName}!
+                </h1>
+                <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#4f4340;">
+                  Your permanent access setup is complete and your registration email has been confirmed. ${escapeHtml(nextNote)}
+                </p>
+
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#fdf6f2;border:1px solid #f0ded6;border-radius:12px;margin:20px 0;">
+                  <tr>
+                    <td style="padding:18px 20px;">
+                      <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9e2a2b;margin-bottom:10px;">
+                        Registered Account Summary
+                      </div>
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="4" style="font-size:13px;color:#1f1614;">
+                        <tr>
+                          <td style="color:#6e615d;width:130px;">Full name</td>
+                          <td style="font-weight:600;">${safeName}</td>
+                        </tr>
+                        <tr>
+                          <td style="color:#6e615d;">Portal role</td>
+                          <td style="font-weight:600;">${safeRole}</td>
+                        </tr>
+                        <tr>
+                          <td style="color:#6e615d;">Contact phone</td>
+                          <td style="font-weight:600;">${safePhone}</td>
+                        </tr>
+                        <tr>
+                          <td style="color:#6e615d;">Registered email</td>
+                          <td style="font-weight:600;">${safeEmail}</td>
+                        </tr>
+                        <tr>
+                          <td style="color:#6e615d;">Sign-in options</td>
+                          <td style="font-weight:600;">Phone or Email + Password</td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#4f4340;">
+                  <strong>Daily Lunch Schedule:</strong> Place orders before <strong>11:30 AM</strong> for the <strong>12:30 PM</strong> Parliament House handover or direct office delivery.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#faf7f4;border-top:1px solid #eadfd9;padding:18px 32px;font-size:12px;color:#6e615d;">
+                Chopify · Good food. Fair prices. A better lunch break.<br />
+                If you did not register this email on Chopify, please ignore this message.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const text = [
+    `Welcome to Chopify, ${account.fullName || "Lunch Lover"}!`,
+    "",
+    `Your permanent ${roleLabel} account is now active and your email (${account.email}) is confirmed.`,
+    nextNote,
+    "",
+    `Full name: ${account.fullName}`,
+    `Phone: ${account.phone}`,
+    `Email: ${account.email}`,
+    "Sign in anytime using your phone number or email address and password.",
+    "",
+    "Daily Lunch Schedule: Cut-off 11:30 AM · Handover 12:30 PM at Parliament House.",
+  ].join("\n");
+
+  return { subject, html, text };
+}
+
+async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeEmailResult> {
+  if (!account.email) {
+    return {
+      attempted: false,
+      sent: false,
+      channel: "skipped",
+      to: "",
+      message: "No email address on file.",
+    };
+  }
+
+  const resend = resolveResendConfig();
+  if (!resend.apiKey) {
+    return {
+      attempted: false,
+      sent: false,
+      channel: "preview",
+      to: account.email,
+      message:
+        "Permanent account saved. Add RESEND_API_KEY in Environment Secrets to deliver branded Chopify welcome emails via Resend.",
+    };
+  }
+
+  const { subject, html, text } = buildChopifyWelcomeEmailHtml(account);
+
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resend.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: resend.fromEmail,
+        to: [account.email],
+        subject,
+        html,
+        text,
+      }),
+    });
+
+    const rawText = await response.text();
+    let payload: { id?: string; message?: string; error?: string; name?: string } | null = null;
+    try {
+      payload = JSON.parse(rawText) as {
+        id?: string;
+        message?: string;
+        error?: string;
+        name?: string;
+      };
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok) {
+      const detail =
+        payload?.message?.trim() ||
+        payload?.error?.trim() ||
+        rawText
+          .replace(/<[^>]+>/g, " ")
+          .trim()
+          .slice(0, 160) ||
+        "Resend API rejected the request.";
+      return {
+        attempted: true,
+        sent: false,
+        channel: "resend",
+        to: account.email,
+        message: `Account activated, but Resend (${response.status}) could not send the welcome email: ${detail}`,
+      };
+    }
+
+    return {
+      attempted: true,
+      sent: true,
+      channel: "resend",
+      to: account.email,
+      emailId: payload?.id,
+      message: `Branded Chopify confirmation email sent to ${account.email} via Resend.`,
+    };
+  } catch {
+    return {
+      attempted: true,
+      sent: false,
+      channel: "resend",
+      to: account.email,
+      message: "Account activated, but the Resend email service could not be reached right now.",
+    };
+  }
+}
+
+export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {
     fullName?: string | undefined;
@@ -957,7 +1206,7 @@ export function saveAccountOnboarding(
     vendorProfile?: VendorProfileData | undefined;
     courierProfile?: CourierProfileData | undefined;
   },
-): AuthSessionPayload {
+): Promise<AuthSessionPayload> {
   const claims = verifySessionToken(token);
   if (!claims || claims.role === "admin") {
     throw new Error("Sign in first to save your profile.");
@@ -968,6 +1217,9 @@ export function saveAccountOnboarding(
   if (!account) {
     throw new Error("Account session not found. Please sign in again.");
   }
+
+  const wasCompleted = account.profileCompleted;
+  const previousEmail = account.email.toLowerCase();
 
   if (!account.fullNameLocked) {
     const nextName = (input.fullName ?? "").trim();
@@ -983,17 +1235,38 @@ export function saveAccountOnboarding(
     if (!normalized || normalized.length < 13) {
       throw new Error("Enter a valid Ghana phone number.");
     }
+    const phoneConflict = db.accounts.some(
+      (other) =>
+        other.id !== account.id && other.role === account.role && other.phone === normalized,
+    );
+    if (phoneConflict) {
+      throw new Error("That phone number is already linked to another account.");
+    }
     account.phone = normalized;
   } else if (!account.phone) {
     throw new Error("A contact phone number is required.");
   }
 
   if (typeof input.email === "string") {
-    const trimmedEmail = input.email.trim();
-    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    const trimmedEmail = input.email.trim().toLowerCase();
+    if (!trimmedEmail) {
+      throw new Error("Enter your email address to complete permanent account setup.");
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       throw new Error("Enter a valid email address.");
     }
+    const emailConflict = db.accounts.some(
+      (other) =>
+        other.id !== account.id &&
+        other.role === account.role &&
+        other.email.toLowerCase() === trimmedEmail,
+    );
+    if (emailConflict) {
+      throw new Error("That email address is already registered to another account.");
+    }
     account.email = trimmedEmail;
+  } else if (!account.email) {
+    throw new Error("Enter your email address to complete permanent account setup.");
   }
 
   if (input.newPassword && input.newPassword.length > 0) {
@@ -1035,6 +1308,19 @@ export function saveAccountOnboarding(
   account.updatedAt = new Date().toISOString();
   writeDb(db);
 
+  const emailChanged = Boolean(account.email) && account.email.toLowerCase() !== previousEmail;
+  const shouldSendWelcomeEmail =
+    Boolean(account.email) && (!wasCompleted || emailChanged || !account.welcomeEmailSentAt);
+
+  let welcomeEmail: WelcomeEmailResult | undefined;
+  if (shouldSendWelcomeEmail) {
+    welcomeEmail = await sendChopifyWelcomeEmail(account);
+    if (welcomeEmail.sent) {
+      account.welcomeEmailSentAt = new Date().toISOString();
+      writeDb(db);
+    }
+  }
+
   const nextToken = signToken({
     sub: account.id,
     role: account.role,
@@ -1045,6 +1331,34 @@ export function saveAccountOnboarding(
     token: nextToken,
     role: account.role,
     account: toPublicAccount(account),
+    welcomeEmail,
+  };
+}
+
+export async function resendWelcomeEmail(token: string | null | undefined): Promise<{
+  account: AccountProfile;
+  welcomeEmail: WelcomeEmailResult;
+}> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to send a confirmation email.");
+  }
+  const db = readDb();
+  const account = db.accounts.find((a) => a.id === claims.sub);
+  if (!account) {
+    throw new Error("Account session not found.");
+  }
+  if (!account.email) {
+    throw new Error("Add and save an email address on your account first.");
+  }
+  const welcomeEmail = await sendChopifyWelcomeEmail(account);
+  if (welcomeEmail.sent) {
+    account.welcomeEmailSentAt = new Date().toISOString();
+    writeDb(db);
+  }
+  return {
+    account: toPublicAccount(account),
+    welcomeEmail,
   };
 }
 

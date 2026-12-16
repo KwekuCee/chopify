@@ -13,6 +13,7 @@ import type {
 import { setMemoryAuthToken } from "@/lib/auth-memory";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
+export type AuthDialogMode = "signin" | "register";
 
 export type AdminTab =
   | "board"
@@ -69,11 +70,13 @@ type Store = {
   clear: () => void;
   authOpen: boolean;
   setAuthOpen: (open: boolean) => void;
+  authMode: AuthDialogMode;
+  setAuthMode: (mode: AuthDialogMode) => void;
   authRole: UserPortalRole;
   setAuthRole: (role: UserPortalRole) => void;
   activeRole: PortalRole;
   setActiveRole: (role: PortalRole) => void;
-  openAuthForRole: (role: UserPortalRole) => void;
+  openAuthForRole: (role: UserPortalRole, mode?: AuthDialogMode) => void;
   applyAuthSession: (payload: AuthSessionPayload) => void;
   updateAccountProfile: (account: AccountProfile) => void;
   signOutSession: () => Promise<void>;
@@ -95,6 +98,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [notes, setNotes] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthDialogMode>("signin");
   const [authRole, setAuthRole] = useState<UserPortalRole>("customer");
   const [activeRole, setActiveRoleState] = useState<PortalRole>(() => readStoredRole());
   const [adminTab, setAdminTab] = useState<AdminTab>("board");
@@ -107,8 +111,9 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     writeStoredRole(role);
   };
 
-  const openAuthForRole = (role: UserPortalRole) => {
+  const openAuthForRole = (role: UserPortalRole, mode: AuthDialogMode = "signin") => {
     setAuthRole(role);
+    setAuthMode(mode);
     setAuthOpen(true);
   };
 
@@ -269,6 +274,8 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         },
         authOpen,
         setAuthOpen,
+        authMode,
+        setAuthMode,
         authRole,
         setAuthRole,
         activeRole,

@@ -38,6 +38,15 @@ export type CustomerPreferences = {
   savedOfficeAddress?: string;
 };
 
+export type WelcomeEmailResult = {
+  attempted: boolean;
+  sent: boolean;
+  channel: "resend" | "preview" | "skipped";
+  to: string;
+  emailId?: string;
+  message: string;
+};
+
 export type AccountProfile = {
   id: string;
   role: UserPortalRole;
@@ -48,6 +57,7 @@ export type AccountProfile = {
   passwordSet: boolean;
   profileCompleted: boolean;
   onboardingStatus: "temporary" | "active";
+  welcomeEmailSentAt?: string;
   customerPreferences?: CustomerPreferences;
   vendorProfile?: VendorProfileData;
   courierProfile?: CourierProfileData;
@@ -59,6 +69,7 @@ export type AuthSessionPayload = {
   role: PortalRole;
   account?: AccountProfile;
   adminUsername?: string;
+  welcomeEmail?: WelcomeEmailResult;
 };
 
 export type AdminTotpStatus = {

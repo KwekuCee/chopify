@@ -28,10 +28,20 @@ import {
   ClipboardList,
   UtensilsCrossed,
   Building2,
+  LogIn,
+  UserPlus,
 } from "lucide-react";
 import { useState } from "react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { BRAND_NAME, PILOT_SITE, splitBrandParts } from "@/lib/catalog";
 import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { toast } from "sonner";
@@ -284,13 +294,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 Sign out
               </button>
             ) : (
-              <button
-                type="button"
-                className="primary-button w-full"
-                onClick={() => openAuthForRole("courier")}
-              >
-                Courier sign in
-              </button>
+              <div className="grid gap-2">
+                <button
+                  type="button"
+                  className="primary-button w-full"
+                  onClick={() => openAuthForRole("courier", "signin")}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  className="outline-button w-full"
+                  onClick={() => openAuthForRole("courier", "register")}
+                >
+                  Register
+                </button>
+              </div>
             )}
           </div>
         </aside>
@@ -353,13 +372,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 Sign out
               </button>
             ) : (
-              <button
-                type="button"
-                className="primary-button w-full"
-                onClick={() => openAuthForRole("vendor")}
-              >
-                Vendor sign in
-              </button>
+              <div className="grid gap-2">
+                <button
+                  type="button"
+                  className="primary-button w-full"
+                  onClick={() => openAuthForRole("vendor", "signin")}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  className="outline-button w-full"
+                  onClick={() => openAuthForRole("vendor", "register")}
+                >
+                  Register
+                </button>
+              </div>
             )}
           </div>
         </aside>
@@ -562,15 +590,60 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </Link>
               )
             ) : (
-              <button
-                className="sign-in-button"
-                onClick={() =>
-                  openAuthForRole(isVendorPath ? "vendor" : isCourierPath ? "courier" : "customer")
-                }
-              >
-                Sign in
-                <ArrowUpRight size={16} />
-              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="profile-menu-trigger"
+                    aria-label="Account profile — Sign in or Register"
+                    title="Sign in or Register"
+                  >
+                    <span className="avatar">
+                      <UserRound size={17} />
+                    </span>
+                    <span className="profile-menu-label">Account</span>
+                    <ChevronDown size={14} />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuLabel>{BRAND_NAME} Account</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="cursor-pointer py-2.5"
+                    onSelect={() =>
+                      openAuthForRole(
+                        isVendorPath ? "vendor" : isCourierPath ? "courier" : "customer",
+                        "signin",
+                      )
+                    }
+                  >
+                    <LogIn size={16} />
+                    <div className="flex flex-col">
+                      <span className="font-semibold">Sign in</span>
+                      <span className="text-xs text-muted-foreground">
+                        Phone or email &amp; password
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="cursor-pointer py-2.5"
+                    onSelect={() =>
+                      openAuthForRole(
+                        isVendorPath ? "vendor" : isCourierPath ? "courier" : "customer",
+                        "register",
+                      )
+                    }
+                  >
+                    <UserPlus size={16} />
+                    <div className="flex flex-col">
+                      <span className="font-semibold">Register</span>
+                      <span className="text-xs text-muted-foreground">
+                        Name, Ghana phone &amp; SMS code
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         </header>

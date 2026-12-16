@@ -108,18 +108,26 @@ export function IdentityFields({
       </div>
 
       <div>
-        <label className="auth-phone-label" htmlFor="onboarding-email">
-          Email address
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label className="auth-phone-label" htmlFor="onboarding-email">
+            Email address
+          </label>
+          <span className="subtle-tag">REQUIRED FOR SIGN-IN &amp; EMAIL</span>
+        </div>
         <input
           id="onboarding-email"
           className="auth-text-input mt-1.5"
           type="email"
           autoComplete="email"
-          placeholder="name@example.com"
+          required
+          placeholder="you@example.com"
           value={email}
           onChange={(e) => onEmailChange(e.target.value)}
         />
+        <p className="small muted mt-1">
+          Receives your Chopify welcome &amp; confirmation email and lets you sign in with email +
+          password.
+        </p>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
