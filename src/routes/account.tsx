@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   MapPin,
   UserRound,
@@ -9,11 +10,13 @@ import {
   Bike,
   CheckCircle2,
   Clock3,
+  Building2,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
+import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useEffect, useState } from "react";
@@ -22,7 +25,7 @@ export const Route = createFileRoute("/account")({
   head: () =>
     pageHead(
       "My account",
-      `Manage your ${BRAND_NAME} account and Parliament House handover point.`,
+      `Manage your ${BRAND_NAME} account, saved handover point, and office delivery preferences.`,
     ),
   component: Account,
 });
@@ -31,7 +34,22 @@ function Account() {
   const { user, account, activeRole, openAuthForRole, updateAccountProfile, signOutSession } =
     useChopGate();
 
-  const [dropPoint, setDropPoint] = useState(PILOT_SITE);
+  const { data: publicOps } = useQuery({
+    queryKey: ["public-ops-config"],
+    queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 10_000,
+  });
+
+  const handoverPoints = publicOps?.handoverPoints ?? [];
+  const [defaultDeliveryType, setDefaultDeliveryType] = useState<"handover_point" | "office">(
+    account?.customerPreferences?.defaultDeliveryType ?? "handover_point",
+  );
+  const [defaultHandoverId, setDefaultHandoverId] = useState(
+    account?.customerPreferences?.defaultHandoverPointId ?? handoverPoints[0]?.id ?? "hp-main-gate",
+  );
+  const [savedOfficeAddress, setSavedOfficeAddress] = useState(
+    account?.customerPreferences?.savedOfficeAddress ?? "",
+  );
   const [consent, setConsent] = useState(false);
 
   const [fullName, setFullName] = useState(account?.fullName ?? "");
@@ -46,6 +64,15 @@ function Account() {
       setFullName(account.fullName);
       setPhone(account.phone);
       setEmail(account.email);
+      if (account.customerPreferences?.defaultDeliveryType) {
+        setDefaultDeliveryType(account.customerPreferences.defaultDeliveryType);
+      }
+      if (account.customerPreferences?.defaultHandoverPointId) {
+        setDefaultHandoverId(account.customerPreferences.defaultHandoverPointId);
+      }
+      if (account.customerPreferences?.savedOfficeAddress) {
+        setSavedOfficeAddress(account.customerPreferences.savedOfficeAddress);
+      }
     } else if (user?.email) {
       setEmail(user.email);
     }
@@ -53,6 +80,11 @@ function Account() {
 
   const isSignedIn = Boolean(account || user);
   const isTemporary = account ? account.onboardingStatus === "temporary" : false;
+
+  const selectedHandoverName =
+    handoverPoints.find((h) => h.id === defaultHandoverId)?.name ??
+    account?.customerPreferences?.defaultDropPoint ??
+    PILOT_SITE;
 
   const handleSaveProfile = async () => {
     if (!account) {
@@ -75,6 +107,12 @@ function Account() {
           phone,
           email,
           newPassword: password || undefined,
+          customerPreferences: {
+            defaultDeliveryType,
+            defaultHandoverPointId: defaultHandoverId,
+            defaultDropPoint: selectedHandoverName,
+            savedOfficeAddress: savedOfficeAddress.trim(),
+          },
         },
       });
       if (res.account) {
@@ -82,7 +120,7 @@ function Account() {
       }
       setPassword("");
       setConfirmPassword("");
-      toast.success("Account details and password saved.");
+      toast.success("Account details, delivery preference, and password saved.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save profile.");
     } finally {
@@ -136,7 +174,7 @@ function Account() {
       {account && (
         <section className="checkout-section">
           <div className="section-heading">
-            <h2>Account setup &amp; security</h2>
+            <h2>Account setup, password &amp; delivery preferences</h2>
             <span className="subtle-tag">
               {account.passwordSet ? "PASSWORD SET" : "FINISH SETUP"}
             </span>
@@ -164,14 +202,65 @@ function Account() {
             onConfirmPasswordChange={setConfirmPassword}
             passwordAlreadySet={account.passwordSet}
           />
-          <div className="ops-actions flex-wrap">
+
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div>
+              <label className="auth-phone-label" htmlFor="acct-delivery-mode">
+                Preferred checkout delivery method
+              </label>
+              <select
+                id="acct-delivery-mode"
+                value={defaultDeliveryType}
+                onChange={(e) =>
+                  setDefaultDeliveryType(e.target.value === "office" ? "office" : "handover_point")
+                }
+              >
+                <option value="handover_point">Handover Point (Gate / Hub)</option>
+                <option value="office">Direct Office / Floor Delivery</option>
+              </select>
+            </div>
+            <div>
+              <label className="auth-phone-label" htmlFor="acct-handover">
+                Default handover point
+              </label>
+              <select
+                id="acct-handover"
+                value={defaultHandoverId}
+                onChange={(e) => setDefaultHandoverId(e.target.value)}
+              >
+                {handoverPoints.length ? (
+                  handoverPoints.map((hp) => (
+                    <option key={hp.id} value={hp.id}>
+                      {hp.name}
+                    </option>
+                  ))
+                ) : (
+                  <option value="hp-main-gate">{PILOT_SITE}</option>
+                )}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className="auth-phone-label" htmlFor="acct-office">
+                Saved office building, floor &amp; room (optional)
+              </label>
+              <input
+                id="acct-office"
+                className="auth-text-input mt-1.5"
+                placeholder="e.g. Job 600, 4th Floor, Room 412"
+                value={savedOfficeAddress}
+                onChange={(e) => setSavedOfficeAddress(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="ops-actions flex-wrap mt-4">
             <button
               type="button"
               className="primary-button"
               disabled={saving}
               onClick={handleSaveProfile}
             >
-              {saving ? "Saving..." : "Save account details"}
+              {saving ? "Saving..." : "Save account & delivery details"}
             </button>
             {account.role === "vendor" && (
               <Link to="/vendor" className="outline-button">
@@ -234,12 +323,18 @@ function Account() {
       </section>
 
       <div className="account-row">
-        <MapPin />
+        {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
         <div>
-          <strong>Your handover point</strong>
-          <p>{PILOT_SITE}</p>
+          <strong>Your default delivery destination</strong>
+          <p>
+            {defaultDeliveryType === "office" && savedOfficeAddress
+              ? `Office · ${savedOfficeAddress}`
+              : selectedHandoverName}
+          </p>
         </div>
-        <span className="subtle-tag">PILOT SITE</span>
+        <span className="subtle-tag">
+          {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
+        </span>
       </div>
       <div className="account-row">
         <ShieldCheck />
@@ -249,15 +344,9 @@ function Account() {
         </div>
       </div>
 
-      {user && (
+      {isSignedIn && (
         <section className="checkout-section">
-          <h2>Profile &amp; privacy</h2>
-          <label>
-            Default drop point
-            <select value={dropPoint} onChange={(event) => setDropPoint(event.target.value)}>
-              <option>{PILOT_SITE}</option>
-            </select>
-          </label>
+          <h2>Privacy &amp; data export</h2>
           <label className="consent-line">
             <input
               type="checkbox"
@@ -271,19 +360,27 @@ function Account() {
               type="button"
               className="outline-button"
               onClick={async () => {
-                const { data } = await supabase
-                  .from("preview_orders")
-                  .select("*")
-                  .eq("user_id", user.id);
-                const blob = new Blob([JSON.stringify(data ?? [], null, 2)], {
-                  type: "application/json",
-                });
+                const connected = await getMyConnectedOrdersFn().catch(() => []);
+                const supaRes = user
+                  ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
+                  : { data: [] };
+                const blob = new Blob(
+                  [
+                    JSON.stringify(
+                      { account, connectedOrders: connected, previewOrders: supaRes.data ?? [] },
+                      null,
+                      2,
+                    ),
+                  ],
+                  { type: "application/json" },
+                );
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement("a");
                 link.href = url;
                 link.download = "chopify-my-data.json";
                 link.click();
                 URL.revokeObjectURL(url);
+                toast.success("Account and order history exported.");
               }}
             >
               Export my data
@@ -291,25 +388,12 @@ function Account() {
             <button
               type="button"
               className="outline-button"
-              onClick={() => toast.success("All other sessions were signed out.")}
-            >
-              Revoke all devices
-            </button>
-            <button
-              type="button"
-              className="danger-button"
-              disabled={!consent}
               onClick={async () => {
-                await supabase
-                  .from("preview_orders")
-                  .update({ status: "anonymised" })
-                  .eq("user_id", user.id);
-                toast.success(
-                  "Account deletion request recorded. Identifying order data will be anonymised.",
-                );
+                await signOutSession();
+                toast.success("Signed out and session cleared.");
               }}
             >
-              Delete account &amp; anonymise orders
+              Sign out &amp; revoke session
             </button>
           </div>
         </section>

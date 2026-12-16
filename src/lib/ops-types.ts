@@ -1,0 +1,230 @@
+export type HandoverPoint = {
+  id: string;
+  name: string;
+  area: string;
+  instructions: string;
+  active: boolean;
+  createdAt: string;
+};
+
+export type OpsSettings = {
+  slotOpen: boolean;
+  maintenanceMode: boolean;
+  maintenanceBanner: string;
+  announcementBanner: string;
+  allowOfficeDelivery: boolean;
+  officeDeliveryNote: string;
+  cutoffLabel: string;
+  handoverLabel: string;
+  deliveryFeePesewas: number;
+  serviceChargePesewas: number;
+  courierMinCreditPesewas: number;
+  courierCashCapPesewas: number;
+  maxOrdersPerRun: number;
+  maxOrdersPerSlot: number;
+  notifySenderId: string;
+};
+
+export type ConnectedOrderStatus =
+  | "placed"
+  | "awaiting_payment"
+  | "accepted"
+  | "preparing"
+  | "ready"
+  | "picked_up"
+  | "at_gate"
+  | "delivered"
+  | "cancelled"
+  | "locked";
+
+export type ConnectedOrderItem = {
+  id: string;
+  name: string;
+  quantity: number;
+  price_pesewas: number;
+};
+
+export type ConnectedOrder = {
+  id: string;
+  orderNumber: string;
+  vendorId: string;
+  vendorName: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryType: "handover_point" | "office";
+  handoverPointId: string | null;
+  dropPoint: string;
+  officeAddress: string;
+  deliveryContactPhone: string;
+  items: ConnectedOrderItem[];
+  foodTotalPesewas: number;
+  deliveryFeePesewas: number;
+  paymentMode: "momo" | "cash";
+  momoConfirmed: boolean;
+  vendorCashSettled?: boolean;
+  notes: string;
+  handoverCode: string;
+  status: ConnectedOrderStatus;
+  assignedCourierId: string | null;
+  assignedCourierName: string | null;
+  assignedCourierPhone: string | null;
+  failedHandoverAttempts: number;
+  customerRating?: number | null;
+  ratingComment?: string;
+  commissionBpsSnapshot?: number;
+  createdAt: string;
+  updatedAt?: string;
+};
+
+export type SmsDispatchAlert = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  title: string;
+  message: string;
+  recipientCount: number;
+  recipientsMasked: string[];
+  channel: "notify" | "preview";
+  campaignId?: string;
+  creditLeft?: number | null;
+  providerMessage?: string;
+  createdAt: string;
+};
+
+export type OpsAuditEntry = {
+  id: string;
+  timestamp: string;
+  actor: string;
+  orderNumber: string;
+  event: string;
+  reason: string;
+};
+
+export type OpsIncident = {
+  id: string;
+  ticket: string;
+  category: string;
+  summary: string;
+  status: "open" | "investigating" | "resolved";
+  createdAt: string;
+};
+
+export type RegisteredDispatchCourier = {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  vehicleType: string;
+  plateNumber: string;
+  ghanaCardId: string;
+  preferredZone: string;
+  status: "active" | "pending" | "suspended";
+  source: "signup" | "admin";
+  updatedAt: string;
+};
+
+export type RegisteredVendorSummary = {
+  id: string;
+  name: string;
+  ownerName: string;
+  phone: string;
+  momoNumber: string;
+  cuisine: string;
+  shopAddress: string;
+  shopLat: number | null;
+  shopLng: number | null;
+  menuMode: "daily" | "weekly";
+  hygieneCertNumber: string;
+  hygieneCertExpiry: string;
+  commissionBps: number;
+  status: "active" | "paused" | "pending";
+  source: "seed" | "signup";
+};
+
+export type RegisteredCustomerSummary = {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  onboardingStatus: "temporary" | "active";
+  ordersCount: number;
+  totalSpentPesewas: number;
+  defaultDropPoint: string;
+  updatedAt: string;
+};
+
+export type VendorBillingSettlement = {
+  vendorId: string;
+  status: "accruing" | "issued" | "paid" | "grace" | "paused";
+  note: string;
+  updatedAt: string;
+};
+
+export type FinancialAdjustment = {
+  id: string;
+  kind: "refund" | "payout" | "bonus" | "penalty";
+  targetName: string;
+  amountPesewas: number;
+  reason: string;
+  createdAt: string;
+};
+
+export type AdminFinanceSummary = {
+  totalOrders: number;
+  ongoingOrders: number;
+  deliveredOrders: number;
+  cancelledOrLockedOrders: number;
+  awaitingMomoOrders: number;
+  unclaimedOrders: number;
+  totalGmvPesewas: number;
+  deliveredFoodPesewas: number;
+  totalCommissionPesewas: number;
+  deliveryFeePoolPesewas: number;
+  serviceChargeRevenuePesewas: number;
+  momoVolumePesewas: number;
+  cashVolumePesewas: number;
+  netVendorPayablePesewas: number;
+  adjustmentsTotalPesewas: number;
+};
+
+export type PublicOpsConfig = {
+  settings: OpsSettings;
+  handoverPoints: HandoverPoint[];
+  pausedVendorIds: string[];
+  extraVendors: RegisteredVendorSummary[];
+};
+
+export type AdminDashboardData = {
+  settings: OpsSettings;
+  handoverPoints: HandoverPoint[];
+  orders: ConnectedOrder[];
+  smsAlerts: SmsDispatchAlert[];
+  auditLog: OpsAuditEntry[];
+  incidents: OpsIncident[];
+  vendors: RegisteredVendorSummary[];
+  couriers: RegisteredDispatchCourier[];
+  customers: RegisteredCustomerSummary[];
+  vendorSettlements: Record<string, VendorBillingSettlement>;
+  financialAdjustments: FinancialAdjustment[];
+  finances: AdminFinanceSummary;
+  notifyConfigured: boolean;
+  notifyEndpoint: string;
+};
+
+export type CourierPortalData = {
+  authenticated: boolean;
+  settings: OpsSettings;
+  handoverPoints: HandoverPoint[];
+  vendors: RegisteredVendorSummary[];
+  orders: ConnectedOrder[];
+  smsAlerts: SmsDispatchAlert[];
+};
+
+export type VendorPortalData = {
+  authenticated: boolean;
+  settings: OpsSettings;
+  handoverPoints: HandoverPoint[];
+  vendors: RegisteredVendorSummary[];
+  vendorSettlements: Record<string, VendorBillingSettlement>;
+  orders: ConnectedOrder[];
+};

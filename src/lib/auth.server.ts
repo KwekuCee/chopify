@@ -15,6 +15,7 @@ import type {
   AdminTotpStatus,
   AuthSessionPayload,
   CourierProfileData,
+  CustomerPreferences,
   PortalRole,
   UserPortalRole,
   VendorProfileData,
@@ -205,6 +206,33 @@ export function normalizeGhanaPhone(raw: string): string {
   return digits.length >= 9 ? `+233${digits.slice(-9)}` : "";
 }
 
+export function toGhanaLocalPhone(e164OrRaw: string): string {
+  const normalized = normalizeGhanaPhone(e164OrRaw);
+  if (normalized.startsWith("+233") && normalized.length >= 13) {
+    return `0${normalized.slice(4)}`;
+  }
+  return e164OrRaw.replace(/\D/g, "");
+}
+
+function resolveMnotifyBmsConfig(senderOverride?: string) {
+  const apiKey =
+    process.env["MNOTIFY_BMS_API_KEY"]?.trim() ||
+    process.env["MNOTIFY_API_KEY"]?.trim() ||
+    process.env["NOTIFY_API_KEY"]?.trim() ||
+    "";
+  const rawSender =
+    senderOverride?.trim() ||
+    process.env["MNOTIFY_SENDER_ID"]?.trim() ||
+    process.env["NOTIFY_SENDER_ID"]?.trim() ||
+    "Chopify";
+  const senderId = rawSender.slice(0, 11);
+  const baseUrl =
+    process.env["MNOTIFY_BMS_URL"]?.trim() ||
+    process.env["NOTIFY_API_URL"]?.trim() ||
+    "https://api.mnotify.com/api/sms/quick";
+  return { apiKey, senderId, baseUrl };
+}
+
 function hashSecret(value: string, salt = randomBytes(16).toString("hex")): string {
   const derived = scryptSync(value, salt, 64).toString("hex");
   return `${salt}:${derived}`;
@@ -299,32 +327,43 @@ export async function requestSmsOtp(input: {
   };
   writeDb(db);
 
-  const notifyApiKey = process.env["NOTIFY_API_KEY"]?.trim();
-  if (notifyApiKey) {
-    const senderId = process.env["NOTIFY_SENDER_ID"]?.trim() || "Chopify";
-    const baseUrl =
-      process.env["NOTIFY_API_URL"]?.trim() || "https://api.mnotify.com/api/sms/quick";
-    const url = new URL(baseUrl);
-    url.searchParams.set("key", notifyApiKey);
+  const mnotify = resolveMnotifyBmsConfig();
+  if (mnotify.apiKey) {
+    const url = new URL(mnotify.baseUrl);
+    url.searchParams.set("key", mnotify.apiKey);
 
-    const recipient = normalizedPhone.replace(/^\+/, "");
+    const recipient = toGhanaLocalPhone(normalizedPhone);
     const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
 
     const response = await fetch(url.toString(), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
       body: JSON.stringify({
         recipient: [recipient],
-        sender: senderId,
+        sender: mnotify.senderId,
         message,
         is_schedule: false,
         schedule_date: "",
+        sms_type: "otp",
       }),
     });
 
-    if (!response.ok) {
+    let payload: { status?: string; code?: string; message?: string } | null = null;
+    try {
+      payload = (await response.json()) as { status?: string; code?: string; message?: string };
+    } catch {
+      payload = null;
+    }
+
+    const apiError = payload?.status === "error" || (payload?.code && payload.code !== "2000");
+    if (!response.ok || apiError) {
       throw new Error(
-        "Notify Bulk SMS could not send the verification code. Check your API settings.",
+        payload?.message
+          ? `mNotify BMS error: ${payload.message}`
+          : "mNotify BMS could not send the verification code. Check your API key and Sender ID.",
       );
     }
 
@@ -336,6 +375,114 @@ export async function requestSmsOtp(input: {
     phone: normalizedPhone,
     delivery: "preview",
     previewCode: code,
+  };
+}
+
+export function listRegisteredAccountsInternal(): AccountProfile[] {
+  const db = readDb();
+  return db.accounts.map(toPublicAccount);
+}
+
+export function getNotifyConfigStatus(): {
+  configured: boolean;
+  senderId: string;
+  endpoint: string;
+} {
+  const cfg = resolveMnotifyBmsConfig();
+  return {
+    configured: Boolean(cfg.apiKey),
+    senderId: cfg.senderId,
+    endpoint: cfg.baseUrl,
+  };
+}
+
+export async function sendNotifySmsBatch(input: {
+  recipients: string[];
+  message: string;
+  senderId?: string | undefined;
+}): Promise<{
+  channel: "notify" | "preview";
+  recipientCount: number;
+  recipientsMasked: string[];
+  campaignId?: string;
+  creditLeft?: number | null;
+  providerMessage?: string;
+}> {
+  const uniquePhones = Array.from(
+    new Set(
+      input.recipients
+        .map((p) => normalizeGhanaPhone(p))
+        .filter((p) => Boolean(p) && p.length >= 13),
+    ),
+  );
+
+  const maskPhone = (phone: string) =>
+    phone.length >= 8 ? `${phone.slice(0, 6)}•••${phone.slice(-3)}` : phone;
+
+  const recipientsMasked = uniquePhones.map(maskPhone);
+  const mnotify = resolveMnotifyBmsConfig(input.senderId);
+
+  if (mnotify.apiKey && uniquePhones.length > 0) {
+    const url = new URL(mnotify.baseUrl);
+    url.searchParams.set("key", mnotify.apiKey);
+
+    try {
+      const response = await fetch(url.toString(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          recipient: uniquePhones.map(toGhanaLocalPhone),
+          sender: mnotify.senderId,
+          message: input.message,
+          is_schedule: false,
+          schedule_date: "",
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        status?: string;
+        code?: string;
+        message?: string;
+        summary?: { _id?: string; credit_left?: number };
+      } | null;
+
+      if (response.ok && payload?.status !== "error") {
+        return {
+          channel: "notify",
+          recipientCount: uniquePhones.length,
+          recipientsMasked,
+          campaignId: payload?.summary?._id,
+          creditLeft:
+            typeof payload?.summary?.credit_left === "number" ? payload.summary.credit_left : null,
+          providerMessage: payload?.message || "Sent via mNotify BMS",
+        };
+      }
+      return {
+        channel: "preview",
+        recipientCount: uniquePhones.length,
+        recipientsMasked,
+        providerMessage:
+          payload?.message || `mNotify HTTP ${response.status} — saved in dispatch queue`,
+      };
+    } catch {
+      return {
+        channel: "preview",
+        recipientCount: uniquePhones.length,
+        recipientsMasked,
+        providerMessage: "mNotify BMS endpoint unreachable — saved in dispatch queue",
+      };
+    }
+  }
+
+  return {
+    channel: "preview",
+    recipientCount: uniquePhones.length,
+    recipientsMasked,
+    providerMessage: mnotify.apiKey
+      ? "No valid recipient phone numbers queued"
+      : "Preview queue (set MNOTIFY_BMS_API_KEY or NOTIFY_API_KEY for live SMS)",
   };
 }
 
@@ -523,6 +670,7 @@ export function saveAccountOnboarding(
     phone?: string | undefined;
     email?: string | undefined;
     newPassword?: string | undefined;
+    customerPreferences?: CustomerPreferences | undefined;
     vendorProfile?: VendorProfileData | undefined;
     courierProfile?: CourierProfileData | undefined;
   },
@@ -590,6 +738,13 @@ export function saveAccountOnboarding(
       throw new Error("Enter your Ghana Card / national ID.");
     }
     account.courierProfile = input.courierProfile;
+  }
+
+  if (input.customerPreferences) {
+    account.customerPreferences = {
+      ...(account.customerPreferences ?? {}),
+      ...input.customerPreferences,
+    };
   }
 
   account.profileCompleted = true;

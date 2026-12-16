@@ -1,0 +1,241 @@
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
+import type {
+  ConnectedOrderStatus,
+  FinancialAdjustment,
+  OpsSettings,
+  VendorBillingSettlement,
+} from "./ops-types";
+
+function extractBearerToken(): string | null {
+  const req = getRequest();
+  const header = req?.headers?.get("x-chopify-auth") || req?.headers?.get("authorization");
+  if (!header || !header.startsWith("Bearer ")) return null;
+  return header.slice("Bearer ".length).trim() || null;
+}
+
+export const getPublicOpsConfigFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getPublicOpsConfig } = await import("./ops.server");
+  return getPublicOpsConfig();
+});
+
+export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      vendorId: string;
+      items: Array<{ id: string; name?: string; quantity: number; price_pesewas?: number }>;
+      paymentMode: "momo" | "cash";
+      notes: string;
+      deliveryType: "handover_point" | "office";
+      handoverPointId?: string | null;
+      officeAddress?: string;
+      deliveryContactPhone?: string;
+      customerName?: string;
+      orderNumber?: string;
+      handoverCode?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { placeConnectedOrderAndNotify } = await import("./ops.server");
+    return placeConnectedOrderAndNotify(extractBearerToken(), data);
+  });
+
+export const getMyConnectedOrdersFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getMyConnectedOrders } = await import("./ops.server");
+  return getMyConnectedOrders(extractBearerToken());
+});
+
+export const cancelCustomerConnectedOrderFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId?: string; orderNumber?: string }) => data)
+  .handler(async ({ data }) => {
+    const { cancelCustomerConnectedOrder } = await import("./ops.server");
+    return cancelCustomerConnectedOrder(extractBearerToken(), data);
+  });
+
+export const rateCustomerConnectedOrderFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { orderId?: string; orderNumber?: string; rating: number; comment?: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { rateCustomerConnectedOrder } = await import("./ops.server");
+    return rateCustomerConnectedOrder(extractBearerToken(), data);
+  });
+
+export const getCourierPortalDataFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getCourierPortalData } = await import("./ops.server");
+  return getCourierPortalData(extractBearerToken());
+});
+
+export const claimCourierOrderFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string }) => data)
+  .handler(async ({ data }) => {
+    const { claimCourierOrder } = await import("./ops.server");
+    return claimCourierOrder(extractBearerToken(), data.orderId);
+  });
+
+export const advanceCourierOrderStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; status: "picked_up" | "at_gate" }) => data)
+  .handler(async ({ data }) => {
+    const { advanceCourierOrderStatus } = await import("./ops.server");
+    return advanceCourierOrderStatus(extractBearerToken(), data);
+  });
+
+export const verifyCourierHandoverFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; code: string }) => data)
+  .handler(async ({ data }) => {
+    const { verifyCourierHandover } = await import("./ops.server");
+    return verifyCourierHandover(extractBearerToken(), data);
+  });
+
+export const getVendorPortalDataFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getVendorPortalData } = await import("./ops.server");
+  return getVendorPortalData(extractBearerToken());
+});
+
+export const updateVendorConnectedOrderFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      orderId: string;
+      status?: ConnectedOrderStatus;
+      momoConfirmed?: boolean;
+      vendorCashSettled?: boolean;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updateVendorConnectedOrder } = await import("./ops.server");
+    return updateVendorConnectedOrder(extractBearerToken(), data);
+  });
+
+export const toggleVendorOwnOpenStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { vendorId: string; active: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { toggleVendorOwnOpenStatus } = await import("./ops.server");
+    return toggleVendorOwnOpenStatus(extractBearerToken(), data);
+  });
+
+export const getAdminDashboardDataFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getAdminDashboardData } = await import("./ops.server");
+  return getAdminDashboardData(extractBearerToken());
+});
+
+export const upsertHandoverPointFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { id?: string; name: string; area: string; instructions: string; active: boolean }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { upsertHandoverPoint } = await import("./ops.server");
+    return upsertHandoverPoint(extractBearerToken(), data);
+  });
+
+export const deleteHandoverPointFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const { deleteHandoverPoint } = await import("./ops.server");
+    return deleteHandoverPoint(extractBearerToken(), data.id);
+  });
+
+export const updateAdminSettingsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: Partial<OpsSettings>) => data)
+  .handler(async ({ data }) => {
+    const { updateAdminSettings } = await import("./ops.server");
+    return updateAdminSettings(extractBearerToken(), data);
+  });
+
+export const updateAdminOrderFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      orderId: string;
+      status?: ConnectedOrderStatus;
+      momoConfirmed?: boolean;
+      assignedCourierId?: string | null;
+      reason?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updateAdminOrder } = await import("./ops.server");
+    return updateAdminOrder(extractBearerToken(), data);
+  });
+
+export const broadcastCourierSmsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId?: string; customMessage?: string }) => data)
+  .handler(async ({ data }) => {
+    const { broadcastCourierSms } = await import("./ops.server");
+    return broadcastCourierSms(extractBearerToken(), data);
+  });
+
+export const testMnotifySmsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { phone: string; message?: string }) => data)
+  .handler(async ({ data }) => {
+    const { testMnotifySms } = await import("./ops.server");
+    return testMnotifySms(extractBearerToken(), data);
+  });
+
+export const updatePartnerManagementFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      partnerId: string;
+      partnerKind: "vendor" | "courier";
+      status?: "active" | "paused" | "suspended" | "pending";
+      commissionBps?: number;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updatePartnerManagement } = await import("./ops.server");
+    return updatePartnerManagement(extractBearerToken(), data);
+  });
+
+export const addDispatchCourierPhoneFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { fullName: string; phone: string; vehicleType?: string; preferredZone?: string }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { addDispatchCourierPhone } = await import("./ops.server");
+    return addDispatchCourierPhone(extractBearerToken(), data);
+  });
+
+export const updateVendorSettlementFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { vendorId: string; status: VendorBillingSettlement["status"]; note?: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updateVendorSettlement } = await import("./ops.server");
+    return updateVendorSettlement(extractBearerToken(), data);
+  });
+
+export const addFinancialAdjustmentFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      kind: FinancialAdjustment["kind"];
+      targetName: string;
+      amountPesewas: number;
+      reason: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { addFinancialAdjustment } = await import("./ops.server");
+    return addFinancialAdjustment(extractBearerToken(), data);
+  });
+
+export const createAdminIncidentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { category: string; summary: string }) => data)
+  .handler(async ({ data }) => {
+    const { createAdminIncident } = await import("./ops.server");
+    return createAdminIncident(extractBearerToken(), data);
+  });
+
+export const resolveAdminIncidentFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { incidentId: string; status: "open" | "investigating" | "resolved"; note?: string }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { resolveAdminIncident } = await import("./ops.server");
+    return resolveAdminIncident(extractBearerToken(), data);
+  });
+
+export const resetDemoOrdersFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { resetDemoOrders } = await import("./ops.server");
+  return resetDemoOrders(extractBearerToken());
+});

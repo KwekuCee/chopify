@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery, useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import {
   LayoutDashboard,
@@ -12,76 +12,65 @@ import {
   Globe,
   KeyRound,
   Copy,
-  LogOut,
   Lock,
+  MapPin,
+  Plus,
+  Trash2,
+  BellRing,
+  Send,
+  Store,
+  Bike,
+  Building2,
+  CheckCircle2,
+  PauseCircle,
+  PlayCircle,
+  SlidersHorizontal,
+  Download,
+  Search,
+  Wrench,
+  Users,
+  Wallet,
+  ExternalLink,
+  RotateCcw,
+  Megaphone,
 } from "lucide-react";
-import {
-  catalogOptions,
-  getLunchSlotOpen,
-  pageHead,
-  PILOT_SITE,
-  setLunchSlotOpen,
-  SLOT_CUTOFF_LABEL,
-  SLOT_HANDOVER_LABEL,
-} from "@/lib/catalog";
+import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
-import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { getAdminTotpStatusFn, verifyAdminTotpFn } from "@/lib/auth.functions";
+import {
+  addDispatchCourierPhoneFn,
+  addFinancialAdjustmentFn,
+  broadcastCourierSmsFn,
+  createAdminIncidentFn,
+  deleteHandoverPointFn,
+  getAdminDashboardDataFn,
+  resetDemoOrdersFn,
+  resolveAdminIncidentFn,
+  testMnotifySmsFn,
+  updateAdminOrderFn,
+  updateAdminSettingsFn,
+  updatePartnerManagementFn,
+  updateVendorSettlementFn,
+  upsertHandoverPointFn,
+} from "@/lib/ops.functions";
 import type { AdminTotpStatus } from "@/lib/auth-types";
+import type {
+  ConnectedOrderStatus,
+  FinancialAdjustment,
+  HandoverPoint,
+  SmsDispatchAlert,
+  VendorBillingSettlement,
+} from "@/lib/ops-types";
 import { toast } from "sonner";
-
-type AuditEntry = {
-  id: string;
-  timestamp: string;
-  actor: string;
-  orderNumber: string;
-  event: string;
-  reason: string;
-};
-
-const BASE_AUDIT_LOG: AuditEntry[] = [
-  {
-    id: "aud-1",
-    timestamp: "11:30 GMT",
-    actor: "System (close-slot)",
-    orderNumber: "SLOT-1230",
-    event: "Lunch slot closed at cut-off",
-    reason: "Scheduled 11:30 AM cut-off reached; grouped into 1 batch run.",
-  },
-  {
-    id: "aud-2",
-    timestamp: "11:35 GMT",
-    actor: "System (runs-offer)",
-    orderNumber: "RUN-01",
-    event: "Batch run offered & accepted by Yaw",
-    reason: "GH¢4.50 service charge reserved on Courier Credit ledger.",
-  },
-  {
-    id: "aud-3",
-    timestamp: "11:42 GMT",
-    actor: "Auntie Efua’s Kitchen",
-    orderNumber: "CH-1043",
-    event: "Order marked Accepted",
-    reason: "Direct MoMo reference CH-1043 verified by vendor.",
-  },
-  {
-    id: "aud-4",
-    timestamp: "12:16 GMT",
-    actor: "Yaw (Courier)",
-    orderNumber: "CH-1045",
-    event: "Picked up from Mama’s Chop Bar",
-    reason: "Vendor pickup checklist completed.",
-  },
-];
 
 export const Route = createFileRoute("/admin")({
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
     pageHead(
       "Coordinator operations dashboard",
-      "Admin 2FA sign-in, lunch slot controls, live run board, vendor commission ledger, and order audit trail.",
+      "Admin 2FA sign-in, finances, ongoing orders, handover points, office delivery controls, live mNotify BMS SMS alerts, maintenance, and audit trail.",
     ),
   component: AdminRouteGate,
 });
@@ -266,100 +255,175 @@ function AdminRouteGate() {
 }
 
 function AdminDashboard() {
-  const { data: catalog } = useSuspenseQuery(catalogOptions);
-  const { user, signOutSession } = useChopGate();
-  const [tab, setTab] = useState<
-    "board" | "ledger" | "audit" | "approvals" | "support" | "settings" | "reports"
-  >("board");
-  const [slotOpen, setSlotOpen] = useState(true);
-  const [maxOrdersPerRun, setMaxOrdersPerRun] = useState(20);
-  const [maxOrdersPerSlot, setMaxOrdersPerSlot] = useState(60);
-  const [ratesBps, setRatesBps] = useState<Record<string, number>>({});
+  const queryClient = useQueryClient();
+  const { adminTab, setAdminTab } = useChopGate();
+
+  const { data: adminData, isLoading } = useQuery({
+    queryKey: ["admin-dashboard-data"],
+    queryFn: () => getAdminDashboardDataFn(),
+    refetchInterval: 10_000,
+  });
+
+  // Handover point form state
+  const [editingPointId, setEditingPointId] = useState<string | null>(null);
+  const [hpName, setHpName] = useState("");
+  const [hpArea, setHpArea] = useState("");
+  const [hpInstructions, setHpInstructions] = useState("");
+  const [hpActive, setHpActive] = useState(true);
+  const [savingHp, setSavingHp] = useState(false);
+
+  // Order filters & broadcast SMS state
+  const [orderFilter, setOrderFilter] = useState<
+    "all" | "ongoing" | "unclaimed" | "momo" | "at_gate" | "delivered" | "issues"
+  >("all");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [broadcastMessage, setBroadcastMessage] = useState("");
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+
+  // mNotify BMS Test SMS state
+  const [testSmsPhone, setTestSmsPhone] = useState("");
+  const [testSmsMessage, setTestSmsMessage] = useState("");
+  const [testingSms, setTestingSms] = useState(false);
+  const [lastTestResult, setLastTestResult] = useState<SmsDispatchAlert | null>(null);
+
+  // Add courier form state
+  const [newCourierName, setNewCourierName] = useState("");
+  const [newCourierPhone, setNewCourierPhone] = useState("");
+  const [newCourierZone, setNewCourierZone] = useState("Parliament House · All gates");
+  const [addingCourier, setAddingCourier] = useState(false);
+
+  // Finance adjustment form
+  const [adjKind, setAdjKind] = useState<FinancialAdjustment["kind"]>("refund");
+  const [adjTarget, setAdjTarget] = useState("");
+  const [adjAmountCedis, setAdjAmountCedis] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+  const [savingAdj, setSavingAdj] = useState(false);
+
+  // New incident form
+  const [incCategory, setIncCategory] = useState("Delivery delay");
+  const [incSummary, setIncSummary] = useState("");
+
+  // Billing / audit / settings state
   const [statementsGenerated, setStatementsGenerated] = useState(false);
   const [reconciledOk, setReconciledOk] = useState(false);
   const [auditFilter, setAuditFilter] = useState("");
+  const [cutoffDraft, setCutoffDraft] = useState("");
+  const [handoverDraft, setHandoverDraft] = useState("");
+  const [deliveryFeeDraft, setDeliveryFeeDraft] = useState("");
+  const [serviceChargeDraft, setServiceChargeDraft] = useState("");
+  const [minCreditDraft, setMinCreditDraft] = useState("");
+  const [cashCapDraft, setCashCapDraft] = useState("");
+  const [senderIdDraft, setSenderIdDraft] = useState("");
+  const [officeNoteDraft, setOfficeNoteDraft] = useState("");
+  const [announcementDraft, setAnnouncementDraft] = useState("");
+  const [maintenanceBannerDraft, setMaintenanceBannerDraft] = useState("");
 
   useEffect(() => {
-    setSlotOpen(getLunchSlotOpen());
-  }, []);
+    if (!adminData?.settings) return;
+    setCutoffDraft(adminData.settings.cutoffLabel);
+    setHandoverDraft(adminData.settings.handoverLabel);
+    setDeliveryFeeDraft((adminData.settings.deliveryFeePesewas / 100).toFixed(2));
+    setServiceChargeDraft((adminData.settings.serviceChargePesewas / 100).toFixed(2));
+    setMinCreditDraft((adminData.settings.courierMinCreditPesewas / 100).toFixed(2));
+    setCashCapDraft((adminData.settings.courierCashCapPesewas / 100).toFixed(2));
+    setSenderIdDraft(adminData.settings.notifySenderId);
+    setOfficeNoteDraft(adminData.settings.officeDeliveryNote);
+    setAnnouncementDraft(adminData.settings.announcementBanner);
+    setMaintenanceBannerDraft(adminData.settings.maintenanceBanner);
+  }, [adminData?.settings]);
 
-  const { data: userOrders } = useQuery({
-    queryKey: ["orders", user?.id],
-    enabled: !!user,
-    queryFn: async () => {
-      const result = await supabase
-        .from("preview_orders")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(50);
-      if (result.error) throw result.error;
-      return result.data;
-    },
+  const refreshAll = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+      queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+      queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+    ]);
+  };
+
+  if (isLoading || !adminData) {
+    return (
+      <div className="simple-page">
+        <p className="small muted">Loading operations dashboard...</p>
+      </div>
+    );
+  }
+
+  const {
+    settings,
+    handoverPoints,
+    orders,
+    smsAlerts,
+    auditLog,
+    incidents,
+    vendors,
+    couriers,
+    customers,
+    vendorSettlements,
+    financialAdjustments,
+    finances,
+    notifyConfigured,
+    notifyEndpoint,
+  } = adminData;
+
+  const activePointsCount = handoverPoints.filter((h) => h.active).length;
+
+  const filteredOrders = orders.filter((o) => {
+    const matchesText =
+      !orderSearch ||
+      `${o.orderNumber} ${o.customerName} ${o.customerPhone} ${o.vendorName} ${o.dropPoint}`
+        .toLowerCase()
+        .includes(orderSearch.toLowerCase());
+    if (!matchesText) return false;
+    if (orderFilter === "ongoing") {
+      return [
+        "placed",
+        "awaiting_payment",
+        "accepted",
+        "preparing",
+        "ready",
+        "picked_up",
+        "at_gate",
+      ].includes(o.status);
+    }
+    if (orderFilter === "unclaimed") {
+      return !o.assignedCourierId && o.status !== "delivered" && o.status !== "cancelled";
+    }
+    if (orderFilter === "momo") {
+      return o.paymentMode === "momo" && !o.momoConfirmed && o.status !== "cancelled";
+    }
+    if (orderFilter === "at_gate") {
+      return o.status === "at_gate";
+    }
+    if (orderFilter === "delivered") {
+      return o.status === "delivered";
+    }
+    if (orderFilter === "issues") {
+      return o.status === "locked" || o.status === "cancelled";
+    }
+    return true;
   });
 
-  const sampleBoardOrders = [
-    {
-      orderNumber: "CH-1042",
-      vendor: "Auntie Efua’s Kitchen",
-      courier: "Yaw",
-      totalPesewas: 11400,
-      column: "prep" as const,
-      status: "Awaiting MoMo",
-    },
-    {
-      orderNumber: "CH-1043",
-      vendor: "Auntie Efua’s Kitchen",
-      courier: "Yaw",
-      totalPesewas: 4400,
-      column: "prep" as const,
-      status: "Preparing",
-    },
-    {
-      orderNumber: "CH-1044",
-      vendor: "The Waakye Spot",
-      courier: "Yaw",
-      totalPesewas: 9900,
-      column: "gate" as const,
-      status: "At gate · Code 7309",
-    },
-    {
-      orderNumber: "CH-1045",
-      vendor: "Mama’s Chop Bar",
-      courier: "Kwesi",
-      totalPesewas: 9400,
-      column: "done" as const,
-      status: "Delivered",
-    },
-  ];
-
-  const userBoardOrders = (userOrders ?? []).map((o) => ({
-    orderNumber: o.order_number,
-    vendor: catalog.vendors.find((v) => v.id === o.vendor_id)?.name ?? o.vendor_id,
-    courier: "Unassigned (Preview)",
-    totalPesewas: o.food_total_pesewas + o.delivery_fee_pesewas,
-    column: "prep" as const,
-    status: `Preview · Code ${o.handover_code}`,
-  }));
-
-  const allBoardOrders = [...userBoardOrders, ...sampleBoardOrders];
-
-  const ledgerRows = catalog.vendors.map((v, idx) => {
-    const sampleWeekFood = [185000, 142000, 118000, 95000][idx] ?? 100000;
-    const extraUserFood = (userOrders ?? [])
-      .filter((o) => o.vendor_id === v.id)
-      .reduce((s, o) => s + o.food_total_pesewas, 0);
-    const foodValue = sampleWeekFood + extraUserFood;
-    const rate = ratesBps[v.id] ?? v.commission_bps;
-    const fee = commission(foodValue, rate);
+  const ledgerRows = vendors.map((v, idx) => {
+    const sampleWeekFood = v.source === "seed" ? ([185000, 142000, 118000, 95000][idx] ?? 0) : 0;
+    const liveOrders = orders.filter((o) => o.vendorId === v.id && o.status !== "cancelled");
+    const liveFood = liveOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
+    const foodValue = sampleWeekFood + liveFood;
+    const fee = commission(foodValue, v.commissionBps);
+    const settlement = vendorSettlements[v.id];
+    const statusLabel = settlement
+      ? `${settlement.status.toUpperCase()} (${settlement.note})`
+      : statementsGenerated
+        ? "Statement issued (Due Mon 10:00)"
+        : v.status.toUpperCase();
     return {
       vendor: v,
-      ordersCount: 28 + idx * 4 + (userOrders ?? []).filter((o) => o.vendor_id === v.id).length,
+      ordersCount: (v.source === "seed" ? 28 + idx * 4 : 0) + liveOrders.length,
       foodValue,
-      rateBps: rate,
+      rateBps: v.commissionBps,
       commissionPesewas: fee,
-      status: statementsGenerated
-        ? "Statement issued (Due Mon 10:00)"
-        : v.billing_status.toUpperCase(),
+      settlementStatus: settlement?.status ?? "accruing",
+      status: statusLabel,
     };
   });
 
@@ -369,22 +433,7 @@ function AdminDashboard() {
     { amountPesewas: -500 },
   ]);
 
-  const combinedAudit: AuditEntry[] = [
-    ...(userOrders ?? []).map((o) => ({
-      id: `aud-${o.id}`,
-      timestamp:
-        new Date(o.created_at).toLocaleTimeString("en-GB", {
-          hour: "2-digit",
-          minute: "2-digit",
-          timeZone: "UTC",
-        }) + " GMT",
-      actor: user?.email ?? "Customer",
-      orderNumber: o.order_number,
-      event: `Preview order saved (${o.payment_mode})`,
-      reason: `Food ${money(o.food_total_pesewas)} + GH¢4.00 cash delivery at ${o.drop_point}.`,
-    })),
-    ...BASE_AUDIT_LOG,
-  ].filter(
+  const filteredAudit = auditLog.filter(
     (entry) =>
       !auditFilter ||
       `${entry.orderNumber} ${entry.actor} ${entry.event} ${entry.reason}`
@@ -392,169 +441,245 @@ function AdminDashboard() {
         .includes(auditFilter.toLowerCase()),
   );
 
+  const startEditPoint = (hp: HandoverPoint) => {
+    setEditingPointId(hp.id);
+    setHpName(hp.name);
+    setHpArea(hp.area);
+    setHpInstructions(hp.instructions);
+    setHpActive(hp.active);
+  };
+
+  const resetPointForm = () => {
+    setEditingPointId(null);
+    setHpName("");
+    setHpArea("");
+    setHpInstructions("");
+    setHpActive(true);
+  };
+
+  const handleSaveHandoverPoint = async () => {
+    if (hpName.trim().length < 3) {
+      toast.error("Enter a handover point name.");
+      return;
+    }
+    setSavingHp(true);
+    try {
+      await upsertHandoverPointFn({
+        data: {
+          id: editingPointId ?? undefined,
+          name: hpName.trim(),
+          area: hpArea.trim() || "Accra Central",
+          instructions: hpInstructions.trim(),
+          active: hpActive,
+        },
+      });
+      await refreshAll();
+      toast.success(editingPointId ? "Handover point updated." : "New handover point added.");
+      resetPointForm();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save handover point.");
+    } finally {
+      setSavingHp(false);
+    }
+  };
+
   return (
     <div className="simple-page">
       <div className="ops-heading">
         <div>
-          <span className="eyebrow">COORDINATOR &amp; OPERATIONS DASHBOARD · PILOT PREVIEW</span>
+          <span className="eyebrow">COORDINATOR OPERATIONS CONSOLE · ADMIN 2FA</span>
           <h1>
-            Daily rhythm &amp; ledger<span className="heading-dot">.</span>
+            {adminTab === "board"
+              ? "Run board & ongoing orders"
+              : adminTab === "dispatch"
+                ? "Orders & mNotify BMS alerts"
+                : adminTab === "handover"
+                  ? "Handover points & office delivery"
+                  : adminTab === "vendors"
+                    ? "Vendors & kitchen locations"
+                    : adminTab === "couriers"
+                      ? "Couriers & SMS dispatch roster"
+                      : adminTab === "ledger"
+                        ? "Finances & commission ledger"
+                        : adminTab === "approvals"
+                          ? "Approvals, customers & incidents"
+                          : adminTab === "audit"
+                            ? "Audit trail & KPI reports"
+                            : "Maintenance & mNotify BMS settings"}
+            <span className="heading-dot">.</span>
           </h1>
           <p className="page-intro">
-            {PILOT_SITE} · Single board for slots, runs, vendor commission, and immutable audit log.
+            Full operations rights across orders, finances, app maintenance, handover points, and
+            live mNotify BMS courier alerts.
           </p>
         </div>
         <div className="ops-controls">
           <span className="status-pill">
             <LayoutDashboard size={14} />
-            {slotOpen ? "Sitting day · Slot open" : "Recess · Slots closed"}
+            {settings.maintenanceMode
+              ? "Maintenance Mode ON"
+              : settings.slotOpen
+                ? "Sitting day · Slot open"
+                : "Recess · Slots closed"}
           </span>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={async () => {
-              await signOutSession();
-              toast.success("Admin session locked.");
-            }}
-          >
-            <LogOut size={15} />
-            Lock admin
-          </button>
+          <span className="subtle-tag">
+            {notifyConfigured ? "MNOTIFY BMS LIVE" : "MNOTIFY PREVIEW QUEUE"}
+          </span>
         </div>
       </div>
 
       <div className="preview-alert">
         <strong>
           <AlertTriangle size={15} className="inline mr-1" />
-          Exceptions strip
+          Live operations pulse
         </strong>
         <p>
-          1 order awaiting MoMo confirmation (CH-1042) · 0 late runs (&gt;20m) · 0 cash
-          discrepancies.
+          {finances.ongoingOrders} ongoing order(s) · {finances.awaitingMomoOrders} awaiting MoMo ·{" "}
+          {finances.unclaimedOrders} unclaimed · {finances.cancelledOrLockedOrders} locked/cancelled
+          · {activePointsCount} active handover point(s).
         </p>
       </div>
 
       <div className="metric-grid">
         <div className="metric-card">
-          <span>Active slot orders</span>
+          <span>Orders (Total / Ongoing / Delivered)</span>
           <b>
-            {allBoardOrders.length} / {maxOrdersPerSlot}
+            {finances.totalOrders} · {finances.ongoingOrders} live · {finances.deliveredOrders} done
           </b>
           <p>
-            Cut-off {SLOT_CUTOFF_LABEL} · Handover {SLOT_HANDOVER_LABEL}
+            Cut-off {settings.cutoffLabel} · Handover {settings.handoverLabel} · Cap{" "}
+            {settings.maxOrdersPerSlot}
           </p>
         </div>
         <div className="metric-card">
-          <span>Weekly commission receivable</span>
-          <b>{money(totalCommissionReceivable)}</b>
-          <p>{statementsGenerated ? "Friday 17:30 statements issued" : "Closes Friday 17:30"}</p>
+          <span>Finances (Live GMV &amp; Commission)</span>
+          <b>{money(finances.totalGmvPesewas)}</b>
+          <p>
+            Commission {money(finances.totalCommissionPesewas)} · Service fees{" "}
+            {money(finances.serviceChargeRevenuePesewas)} · Ledger{" "}
+            {money(totalCommissionReceivable)}
+          </p>
         </div>
         <div className="metric-card">
-          <span>Courier Credit liability (ring-fenced)</span>
-          <b>{money(sampleCourierLedgerLiability)}</b>
-          <p>Sum of ledger deltas matches cached balances · Daily reconcile OK</p>
+          <span>Registered couriers &amp; mNotify BMS</span>
+          <b>
+            {couriers.filter((c) => c.status === "active").length} active · {smsAlerts.length} SMS
+          </b>
+          <p>
+            {notifyConfigured
+              ? "mNotify BMS API key connected"
+              : "Add MNOTIFY_BMS_API_KEY in Secrets to push carrier SMS"}
+          </p>
         </div>
       </div>
 
-      <div className="ops-tabs flex-wrap">
-        <button
-          type="button"
-          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
-            tab === "board" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
-          }`}
-          onClick={() => setTab("board")}
-        >
-          Run board &amp; lunch slots
-        </button>
-        <button
-          type="button"
-          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
-            tab === "ledger" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
-          }`}
-          onClick={() => setTab("ledger")}
-        >
-          Vendor commission ledger
-        </button>
-        <button
-          type="button"
-          className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
-            tab === "audit" ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
-          }`}
-          onClick={() => setTab("audit")}
-        >
-          Order audit trail ({combinedAudit.length})
-        </button>
-        {(["approvals", "support", "settings", "reports"] as const).map((key) => (
-          <button
-            type="button"
-            key={key}
-            className={`px-3.5 py-2.5 rounded-lg border border-border text-xs font-medium ${
-              tab === key ? "bg-primary text-primary-foreground" : "bg-card text-foreground"
-            }`}
-            onClick={() => setTab(key)}
-          >
-            {key === "approvals"
-              ? "Approvals & disputes"
-              : key === "support"
-                ? "Support & incidents"
-                : key === "settings"
-                  ? "PRD settings"
-                  : "KPI & reports"}
-          </button>
-        ))}
-      </div>
-
-      {tab === "board" && (
+      {adminTab === "board" && (
         <>
           <section className="checkout-section">
             <div className="section-heading">
               <h2>
                 <Calendar size={18} className="inline mr-2 text-primary" />
-                Lunch slot management
+                Lunch slot, capacity &amp; quick maintenance controls
               </h2>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={async () => {
+                    const next = !settings.slotOpen;
+                    await updateAdminSettingsFn({ data: { slotOpen: next } });
+                    await refreshAll();
+                    toast.info(
+                      next
+                        ? "Sitting day active: customers can place orders."
+                        : "Recess / Holiday mode: customer checkout paused.",
+                    );
+                  }}
+                >
+                  {settings.slotOpen ? "Close slot (Recess)" : "Re-open sitting slot"}
+                </button>
+                <button
+                  type="button"
+                  className={settings.maintenanceMode ? "danger-button" : "outline-button"}
+                  onClick={async () => {
+                    const next = !settings.maintenanceMode;
+                    await updateAdminSettingsFn({ data: { maintenanceMode: next } });
+                    await refreshAll();
+                    toast.info(
+                      next
+                        ? "Maintenance mode ON: checkout paused while Admin stays live."
+                        : "Maintenance mode OFF: customer ordering restored.",
+                    );
+                  }}
+                >
+                  <Wrench size={14} />
+                  {settings.maintenanceMode ? "Disable Maintenance" : "Maintenance Mode"}
+                </button>
+              </div>
+            </div>
+
+            <div className="ops-form mb-4">
+              <input
+                value={announcementDraft}
+                onChange={(e) => setAnnouncementDraft(e.target.value)}
+                placeholder="Site-wide announcement banner (e.g. Heavy rain near Ridge — allow +10 mins)..."
+                aria-label="Site-wide announcement banner"
+              />
               <button
                 type="button"
-                className="outline-button"
-                onClick={() => {
-                  const next = !slotOpen;
-                  setSlotOpen(next);
-                  setLunchSlotOpen(next);
-                  toast.info(
-                    next
-                      ? "Sitting day active: 12:30 PM slot open until 11:30 AM."
-                      : "Recess / Holiday mode: checkout blocked for customers and no statements generated.",
+                className="outline-button shrink-0"
+                onClick={async () => {
+                  await updateAdminSettingsFn({
+                    data: { announcementBanner: announcementDraft.trim() },
+                  });
+                  await refreshAll();
+                  toast.success(
+                    announcementDraft.trim()
+                      ? "Announcement banner published across portals."
+                      : "Announcement banner cleared.",
                   );
                 }}
               >
-                {slotOpen ? "Close slot (Recess / Holiday)" : "Re-open sitting day slot"}
+                <Megaphone size={14} /> Publish banner
               </button>
             </div>
+
             <div className="metric-grid">
               <div className="metric-card">
                 <span>
                   <Clock3 size={14} className="inline mr-1" />
-                  Schedule
+                  Schedule &amp; primary gate
                 </span>
                 <b>
-                  {SLOT_CUTOFF_LABEL} → {SLOT_HANDOVER_LABEL}
+                  {settings.cutoffLabel} → {settings.handoverLabel}
                 </b>
-                <p>{PILOT_SITE}</p>
+                <p>{handoverPoints.find((h) => h.active)?.name ?? PILOT_SITE}</p>
               </div>
               <div className="metric-card">
                 <span>Max orders per run</span>
-                <b>{maxOrdersPerRun}</b>
+                <b>{settings.maxOrdersPerRun}</b>
                 <div className="ops-actions">
                   <button
                     type="button"
                     className="outline-button"
-                    onClick={() => setMaxOrdersPerRun((n) => Math.max(5, n - 5))}
+                    onClick={async () => {
+                      await updateAdminSettingsFn({
+                        data: { maxOrdersPerRun: Math.max(5, settings.maxOrdersPerRun - 5) },
+                      });
+                      await refreshAll();
+                    }}
                   >
                     -5
                   </button>
                   <button
                     type="button"
                     className="outline-button"
-                    onClick={() => setMaxOrdersPerRun((n) => Math.min(40, n + 5))}
+                    onClick={async () => {
+                      await updateAdminSettingsFn({
+                        data: { maxOrdersPerRun: Math.min(40, settings.maxOrdersPerRun + 5) },
+                      });
+                      await refreshAll();
+                    }}
                   >
                     +5
                   </button>
@@ -562,19 +687,29 @@ function AdminDashboard() {
               </div>
               <div className="metric-card">
                 <span>Max orders per slot</span>
-                <b>{maxOrdersPerSlot}</b>
+                <b>{settings.maxOrdersPerSlot}</b>
                 <div className="ops-actions">
                   <button
                     type="button"
                     className="outline-button"
-                    onClick={() => setMaxOrdersPerSlot((n) => Math.max(20, n - 10))}
+                    onClick={async () => {
+                      await updateAdminSettingsFn({
+                        data: { maxOrdersPerSlot: Math.max(20, settings.maxOrdersPerSlot - 10) },
+                      });
+                      await refreshAll();
+                    }}
                   >
                     -10
                   </button>
                   <button
                     type="button"
                     className="outline-button"
-                    onClick={() => setMaxOrdersPerSlot((n) => Math.min(120, n + 10))}
+                    onClick={async () => {
+                      await updateAdminSettingsFn({
+                        data: { maxOrdersPerSlot: Math.min(120, settings.maxOrdersPerSlot + 10) },
+                      });
+                      await refreshAll();
+                    }}
                   >
                     +10
                   </button>
@@ -586,46 +721,107 @@ function AdminDashboard() {
           <div className="run-board">
             <div className="run-column">
               <h2>Ordered &amp; Preparing</h2>
-              {allBoardOrders
-                .filter((o) => o.column === "prep")
+              {orders
+                .filter((o) =>
+                  ["placed", "awaiting_payment", "accepted", "preparing"].includes(o.status),
+                )
                 .map((o) => (
-                  <div className="ops-order" key={o.orderNumber}>
-                    <h3>{o.orderNumber}</h3>
+                  <div className="ops-order" key={o.id}>
+                    <h3>
+                      {o.orderNumber} · {o.vendorName}
+                    </h3>
                     <p>
-                      {o.vendor} · Courier: {o.courier}
+                      {o.deliveryType === "office" ? "Office delivery:" : "Handover:"}{" "}
+                      <strong>{o.dropPoint}</strong>
                     </p>
-                    <p>Total: {money(o.totalPesewas)}</p>
-                    <span className="status-pill">{o.status}</span>
+                    <p className="small muted">
+                      Courier: {o.assignedCourierName ?? "Unclaimed"} · Total{" "}
+                      {money(o.foodTotalPesewas + o.deliveryFeePesewas)}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <span className="status-pill">{o.status}</span>
+                      {o.paymentMode === "momo" && !o.momoConfirmed && (
+                        <button
+                          type="button"
+                          className="primary-button text-xs py-1 px-2"
+                          onClick={async () => {
+                            await updateAdminOrderFn({
+                              data: { orderId: o.id, momoConfirmed: true },
+                            });
+                            await refreshAll();
+                            toast.success(`${o.orderNumber} MoMo confirmed.`);
+                          }}
+                        >
+                          Confirm MoMo
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="outline-button text-xs py-1 px-2"
+                        onClick={() => setAdminTab("dispatch")}
+                      >
+                        Manage
+                      </button>
+                    </div>
                   </div>
                 ))}
             </div>
             <div className="run-column">
-              <h2>Picked Up &amp; At Gate</h2>
-              {allBoardOrders
-                .filter((o) => o.column === "gate")
+              <h2>Ready / Picked Up / At Drop</h2>
+              {orders
+                .filter((o) => ["ready", "picked_up", "at_gate", "locked"].includes(o.status))
                 .map((o) => (
-                  <div className="ops-order" key={o.orderNumber}>
-                    <h3>{o.orderNumber}</h3>
+                  <div className="ops-order" key={o.id}>
+                    <h3>
+                      {o.orderNumber} · {o.vendorName}
+                    </h3>
                     <p>
-                      {o.vendor} · Courier: {o.courier}
+                      <strong>{o.dropPoint}</strong>
                     </p>
-                    <p>Total: {money(o.totalPesewas)}</p>
-                    <span className="status-pill">{o.status}</span>
+                    <p className="small muted">
+                      Courier: {o.assignedCourierName ?? "Unclaimed"} · Code {o.handoverCode}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <span className="status-pill">{o.status}</span>
+                      {o.status === "locked" && (
+                        <button
+                          type="button"
+                          className="primary-button text-xs py-1 px-2"
+                          onClick={async () => {
+                            await updateAdminOrderFn({
+                              data: {
+                                orderId: o.id,
+                                status: "at_gate",
+                                reason: "Admin unlocked 3-strike handover after phone check.",
+                              },
+                            });
+                            await refreshAll();
+                            toast.success(`${o.orderNumber} unlocked.`);
+                          }}
+                        >
+                          Unlock handover
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
             </div>
             <div className="run-column">
               <h2>Delivered &amp; Resolved</h2>
-              {allBoardOrders
-                .filter((o) => o.column === "done")
+              {orders
+                .filter((o) => o.status === "delivered" || o.status === "cancelled")
                 .map((o) => (
-                  <div className="ops-order" key={o.orderNumber}>
-                    <h3>{o.orderNumber}</h3>
-                    <p>
-                      {o.vendor} · Courier: {o.courier}
+                  <div className="ops-order" key={o.id}>
+                    <h3>
+                      {o.orderNumber} · {o.vendorName}
+                    </h3>
+                    <p>{o.dropPoint}</p>
+                    <p className="small muted">
+                      Courier: {o.assignedCourierName ?? "—"} ·{" "}
+                      {money(o.foodTotalPesewas + o.deliveryFeePesewas)}
+                      {o.customerRating ? ` · ★ ${o.customerRating}/5` : ""}
                     </p>
-                    <p>Total: {money(o.totalPesewas)}</p>
-                    <span className="status-pill">{o.status}</span>
+                    <span className="status-pill">{o.status.toUpperCase()}</span>
                   </div>
                 ))}
             </div>
@@ -633,103 +829,954 @@ function AdminDashboard() {
         </>
       )}
 
-      {tab === "ledger" && (
+      {adminTab === "handover" && (
+        <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <Building2 size={18} className="inline mr-2 text-primary" />
+                Office / desk delivery option at checkout
+              </h2>
+              <button
+                type="button"
+                className={settings.allowOfficeDelivery ? "primary-button" : "outline-button"}
+                onClick={async () => {
+                  await updateAdminSettingsFn({
+                    data: { allowOfficeDelivery: !settings.allowOfficeDelivery },
+                  });
+                  await refreshAll();
+                  toast.success(
+                    !settings.allowOfficeDelivery
+                      ? "Direct office delivery enabled for customers."
+                      : "Switched to handover points only.",
+                  );
+                }}
+              >
+                {settings.allowOfficeDelivery ? "Office delivery: ENABLED" : "Office delivery: OFF"}
+              </button>
+            </div>
+            <p className="small muted mb-3">
+              When enabled, customers at checkout can choose between your handover points or enter
+              their own office address (e.g. Job 600, 4th Floor) and contact phone number.
+            </p>
+            <div className="ops-form">
+              <input
+                value={officeNoteDraft}
+                onChange={(e) => setOfficeNoteDraft(e.target.value)}
+                placeholder="Guidance shown under office delivery at checkout..."
+                aria-label="Office delivery checkout guidance"
+              />
+              <button
+                type="button"
+                className="outline-button shrink-0"
+                onClick={async () => {
+                  await updateAdminSettingsFn({ data: { officeDeliveryNote: officeNoteDraft } });
+                  await refreshAll();
+                  toast.success("Office delivery guidance updated.");
+                }}
+              >
+                Save office guidance
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <MapPin size={18} className="inline mr-2 text-primary" />
+                {editingPointId ? "Edit handover point" : "Add new handover point"}
+              </h2>
+              {editingPointId && (
+                <button type="button" className="text-button" onClick={resetPointForm}>
+                  Cancel edit
+                </button>
+              )}
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <label className="auth-phone-label" htmlFor="hp-name">
+                  Handover point name
+                </label>
+                <input
+                  id="hp-name"
+                  className="auth-text-input mt-1.5"
+                  placeholder="e.g. Parliament House · Main gate"
+                  value={hpName}
+                  onChange={(e) => setHpName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="hp-area">
+                  Zone / Building complex
+                </label>
+                <input
+                  id="hp-area"
+                  className="auth-text-input mt-1.5"
+                  placeholder="e.g. Parliament Annex / Ridge"
+                  value={hpArea}
+                  onChange={(e) => setHpArea(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="auth-phone-label" htmlFor="hp-instructions">
+                  Customer &amp; courier meeting instructions
+                </label>
+                <textarea
+                  id="hp-instructions"
+                  className="mt-1.5"
+                  placeholder="Describe exactly where customers meet couriers at handover..."
+                  value={hpInstructions}
+                  onChange={(e) => setHpInstructions(e.target.value)}
+                />
+              </div>
+            </div>
+            <label className="consent-line mt-3">
+              <input
+                type="checkbox"
+                checked={hpActive}
+                onChange={(e) => setHpActive(e.target.checked)}
+              />
+              Active for customer selection at checkout
+            </label>
+            <div className="ops-actions">
+              <button
+                type="button"
+                className="primary-button"
+                disabled={savingHp}
+                onClick={handleSaveHandoverPoint}
+              >
+                <Plus size={16} />
+                {savingHp
+                  ? "Saving..."
+                  : editingPointId
+                    ? "Save handover point changes"
+                    : "Add handover point"}
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>Configured handover points ({handoverPoints.length})</h2>
+              <span className="subtle-tag">SYNCED WITH CHECKOUT</span>
+            </div>
+            <div className="space-y-3">
+              {handoverPoints.map((hp) => (
+                <article className="ops-order" key={hp.id}>
+                  <div className="section-heading">
+                    <div>
+                      <h3>{hp.name}</h3>
+                      <p className="small muted">{hp.area}</p>
+                    </div>
+                    <span className="status-pill">
+                      {hp.active ? "ACTIVE AT CHECKOUT" : "PAUSED"}
+                    </span>
+                  </div>
+                  <p className="small mt-1">{hp.instructions}</p>
+                  <div className="ops-actions mt-3">
+                    <button
+                      type="button"
+                      className="outline-button"
+                      onClick={() => startEditPoint(hp)}
+                    >
+                      Edit details
+                    </button>
+                    <button
+                      type="button"
+                      className="outline-button"
+                      onClick={async () => {
+                        await upsertHandoverPointFn({
+                          data: {
+                            id: hp.id,
+                            name: hp.name,
+                            area: hp.area,
+                            instructions: hp.instructions,
+                            active: !hp.active,
+                          },
+                        });
+                        await refreshAll();
+                        toast.success(
+                          `${hp.name} ${!hp.active ? "activated" : "paused"} for checkout.`,
+                        );
+                      }}
+                    >
+                      {hp.active ? "Pause point" : "Activate point"}
+                    </button>
+                    <button
+                      type="button"
+                      className="outline-button text-destructive"
+                      onClick={async () => {
+                        try {
+                          await deleteHandoverPointFn({ data: { id: hp.id } });
+                          await refreshAll();
+                          toast.success(`Removed ${hp.name}.`);
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Cannot remove point.");
+                        }
+                      }}
+                    >
+                      <Trash2 size={14} /> Remove
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+
+      {adminTab === "dispatch" && (
+        <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <BellRing size={18} className="inline mr-2 text-primary" />
+                Broadcast SMS alert to all registered couriers
+              </h2>
+              <span className="subtle-tag">
+                {couriers.filter((c) => c.status !== "suspended" && c.phone).length} RECIPIENTS
+              </span>
+            </div>
+            <p className="small muted mb-3">
+              Every new customer order automatically triggers an mNotify BMS SMS alert to all active
+              registered couriers. You can also send a manual coordinator broadcast below.
+            </p>
+            <div className="ops-form">
+              <input
+                value={broadcastMessage}
+                onChange={(e) => setBroadcastMessage(e.target.value)}
+                placeholder="e.g. Priority lunch batch ready at Auntie Efua's Kitchen — 3 office drops at Job 600."
+                aria-label="Courier SMS broadcast message"
+              />
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={sendingBroadcast || broadcastMessage.trim().length < 5}
+                onClick={async () => {
+                  setSendingBroadcast(true);
+                  try {
+                    const alert = await broadcastCourierSmsFn({
+                      data: { customMessage: broadcastMessage.trim() },
+                    });
+                    setBroadcastMessage("");
+                    await refreshAll();
+                    toast.success(
+                      `SMS broadcast dispatched to ${alert.recipientCount} courier(s) via ${alert.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Broadcast failed.");
+                  } finally {
+                    setSendingBroadcast(false);
+                  }
+                }}
+              >
+                <Send size={15} />
+                {sendingBroadcast ? "Sending..." : "Send courier SMS broadcast"}
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>All customer orders &amp; courier assignment ({filteredOrders.length})</h2>
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5">
+                <Search size={14} className="muted" />
+                <input
+                  className="bg-transparent text-xs outline-none"
+                  placeholder="Search order, customer, phone..."
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="category-chips mb-4">
+              {[
+                { id: "all" as const, label: `All (${orders.length})` },
+                { id: "ongoing" as const, label: `Ongoing (${finances.ongoingOrders})` },
+                { id: "unclaimed" as const, label: `Unclaimed (${finances.unclaimedOrders})` },
+                { id: "momo" as const, label: `Awaiting MoMo (${finances.awaitingMomoOrders})` },
+                { id: "at_gate" as const, label: "At drop" },
+                { id: "delivered" as const, label: `Delivered (${finances.deliveredOrders})` },
+                { id: "issues" as const, label: "Locked / Cancelled" },
+              ].map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={orderFilter === chip.id ? "selected" : ""}
+                  onClick={() => setOrderFilter(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-3">
+              {filteredOrders.map((o) => (
+                <article className="ops-order" key={o.id}>
+                  <div className="section-heading">
+                    <div>
+                      <h3>
+                        {o.orderNumber} · {o.vendorName}
+                      </h3>
+                      <p className="small muted">
+                        Customer: <strong>{o.customerName}</strong>{" "}
+                        {o.deliveryContactPhone ? `· Tel: ${o.deliveryContactPhone}` : ""}
+                      </p>
+                    </div>
+                    <span className="status-pill">{o.status.toUpperCase()}</span>
+                  </div>
+                  <p className="small mt-1">
+                    <strong>
+                      {o.deliveryType === "office" ? "Office delivery:" : "Handover point:"}
+                    </strong>{" "}
+                    {o.dropPoint} · Code: <strong>{o.handoverCode}</strong> · Total{" "}
+                    <strong>{money(o.foodTotalPesewas + o.deliveryFeePesewas)}</strong> (
+                    {o.paymentMode.toUpperCase()}
+                    {o.paymentMode === "momo"
+                      ? o.momoConfirmed
+                        ? " · Confirmed"
+                        : " · Unconfirmed"
+                      : ""}
+                    )
+                  </p>
+                  <div className="ops-form mt-3">
+                    <select
+                      aria-label={`Assign courier for ${o.orderNumber}`}
+                      value={o.assignedCourierId ?? ""}
+                      onChange={async (e) => {
+                        await updateAdminOrderFn({
+                          data: {
+                            orderId: o.id,
+                            assignedCourierId: e.target.value || null,
+                          },
+                        });
+                        await refreshAll();
+                        toast.success(`Updated courier assignment on ${o.orderNumber}.`);
+                      }}
+                    >
+                      <option value="">Unassigned (Waiting for courier claim)</option>
+                      {couriers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.fullName} ({c.phone})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={`Override status for ${o.orderNumber}`}
+                      value={o.status}
+                      onChange={async (e) => {
+                        await updateAdminOrderFn({
+                          data: {
+                            orderId: o.id,
+                            status: e.target.value as ConnectedOrderStatus,
+                          },
+                        });
+                        await refreshAll();
+                        toast.success(`${o.orderNumber} status updated.`);
+                      }}
+                    >
+                      {[
+                        "awaiting_payment",
+                        "placed",
+                        "accepted",
+                        "preparing",
+                        "ready",
+                        "picked_up",
+                        "at_gate",
+                        "delivered",
+                        "cancelled",
+                        "locked",
+                      ].map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                    {o.paymentMode === "momo" && !o.momoConfirmed && (
+                      <button
+                        type="button"
+                        className="primary-button shrink-0"
+                        onClick={async () => {
+                          await updateAdminOrderFn({
+                            data: { orderId: o.id, momoConfirmed: true },
+                          });
+                          await refreshAll();
+                          toast.success(`MoMo confirmed for ${o.orderNumber}.`);
+                        }}
+                      >
+                        Confirm MoMo
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="outline-button shrink-0"
+                      onClick={async () => {
+                        const alert = await broadcastCourierSmsFn({ data: { orderId: o.id } });
+                        await refreshAll();
+                        toast.success(
+                          `SMS alert re-sent for ${o.orderNumber} to ${alert.recipientCount} courier(s).`,
+                        );
+                      }}
+                    >
+                      <BellRing size={14} /> Re-send courier SMS
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>mNotify BMS SMS dispatch log ({smsAlerts.length})</h2>
+              <span className="subtle-tag">COURIER &amp; CUSTOMER ALERTS</span>
+            </div>
+            {smsAlerts.length === 0 ? (
+              <p className="small muted">
+                No SMS dispatch alerts logged yet. Place an order at checkout, test mNotify BMS in
+                Maintenance &amp; SMS, or send a broadcast above to see live alerts.
+              </p>
+            ) : (
+              <table className="ops-table">
+                <thead>
+                  <tr>
+                    <th>Order / Ref</th>
+                    <th>Channel</th>
+                    <th>Recipients</th>
+                    <th>SMS Message &amp; API Info</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {smsAlerts.map((a) => (
+                    <tr key={a.id}>
+                      <td>
+                        <strong>{a.orderNumber}</strong>
+                      </td>
+                      <td>
+                        <span className="subtle-tag">
+                          {a.channel === "notify" ? "MNOTIFY BMS LIVE" : "PREVIEW LOG"}
+                        </span>
+                      </td>
+                      <td>
+                        {a.recipientCount} recipient(s)
+                        <div className="small muted">{a.recipientsMasked.join(", ")}</div>
+                      </td>
+                      <td className="text-xs">
+                        <div>{a.message}</div>
+                        {(a.campaignId || a.providerMessage) && (
+                          <div className="muted mt-1">
+                            {a.providerMessage}
+                            {a.campaignId ? ` · Campaign #${a.campaignId}` : ""}
+                            {typeof a.creditLeft === "number"
+                              ? ` · Credits left: ${a.creditLeft}`
+                              : ""}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+        </>
+      )}
+
+      {adminTab === "vendors" && (
         <section className="checkout-section">
           <div className="section-heading">
             <h2>
-              <ReceiptText size={18} className="inline mr-2 text-primary" />
-              Vendor commission ledger (10%–15%)
+              <Store size={18} className="inline mr-2 text-primary" />
+              Connected vendors &amp; shop profiles ({vendors.length})
             </h2>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => {
-                setStatementsGenerated(true);
-                toast.success(
-                  "Friday 17:30 statements generated. Vendors notified; payment due Monday 10:00 (grace to 10:30).",
-                );
-              }}
-            >
-              <FileCheck2 size={16} />
-              {statementsGenerated
-                ? "Friday 17:30 statements issued"
-                : "Generate Friday 17:30 statements"}
-            </button>
+            <span className="subtle-tag">GOOGLE MAPS &amp; HYGIENE</span>
           </div>
-          <p className="small muted mb-4">
-            Rate in force at order time is snapshotted on each order (allowed range 1000–1500 bps /
-            10%–15%). Adjusting a rate applies to new orders only.
-          </p>
-          <table className="ops-table">
-            <thead>
-              <tr>
-                <th>Vendor</th>
-                <th>Orders</th>
-                <th>Food subtotal</th>
-                <th>Rate</th>
-                <th>Commission</th>
-                <th>Billing status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ledgerRows.map((row) => (
-                <tr key={row.vendor.id}>
-                  <td>
-                    <strong>{row.vendor.name}</strong>
-                  </td>
-                  <td>{row.ordersCount}</td>
-                  <td>{money(row.foodValue)}</td>
-                  <td>
+          <div className="space-y-3">
+            {vendors.map((v) => {
+              const mapsUrl =
+                v.shopLat !== null && v.shopLng !== null
+                  ? `https://www.google.com/maps/search/?api=1&query=${v.shopLat},${v.shopLng}`
+                  : null;
+              return (
+                <article className="ops-order" key={v.id}>
+                  <div className="section-heading">
+                    <div>
+                      <h3>
+                        {v.name} <span className="small muted">({v.source})</span>
+                      </h3>
+                      <p className="small muted">
+                        Owner: {v.ownerName} · Tel: {v.phone || "—"} · MoMo: {v.momoNumber || "—"}
+                      </p>
+                    </div>
+                    <span className="status-pill">{v.status.toUpperCase()}</span>
+                  </div>
+                  <p className="small mt-1 flex flex-wrap items-center gap-2">
+                    <span>
+                      <strong>Location:</strong> {v.shopAddress}
+                      {v.shopLat !== null && v.shopLng !== null
+                        ? ` (${v.shopLat.toFixed(4)}, ${v.shopLng.toFixed(4)})`
+                        : ""}
+                    </span>
+                    {mapsUrl && (
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-primary underline text-xs"
+                      >
+                        Open map <ExternalLink size={11} />
+                      </a>
+                    )}
+                  </p>
+                  <p className="small muted">
+                    Cuisine: {v.cuisine} · Hygiene cert: {v.hygieneCertNumber}
+                    {v.hygieneCertExpiry ? ` (exp ${v.hygieneCertExpiry})` : ""} · Menu:{" "}
+                    {v.menuMode}
+                  </p>
+                  <div className="ops-actions mt-3">
                     <select
-                      aria-label={`Commission rate for ${row.vendor.name}`}
-                      value={row.rateBps}
-                      onChange={(e) =>
-                        setRatesBps((prev) => ({
-                          ...prev,
-                          [row.vendor.id]: Number(e.target.value),
-                        }))
-                      }
-                      className="rounded border border-border bg-background px-2 py-1 text-xs"
+                      aria-label={`Commission rate for ${v.name}`}
+                      value={v.commissionBps}
+                      onChange={async (e) => {
+                        await updatePartnerManagementFn({
+                          data: {
+                            partnerId: v.id,
+                            partnerKind: "vendor",
+                            commissionBps: Number(e.target.value),
+                          },
+                        });
+                        await refreshAll();
+                        toast.success(`Commission rate updated for ${v.name}.`);
+                      }}
+                      className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
                     >
                       <option value={1000}>10% (1000 bps)</option>
                       <option value={1200}>12% (1200 bps)</option>
                       <option value={1500}>15% (1500 bps)</option>
                     </select>
-                  </td>
-                  <td>
-                    <strong>{money(row.commissionPesewas)}</strong>
-                  </td>
-                  <td>{row.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="checkout-info">
-            <ShieldCheck size={19} />
-            <span>
-              Billing cycle: Monday 00:00 to Friday 17:00. Statements issue Friday 17:30; unpaid
-              vendors move to Grace Monday 10:00 and Paused at Monday 10:30.
-            </span>
+                    {v.status !== "active" ? (
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={async () => {
+                          await updatePartnerManagementFn({
+                            data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
+                          });
+                          await refreshAll();
+                          toast.success(`${v.name} approved & activated.`);
+                        }}
+                      >
+                        <PlayCircle size={14} /> Activate vendor
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="outline-button"
+                        onClick={async () => {
+                          await updatePartnerManagementFn({
+                            data: { partnerId: v.id, partnerKind: "vendor", status: "paused" },
+                          });
+                          await refreshAll();
+                          toast.info(`${v.name} paused.`);
+                        }}
+                      >
+                        <PauseCircle size={14} /> Pause vendor
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
+        </section>
+      )}
 
-          <div className="ops-actions">
-            <button
-              type="button"
-              className="outline-button"
-              onClick={() => {
-                setReconciledOk(true);
-                toast.success(
-                  `Nightly reconciliation passed: ${money(sampleCourierLedgerLiability)} ledger total matches cached courier balances (GH¢0.00 variance).`,
+      {adminTab === "couriers" && (
+        <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <Bike size={18} className="inline mr-2 text-primary" />
+                Register courier mobile for mNotify BMS dispatch alerts
+              </h2>
+              <span className="subtle-tag">DIRECT ROSTER ADD</span>
+            </div>
+            <div className="grid gap-3 md:grid-cols-3">
+              <div>
+                <label className="auth-phone-label" htmlFor="new-courier-name">
+                  Courier full name
+                </label>
+                <input
+                  id="new-courier-name"
+                  className="auth-text-input mt-1.5"
+                  placeholder="e.g. Kojo Appiah"
+                  value={newCourierName}
+                  onChange={(e) => setNewCourierName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="new-courier-phone">
+                  Mobile number (receives order SMS)
+                </label>
+                <input
+                  id="new-courier-phone"
+                  className="auth-text-input mt-1.5"
+                  placeholder="024 000 0000"
+                  value={newCourierPhone}
+                  onChange={(e) => setNewCourierPhone(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="new-courier-zone">
+                  Assigned dispatch zone
+                </label>
+                <input
+                  id="new-courier-zone"
+                  className="auth-text-input mt-1.5"
+                  value={newCourierZone}
+                  onChange={(e) => setNewCourierZone(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="ops-actions mt-3">
+              <button
+                type="button"
+                className="primary-button"
+                disabled={addingCourier}
+                onClick={async () => {
+                  setAddingCourier(true);
+                  try {
+                    await addDispatchCourierPhoneFn({
+                      data: {
+                        fullName: newCourierName,
+                        phone: newCourierPhone,
+                        preferredZone: newCourierZone,
+                      },
+                    });
+                    setNewCourierName("");
+                    setNewCourierPhone("");
+                    await refreshAll();
+                    toast.success("Courier added to mNotify BMS SMS dispatch roster.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not add courier.");
+                  } finally {
+                    setAddingCourier(false);
+                  }
+                }}
+              >
+                <Plus size={15} />
+                {addingCourier ? "Adding..." : "Add courier to SMS alerts"}
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>Registered couriers ({couriers.length})</h2>
+              <span className="subtle-tag">SMS SUBSCRIBED</span>
+            </div>
+            <div className="space-y-3">
+              {couriers.map((c) => {
+                const courierDrops = orders.filter(
+                  (o) => o.assignedCourierId === c.id && o.status === "delivered",
+                ).length;
+                return (
+                  <article className="ops-order" key={c.id}>
+                    <div className="section-heading">
+                      <div>
+                        <h3>
+                          {c.fullName} <span className="small muted">({c.source})</span>
+                        </h3>
+                        <p className="small muted">
+                          Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle: {c.vehicleType}{" "}
+                          ({c.plateNumber}) · Completed drops: <strong>{courierDrops}</strong>
+                        </p>
+                      </div>
+                      <span className="status-pill">{c.status.toUpperCase()}</span>
+                    </div>
+                    <p className="small muted mt-1">
+                      Ghana Card: {c.ghanaCardId} · Zone: {c.preferredZone}
+                    </p>
+                    <div className="ops-actions mt-3">
+                      {c.status !== "active" ? (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={async () => {
+                            await updatePartnerManagementFn({
+                              data: { partnerId: c.id, partnerKind: "courier", status: "active" },
+                            });
+                            await refreshAll();
+                            toast.success(
+                              `${c.fullName} activated for delivery runs & SMS alerts.`,
+                            );
+                          }}
+                        >
+                          <CheckCircle2 size={14} /> Approve / Activate
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="outline-button"
+                          onClick={async () => {
+                            await updatePartnerManagementFn({
+                              data: {
+                                partnerId: c.id,
+                                partnerKind: "courier",
+                                status: "suspended",
+                              },
+                            });
+                            await refreshAll();
+                            toast.warning(`${c.fullName} suspended from SMS alerts & runs.`);
+                          }}
+                        >
+                          Suspend courier
+                        </button>
+                      )}
+                    </div>
+                  </article>
                 );
-              }}
-            >
-              {reconciledOk
-                ? "Nightly reconciliation verified (GH¢0.00 variance)"
-                : "Run nightly ledger reconciliation"}
-            </button>
-          </div>
+              })}
+            </div>
+          </section>
+        </>
+      )}
 
-          <div className="checkout-section mt-6">
+      {adminTab === "ledger" && (
+        <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <Wallet size={18} className="inline mr-2 text-primary" />
+                Platform finances &amp; revenue breakdown
+              </h2>
+              <span className="subtle-tag">LIVE FINANCIALS</span>
+            </div>
+            <div className="metric-grid">
+              <div className="metric-card">
+                <span>Gross Merchandise Value (GMV)</span>
+                <b>{money(finances.totalGmvPesewas)}</b>
+                <p>
+                  MoMo food {money(finances.momoVolumePesewas)} · Cash total{" "}
+                  {money(finances.cashVolumePesewas)}
+                </p>
+              </div>
+              <div className="metric-card">
+                <span>Platform Revenue (Commission + Courier Fees)</span>
+                <b>
+                  {money(finances.totalCommissionPesewas + finances.serviceChargeRevenuePesewas)}
+                </b>
+                <p>
+                  Commission {money(finances.totalCommissionPesewas)} · Service charge{" "}
+                  {money(finances.serviceChargeRevenuePesewas)}
+                </p>
+              </div>
+              <div className="metric-card">
+                <span>Delivery Fee Pool &amp; Net Vendor Food</span>
+                <b>{money(finances.netVendorPayablePesewas)}</b>
+                <p>
+                  Courier fee pool {money(finances.deliveryFeePoolPesewas)} · Adjustments{" "}
+                  {money(finances.adjustmentsTotalPesewas)}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <ReceiptText size={18} className="inline mr-2 text-primary" />
+                Vendor commission ledger (10%–15%)
+              </h2>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => {
+                  setStatementsGenerated(true);
+                  toast.success(
+                    "Friday 17:30 statements generated. Payment due Monday 10:00 (grace to 10:30).",
+                  );
+                }}
+              >
+                <FileCheck2 size={16} />
+                {statementsGenerated
+                  ? "Friday 17:30 statements issued"
+                  : "Generate Friday 17:30 statements"}
+              </button>
+            </div>
+            <p className="small muted mb-4">
+              Mark vendor weekly settlements as Paid, Grace, or Paused, and verify ledger accuracy.
+            </p>
+            <table className="ops-table">
+              <thead>
+                <tr>
+                  <th>Vendor</th>
+                  <th>Orders</th>
+                  <th>Food subtotal</th>
+                  <th>Rate</th>
+                  <th>Commission</th>
+                  <th>Billing status</th>
+                  <th>Settlement control</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledgerRows.map((row) => (
+                  <tr key={row.vendor.id}>
+                    <td>
+                      <strong>{row.vendor.name}</strong>
+                    </td>
+                    <td>{row.ordersCount}</td>
+                    <td>{money(row.foodValue)}</td>
+                    <td>{row.rateBps / 100}%</td>
+                    <td>
+                      <strong>{money(row.commissionPesewas)}</strong>
+                    </td>
+                    <td className="text-xs">{row.status}</td>
+                    <td>
+                      <select
+                        aria-label={`Settlement status for ${row.vendor.name}`}
+                        value={row.settlementStatus}
+                        onChange={async (e) => {
+                          await updateVendorSettlementFn({
+                            data: {
+                              vendorId: row.vendor.id,
+                              status: e.target.value as VendorBillingSettlement["status"],
+                            },
+                          });
+                          await refreshAll();
+                          toast.success(`${row.vendor.name} marked ${e.target.value}.`);
+                        }}
+                        className="rounded border border-border bg-background px-2 py-1 text-xs"
+                      >
+                        <option value="accruing">Accruing</option>
+                        <option value="issued">Issued</option>
+                        <option value="paid">Paid</option>
+                        <option value="grace">Grace (Mon 10:00)</option>
+                        <option value="paused">Paused (Unpaid)</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="ops-actions mt-4">
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => {
+                  setReconciledOk(true);
+                  toast.success(
+                    `Nightly reconciliation passed: ${money(sampleCourierLedgerLiability)} ledger total matches cached courier balances (GH¢0.00 variance).`,
+                  );
+                }}
+              >
+                {reconciledOk
+                  ? "Nightly reconciliation verified (GH¢0.00 variance)"
+                  : "Run nightly ledger reconciliation"}
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>Financial adjustments, refunds &amp; courier payouts</h2>
+              <span className="subtle-tag">{financialAdjustments.length} ENTRIES</span>
+            </div>
+            <div className="grid gap-3 md:grid-cols-4">
+              <select
+                aria-label="Adjustment type"
+                value={adjKind}
+                onChange={(e) => setAdjKind(e.target.value as FinancialAdjustment["kind"])}
+              >
+                <option value="refund">Customer refund (-)</option>
+                <option value="payout">Vendor / Courier payout (-)</option>
+                <option value="bonus">Courier bonus (-)</option>
+                <option value="penalty">Fee recovery (+)</option>
+              </select>
+              <input
+                placeholder="Recipient / Vendor / Order #"
+                value={adjTarget}
+                onChange={(e) => setAdjTarget(e.target.value)}
+              />
+              <input
+                type="number"
+                step="0.50"
+                min="1"
+                placeholder="Amount (GH¢)"
+                value={adjAmountCedis}
+                onChange={(e) => setAdjAmountCedis(e.target.value)}
+              />
+              <input
+                placeholder="Reason (e.g. Missing item refund)"
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+              />
+            </div>
+            <div className="ops-actions mt-3">
+              <button
+                type="button"
+                className="primary-button"
+                disabled={savingAdj}
+                onClick={async () => {
+                  const amountPesewas = Math.round(Number(adjAmountCedis) * 100);
+                  if (!Number.isFinite(amountPesewas) || amountPesewas <= 0) {
+                    toast.error("Enter a valid amount in GH¢.");
+                    return;
+                  }
+                  setSavingAdj(true);
+                  try {
+                    await addFinancialAdjustmentFn({
+                      data: {
+                        kind: adjKind,
+                        targetName: adjTarget,
+                        amountPesewas,
+                        reason: adjReason,
+                      },
+                    });
+                    setAdjTarget("");
+                    setAdjAmountCedis("");
+                    setAdjReason("");
+                    await refreshAll();
+                    toast.success("Financial ledger adjustment recorded.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not log adjustment.");
+                  } finally {
+                    setSavingAdj(false);
+                  }
+                }}
+              >
+                <Plus size={14} /> Log financial entry
+              </button>
+            </div>
+            {financialAdjustments.length > 0 && (
+              <table className="ops-table mt-4">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Target</th>
+                    <th>Amount</th>
+                    <th>Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {financialAdjustments.map((adj) => (
+                    <tr key={adj.id}>
+                      <td className="uppercase text-xs">{adj.kind}</td>
+                      <td>
+                        <strong>{adj.targetName}</strong>
+                      </td>
+                      <td>{money(adj.amountPesewas)}</td>
+                      <td className="text-xs">{adj.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          <section className="checkout-section">
             <div className="section-heading">
               <h2>
                 <Globe size={18} className="inline mr-2 text-primary" />
@@ -757,150 +1804,251 @@ function AdminDashboard() {
                 ))}
               </tbody>
             </table>
-          </div>
-        </section>
+          </section>
+        </>
       )}
 
-      {tab === "approvals" && (
-        <section className="checkout-section">
-          <h2>Vendor, courier &amp; refund approvals</h2>
-          <div className="ops-actions flex-wrap">
-            {[
-              "Approve Auntie Efua vendor",
-              "Suspend courier Yaw",
-              "Approve GH¢45 refund",
-              "Resolve vendor dispute",
-            ].map((action) => (
-              <button
-                key={action}
-                type="button"
-                className="outline-button"
-                onClick={() => toast.success(`${action} recorded with audit trail.`)}
+      {adminTab === "approvals" && (
+        <>
+          <section className="checkout-section">
+            <h2>Pending partner onboarding approvals</h2>
+            <div className="space-y-3 mt-3">
+              {[
+                ...vendors
+                  .filter((v) => v.status === "pending")
+                  .map((v) => ({
+                    id: v.id,
+                    kind: "vendor" as const,
+                    name: v.name,
+                    sub: v.shopAddress,
+                  })),
+                ...couriers
+                  .filter((c) => c.status === "pending")
+                  .map((c) => ({
+                    id: c.id,
+                    kind: "courier" as const,
+                    name: c.fullName,
+                    sub: `${c.phone} · ${c.vehicleType}`,
+                  })),
+              ].map((item) => (
+                <div
+                  className="ops-order flex flex-wrap items-center justify-between gap-3"
+                  key={item.id}
+                >
+                  <div>
+                    <strong className="capitalize">
+                      {item.kind}: {item.name}
+                    </strong>
+                    <p className="small muted">{item.sub}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={async () => {
+                      await updatePartnerManagementFn({
+                        data: { partnerId: item.id, partnerKind: item.kind, status: "active" },
+                      });
+                      await refreshAll();
+                      toast.success(`${item.name} approved.`);
+                    }}
+                  >
+                    Approve {item.kind}
+                  </button>
+                </div>
+              ))}
+              {vendors.every((v) => v.status !== "pending") &&
+                couriers.every((c) => c.status !== "pending") && (
+                  <p className="small muted">
+                    No pending vendor or courier applications right now.
+                  </p>
+                )}
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <Users size={18} className="inline mr-2 text-primary" />
+                Registered customers ({customers.length})
+              </h2>
+              <span className="subtle-tag">CUSTOMER DIRECTORY</span>
+            </div>
+            {customers.length === 0 ? (
+              <p className="small muted">
+                No signed-up customers yet. Customers appear here once they verify via SMS or
+                Google.
+              </p>
+            ) : (
+              <table className="ops-table mt-3">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Phone / Email</th>
+                    <th>Preferred drop</th>
+                    <th>Orders</th>
+                    <th>Total spent</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {customers.map((cust) => (
+                    <tr key={cust.id}>
+                      <td>
+                        <strong>{cust.fullName}</strong>
+                      </td>
+                      <td className="text-xs">
+                        {cust.phone || "—"}
+                        {cust.email ? ` · ${cust.email}` : ""}
+                      </td>
+                      <td className="text-xs">{cust.defaultDropPoint}</td>
+                      <td>{cust.ordersCount}</td>
+                      <td>{money(cust.totalSpentPesewas)}</td>
+                      <td>{cust.onboardingStatus.toUpperCase()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>Support &amp; food-safety incident queue</h2>
+              <span className="subtle-tag">{incidents.length} TICKETS</span>
+            </div>
+            <div className="ops-form mt-3 mb-4">
+              <select
+                aria-label="Incident category"
+                value={incCategory}
+                onChange={(e) => setIncCategory(e.target.value)}
               >
-                {action}
+                <option value="Delivery delay">Delivery delay</option>
+                <option value="Missing item">Missing item</option>
+                <option value="Food safety">Food safety</option>
+                <option value="Payment dispute">Payment dispute</option>
+              </select>
+              <input
+                placeholder="Log a new support or safety incident..."
+                value={incSummary}
+                onChange={(e) => setIncSummary(e.target.value)}
+              />
+              <button
+                type="button"
+                className="outline-button shrink-0"
+                onClick={async () => {
+                  try {
+                    await createAdminIncidentFn({
+                      data: { category: incCategory, summary: incSummary },
+                    });
+                    setIncSummary("");
+                    await refreshAll();
+                    toast.success("Incident ticket logged.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not log incident.");
+                  }
+                }}
+              >
+                <Plus size={14} /> Log incident
               </button>
-            ))}
-          </div>
-          <p className="small muted">
-            Credit adjustments above GH¢50 require a mandatory reason and second approver.
-          </p>
-        </section>
+            </div>
+            <table className="ops-table">
+              <thead>
+                <tr>
+                  <th>Ticket</th>
+                  <th>Category</th>
+                  <th>Summary</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {incidents.map((inc) => (
+                  <tr key={inc.id}>
+                    <td>
+                      <strong>{inc.ticket}</strong>
+                    </td>
+                    <td>{inc.category}</td>
+                    <td className="text-xs">{inc.summary}</td>
+                    <td>{inc.status.toUpperCase()}</td>
+                    <td>
+                      <div className="flex flex-wrap gap-2">
+                        {inc.status !== "investigating" && inc.status !== "resolved" && (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            onClick={async () => {
+                              await resolveAdminIncidentFn({
+                                data: { incidentId: inc.id, status: "investigating" },
+                              });
+                              await refreshAll();
+                              toast.info(`${inc.ticket} marked investigating.`);
+                            }}
+                          >
+                            Investigate
+                          </button>
+                        )}
+                        {inc.status !== "resolved" && (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            onClick={async () => {
+                              await resolveAdminIncidentFn({
+                                data: { incidentId: inc.id, status: "resolved" },
+                              });
+                              await refreshAll();
+                              toast.success(`${inc.ticket} resolved.`);
+                            }}
+                          >
+                            Resolve
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
       )}
 
-      {tab === "support" && (
-        <section className="checkout-section">
-          <h2>Support &amp; food-safety incident queue</h2>
-          <table className="ops-table">
-            <thead>
-              <tr>
-                <th>Ticket</th>
-                <th>Category</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>SUP-1042</td>
-                <td>Missing item</td>
-                <td>Open</td>
-                <td>
-                  <button
-                    className="outline-button"
-                    onClick={() => toast.success("Incident assigned.")}
-                  >
-                    Investigate
-                  </button>
-                </td>
-              </tr>
-              <tr>
-                <td>SUP-1044</td>
-                <td>Food safety</td>
-                <td>Open</td>
-                <td>
-                  <button
-                    className="outline-button"
-                    onClick={() => toast.success("Vendor paused pending review.")}
-                  >
-                    Pause vendor
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      {tab === "settings" && (
-        <section className="checkout-section">
-          <h2>PRD Section 11 settings</h2>
-          <div className="ops-form">
-            <label>
-              Cut-off <input defaultValue={SLOT_CUTOFF_LABEL} />
-            </label>
-            <label>
-              Handover <input defaultValue={SLOT_HANDOVER_LABEL} />
-            </label>
-            <label>
-              Delivery fee <input defaultValue="GH¢4.00" />
-            </label>
-            <label>
-              Courier minimum credit <input defaultValue="GH¢20.00" />
-            </label>
-            <label>
-              Vendor commission <input defaultValue="10–15%" />
-            </label>
-          </div>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => toast.success("Settings submitted for persistence in admin_settings.")}
-          >
-            Save settings
-          </button>
-        </section>
-      )}
-
-      {tab === "reports" && (
-        <section className="checkout-section">
-          <h2>KPI, finance &amp; leakage reports</h2>
-          <p className="small muted">
-            Orders, completed runs, cash variance, cancellations, disputes and reconciliation
-            mismatch.
-          </p>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => {
-              const csv =
-                "metric,value\ncompleted_orders," +
-                allBoardOrders.length +
-                "\ncommission," +
-                totalCommissionReceivable;
-              const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = "chopify-kpi-report.csv";
-              link.click();
-              URL.revokeObjectURL(url);
-              toast.success("CSV report downloaded.");
-            }}
-          >
-            Export CSV
-          </button>
-        </section>
-      )}
-
-      {tab === "audit" && (
+      {adminTab === "audit" && (
         <section className="checkout-section">
           <div className="section-heading">
-            <h2>Order &amp; financial audit trail</h2>
-            <span className="subtle-tag">APPEND-ONLY · READ ONLY</span>
+            <h2>Order, SMS, finance &amp; maintenance audit trail</h2>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => {
+                const csv =
+                  "metric,value\norders," +
+                  finances.totalOrders +
+                  "\nongoing_orders," +
+                  finances.ongoingOrders +
+                  "\ngmv_pesewas," +
+                  finances.totalGmvPesewas +
+                  "\ncommission_pesewas," +
+                  finances.totalCommissionPesewas +
+                  "\nsms_alerts_sent," +
+                  smsAlerts.length +
+                  "\nactive_handover_points," +
+                  activePointsCount;
+                const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "chopify-ops-kpi-report.csv";
+                link.click();
+                URL.revokeObjectURL(url);
+                toast.success("KPI & audit summary CSV downloaded.");
+              }}
+            >
+              <Download size={14} /> Export KPI CSV
+            </button>
           </div>
           <div className="ops-form">
             <input
               type="text"
-              placeholder="Filter audit events by order number, actor, or reason..."
+              placeholder="Filter audit events by order number, actor, or detail..."
               value={auditFilter}
               onChange={(e) => setAuditFilter(e.target.value)}
             />
@@ -916,7 +2064,7 @@ function AdminDashboard() {
               </tr>
             </thead>
             <tbody>
-              {combinedAudit.map((entry) => (
+              {filteredAudit.map((entry) => (
                 <tr key={entry.id}>
                   <td>{entry.timestamp}</td>
                   <td>{entry.actor}</td>
@@ -930,6 +2078,190 @@ function AdminDashboard() {
             </tbody>
           </table>
         </section>
+      )}
+
+      {adminTab === "settings" && (
+        <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <BellRing size={18} className="inline mr-2 text-primary" />
+                mNotify BMS v2 SMS diagnostics &amp; live test
+              </h2>
+              <span className="subtle-tag">
+                {notifyConfigured ? "API KEY ACTIVE" : "WAITING FOR SECRET KEY"}
+              </span>
+            </div>
+            <div className="checkout-info my-3">
+              <ShieldCheck size={18} />
+              <span>
+                Endpoint: <code>{notifyEndpoint}</code> · Status:{" "}
+                <strong>
+                  {notifyConfigured
+                    ? "MNOTIFY_BMS_API_KEY / NOTIFY_API_KEY detected in server environment"
+                    : "Preview mode (add MNOTIFY_BMS_API_KEY or NOTIFY_API_KEY in Environment Secrets)"}
+                </strong>
+              </span>
+            </div>
+            <div className="ops-form">
+              <input
+                placeholder="Your Ghana phone (e.g. 0241234567)"
+                value={testSmsPhone}
+                onChange={(e) => setTestSmsPhone(e.target.value)}
+              />
+              <input
+                placeholder="Optional custom test message..."
+                value={testSmsMessage}
+                onChange={(e) => setTestSmsMessage(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={testingSms}
+                onClick={async () => {
+                  setTestingSms(true);
+                  try {
+                    const res = await testMnotifySmsFn({
+                      data: { phone: testSmsPhone, message: testSmsMessage || undefined },
+                    });
+                    setLastTestResult(res);
+                    await refreshAll();
+                    toast.success(
+                      res.channel === "notify"
+                        ? `Live mNotify BMS SMS delivered! ${res.providerMessage ?? ""}`
+                        : `Queued in preview: ${res.providerMessage ?? "Set API key to send live."}`,
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Test SMS failed.");
+                  } finally {
+                    setTestingSms(false);
+                  }
+                }}
+              >
+                <Send size={14} /> {testingSms ? "Sending test..." : "Send test mNotify SMS"}
+              </button>
+            </div>
+            {lastTestResult && (
+              <div className="rounded-lg border border-border bg-background p-3 mt-3 text-xs">
+                <strong>Last test result:</strong>{" "}
+                {lastTestResult.channel === "notify" ? "Sent live via mNotify BMS" : "Preview log"}{" "}
+                · {lastTestResult.providerMessage}
+                {lastTestResult.campaignId ? ` · Campaign ID: ${lastTestResult.campaignId}` : ""}
+                {typeof lastTestResult.creditLeft === "number"
+                  ? ` · SMS Credits Remaining: ${lastTestResult.creditLeft}`
+                  : ""}
+              </div>
+            )}
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <SlidersHorizontal size={18} className="inline mr-2 text-primary" />
+                Platform fees, schedule &amp; maintenance controls
+              </h2>
+              <span className="subtle-tag">SERVER PERSISTED</span>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2 mt-3">
+              <label>
+                Order cut-off time
+                <input value={cutoffDraft} onChange={(e) => setCutoffDraft(e.target.value)} />
+              </label>
+              <label>
+                Standard handover time
+                <input value={handoverDraft} onChange={(e) => setHandoverDraft(e.target.value)} />
+              </label>
+              <label>
+                Delivery fee (GH¢)
+                <input
+                  type="number"
+                  step="0.50"
+                  value={deliveryFeeDraft}
+                  onChange={(e) => setDeliveryFeeDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Courier service charge per order (GH¢)
+                <input
+                  type="number"
+                  step="0.50"
+                  value={serviceChargeDraft}
+                  onChange={(e) => setServiceChargeDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Courier minimum online credit (GH¢)
+                <input
+                  type="number"
+                  step="1"
+                  value={minCreditDraft}
+                  onChange={(e) => setMinCreditDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Courier vendor cash cap (GH¢)
+                <input
+                  type="number"
+                  step="10"
+                  value={cashCapDraft}
+                  onChange={(e) => setCashCapDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                mNotify BMS Sender ID (max 11 chars)
+                <input
+                  maxLength={11}
+                  value={senderIdDraft}
+                  onChange={(e) => setSenderIdDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Maintenance notice message
+                <input
+                  value={maintenanceBannerDraft}
+                  onChange={(e) => setMaintenanceBannerDraft(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="ops-actions mt-4 flex-wrap">
+              <button
+                type="button"
+                className="primary-button"
+                onClick={async () => {
+                  await updateAdminSettingsFn({
+                    data: {
+                      cutoffLabel: cutoffDraft.trim() || "11:30 AM",
+                      handoverLabel: handoverDraft.trim() || "12:30 PM",
+                      deliveryFeePesewas: Math.round(Number(deliveryFeeDraft || 4) * 100),
+                      serviceChargePesewas: Math.round(Number(serviceChargeDraft || 1.5) * 100),
+                      courierMinCreditPesewas: Math.round(Number(minCreditDraft || 20) * 100),
+                      courierCashCapPesewas: Math.round(Number(cashCapDraft || 300) * 100),
+                      notifySenderId: senderIdDraft.trim().slice(0, 11) || "Chopify",
+                      maintenanceBanner:
+                        maintenanceBannerDraft.trim() ||
+                        "Scheduled platform maintenance is in progress.",
+                    },
+                  });
+                  await refreshAll();
+                  toast.success("Platform settings saved.");
+                }}
+              >
+                Save settings
+              </button>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={async () => {
+                  await resetDemoOrdersFn();
+                  await refreshAll();
+                  toast.success("Test orders, SMS dispatch alerts, and adjustments reset cleanly.");
+                }}
+              >
+                <RotateCcw size={14} /> Reset test orders &amp; alerts
+              </button>
+            </div>
+          </section>
+        </>
       )}
     </div>
   );

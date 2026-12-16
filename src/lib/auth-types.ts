@@ -31,6 +31,13 @@ export type CourierProfileData = {
   orientationAccepted: boolean;
 };
 
+export type CustomerPreferences = {
+  defaultDeliveryType?: "handover_point" | "office";
+  defaultHandoverPointId?: string;
+  defaultDropPoint?: string;
+  savedOfficeAddress?: string;
+};
+
 export type AccountProfile = {
   id: string;
   role: UserPortalRole;
@@ -41,6 +48,7 @@ export type AccountProfile = {
   passwordSet: boolean;
   profileCompleted: boolean;
   onboardingStatus: "temporary" | "active";
+  customerPreferences?: CustomerPreferences;
   vendorProfile?: VendorProfileData;
   courierProfile?: CourierProfileData;
   updatedAt: string;

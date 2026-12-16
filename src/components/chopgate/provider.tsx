@@ -14,6 +14,20 @@ import { setMemoryAuthToken } from "@/lib/auth-memory";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
 
+export type AdminTab =
+  | "board"
+  | "dispatch"
+  | "handover"
+  | "vendors"
+  | "couriers"
+  | "ledger"
+  | "approvals"
+  | "audit"
+  | "settings";
+
+export type CourierTab = "runs" | "alerts" | "wallet" | "profile";
+export type VendorTab = "orders" | "menu" | "statements" | "profile";
+
 export type CartLine = MenuItem & {
   quantity: number;
   options?: string[];
@@ -63,6 +77,12 @@ type Store = {
   applyAuthSession: (payload: AuthSessionPayload) => void;
   updateAccountProfile: (account: AccountProfile) => void;
   signOutSession: () => Promise<void>;
+  adminTab: AdminTab;
+  setAdminTab: (tab: AdminTab) => void;
+  courierTab: CourierTab;
+  setCourierTab: (tab: CourierTab) => void;
+  vendorTab: VendorTab;
+  setVendorTab: (tab: VendorTab) => void;
 };
 
 const Context = createContext<Store | null>(null);
@@ -77,6 +97,9 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [authOpen, setAuthOpen] = useState(false);
   const [authRole, setAuthRole] = useState<UserPortalRole>("customer");
   const [activeRole, setActiveRoleState] = useState<PortalRole>(() => readStoredRole());
+  const [adminTab, setAdminTab] = useState<AdminTab>("board");
+  const [courierTab, setCourierTab] = useState<CourierTab>("runs");
+  const [vendorTab, setVendorTab] = useState<VendorTab>("orders");
   const loaded = useRef(false);
 
   const setActiveRole = (role: PortalRole) => {
@@ -254,6 +277,12 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         applyAuthSession,
         updateAccountProfile,
         signOutSession,
+        adminTab,
+        setAdminTab,
+        courierTab,
+        setCourierTab,
+        vendorTab,
+        setVendorTab,
       }}
     >
       {children}

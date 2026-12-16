@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   Search,
@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Flame,
   Sun,
+  MapPin,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -25,14 +26,16 @@ import {
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
 import { money } from "@/lib/money";
+import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
+
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional(), category: z.string().optional() }),
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
     pageHead(
       "Lunch, without the long walk",
-      "Pre-order local Ghanaian favourites at shop prices and collect your lunch at Parliament House main gate.",
+      "Pre-order local Ghanaian favourites at shop prices and collect your lunch at Parliament House main gate or your office floor.",
       foodImages["jollof"],
     ),
   component: Home,
@@ -52,8 +55,10 @@ export const Route = createFileRoute("/")({
   ),
   notFoundComponent: () => <div className="simple-page">This menu is not available.</div>,
 });
+
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
+  const { user, account, add } = useChopGate();
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
   useEffect(() => {
     const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
@@ -61,7 +66,27 @@ function Home() {
   }, []);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { add } = useChopGate();
+
+  const { data: publicOps } = useQuery({
+    queryKey: ["public-ops-config"],
+    queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 10_000,
+  });
+
+  const { data: connectedOrders } = useQuery({
+    queryKey: ["connected-orders", account?.id ?? user?.id],
+    enabled: Boolean(user || account),
+    queryFn: () => getMyConnectedOrdersFn(),
+    refetchInterval: 15_000,
+  });
+
+  const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
+  const primaryHandover = publicOps?.handoverPoints[0]?.name ?? "Parliament House · Main gate";
+  const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? 400;
+  const activeLunchOrder = (connectedOrders ?? []).find(
+    (o) => !["delivered", "cancelled"].includes(o.status),
+  );
+
   const categories = [
     { name: "All kitchens", icon: Utensils },
     { name: "Rice dishes", icon: Flame },
@@ -69,7 +94,10 @@ function Home() {
     { name: "Grills", icon: Flame },
     { name: "Waakye", icon: Sun },
   ];
-  const filtered = data.vendors.filter((v) => {
+
+  const openVendors = data.vendors.filter((v) => !pausedVendorIds.has(v.id));
+
+  const filtered = openVendors.filter((v) => {
     const matches =
       !search.q ||
       `${v.name} ${v.cuisine} ${data.items
@@ -85,7 +113,9 @@ function Home() {
         data.items.some((i) => i.vendor_id === v.id && i.category === search.category))
     );
   });
+
   const usual = data.items.find((i) => i.id === "jollof");
+
   return (
     <div className="customer-layout">
       <section className="home-content">
@@ -95,12 +125,33 @@ function Home() {
             <h1>
               Lunch, without the long walk<span>.</span>
             </h1>
-            <p>Your favourite local kitchens. One easy gate pickup.</p>
+            <p>Your favourite local kitchens. Gate pickup or direct office drop.</p>
           </div>
           <span className="greeting-sun">
             <Sun size={29} />
           </span>
         </div>
+
+        {activeLunchOrder && (
+          <div className="checkout-info mb-4 justify-between">
+            <div className="flex items-center gap-3">
+              <Bike size={20} className="shrink-0 text-primary" />
+              <span>
+                <strong>Live order {activeLunchOrder.orderNumber}:</strong>{" "}
+                {activeLunchOrder.status.replace("_", " ").toUpperCase()} ·{" "}
+                {activeLunchOrder.dropPoint} · Handover code{" "}
+                <strong>{activeLunchOrder.handoverCode}</strong>
+                {activeLunchOrder.assignedCourierName
+                  ? ` · Courier: ${activeLunchOrder.assignedCourierName}`
+                  : " · Waiting for courier"}
+              </span>
+            </div>
+            <Link to="/orders" className="text-button shrink-0">
+              Track order <ArrowRight size={14} />
+            </Link>
+          </div>
+        )}
+
         <section className="lunch-banner">
           <div className="banner-text">
             <span className="banner-eyebrow">
@@ -110,12 +161,11 @@ function Home() {
             <h2>
               Made fresh.
               <br />
-              Meet you at <span>12:30.</span>
+              Meet you at <span>{publicOps?.settings.handoverLabel ?? "12:30"}.</span>
             </h2>
             <p>
-              Order before 11:30 AM. We’ll bring
-              <br />
-              the good stuff to Parliament’s main gate.
+              Order before {publicOps?.settings.cutoffLabel ?? "11:30 AM"}. Collect at{" "}
+              {primaryHandover} or your office floor.
             </p>
             <a href="#kitchens" className="banner-button">
               Find your lunch
@@ -125,7 +175,7 @@ function Home() {
               <ShieldCheck size={15} />
               Same shop prices<span>·</span>
               <Bike size={16} />
-              GH¢4.00 delivery
+              {money(deliveryFee)} delivery
             </div>
           </div>
           <div className="banner-photo-wrap">
@@ -146,32 +196,42 @@ function Home() {
           </div>
           <span className="banner-doodle">✳</span>
         </section>
+
         <div className="slot-strip">
           <div>
             <span className="soft-icon">
-              <Clock3 size={20} />
+              <MapPin size={20} />
             </span>
             <span>
-              <strong>12:30 PM handover</strong>
-              <small>Parliament House · Main gate</small>
+              <strong>
+                {publicOps?.settings.handoverLabel ?? "12:30 PM"} handover ·{" "}
+                {publicOps?.handoverPoints.length ?? 3} active point(s)
+              </strong>
+              <small>
+                {primaryHandover}
+                {publicOps?.settings.allowOfficeDelivery !== false
+                  ? " · or direct office delivery"
+                  : ""}
+              </small>
             </span>
           </div>
           <span className="cutoff-pill">
             <Clock3 size={14} />
-            {countdown.label}
+            {publicOps?.settings.slotOpen === false ? "Slot closed" : countdown.label}
           </span>
         </div>
+
         <section className="usual-section">
           <div className="section-heading">
             <h2>Your usual, one tap away</h2>
             <span className="subtle-tag">A LITTLE INSPIRATION</span>
           </div>
-          {usual && (
+          {usual && !pausedVendorIds.has(usual.vendor_id) && (
             <div className="usual-card">
               <img src={foodImages["jollof"]} alt="Jollof rice and chicken" loading="lazy" />
               <div>
                 <span className="usual-label">THE LUNCH-BREAK FAVOURITE</span>
-                <h3>Jollof & grilled chicken</h3>
+                <h3>Jollof &amp; grilled chicken</h3>
                 <p>
                   Auntie Efua’s Kitchen <span>·</span> {money(usual.price_pesewas)}
                 </p>
@@ -183,6 +243,7 @@ function Home() {
             </div>
           )}
         </section>
+
         <section id="kitchens" className="kitchens-section">
           <div className="section-heading">
             <div>
@@ -191,7 +252,7 @@ function Home() {
             </div>
             <span className="open-count">
               <span />
-              {data.vendors.length} kitchens open
+              {openVendors.length} kitchens open
             </span>
           </div>
           <div className="search-field">
@@ -233,7 +294,7 @@ function Home() {
           <div className="vendor-grid">
             {filtered.map((v) => {
               const items = data.items.filter((i) => i.vendor_id === v.id);
-              const min = Math.min(...items.map((i) => i.price_pesewas));
+              const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
               const schedule = getVendorMenuSchedule(v.id);
               return (
                 <Link
@@ -276,7 +337,7 @@ function Home() {
                       </span>
                       <span>
                         <Clock3 size={13} />
-                        12:30 PM
+                        {publicOps?.settings.handoverLabel ?? "12:30 PM"}
                         <ChevronRight size={16} />
                       </span>
                     </div>
@@ -295,15 +356,12 @@ function Home() {
             </div>
           )}
         </section>
-        <div className="home-preview-note">
-          You’re exploring a pilot preview. Kitchens, ratings and menus are sample content; no real
-          orders are sent.
-        </div>
       </section>
       <Basket />
     </div>
   );
 }
+
 function PlusIcon() {
   return <span className="plus-icon">+</span>;
 }

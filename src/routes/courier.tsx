@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bike,
   Wallet,
@@ -14,6 +14,13 @@ import {
   EyeOff,
   WifiOff,
   UserCheck,
+  BellRing,
+  Building2,
+  Phone,
+  Smartphone,
+  PackageCheck,
+  Navigation,
+  ExternalLink,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -37,6 +44,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
+import {
+  advanceCourierOrderStatusFn,
+  claimCourierOrderFn,
+  getCourierPortalDataFn,
+  verifyCourierHandoverFn,
+} from "@/lib/ops.functions";
 import { toast } from "sonner";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
@@ -44,14 +57,25 @@ type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
 type CourierDropOrder = {
   id: string;
   orderNumber: string;
+  vendorId: string;
   vendorName: string;
+  vendorAddress: string;
+  vendorLat: number | null;
+  vendorLng: number | null;
   customerName: string;
+  customerPhone: string;
+  deliveryType: "handover_point" | "office";
+  dropPoint: string;
+  officeAddress: string;
   itemsSummary: string;
   paymentMode: "momo" | "cash";
   foodCashPesewas: number;
   expectedCode: string;
+  liveStatus: string;
   state: CourierOrderState;
-  source: "live_preview" | "sample";
+  assignedCourierId: string | null;
+  assignedCourierName: string | null;
+  source: "connected" | "sample";
 };
 
 const INITIAL_LEDGER: RiderLedgerEntry[] = [
@@ -68,39 +92,26 @@ const INITIAL_LEDGER: RiderLedgerEntry[] = [
 
 const SAMPLE_RUN_ORDERS: CourierDropOrder[] = [
   {
-    id: "run-1042",
-    orderNumber: "CH-1042",
-    vendorName: "Auntie Efua’s Kitchen",
-    customerName: "Ama (Committee Clerk)",
-    itemsSummary: "2× Jollof & grilled chicken",
-    paymentMode: "momo",
-    foodCashPesewas: 0,
-    expectedCode: "4821",
-    state: "pending",
-    source: "sample",
-  },
-  {
-    id: "run-1044",
-    orderNumber: "CH-1044",
-    vendorName: "The Waakye Spot",
-    customerName: "Esi (Hansard)",
-    itemsSummary: "2× Waakye special, 1× Waakye & egg",
-    paymentMode: "cash",
-    foodCashPesewas: 9500,
-    expectedCode: "7309",
-    state: "pending",
-    source: "sample",
-  },
-  {
-    id: "run-1046",
+    id: "sample-run-1046",
     orderNumber: "CH-1046",
+    vendorId: "grill",
     vendorName: "Osu Grill House",
+    vendorAddress: "Osu / Parliament Catchment, Accra",
+    vendorLat: 5.5542,
+    vendorLng: -0.1932,
     customerName: "Abena (Legal)",
+    customerPhone: "",
+    deliveryType: "handover_point",
+    dropPoint: PILOT_SITE,
+    officeAddress: "",
     itemsSummary: "1× Banku & grilled tilapia",
     paymentMode: "cash",
     foodCashPesewas: 5500,
     expectedCode: "1954",
+    liveStatus: "ready",
     state: "pending",
+    assignedCourierId: "sample",
+    assignedCourierName: "Sample Run",
     source: "sample",
   },
 ];
@@ -109,17 +120,18 @@ export const Route = createFileRoute("/courier")({
   head: () =>
     pageHead(
       "Courier dispatch portal",
-      "Preview assigned Parliament House gate runs, 4-digit handover verification, Courier Credit, and cash limits.",
+      "Receive instant order SMS alerts, accept gate or office delivery runs, notify customers on arrival, verify 4-digit handover codes, and manage Courier Credit.",
     ),
   component: CourierPortal,
 });
 
 export function CourierPortal() {
-  const { user, account, openAuthForRole, updateAccountProfile } = useChopGate();
+  const { user, account, openAuthForRole, updateAccountProfile, courierTab, setCourierTab } =
+    useChopGate();
   const queryClient = useQueryClient();
-  const { data: catalog } = useQuery(catalogOptions);
   const [ledger, setLedger] = useState<RiderLedgerEntry[]>(INITIAL_LEDGER);
   const [online, setOnline] = useState(false);
+  const [runFilter, setRunFilter] = useState<"all" | "alerts" | "mine" | "delivered">("all");
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
@@ -134,7 +146,6 @@ export function CourierPortal() {
 
   const isCourierAccount = account?.role === "courier";
   const needsOnboarding = isCourierAccount && !account.profileCompleted;
-  const [showOnboarding, setShowOnboarding] = useState(needsOnboarding);
 
   const [fullName, setFullName] = useState(account?.fullName ?? "");
   const [phone, setPhone] = useState(account?.phone ?? "");
@@ -158,6 +169,30 @@ export function CourierPortal() {
     account?.courierProfile?.orientationAccepted ?? false,
   );
   const [savingProfile, setSavingProfile] = useState(false);
+  const seenAlertIdsRef = useRef<Set<string>>(new Set());
+
+  useQuery(catalogOptions);
+
+  const { data: courierData } = useQuery({
+    queryKey: ["courier-portal-data", account?.id ?? "guest"],
+    queryFn: () => getCourierPortalDataFn(),
+    refetchInterval: isCourierAccount ? 8_000 : false,
+  });
+
+  useEffect(() => {
+    const alerts = courierData?.smsAlerts ?? [];
+    if (!alerts.length) return;
+    if (seenAlertIdsRef.current.size === 0) {
+      alerts.forEach((a) => seenAlertIdsRef.current.add(a.id));
+      return;
+    }
+    for (const a of alerts) {
+      if (!seenAlertIdsRef.current.has(a.id)) {
+        seenAlertIdsRef.current.add(a.id);
+        toast.info(`SMS Dispatch Alert: ${a.title}`, { duration: 6000 });
+      }
+    }
+  }, [courierData?.smsAlerts]);
 
   useEffect(() => {
     if (!account) return;
@@ -165,7 +200,7 @@ export function CourierPortal() {
     setPhone(account.phone);
     setEmail(account.email);
     if (account.role === "courier" && !account.profileCompleted) {
-      setShowOnboarding(true);
+      setCourierTab("profile");
     }
     if (account.courierProfile) {
       setVehicleType(account.courierProfile.vehicleType);
@@ -177,7 +212,7 @@ export function CourierPortal() {
       setPreferredZone(account.courierProfile.preferredZone);
       setOrientationAccepted(account.courierProfile.orientationAccepted);
     }
-  }, [account]);
+  }, [account, setCourierTab]);
 
   useEffect(() => {
     if (!online || offerSeconds <= 0) return;
@@ -198,50 +233,63 @@ export function CourierPortal() {
   }, [noShowSeconds]);
 
   const balancePesewas = computeRiderLedgerBalance(ledger);
+  const vendorLookup = new Map((courierData?.vendors ?? []).map((v) => [v.id, v]));
 
-  const { data: userOrders } = useQuery({
-    queryKey: ["orders", user?.id],
-    enabled: !!user,
-    queryFn: async () => {
-      const result = await supabase
-        .from("preview_orders")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(10);
-      if (result.error) throw result.error;
-      return result.data;
-    },
-  });
+  const connectedRunOrders: CourierDropOrder[] = (courierData?.orders ?? [])
+    .filter((o) => o.status !== "cancelled")
+    .map((o) => {
+      const vMeta = vendorLookup.get(o.vendorId);
+      return {
+        id: o.id,
+        orderNumber: o.orderNumber,
+        vendorId: o.vendorId,
+        vendorName: o.vendorName,
+        vendorAddress: vMeta?.shopAddress ?? "Osu / Parliament Catchment, Accra",
+        vendorLat: vMeta?.shopLat ?? null,
+        vendorLng: vMeta?.shopLng ?? null,
+        customerName: o.customerName,
+        customerPhone: o.deliveryContactPhone || o.customerPhone,
+        deliveryType: o.deliveryType,
+        dropPoint: o.dropPoint,
+        officeAddress: o.officeAddress,
+        itemsSummary: o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ") || "Lunch order",
+        paymentMode: o.paymentMode,
+        foodCashPesewas: o.paymentMode === "cash" ? o.foodTotalPesewas : 0,
+        expectedCode: o.handoverCode,
+        liveStatus: o.status,
+        state:
+          orderStates[o.id] ??
+          (o.status === "delivered" ? "delivered" : o.status === "locked" ? "locked" : "pending"),
+        assignedCourierId: o.assignedCourierId,
+        assignedCourierName: o.assignedCourierName,
+        source: "connected",
+      };
+    });
 
-  const userRunOrders: CourierDropOrder[] = (userOrders ?? []).map((o) => {
-    const items = Array.isArray(o.items)
-      ? (o.items as unknown as { name: string; quantity: number }[])
-      : [];
-    const vendorName = catalog?.vendors.find((v) => v.id === o.vendor_id)?.name ?? o.vendor_id;
-    return {
-      id: o.id,
-      orderNumber: o.order_number,
-      vendorName,
-      customerName: account?.fullName || user?.email || "Preview Customer",
-      itemsSummary: items.map((i) => `${i.quantity}× ${i.name}`).join(", ") || "Preview lunch",
-      paymentMode: o.payment_mode === "cash" ? "cash" : "momo",
-      foodCashPesewas: o.payment_mode === "cash" ? o.food_total_pesewas : 0,
-      expectedCode: o.handover_code,
-      state: orderStates[o.id] ?? (o.status === "delivered" ? "delivered" : "pending"),
-      source: "live_preview",
-    };
-  });
-
-  const runOrders = [
-    ...userRunOrders,
+  const runOrders: CourierDropOrder[] = [
+    ...connectedRunOrders,
     ...SAMPLE_RUN_ORDERS.map((o) => ({
       ...o,
       state: orderStates[o.id] ?? o.state,
     })),
   ];
 
+  const unclaimedConnectedOrders = connectedRunOrders.filter(
+    (o) => !o.assignedCourierId && o.state === "pending",
+  );
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
+  const visibleRunOrders = runOrders.filter((o) => {
+    if (runFilter === "alerts") return o.source === "connected" && !o.assignedCourierId;
+    if (runFilter === "mine") {
+      return (
+        o.state === "pending" && (o.assignedCourierId === account?.id || o.source === "sample")
+      );
+    }
+    if (runFilter === "delivered") return o.state === "delivered";
+    return true;
+  });
+
   const reservedPesewas = riderRunServiceCharge(pendingOrders.length);
   const availablePesewas = Math.max(0, balancePesewas - reservedPesewas);
 
@@ -249,7 +297,6 @@ export function CourierPortal() {
   const shortfallPesewas = Math.max(0, RIDER_MIN_ONLINE_PESEWAS - availablePesewas);
   const lowBalance = availablePesewas < RIDER_MIN_ONLINE_PESEWAS * 2;
 
-  const deliveryCashCollected = riderRunDeliveryCash(deliveredOrders.length);
   const vendorFoodCashCollected = cashSettledWithVendors
     ? 0
     : deliveredOrders.reduce((s, o) => s + o.foodCashPesewas, 0);
@@ -327,8 +374,8 @@ export function CourierPortal() {
       }
       setPassword("");
       setConfirmPassword("");
-      setShowOnboarding(false);
-      toast.success("Courier profile and password saved.");
+      setCourierTab("runs");
+      toast.success("Courier profile saved! Your phone is subscribed to live SMS order alerts.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save courier profile.");
     } finally {
@@ -351,41 +398,82 @@ export function CourierPortal() {
       `MOMO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
       "MoMo credit top-up",
     );
-    toast.success(`Preview top-up of ${money(amountPesewas)} added to Courier Credit ledger.`);
+    toast.success(`Top-up of ${money(amountPesewas)} added to Courier Credit ledger.`);
+  };
+
+  const handleClaimRun = async (order: CourierDropOrder) => {
+    try {
+      await claimCourierOrderFn({ data: { orderId: order.id } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+      ]);
+      toast.success(`Accepted ${order.orderNumber}! Head to ${order.vendorName} for pickup.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not accept run.");
+    }
+  };
+
+  const handleStageTransition = async (order: CourierDropOrder, next: "picked_up" | "at_gate") => {
+    try {
+      const res = await advanceCourierOrderStatusFn({
+        data: { orderId: order.id, status: next },
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+      ]);
+      if (next === "picked_up") {
+        toast.success(`${order.orderNumber} marked Picked Up. Head to ${order.dropPoint}.`);
+      } else {
+        toast.success(
+          res.customerSmsSent
+            ? `${order.orderNumber} marked At Drop. Arrival SMS + code sent to customer!`
+            : `${order.orderNumber} marked At Drop. Request 4-digit handover code from customer.`,
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update delivery stage.");
+    }
   };
 
   const verifySingleOrder = async (order: CourierDropOrder, entered: string): Promise<boolean> => {
-    if (order.source === "live_preview") {
-      const { data, error } = await supabase.rpc("verify_handover", {
-        p_order_id: order.id,
-        p_code: entered,
-      });
-      if (error) {
-        toast.error(error.message);
-        return false;
-      }
-      const res = data as { ok?: boolean; locked?: boolean } | null;
-      if (res?.ok) {
-        if (
-          order.paymentMode === "cash" &&
-          !canAssignCodRun(vendorFoodCashCollected, order.foodCashPesewas)
-        ) {
-          toast.warning(
-            `Collecting this order exceeds the ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap. Settle immediately.`,
+    if (order.source === "connected") {
+      try {
+        const res = await verifyCourierHandoverFn({
+          data: { orderId: order.id, code: entered },
+        });
+        if (res.ok) {
+          setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
+          appendLedgerEntry(
+            "delivery_settle",
+            -RIDER_SERVICE_CHARGE_PESEWAS,
+            order.orderNumber,
+            `Handover settled (${order.orderNumber})`,
           );
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+            queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+            queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+          ]);
+          toast.success(
+            `${order.orderNumber} delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
+          );
+          return true;
         }
-        setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-        appendLedgerEntry(
-          "delivery_settle",
-          -RIDER_SERVICE_CHARGE_PESEWAS,
-          order.orderNumber,
-          `Handover settled (${order.orderNumber})`,
-        );
-        await queryClient.invalidateQueries({ queryKey: ["orders", user?.id] });
-        toast.success(
-          `${order.orderNumber} delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
-        );
-        return true;
+        if (res.locked) {
+          setOrderStates((prev) => ({ ...prev, [order.id]: "locked" }));
+          toast.error(`3 wrong attempts on ${order.orderNumber}. Handover locked.`);
+        } else {
+          setAttempts((prev) => ({ ...prev, [order.id]: 3 - res.attemptsLeft }));
+          toast.error(`Wrong code. ${res.attemptsLeft} attempt(s) left before lockout.`);
+        }
+        return false;
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Handover verification failed.");
+        return false;
       }
     }
 
@@ -395,7 +483,7 @@ export function CourierPortal() {
         !canAssignCodRun(vendorFoodCashCollected, order.foodCashPesewas)
       ) {
         toast.warning(
-          `Collecting this order exceeds the ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap. Settle with vendors immediately after drop.`,
+          `Collecting this order exceeds the ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap. Settle immediately.`,
         );
       }
       setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
@@ -467,30 +555,31 @@ export function CourierPortal() {
     );
   };
 
+  const smsAlerts = courierData?.smsAlerts ?? [];
+
   return (
     <div className="simple-page">
       <div className="ops-heading">
         <div>
-          <span className="eyebrow">COURIER DISPATCH PORTAL · PILOT PREVIEW</span>
+          <span className="eyebrow">COURIER DISPATCH PORTAL</span>
           <h1>
-            Gate run &amp; Courier Credit<span className="heading-dot">.</span>
+            {courierTab === "runs"
+              ? "Live alerts & delivery runs"
+              : courierTab === "alerts"
+                ? "Mobile SMS alert inbox"
+                : courierTab === "wallet"
+                  ? "Courier Credit & ledger"
+                  : "Courier profile & vehicle"}
+            <span className="heading-dot">.</span>
           </h1>
           <p className="page-intro">
-            Assigned {SLOT_HANDOVER_LABEL} run to {PILOT_SITE}. Earn {money(DELIVERY_FEE_PESEWAS)}{" "}
-            cash per drop minus {money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge.
+            {SLOT_HANDOVER_LABEL} Parliament House &amp; Office deliveries. Earn{" "}
+            {money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)} per drop minus{" "}
+            {money(courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS)}{" "}
+            service charge.
           </p>
         </div>
         <div className="ops-controls">
-          {account && (
-            <button
-              type="button"
-              className="outline-button"
-              onClick={() => setShowOnboarding((prev) => !prev)}
-            >
-              <UserCheck size={15} />
-              {showOnboarding ? "Hide profile" : "Courier profile"}
-            </button>
-          )}
           <button
             type="button"
             className="outline-button"
@@ -514,17 +603,94 @@ export function CourierPortal() {
         </div>
       </div>
 
-      {showOnboarding && account && (
+      {!isCourierAccount && (
+        <div className="portal-auth-banner">
+          <div>
+            <strong>
+              Sign in as a Courier to receive live customer order SMS alerts &amp; claim runs
+            </strong>
+            <p>
+              Verify your name and phone number via SMS to subscribe your phone to instant dispatch
+              alerts and view office/gate drop details.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => openAuthForRole("courier")}
+          >
+            Sign in as Courier
+          </button>
+        </div>
+      )}
+
+      {needsOnboarding && (
+        <div className="preview-alert">
+          <strong>Temporary courier access — finish onboarding</strong>
+          <p>
+            Set your password and Ghana Card details in Courier profile so your phone number stays
+            active for dispatch alerts.
+          </p>
+        </div>
+      )}
+
+      {offlineQueue.length > 0 && (
+        <div className="portal-auth-banner">
+          <div>
+            <strong>{offlineQueue.length} cached gate handover(s) awaiting signal</strong>
+            <p>Verified codes are saved locally and settle idempotently when connection returns.</p>
+          </div>
+          <button type="button" className="primary-button shrink-0" onClick={syncOfflineQueue}>
+            Sync {offlineQueue.length} handover(s)
+          </button>
+        </div>
+      )}
+
+      <div className="metric-grid">
+        <div className="metric-card">
+          <span>
+            <BellRing size={14} className="inline mr-1" />
+            Available delivery alerts
+          </span>
+          <b>{unclaimedConnectedOrders.length} open</b>
+          <p>{smsAlerts.length} SMS alert(s) dispatched to couriers</p>
+        </div>
+        <div className="metric-card">
+          <span>
+            <Wallet size={14} className="inline mr-1" />
+            Available Courier Credit
+          </span>
+          <b>{money(availablePesewas)}</b>
+          <p>
+            Total {money(balancePesewas)} · Reserved {money(reservedPesewas)}
+          </p>
+        </div>
+        <div className="metric-card">
+          <span>
+            <Banknote size={14} className="inline mr-1" />
+            Run net earnings &amp; cash cap
+          </span>
+          <b>{money(riderNetEarnings(deliveredOrders.length))}</b>
+          <p>
+            {cashCapRatio}% of {money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap
+          </p>
+        </div>
+      </div>
+
+      {courierTab === "profile" && account && (
         <section className="checkout-section">
           <div className="section-heading">
-            <h2>Courier onboarding &amp; profile</h2>
+            <h2>
+              <UserCheck size={18} className="inline mr-2 text-primary" />
+              Courier onboarding, SMS alert phone &amp; vehicle
+            </h2>
             <span className="subtle-tag">
               {account.onboardingStatus === "temporary" ? "TEMPORARY ACCESS" : "VERIFIED COURIER"}
             </span>
           </div>
           <p className="small muted mb-4">
-            Complete your courier contact, password, vehicle, and guarantor details to activate your
-            dispatch account.
+            Your contact phone receives instant mNotify BMS SMS notifications whenever a customer
+            places a lunch order.
           </p>
           <IdentityFields
             fullName={fullName}
@@ -657,370 +823,494 @@ export function CourierPortal() {
         </section>
       )}
 
-      {offlineQueue.length > 0 && (
-        <div className="portal-auth-banner">
-          <div>
-            <strong>{offlineQueue.length} cached gate handover(s) awaiting signal</strong>
-            <p>Verified codes are saved locally and settle idempotently when connection returns.</p>
+      {courierTab === "alerts" && (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>
+              <Smartphone size={18} className="inline mr-2 text-primary" />
+              Mobile SMS order alert inbox ({smsAlerts.length})
+            </h2>
+            <span className="subtle-tag">MNOTIFY BMS SMS FEED</span>
           </div>
-          <button type="button" className="primary-button shrink-0" onClick={syncOfflineQueue}>
-            Sync {offlineQueue.length} handover(s)
-          </button>
-        </div>
-      )}
-
-      {!user && !account && (
-        <div className="portal-auth-banner">
-          <div>
-            <strong>Courier sign-in required for assigned runs</strong>
-            <p>
-              Sign in with your approved courier account to accept Parliament House runs and manage
-              your Courier Credit balance.
+          <p className="small muted mb-4">
+            Every alert below was broadcast to registered couriers on the platform as soon as a
+            customer placed an order.
+          </p>
+          {smsAlerts.length === 0 ? (
+            <p className="small muted">
+              {isCourierAccount
+                ? "No new SMS dispatch alerts yet. When a customer places an order, it appears here and pushes to your phone."
+                : "Sign in as a Courier to inspect live SMS order alerts."}
             </p>
-          </div>
-          <button
-            type="button"
-            className="primary-button shrink-0"
-            onClick={() => openAuthForRole("courier")}
-          >
-            Sign in as Courier
-          </button>
-        </div>
-      )}
-
-      {!canGoOnline && (
-        <div className="preview-alert">
-          <strong>Go Online disabled.</strong>
-          <p>
-            You need {money(RIDER_MIN_ONLINE_PESEWAS)} available credit to go online. Add{" "}
-            {money(shortfallPesewas)} to start.
-          </p>
-        </div>
-      )}
-
-      {canGoOnline && lowBalance && (
-        <div className="preview-alert">
-          <strong>Low Courier Credit warning.</strong>
-          <p>
-            Available credit ({money(availablePesewas)}) is below{" "}
-            {money(RIDER_MIN_ONLINE_PESEWAS * 2)}. Top up before the next slot.
-          </p>
-        </div>
-      )}
-
-      {online && offerSeconds > 0 && (
-        <div className="run-offer-card">
-          <div>
-            <span className="eyebrow">
-              NEW RUN OFFER · EXPIRES IN {Math.floor(offerSeconds / 60)}:
-              {String(offerSeconds % 60).padStart(2, "0")}
-            </span>
-            <h2>Parliament House gate · 12:30 PM</h2>
-            <p>20 orders maximum · 3-minute acceptance window</p>
-          </div>
-          <div className="ops-actions">
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => {
-                setOfferSeconds(0);
-                toast.success("Run accepted. Pickup checklist is now unlocked.");
-              }}
-            >
-              Accept run
-            </button>
-            <button
-              type="button"
-              className="outline-button"
-              onClick={() => {
-                setOfferSeconds(0);
-                toast.info("Run declined.");
-              }}
-            >
-              Decline
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="metric-grid">
-        <div className="metric-card">
-          <span>
-            <Wallet size={14} className="inline mr-1" />
-            Available Courier Credit
-          </span>
-          <b>{money(availablePesewas)}</b>
-          <p>
-            Total {money(balancePesewas)} · Reserved {money(reservedPesewas)} (
-            {pendingOrders.length} × {money(RIDER_SERVICE_CHARGE_PESEWAS)})
-          </p>
-        </div>
-        <div className="metric-card">
-          <span>Run net earnings</span>
-          <b>{money(riderNetEarnings(deliveredOrders.length))}</b>
-          <p>
-            {deliveredOrders.length} delivered · Potential{" "}
-            {money(riderNetEarnings(runOrders.length))} for {runOrders.length} orders
-          </p>
-        </div>
-        <div className="metric-card">
-          <span>
-            <Banknote size={14} className="inline mr-1" />
-            Vendor cash held (GH¢300 cap)
-          </span>
-          <b>{money(vendorFoodCashCollected)}</b>
-          <p>
-            {cashCapRatio}% of {money(RIDER_CASH_CAP_PESEWAS)} carrying limit · Plus{" "}
-            {money(deliveryCashCollected)} your delivery cash
-          </p>
-        </div>
-      </div>
-
-      {overCashCap && (
-        <div className="preview-alert">
-          <strong>
-            <AlertTriangle size={15} className="inline mr-1" />
-            Cash carrying cap exceeded!
-          </strong>
-          <p>
-            No courier may hold more than {money(RIDER_CASH_CAP_PESEWAS)} of vendor cash. Settle
-            with vendors immediately before accepting more COD orders.
-          </p>
-        </div>
-      )}
-
-      <section className="checkout-section">
-        <div className="section-heading">
-          <h2>Courier Credit top-up &amp; refund preview</h2>
-          <span className="subtle-tag">CAP {money(RIDER_CREDIT_CAP_PESEWAS)}</span>
-        </div>
-        <p className="small muted">
-          Min top-up {money(RIDER_MIN_TOPUP_PESEWAS)} · Non-transferable · Unspent available credit
-          is refundable (5% admin fee, min GH¢2.00, max GH¢15.00) when no run is active.
-        </p>
-        <div className="ops-actions flex-wrap">
-          {[1000, 2000, 5000, 10000].map((amt) => (
-            <button
-              key={amt}
-              type="button"
-              className="outline-button"
-              onClick={() => handleTopUp(amt)}
-            >
-              + Top up {money(amt)}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="outline-button"
-            disabled={pendingOrders.length > 0 || availablePesewas < 200}
-            onClick={async () => {
-              const fee = refundFee(availablePesewas);
-              const net = Math.max(0, availablePesewas - fee);
-              const courierRow = user
-                ? await supabase.from("riders").select("id").eq("user_id", user.id).maybeSingle()
-                : { data: null, error: null };
-              if (courierRow.error || !courierRow.data) {
-                toast.info(`Refund calculated: ${money(net)} net; live courier record required.`);
-                return;
-              }
-              const { error } = await supabase.from("rider_credit_refunds").insert({
-                rider_id: courierRow.data.id,
-                requested_pesewas: availablePesewas,
-                admin_fee_pesewas: fee,
-                net_pesewas: net,
-                status: "requested",
-              });
-              if (error) toast.error(error.message);
-              else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
-            }}
-          >
-            {pendingOrders.length > 0
-              ? "Refund blocked (run in progress)"
-              : `Preview refund (fee ${money(refundFee(availablePesewas))})`}
-          </button>
-        </div>
-      </section>
-
-      <section className="checkout-section">
-        <div className="section-heading">
-          <h2>
-            <MapPin size={18} className="inline mr-2 text-primary" />
-            Assigned batch run · {PILOT_SITE}
-          </h2>
-          <span className="status-pill">
-            {pendingOrders.length} pending · {money(riderRunDeliveryCash(runOrders.length))} fees
-          </span>
-        </div>
-
-        {runOrders.map((order) => {
-          const usedAttempts = attempts[order.id] ?? 0;
-          const totalCashAtGate =
-            DELIVERY_FEE_PESEWAS + (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
-
-          return (
-            <article className="ops-order" key={order.id}>
-              <div className="section-heading">
-                <div>
-                  <h3>
-                    {order.orderNumber} · {order.customerName}
-                  </h3>
-                  <p>
-                    {order.vendorName} — {order.itemsSummary}
+          ) : (
+            <div className="space-y-3">
+              {smsAlerts.map((alert) => (
+                <article className="ops-order" key={alert.id}>
+                  <div className="section-heading">
+                    <div>
+                      <h3>{alert.title}</h3>
+                      <p className="small muted">
+                        Sent to {alert.recipientCount} recipient(s) via{" "}
+                        {alert.channel === "notify" ? "mNotify BMS Live" : "Dispatch Alert Queue"}
+                        {alert.campaignId ? ` · Campaign #${alert.campaignId}` : ""}
+                      </p>
+                    </div>
+                    <span className="subtle-tag">
+                      {new Date(alert.createdAt).toLocaleTimeString("en-GB", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-2 rounded-lg border border-border bg-background p-3 text-xs font-medium text-foreground">
+                    “{alert.message}”
                   </p>
-                </div>
-                <span className="status-pill">
-                  {order.state === "delivered" && <CheckCircle2 size={13} />}
-                  {order.state === "locked" && <ShieldAlert size={13} />}
-                  {order.state.toUpperCase()}
-                </span>
-              </div>
+                  <div className="ops-actions mt-3">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={() => setCourierTab("runs")}
+                    >
+                      View &amp; accept run
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
-              <p className="small">
-                Collect at gate: <strong>{money(totalCashAtGate)} cash</strong> (
-                {money(DELIVERY_FEE_PESEWAS)} delivery fee
-                {order.paymentMode === "cash"
-                  ? ` + ${money(order.foodCashPesewas)} vendor food cash`
-                  : " · food paid via MoMo"}
-                ){" "}
+      {courierTab === "wallet" && (
+        <>
+          {!canGoOnline && (
+            <div className="preview-alert">
+              <strong>Go Online disabled.</strong>
+              <p>
+                You need {money(RIDER_MIN_ONLINE_PESEWAS)} available credit to go online. Add{" "}
+                {money(shortfallPesewas)} to start.
+              </p>
+            </div>
+          )}
+
+          {canGoOnline && lowBalance && (
+            <div className="preview-alert">
+              <strong>Low Courier Credit warning.</strong>
+              <p>
+                Available credit ({money(availablePesewas)}) is below{" "}
+                {money(RIDER_MIN_ONLINE_PESEWAS * 2)}. Top up before the next slot.
+              </p>
+            </div>
+          )}
+
+          {overCashCap && (
+            <div className="preview-alert">
+              <strong>
+                <AlertTriangle size={15} className="inline mr-1" />
+                Cash carrying cap exceeded!
+              </strong>
+              <p>
+                No courier may hold more than {money(RIDER_CASH_CAP_PESEWAS)} of vendor cash. Settle
+                with vendors immediately before accepting more COD orders.
+              </p>
+            </div>
+          )}
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>Courier Credit top-up &amp; refund</h2>
+              <span className="subtle-tag">CAP {money(RIDER_CREDIT_CAP_PESEWAS)}</span>
+            </div>
+            <p className="small muted">
+              Min top-up {money(RIDER_MIN_TOPUP_PESEWAS)} · Non-transferable · Unspent available
+              credit is refundable (5% admin fee, min GH¢2.00, max GH¢15.00) when no run is active.
+            </p>
+            <div className="ops-actions flex-wrap">
+              {[1000, 2000, 5000, 10000].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  className="outline-button"
+                  onClick={() => handleTopUp(amt)}
+                >
+                  + Top up {money(amt)}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="outline-button"
+                disabled={pendingOrders.length > 0 || availablePesewas < 200}
+                onClick={async () => {
+                  const fee = refundFee(availablePesewas);
+                  const net = Math.max(0, availablePesewas - fee);
+                  const courierRow = user
+                    ? await supabase
+                        .from("riders")
+                        .select("id")
+                        .eq("user_id", user.id)
+                        .maybeSingle()
+                    : { data: null, error: null };
+                  if (courierRow.error || !courierRow.data) {
+                    toast.info(
+                      `Refund calculated: ${money(net)} net; live courier record required.`,
+                    );
+                    return;
+                  }
+                  const { error } = await supabase.from("rider_credit_refunds").insert({
+                    rider_id: courierRow.data.id,
+                    requested_pesewas: availablePesewas,
+                    admin_fee_pesewas: fee,
+                    net_pesewas: net,
+                    status: "requested",
+                  });
+                  if (error) toast.error(error.message);
+                  else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
+                }}
+              >
+                {pendingOrders.length > 0
+                  ? "Refund blocked (run in progress)"
+                  : `Preview refund (fee ${money(refundFee(availablePesewas))})`}
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>Immutable Courier Credit ledger</h2>
+              <span className="subtle-tag">APPEND-ONLY · BALANCE {money(balancePesewas)}</span>
+            </div>
+            <table className="ops-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Type</th>
+                  <th>Reference</th>
+                  <th>Reason</th>
+                  <th>Delta</th>
+                  <th>Balance after</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledger.map((entry) => (
+                  <tr key={entry.id}>
+                    <td>{entry.createdAt}</td>
+                    <td>{entry.type}</td>
+                    <td>
+                      <strong>{entry.referenceId}</strong>
+                    </td>
+                    <td>{entry.reason}</td>
+                    <td>
+                      {entry.amountPesewas >= 0 ? "+" : "-"}
+                      {money(Math.abs(entry.amountPesewas))}
+                    </td>
+                    <td>
+                      <strong>{money(entry.balanceAfterPesewas)}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
+      )}
+
+      {courierTab === "runs" && (
+        <>
+          {online && offerSeconds > 0 && (
+            <div className="run-offer-card">
+              <div>
+                <span className="eyebrow">
+                  NEW RUN OFFER · EXPIRES IN {Math.floor(offerSeconds / 60)}:
+                  {String(offerSeconds % 60).padStart(2, "0")}
+                </span>
+                <h2>Parliament House &amp; Office Drop Batch · 12:30 PM</h2>
+                <p>20 orders maximum · 3-minute acceptance window</p>
+              </div>
+              <div className="ops-actions">
                 <button
                   type="button"
-                  className="text-button ml-2 inline-flex items-center gap-1"
-                  onClick={() =>
-                    setRevealedCodes((prev) => ({
-                      ...prev,
-                      [order.id]: !prev[order.id],
-                    }))
-                  }
+                  className="primary-button"
+                  onClick={() => {
+                    setOfferSeconds(0);
+                    toast.success("Run accepted. Pickup checklist is now unlocked.");
+                  }}
                 >
-                  {revealedCodes[order.id] ? <EyeOff size={12} /> : <Eye size={12} />}
-                  {revealedCodes[order.id]
-                    ? `Preview code: ${order.expectedCode}`
-                    : "Show preview test code"}
+                  Accept run
                 </button>
-              </p>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => {
+                    setOfferSeconds(0);
+                    toast.info("Run declined.");
+                  }}
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          )}
 
-              {order.state === "pending" && (
-                <div className="ops-form">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={4}
-                    aria-label={`4-digit handover code for ${order.orderNumber}`}
-                    placeholder="Enter 4-digit customer code"
-                    value={codeInputs[order.id] ?? ""}
-                    onChange={(e) =>
-                      setCodeInputs((prev) => ({
-                        ...prev,
-                        [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
-                      }))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="primary-button shrink-0"
-                    onClick={() => handleVerifyCode(order)}
-                  >
-                    <KeyRound size={16} />
-                    Verify handover
-                  </button>
-                  <button
-                    type="button"
-                    className="outline-button shrink-0"
-                    onClick={() => {
-                      if (noShowSeconds === 0) handleNoShow(order);
-                      else {
-                        setNoShowSeconds(300);
-                        toast.info(
-                          "No-show countdown started. Make two calls before marking no-show.",
-                        );
-                      }
-                    }}
-                  >
-                    {noShowSeconds && noShowSeconds > 0
-                      ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
-                      : "No-show (5m)"}
-                  </button>
-                </div>
-              )}
-
-              {usedAttempts > 0 && order.state === "pending" && (
-                <p className="small text-destructive mt-2">
-                  Warning: {usedAttempts}/3 failed code attempts. 3 wrong attempts lock handover and
-                  notify the coordinator.
-                </p>
-              )}
-
-              {order.state === "locked" && (
-                <div className="preview-alert mt-3">
-                  <strong>
-                    <ShieldAlert size={15} className="inline mr-1" />
-                    Handover locked after 3 wrong code attempts.
-                  </strong>
-                  <p>
-                    The coordinator has been notified. Do not release the meal until the coordinator
-                    verifies the customer.
-                  </p>
-                </div>
-              )}
-            </article>
-          );
-        })}
-
-        {vendorFoodCashCollected > 0 && (
-          <div className="ops-actions">
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => {
-                setCashSettledWithVendors(true);
-                toast.success(
-                  `Settled ${money(vendorFoodCashCollected)} vendor food cash. Vendor confirmation recorded.`,
-                );
-              }}
-            >
-              Settle {money(vendorFoodCashCollected)} food cash with vendors
-            </button>
-          </div>
-        )}
-      </section>
-
-      <section className="checkout-section">
-        <div className="section-heading">
-          <h2>Immutable Courier Credit ledger</h2>
-          <span className="subtle-tag">APPEND-ONLY · BALANCE {money(balancePesewas)}</span>
-        </div>
-        <table className="ops-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Type</th>
-              <th>Reference</th>
-              <th>Reason</th>
-              <th>Delta</th>
-              <th>Balance after</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ledger.map((entry) => (
-              <tr key={entry.id}>
-                <td>{entry.createdAt}</td>
-                <td>{entry.type}</td>
-                <td>
-                  <strong>{entry.referenceId}</strong>
-                </td>
-                <td>{entry.reason}</td>
-                <td>
-                  {entry.amountPesewas >= 0 ? "+" : "-"}
-                  {money(Math.abs(entry.amountPesewas))}
-                </td>
-                <td>
-                  <strong>{money(entry.balanceAfterPesewas)}</strong>
-                </td>
-              </tr>
+          <div className="category-chips mb-4">
+            {[
+              { id: "all" as const, label: `All runs (${runOrders.length})` },
+              {
+                id: "alerts" as const,
+                label: `Available alerts (${unclaimedConnectedOrders.length})`,
+              },
+              {
+                id: "mine" as const,
+                label: `Active drops (${runOrders.filter((o) => o.state === "pending").length})`,
+              },
+              { id: "delivered" as const, label: `Delivered (${deliveredOrders.length})` },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className={runFilter === chip.id ? "selected" : ""}
+                onClick={() => setRunFilter(chip.id)}
+              >
+                {chip.label}
+              </button>
             ))}
-          </tbody>
-        </table>
-      </section>
+          </div>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <MapPin size={18} className="inline mr-2 text-primary" />
+                Live delivery runs &amp; incoming order alerts
+              </h2>
+              <span className="status-pill">
+                {pendingOrders.length} pending · {money(riderRunDeliveryCash(runOrders.length))}{" "}
+                fees
+              </span>
+            </div>
+
+            {visibleRunOrders.map((order) => {
+              const usedAttempts = attempts[order.id] ?? 0;
+              const totalCashAtGate =
+                DELIVERY_FEE_PESEWAS + (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
+              const needsClaim = order.source === "connected" && !order.assignedCourierId;
+              const mapsUrl =
+                order.vendorLat !== null && order.vendorLng !== null
+                  ? `https://www.google.com/maps/search/?api=1&query=${order.vendorLat},${order.vendorLng}`
+                  : null;
+
+              return (
+                <article className="ops-order" key={order.id}>
+                  <div className="section-heading">
+                    <div>
+                      <h3>
+                        {order.orderNumber} · {order.customerName}
+                      </h3>
+                      <p>
+                        {order.vendorName} — {order.itemsSummary}
+                      </p>
+                    </div>
+                    <span className="status-pill">
+                      {order.state === "delivered" && <CheckCircle2 size={13} />}
+                      {order.state === "locked" && <ShieldAlert size={13} />}
+                      {needsClaim
+                        ? "NEW ALERT · UNCLAIMED"
+                        : `${order.liveStatus.replace("_", " ").toUpperCase()}`}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 rounded-lg border border-border bg-background p-3 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="muted">
+                        <strong>Pickup kitchen:</strong> {order.vendorName} ({order.vendorAddress})
+                      </span>
+                      {mapsUrl && (
+                        <a
+                          href={mapsUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-primary underline font-medium"
+                        >
+                          <Navigation size={12} /> Maps directions <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                      {order.deliveryType === "office" ? (
+                        <Building2 size={14} className="text-primary" />
+                      ) : (
+                        <MapPin size={14} className="text-primary" />
+                      )}
+                      <span>
+                        {order.deliveryType === "office" ? "Office Delivery:" : "Handover Point:"}{" "}
+                        {order.dropPoint}
+                      </span>
+                    </div>
+                    {order.customerPhone && (
+                      <div className="flex items-center gap-1.5 muted">
+                        <Phone size={13} />
+                        <span>
+                          Customer contact:{" "}
+                          <a href={`tel:${order.customerPhone}`} className="underline font-medium">
+                            {order.customerPhone}
+                          </a>
+                        </span>
+                      </div>
+                    )}
+                    {order.assignedCourierName && (
+                      <div className="muted">Assigned courier: {order.assignedCourierName}</div>
+                    )}
+                  </div>
+
+                  <p className="small mt-2">
+                    Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
+                    {money(DELIVERY_FEE_PESEWAS)} delivery fee
+                    {order.paymentMode === "cash"
+                      ? ` + ${money(order.foodCashPesewas)} vendor food cash`
+                      : " · food paid via MoMo"}
+                    ){" "}
+                    {order.source === "sample" && (
+                      <button
+                        type="button"
+                        className="text-button ml-2 inline-flex items-center gap-1"
+                        onClick={() =>
+                          setRevealedCodes((prev) => ({
+                            ...prev,
+                            [order.id]: !prev[order.id],
+                          }))
+                        }
+                      >
+                        {revealedCodes[order.id] ? <EyeOff size={12} /> : <Eye size={12} />}
+                        {revealedCodes[order.id]
+                          ? `Demo code: ${order.expectedCode}`
+                          : "Show demo test code"}
+                      </button>
+                    )}
+                  </p>
+
+                  {needsClaim ? (
+                    <div className="ops-actions mt-3">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => handleClaimRun(order)}
+                      >
+                        <BellRing size={15} />
+                        Accept &amp; claim delivery run
+                      </button>
+                    </div>
+                  ) : (
+                    order.state === "pending" && (
+                      <div className="space-y-3 mt-3">
+                        {order.source === "connected" && (
+                          <div className="ops-actions flex-wrap">
+                            {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate" && (
+                              <button
+                                type="button"
+                                className="outline-button"
+                                onClick={() => handleStageTransition(order, "picked_up")}
+                              >
+                                <PackageCheck size={15} />
+                                Mark picked up from kitchen
+                              </button>
+                            )}
+                            {order.liveStatus !== "at_gate" && (
+                              <button
+                                type="button"
+                                className="outline-button"
+                                onClick={() => handleStageTransition(order, "at_gate")}
+                              >
+                                <BellRing size={15} />
+                                Arrived at drop (SMS customer)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <div className="ops-form">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={4}
+                            aria-label={`4-digit handover code for ${order.orderNumber}`}
+                            placeholder="Enter 4-digit customer code"
+                            value={codeInputs[order.id] ?? ""}
+                            onChange={(e) =>
+                              setCodeInputs((prev) => ({
+                                ...prev,
+                                [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="primary-button shrink-0"
+                            onClick={() => handleVerifyCode(order)}
+                          >
+                            <KeyRound size={16} />
+                            Verify handover
+                          </button>
+                          <button
+                            type="button"
+                            className="outline-button shrink-0"
+                            onClick={() => {
+                              if (noShowSeconds === 0) handleNoShow(order);
+                              else {
+                                setNoShowSeconds(300);
+                                toast.info(
+                                  "No-show countdown started. Make two calls before marking no-show.",
+                                );
+                              }
+                            }}
+                          >
+                            {noShowSeconds && noShowSeconds > 0
+                              ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
+                              : "No-show (5m)"}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  )}
+
+                  {usedAttempts > 0 && order.state === "pending" && (
+                    <p className="small text-destructive mt-2">
+                      Warning: {usedAttempts}/3 failed code attempts. 3 wrong attempts lock handover
+                      and notify the coordinator.
+                    </p>
+                  )}
+
+                  {order.state === "locked" && (
+                    <div className="preview-alert mt-3">
+                      <strong>
+                        <ShieldAlert size={15} className="inline mr-1" />
+                        Handover locked after 3 wrong code attempts.
+                      </strong>
+                      <p>
+                        The coordinator has been notified. Do not release the meal until the
+                        coordinator verifies the customer.
+                      </p>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+
+            {vendorFoodCashCollected > 0 && (
+              <div className="ops-actions mt-4">
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => {
+                    setCashSettledWithVendors(true);
+                    toast.success(
+                      `Settled ${money(vendorFoodCashCollected)} vendor food cash. Vendor confirmation recorded.`,
+                    );
+                  }}
+                >
+                  Settle {money(vendorFoodCashCollected)} food cash with vendors
+                </button>
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

@@ -1,6 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import type { CourierProfileData, UserPortalRole, VendorProfileData } from "./auth-types";
+import type {
+  CourierProfileData,
+  CustomerPreferences,
+  UserPortalRole,
+  VendorProfileData,
+} from "./auth-types";
 
 function extractBearerToken(): string | null {
   const req = getRequest();
@@ -54,6 +59,7 @@ export const saveAccountOnboardingFn = createServerFn({ method: "POST" })
       phone?: string | undefined;
       email?: string | undefined;
       newPassword?: string | undefined;
+      customerPreferences?: CustomerPreferences | undefined;
       vendorProfile?: VendorProfileData | undefined;
       courierProfile?: CourierProfileData | undefined;
     }) => data,

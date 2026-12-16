@@ -1,4 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   Home,
   ReceiptText,
@@ -9,168 +10,667 @@ import {
   ArrowUpRight,
   Headphones,
   ShoppingBag,
+  LayoutDashboard,
+  BellRing,
+  Store,
+  Bike,
+  ClipboardCheck,
+  FileSpreadsheet,
+  SlidersHorizontal,
+  ShieldCheck,
+  Lock,
+  LogOut,
+  Navigation,
+  Smartphone,
+  Wallet,
+  UserCheck,
+  ChefHat,
+  ClipboardList,
+  UtensilsCrossed,
+  Building2,
 } from "lucide-react";
 import { useState } from "react";
-import { useChopGate, type UserPortalRole } from "./provider";
+import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
 import { BRAND_NAME, PILOT_SITE, splitBrandParts } from "@/lib/catalog";
+import { getPublicOpsConfigFn } from "@/lib/ops.functions";
+import { toast } from "sonner";
+
+const ADMIN_NAV_GROUPS: Array<{
+  title: string;
+  items: Array<{ key: AdminTab; label: string; icon: typeof LayoutDashboard }>;
+}> = [
+  {
+    title: "Live Operations",
+    items: [
+      { key: "board", label: "Run board & slots", icon: LayoutDashboard },
+      { key: "dispatch", label: "Orders & SMS alerts", icon: BellRing },
+      { key: "handover", label: "Handover points", icon: MapPin },
+    ],
+  },
+  {
+    title: "Partners & Fleet",
+    items: [
+      { key: "vendors", label: "Vendors & kitchens", icon: Store },
+      { key: "couriers", label: "Couriers & fleet", icon: Bike },
+    ],
+  },
+  {
+    title: "Finance & Governance",
+    items: [
+      { key: "ledger", label: "Finances & ledger", icon: ReceiptText },
+      { key: "approvals", label: "Approvals & incidents", icon: ClipboardCheck },
+      { key: "audit", label: "Audit trail & KPI", icon: FileSpreadsheet },
+      { key: "settings", label: "Maintenance & SMS", icon: SlidersHorizontal },
+    ],
+  },
+];
+
+const COURIER_NAV_ITEMS: Array<{
+  key: CourierTab;
+  label: string;
+  shortLabel: string;
+  icon: typeof Navigation;
+}> = [
+  { key: "runs", label: "Live alerts & runs", shortLabel: "Runs", icon: Navigation },
+  { key: "alerts", label: "SMS alert inbox", shortLabel: "Alerts", icon: Smartphone },
+  { key: "wallet", label: "Credit & ledger", shortLabel: "Credit", icon: Wallet },
+  { key: "profile", label: "Courier profile", shortLabel: "Profile", icon: UserCheck },
+];
+
+const VENDOR_NAV_ITEMS: Array<{
+  key: VendorTab;
+  label: string;
+  shortLabel: string;
+  icon: typeof ClipboardList;
+}> = [
+  { key: "orders", label: "Batch orders", shortLabel: "Orders", icon: ClipboardList },
+  { key: "menu", label: "Menu & parity", shortLabel: "Menu", icon: UtensilsCrossed },
+  { key: "statements", label: "Commission statements", shortLabel: "Billing", icon: ReceiptText },
+  { key: "profile", label: "Shop profile & map", shortLabel: "Shop", icon: Store },
+];
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { user, account, adminAuthenticated, cart, openAuthForRole } = useChopGate();
+  const {
+    user,
+    account,
+    adminAuthenticated,
+    cart,
+    openAuthForRole,
+    signOutSession,
+    adminTab,
+    setAdminTab,
+    courierTab,
+    setCourierTab,
+    vendorTab,
+    setVendorTab,
+  } = useChopGate();
   const [location, setLocation] = useState(false);
   const brand = splitBrandParts(BRAND_NAME);
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
 
+  const { data: publicOps } = useQuery({
+    queryKey: ["public-ops-config"],
+    queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 10_000,
+    refetchInterval: 20_000,
+  });
+
   const isAdminPath = path.startsWith("/admin");
-  const currentPageRole: UserPortalRole = path.startsWith("/vendor")
-    ? "vendor"
-    : path.startsWith("/courier") || path.startsWith("/rider")
-      ? "courier"
-      : "customer";
+  const isCourierPath = path.startsWith("/courier") || path.startsWith("/rider");
+  const isVendorPath = path.startsWith("/vendor") && !path.startsWith("/vendors/");
+  const isCustomerPath = !isAdminPath && !isCourierPath && !isVendorPath;
+
+  const activeHandoverPoints = publicOps?.handoverPoints ?? [];
+  const primaryHandoverLabel = activeHandoverPoints[0]?.name ?? PILOT_SITE;
+  const allowOfficeDelivery = publicOps?.settings.allowOfficeDelivery ?? true;
+  const slotOpen = publicOps?.settings.slotOpen ?? true;
 
   const signedInInitial = (account?.fullName || account?.email || user?.email || "Y")
     .slice(0, 1)
     .toUpperCase();
 
+  // Standalone restricted 2FA login screen for /admin before authentication
+  if (isAdminPath && !adminAuthenticated) {
+    return (
+      <div className="app-shell">
+        <div className="workspace workspace-standalone">
+          <header className="topbar">
+            <div className="brand">
+              <span className="brand-icon">
+                <ShieldCheck size={22} />
+              </span>
+              {brand.primary}
+              {brand.accent && <span>{brand.accent}</span>}
+              <span className="brand-dot">.</span>
+            </div>
+            <div className="topbar-actions">
+              <span className="subtle-tag">
+                <Lock size={12} className="inline mr-1" />
+                ADMIN 2FA GATE
+              </span>
+            </div>
+          </header>
+          <main>{children}</main>
+          <footer className="page-footer">
+            <span>{BRAND_NAME} Operations Console · Restricted access</span>
+            <span>Google / Microsoft Authenticator required</span>
+          </footer>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <Link to="/" className="brand">
-          <span className="brand-icon">
-            <Utensils size={22} />
-          </span>
-          {brand.primary}
-          {brand.accent && <span>{brand.accent}</span>}
-          <span className="brand-dot">.</span>
-        </Link>
-        <div className="sidebar-label">YOUR LUNCH, SORTED.</div>
-        <nav className="main-nav">
-          <Link to="/" className={path === "/" || path.startsWith("/vendors") ? "active" : ""}>
-            <Home size={20} />
-            Home
-          </Link>
-          <Link to="/orders" className={path === "/orders" ? "active" : ""}>
-            <ReceiptText size={20} />
-            My orders
-          </Link>
-          <Link to="/account" className={path === "/account" ? "active" : ""}>
-            <UserRound size={20} />
-            My account
-          </Link>
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="lunch-note">
-            <span className="note-icon">
-              <Utensils size={23} />
+      {isAdminPath ? (
+        <aside className="sidebar sidebar-admin">
+          <div className="brand">
+            <span className="brand-icon">
+              <ShieldCheck size={22} />
             </span>
-            <h3>
-              A little less walking.
-              <br />A lot more lunch.
-            </h3>
-            <p>
-              Local favourites.
-              <br />
-              Right at your gate.
-            </p>
-            <Link to="/how-it-works">
-              How {BRAND_NAME} works <ArrowUpRight size={15} />
-            </Link>
+            {brand.primary}
+            {brand.accent && <span>{brand.accent}</span>}
+            <span className="brand-dot">.</span>
           </div>
-          <Link className="support-link" to="/help">
-            <Headphones size={19} />
-            Need a hand?
-            <ArrowUpRight size={15} />
-          </Link>
-          <span className="sidebar-copy">Made for your lunch break.</span>
-        </div>
-      </aside>
-      <div className="workspace">
-        <header className="topbar">
-          <div className="location-wrap">
-            <button className="location-button" onClick={() => setLocation(!location)}>
-              <span className="location-icon">
+          <div className="sidebar-label">COORDINATOR OPS CONSOLE</div>
+          <nav className="main-nav" aria-label="Admin navigation">
+            {ADMIN_NAV_GROUPS.map((group) => (
+              <div key={group.title} className="space-y-1">
+                <div className="sidebar-group-title">{group.title}</div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={adminTab === item.key ? "active" : ""}
+                      onClick={() => setAdminTab(item.key)}
+                    >
+                      <Icon size={18} />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+
+          <div className="sidebar-bottom">
+            <div className="lunch-note mb-3">
+              <span className="note-icon">
                 <MapPin size={20} />
               </span>
-              <span>
-                <small>YOUR HANDOVER POINT</small>
-                <strong>
-                  Parliament House <span>· Main gate</span>
-                </strong>
-              </span>
-              <ChevronDown size={16} />
+              <h3>
+                {activeHandoverPoints.length} handover point
+                {activeHandoverPoints.length === 1 ? "" : "s"}
+              </h3>
+              <p>
+                {slotOpen ? "Sitting day slot OPEN" : "Recess · Slots CLOSED"}
+                <br />
+                {allowOfficeDelivery ? "Office delivery active" : "Gate-only handover"}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="outline-button w-full"
+              onClick={async () => {
+                await signOutSession();
+                toast.success("Admin session locked.");
+              }}
+            >
+              <LogOut size={15} />
+              Lock admin session
             </button>
-            {location && (
-              <div className="location-popover">
-                <strong>{PILOT_SITE}</strong>
-                <p>Our pilot has one handover point. Meet your courier here at 12:30 PM.</p>
-              </div>
+          </div>
+        </aside>
+      ) : isCourierPath ? (
+        <aside className="sidebar">
+          <div className="brand">
+            <span className="brand-icon">
+              <Bike size={22} />
+            </span>
+            {brand.primary}
+            {brand.accent && <span>{brand.accent}</span>}
+            <span className="brand-dot">.</span>
+          </div>
+          <div className="sidebar-label">COURIER DISPATCH PORTAL</div>
+          <nav className="main-nav" aria-label="Courier navigation">
+            {COURIER_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={courierTab === item.key ? "active" : ""}
+                  onClick={() => setCourierTab(item.key)}
+                >
+                  <Icon size={19} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="sidebar-bottom">
+            <div className="lunch-note">
+              <span className="note-icon">
+                <Smartphone size={21} />
+              </span>
+              <h3>Instant SMS alerts</h3>
+              <p>
+                New customer orders trigger an SMS dispatch alert directly to registered courier
+                phones.
+              </p>
+              <button
+                type="button"
+                className="text-button p-0 text-xs"
+                onClick={() => setCourierTab("alerts")}
+              >
+                Open SMS inbox <ArrowUpRight size={14} />
+              </button>
+            </div>
+            {account || user ? (
+              <button
+                type="button"
+                className="outline-button w-full"
+                onClick={async () => {
+                  await signOutSession();
+                  toast.success("Signed out of courier portal.");
+                }}
+              >
+                <LogOut size={15} />
+                Sign out
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary-button w-full"
+                onClick={() => openAuthForRole("courier")}
+              >
+                Courier sign in
+              </button>
             )}
           </div>
+        </aside>
+      ) : isVendorPath ? (
+        <aside className="sidebar">
+          <div className="brand">
+            <span className="brand-icon">
+              <ChefHat size={22} />
+            </span>
+            {brand.primary}
+            {brand.accent && <span>{brand.accent}</span>}
+            <span className="brand-dot">.</span>
+          </div>
+          <div className="sidebar-label">VENDOR KITCHEN PORTAL</div>
+          <nav className="main-nav" aria-label="Vendor navigation">
+            {VENDOR_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={vendorTab === item.key ? "active" : ""}
+                  onClick={() => setVendorTab(item.key)}
+                >
+                  <Icon size={19} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="sidebar-bottom">
+            <div className="lunch-note">
+              <span className="note-icon">
+                <Store size={21} />
+              </span>
+              <h3>Kitchen &amp; Map pin</h3>
+              <p>
+                Keep your menu current before {publicOps?.settings.cutoffLabel ?? "11:30 AM"} and
+                verify your pickup pin on Google Maps.
+              </p>
+              <button
+                type="button"
+                className="text-button p-0 text-xs"
+                onClick={() => setVendorTab("profile")}
+              >
+                Manage shop profile <ArrowUpRight size={14} />
+              </button>
+            </div>
+            {account || user ? (
+              <button
+                type="button"
+                className="outline-button w-full"
+                onClick={async () => {
+                  await signOutSession();
+                  toast.success("Signed out of vendor portal.");
+                }}
+              >
+                <LogOut size={15} />
+                Sign out
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary-button w-full"
+                onClick={() => openAuthForRole("vendor")}
+              >
+                Vendor sign in
+              </button>
+            )}
+          </div>
+        </aside>
+      ) : (
+        <aside className="sidebar">
+          <Link to="/" className="brand">
+            <span className="brand-icon">
+              <Utensils size={22} />
+            </span>
+            {brand.primary}
+            {brand.accent && <span>{brand.accent}</span>}
+            <span className="brand-dot">.</span>
+          </Link>
+          <div className="sidebar-label">YOUR LUNCH, SORTED.</div>
+          <nav className="main-nav" aria-label="Customer navigation">
+            <Link to="/" className={path === "/" || path.startsWith("/vendors") ? "active" : ""}>
+              <Home size={20} />
+              Home
+            </Link>
+            <Link to="/orders" className={path === "/orders" ? "active" : ""}>
+              <ReceiptText size={20} />
+              My orders
+            </Link>
+            <Link to="/account" className={path === "/account" ? "active" : ""}>
+              <UserRound size={20} />
+              My account
+            </Link>
+          </nav>
+
+          <div className="sidebar-bottom">
+            <div className="lunch-note">
+              <span className="note-icon">
+                <Utensils size={23} />
+              </span>
+              <h3>
+                A little less walking.
+                <br />A lot more lunch.
+              </h3>
+              <p>
+                Local favourites.
+                <br />
+                Right at your gate or office.
+              </p>
+              <Link to="/how-it-works">
+                How {BRAND_NAME} works <ArrowUpRight size={15} />
+              </Link>
+            </div>
+            <Link className="support-link" to="/help">
+              <Headphones size={19} />
+              Need a hand?
+              <ArrowUpRight size={15} />
+            </Link>
+            <span className="sidebar-copy">Made for your lunch break.</span>
+          </div>
+        </aside>
+      )}
+
+      <div className={`workspace${isAdminPath ? " workspace-admin" : ""}`}>
+        <header className="topbar">
+          {isAdminPath ? (
+            <div className="location-wrap">
+              <div className="location-button">
+                <span className="location-icon">
+                  <ShieldCheck size={20} />
+                </span>
+                <span>
+                  <small>OPERATIONS CONTROL</small>
+                  <strong>
+                    {slotOpen ? "Sitting day active" : "Recess / Closed"}{" "}
+                    <span>
+                      · {activeHandoverPoints.length} handover point
+                      {activeHandoverPoints.length === 1 ? "" : "s"}
+                    </span>
+                  </strong>
+                </span>
+              </div>
+            </div>
+          ) : isCourierPath ? (
+            <div className="location-wrap">
+              <div className="location-button">
+                <span className="location-icon">
+                  <Bike size={20} />
+                </span>
+                <span>
+                  <small>COURIER DISPATCH ZONE</small>
+                  <strong>
+                    {primaryHandoverLabel}{" "}
+                    <span>{allowOfficeDelivery ? "· + Office drops" : "· Gate drops"}</span>
+                  </strong>
+                </span>
+              </div>
+            </div>
+          ) : isVendorPath ? (
+            <div className="location-wrap">
+              <div className="location-button">
+                <span className="location-icon">
+                  <ChefHat size={20} />
+                </span>
+                <span>
+                  <small>VENDOR KITCHEN PORTAL</small>
+                  <strong>
+                    {account?.vendorProfile?.shopName || "Partner Kitchens"}{" "}
+                    <span>· {publicOps?.settings.handoverLabel ?? "12:30 PM"} batch</span>
+                  </strong>
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="location-wrap">
+              <button className="location-button" onClick={() => setLocation(!location)}>
+                <span className="location-icon">
+                  <MapPin size={20} />
+                </span>
+                <span>
+                  <small>AVAILABLE HANDOVER POINTS</small>
+                  <strong>
+                    {primaryHandoverLabel}{" "}
+                    <span>
+                      {activeHandoverPoints.length > 1
+                        ? `· +${activeHandoverPoints.length - 1} more`
+                        : allowOfficeDelivery
+                          ? "· or Office delivery"
+                          : ""}
+                    </span>
+                  </strong>
+                </span>
+                <ChevronDown size={16} />
+              </button>
+              {location && (
+                <div className="location-popover">
+                  <strong>Active delivery &amp; handover points</strong>
+                  <ul className="mt-2 space-y-1.5 text-xs">
+                    {activeHandoverPoints.map((hp) => (
+                      <li key={hp.id} className="border-b border-border pb-1.5 last:border-b-0">
+                        <span className="font-semibold text-foreground block">{hp.name}</span>
+                        <span className="muted block">{hp.instructions}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {allowOfficeDelivery && (
+                    <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-primary">
+                      <Building2 size={14} className="mt-0.5 shrink-0" />
+                      <span>
+                        Office delivery available at checkout (enter building, floor &amp; phone).
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="topbar-actions">
             <span className="pilot-tag">
               <span />
-              PILOT PREVIEW
+              {isAdminPath
+                ? "ADMIN 2FA"
+                : isCourierPath
+                  ? "COURIER DISPATCH"
+                  : isVendorPath
+                    ? "VENDOR KITCHEN"
+                    : "PILOT PREVIEW"}
             </span>
-            <Link to="/checkout" className="top-basket" aria-label={`Basket, ${basketCount} items`}>
-              <ShoppingBag size={20} />
-              {cart.length > 0 && <span>{basketCount}</span>}
-            </Link>
-            {isAdminPath ? (
-              adminAuthenticated ? (
-                <span className="avatar" aria-label="Admin signed in">
-                  A
-                </span>
-              ) : (
-                <span className="subtle-tag">ADMIN 2FA</span>
-              )
-            ) : account || user ? (
+            {isCustomerPath && (
               <Link
-                to={
-                  account?.role === "vendor"
-                    ? "/vendor"
-                    : account?.role === "courier"
-                      ? "/courier"
-                      : "/account"
-                }
-                className="avatar"
-                aria-label="Your account"
+                to="/checkout"
+                className="top-basket"
+                aria-label={`Basket, ${basketCount} items`}
               >
-                {signedInInitial}
+                <ShoppingBag size={20} />
+                {cart.length > 0 && <span>{basketCount}</span>}
               </Link>
+            )}
+            {isAdminPath ? (
+              <span className="avatar" aria-label="Admin signed in">
+                A
+              </span>
+            ) : account || user ? (
+              isCourierPath ? (
+                <button
+                  type="button"
+                  className="avatar"
+                  aria-label="Courier profile"
+                  onClick={() => setCourierTab("profile")}
+                >
+                  {signedInInitial}
+                </button>
+              ) : isVendorPath ? (
+                <button
+                  type="button"
+                  className="avatar"
+                  aria-label="Vendor profile"
+                  onClick={() => setVendorTab("profile")}
+                >
+                  {signedInInitial}
+                </button>
+              ) : (
+                <Link to="/account" className="avatar" aria-label="Your account">
+                  {signedInInitial}
+                </Link>
+              )
             ) : (
-              <button className="sign-in-button" onClick={() => openAuthForRole(currentPageRole)}>
+              <button
+                className="sign-in-button"
+                onClick={() =>
+                  openAuthForRole(isVendorPath ? "vendor" : isCourierPath ? "courier" : "customer")
+                }
+              >
                 Sign in
                 <ArrowUpRight size={16} />
               </button>
             )}
           </div>
         </header>
-        <main>{children}</main>
+        <main>
+          {!isAdminPath && publicOps?.settings.maintenanceMode && (
+            <div className="mx-auto mt-4 max-w-6xl px-4">
+              <div className="preview-alert my-0">
+                <strong>Platform maintenance mode active</strong>
+                <p>{publicOps.settings.maintenanceBanner}</p>
+              </div>
+            </div>
+          )}
+          {!isAdminPath && publicOps?.settings.announcementBanner?.trim() && (
+            <div className="mx-auto mt-4 max-w-6xl px-4">
+              <div className="checkout-info my-0">
+                <BellRing size={16} />
+                <span>{publicOps.settings.announcementBanner}</span>
+              </div>
+            </div>
+          )}
+          {children}
+        </main>
         <footer className="page-footer">
-          <span>Good food. Fair prices. A better lunch break.</span>
-          <span>{BRAND_NAME} · Parliament House pilot</span>
+          <span>
+            {isAdminPath
+              ? `${BRAND_NAME} Coordinator Operations · Full audit & dispatch control`
+              : isCourierPath
+                ? `${BRAND_NAME} Courier Dispatch · Real-time SMS order alerts`
+                : isVendorPath
+                  ? `${BRAND_NAME} Vendor Portal · Direct MoMo & batch prep`
+                  : "Good food. Fair prices. A better lunch break."}
+          </span>
+          <span>
+            {BRAND_NAME} · {primaryHandoverLabel}
+          </span>
         </footer>
       </div>
-      <nav className="mobile-nav">
-        <Link to="/">
-          <Home size={20} />
-          Home
-        </Link>
-        <Link to="/orders">
-          <ReceiptText size={20} />
-          Orders
-        </Link>
-        <Link to="/checkout">
-          <ShoppingBag size={20} />
-          Basket
-        </Link>
-        <Link to="/account">
-          <UserRound size={20} />
-          Account
-        </Link>
-      </nav>
+
+      {isAdminPath ? (
+        <nav className="mobile-nav" aria-label="Admin mobile navigation">
+          {[
+            { key: "board" as AdminTab, label: "Board", icon: LayoutDashboard },
+            { key: "dispatch" as AdminTab, label: "Alerts", icon: BellRing },
+            { key: "handover" as AdminTab, label: "Points", icon: MapPin },
+            { key: "ledger" as AdminTab, label: "Ledger", icon: ReceiptText },
+            { key: "settings" as AdminTab, label: "Settings", icon: SlidersHorizontal },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button key={item.key} type="button" onClick={() => setAdminTab(item.key)}>
+                <Icon size={18} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      ) : isCourierPath ? (
+        <nav className="mobile-nav" aria-label="Courier mobile navigation">
+          {COURIER_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button key={item.key} type="button" onClick={() => setCourierTab(item.key)}>
+                <Icon size={18} />
+                {item.shortLabel}
+              </button>
+            );
+          })}
+        </nav>
+      ) : isVendorPath ? (
+        <nav className="mobile-nav" aria-label="Vendor mobile navigation">
+          {VENDOR_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button key={item.key} type="button" onClick={() => setVendorTab(item.key)}>
+                <Icon size={18} />
+                {item.shortLabel}
+              </button>
+            );
+          })}
+        </nav>
+      ) : (
+        <nav className="mobile-nav" aria-label="Customer mobile navigation">
+          <Link to="/">
+            <Home size={20} />
+            Home
+          </Link>
+          <Link to="/orders">
+            <ReceiptText size={20} />
+            Orders
+          </Link>
+          <Link to="/checkout">
+            <ShoppingBag size={20} />
+            Basket
+          </Link>
+          <Link to="/account">
+            <UserRound size={20} />
+            Account
+          </Link>
+        </nav>
+      )}
       <AuthDialog />
     </div>
   );
