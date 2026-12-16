@@ -1,11 +1,16 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  getAdminTotpStatus,
   getResendEmailStatus,
+  normalizeGhanaPhone,
   requestSmsOtp,
+  resetAdminTotpWithPasscode,
   saveAccountOnboarding,
   signInWithPassword,
+  verifyAdminTotpLogin,
   verifySmsOtp,
 } from "@/lib/auth.server";
 
@@ -13,19 +18,67 @@ const AUTH_FILE = path.resolve(process.cwd(), ".data", "chopify-auth.json");
 let originalAuthSnapshot: string | null = null;
 let hadAuthSnapshot = false;
 
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function decodeBase32(input: string): Buffer {
+  const clean = input.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function generateCurrentTotp(secretBase32: string, stepOffset = 0): string {
+  const step = Math.floor(Date.now() / 1000 / 30) + stepOffset;
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step), 0);
+  const hmac = createHmac("sha1", decodeBase32(secretBase32)).update(counter).digest();
+  const offset = (hmac[hmac.length - 1] ?? 0) & 0x0f;
+  const binary =
+    (((hmac[offset] ?? 0) & 0x7f) << 24) |
+    (((hmac[offset + 1] ?? 0) & 0xff) << 16) |
+    (((hmac[offset + 2] ?? 0) & 0xff) << 8) |
+    ((hmac[offset + 3] ?? 0) & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
+
+function snapshotAuthFile() {
+  hadAuthSnapshot = fs.existsSync(AUTH_FILE);
+  originalAuthSnapshot = hadAuthSnapshot ? fs.readFileSync(AUTH_FILE, "utf8") : null;
+}
+
 describe("Auth registration, Resend welcome email, and sign-in", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     delete process.env["RESEND_API_KEY"];
     delete process.env["RESEND_FROM_EMAIL"];
+    delete process.env["ADMIN_PASSCODE"];
     if (hadAuthSnapshot && originalAuthSnapshot !== null) {
       fs.writeFileSync(AUTH_FILE, originalAuthSnapshot, "utf8");
+    } else if (!hadAuthSnapshot && fs.existsSync(AUTH_FILE)) {
+      fs.unlinkSync(AUTH_FILE);
     }
   });
 
+  it("normalizes Ghana numbers including +233 0XX formats", () => {
+    expect(normalizeGhanaPhone("+233 024 123 4567")).toBe("+233241234567");
+    expect(normalizeGhanaPhone("0241234567")).toBe("+233241234567");
+    expect(normalizeGhanaPhone("241234567")).toBe("+233241234567");
+    expect(normalizeGhanaPhone("+233241234567")).toBe("+233241234567");
+  });
+
   it("registers via name & phone OTP, completes onboarding with email+password, sends branded Resend welcome email, and signs in with phone or email", async () => {
-    hadAuthSnapshot = fs.existsSync(AUTH_FILE);
-    originalAuthSnapshot = hadAuthSnapshot ? fs.readFileSync(AUTH_FILE, "utf8") : null;
+    snapshotAuthFile();
 
     const uniqueSuffix = String(Date.now()).slice(-7);
     const phoneDigits = `24${uniqueSuffix}`;
@@ -40,7 +93,7 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(otpReq.delivery).toBe("preview");
     expect(otpReq.previewCode).toMatch(/^\d{6}$/);
 
-    const tempSession = verifySmsOtp({
+    const tempSession = await verifySmsOtp({
       role: "customer",
       fullName: "Kwame <Test> Mensah",
       phone: phoneDigits,
@@ -99,18 +152,98 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(sentBody.html).toContain("Kwame &lt;Test&gt; Mensah");
     expect(sentBody.html).not.toContain("Kwame <Test> Mensah");
 
-    const phoneLogin = signInWithPassword({
+    const phoneLogin = await signInWithPassword({
       role: "customer",
       identifier: `0${phoneDigits}`,
       password,
     });
     expect(phoneLogin.account?.email).toBe(emailAddress);
 
-    const emailLogin = signInWithPassword({
+    const emailLogin = await signInWithPassword({
       role: "customer",
       identifier: emailAddress,
       password,
     });
     expect(emailLogin.account?.id).toBe(phoneLogin.account?.id);
+
+    // Register a vendor and confirm login succeeds even if modal defaults to customer role
+    const vendorSuffix = String(Date.now() + 7).slice(-7);
+    const vendorPhone = `055${vendorSuffix}`;
+    const vendorOtp = await requestSmsOtp({
+      role: "vendor",
+      fullName: "Abena Kitchen",
+      phone: vendorPhone,
+    });
+    const vendorTemp = await verifySmsOtp({
+      role: "vendor",
+      fullName: "Abena Kitchen",
+      phone: vendorPhone,
+      code: vendorOtp.previewCode!,
+    });
+    await saveAccountOnboarding(vendorTemp.token, {
+      phone: vendorPhone,
+      email: `abena+${vendorSuffix}@example.com`,
+      newPassword: "VendorPassword!99",
+      vendorProfile: {
+        shopName: "Abena Kitchen",
+        shopDescription: "Waakye and jollof",
+        cuisine: "Ghanaian",
+        momoNumber: vendorPhone,
+        momoAccountName: "Abena Kitchen",
+        menuMode: "daily",
+        dailyCapacity: 50,
+        openingHours: "08:00 - 15:00",
+        ghanaCardId: "GHA-123456789-0",
+        hygieneCertNumber: "FDA-TEST-01",
+        hygieneCertExpiry: "2027-01-01",
+        shopAddress: "Osu, Accra",
+        shopPlaceId: "place_1",
+        shopLat: 5.554,
+        shopLng: -0.193,
+        priceParityDeclared: true,
+      },
+    });
+
+    const vendorSignInFromDefaultTab = await signInWithPassword({
+      role: "customer",
+      identifier: vendorPhone,
+      password: "VendorPassword!99",
+    });
+    expect(vendorSignInFromDefaultTab.role).toBe("vendor");
+    expect(vendorSignInFromDefaultTab.account?.role).toBe("vendor");
+  });
+
+  it("allows admin to sign in immediately again with the Authenticator 6-digit code after scanning QR", async () => {
+    snapshotAuthFile();
+    process.env["ADMIN_PASSCODE"] = "RecoveryPasscode!99";
+
+    const initialStatus = await getAdminTotpStatus();
+    const status = initialStatus.enrolled
+      ? await resetAdminTotpWithPasscode({
+          username: "admin",
+          passcode: "RecoveryPasscode!99",
+        })
+      : initialStatus;
+
+    expect(status.enrolled).toBe(false);
+    expect(status.setup?.manualKey).toBeTruthy();
+
+    const secret = status.setup!.manualKey;
+    const code = generateCurrentTotp(secret);
+
+    const firstLogin = await verifyAdminTotpLogin({
+      username: "admin",
+      code,
+    });
+    expect(firstLogin.role).toBe("admin");
+    expect(firstLogin.token).toBeTruthy();
+
+    // Immediately signing in again (e.g. refresh / new tab) within the same 30s TOTP step must succeed
+    const secondLogin = await verifyAdminTotpLogin({
+      username: "admin",
+      code,
+    });
+    expect(secondLogin.role).toBe("admin");
+    expect(secondLogin.token).toBeTruthy();
   });
 });

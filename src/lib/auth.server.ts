@@ -10,6 +10,7 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
+import type { Database, Json } from "@/integrations/supabase/types";
 import type {
   AccountProfile,
   AdminTotpStatus,
@@ -21,9 +22,11 @@ import type {
   VendorProfileData,
   WelcomeEmailResult,
 } from "./auth-types";
+import { formatSupabaseDbError, getSupabaseAdminClient } from "./supabase-admin.server";
 
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
+  authUserId?: string | null;
 };
 
 type OtpChallenge = {
@@ -48,6 +51,7 @@ type AdminAuthRecord = {
 };
 
 type AuthDatabase = {
+  sessionSecret?: string;
   accounts: StoredAccount[];
   otpChallenges: Record<string, OtpChallenge>;
   admin: AdminAuthRecord;
@@ -60,6 +64,10 @@ type TokenClaims = {
   exp: number;
 };
 
+type PortalAccountRow = Database["public"]["Tables"]["portal_accounts"]["Row"];
+type OtpChallengeRow = Database["public"]["Tables"]["otp_challenges"]["Row"];
+type AdminAuthRow = Database["public"]["Tables"]["admin_auth_settings"]["Row"];
+
 const DATA_DIR = path.resolve(process.cwd(), ".data");
 const DATA_FILE = path.resolve(DATA_DIR, "chopify-auth.json");
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -68,9 +76,13 @@ const globalAuthStore = globalThis as typeof globalThis & {
   __chopifySessionSecret?: string;
 };
 
-const SESSION_SIGNING_SECRET =
-  process.env["AUTH_SESSION_SECRET"]?.trim() ||
-  (globalAuthStore.__chopifySessionSecret ??= randomBytes(32).toString("hex"));
+function cleanEnvSecret(raw: string | undefined): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim();
+}
 
 function encodeBase32(bytes: Uint8Array): string {
   let bits = 0;
@@ -122,18 +134,13 @@ function generateTotpCode(secretBase32: string, step: number): string {
   return String(binary % 1_000_000).padStart(6, "0");
 }
 
-function verifyTotpCode(
-  secretBase32: string,
-  code: string,
-  lastUsedStep: number | null,
-): { valid: boolean; step: number } {
+function verifyTotpCode(secretBase32: string, code: string): { valid: boolean; step: number } {
   const clean = code.replace(/\D/g, "");
   if (clean.length !== 6) return { valid: false, step: 0 };
   const currentStep = Math.floor(Date.now() / 1000 / 30);
-  // Allow +/- 90 seconds clock drift across mobile authenticator devices
+  // Allow +/- 90 seconds clock drift and permit re-login within the same 30s window
   for (const delta of [0, -1, 1, -2, 2, -3, 3]) {
     const candidateStep = currentStep + delta;
-    if (lastUsedStep !== null && candidateStep === lastUsedStep) continue;
     const expected = generateTotpCode(secretBase32, candidateStep);
     const a = Buffer.from(expected, "utf8");
     const b = Buffer.from(clean, "utf8");
@@ -146,6 +153,7 @@ function verifyTotpCode(
 
 function defaultDatabase(): AuthDatabase {
   return {
+    sessionSecret: randomBytes(32).toString("hex"),
     accounts: [],
     otpChallenges: {},
     admin: {
@@ -160,27 +168,34 @@ function defaultDatabase(): AuthDatabase {
 }
 
 let memoryDb: AuthDatabase | null = null;
+let memoryDbMtimeMs = -1;
 
 function readDb(): AuthDatabase {
-  if (memoryDb) return memoryDb;
   try {
     if (fs.existsSync(DATA_FILE)) {
+      const stat = fs.statSync(DATA_FILE);
+      if (memoryDb && memoryDbMtimeMs === stat.mtimeMs) {
+        return memoryDb;
+      }
       const raw = fs.readFileSync(DATA_FILE, "utf8");
       const parsed = JSON.parse(raw) as Partial<AuthDatabase>;
+      const fallback = defaultDatabase();
       memoryDb = {
+        sessionSecret: parsed.sessionSecret || fallback.sessionSecret!,
         accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
         otpChallenges:
           parsed.otpChallenges && typeof parsed.otpChallenges === "object"
             ? parsed.otpChallenges
             : {},
-        admin:
-          parsed.admin && parsed.admin.totpSecretBase32 ? parsed.admin : defaultDatabase().admin,
+        admin: parsed.admin && parsed.admin.totpSecretBase32 ? parsed.admin : fallback.admin,
       };
+      memoryDbMtimeMs = stat.mtimeMs;
       return memoryDb;
     }
   } catch {
     // Fall back to fresh in-memory store if disk is unreadable
   }
+  if (memoryDb) return memoryDb;
   memoryDb = defaultDatabase();
   writeDb(memoryDb);
   return memoryDb;
@@ -195,13 +210,37 @@ function writeDb(db: AuthDatabase): void {
     const target = path.resolve(DATA_DIR, "chopify-auth.json");
     if (!target.startsWith(DATA_DIR + path.sep)) return;
     fs.writeFileSync(target, JSON.stringify(db, null, 2), "utf8");
+    memoryDbMtimeMs = fs.statSync(target).mtimeMs;
   } catch {
     // Ignore filesystem persistence failure in read-only environments
   }
 }
 
+function getSessionSigningSecret(): string {
+  const envSecret = cleanEnvSecret(process.env["AUTH_SESSION_SECRET"]);
+  if (envSecret) return envSecret;
+
+  const serviceRoleKey = cleanEnvSecret(process.env["SUPABASE_SERVICE_ROLE_KEY"]);
+  if (serviceRoleKey) {
+    return createHmac("sha256", serviceRoleKey)
+      .update("chopify-portal-session-signing-v1")
+      .digest("hex");
+  }
+
+  const db = readDb();
+  if (db.sessionSecret) return db.sessionSecret;
+
+  if (!globalAuthStore.__chopifySessionSecret) {
+    globalAuthStore.__chopifySessionSecret = randomBytes(32).toString("hex");
+  }
+  return globalAuthStore.__chopifySessionSecret;
+}
+
 export function normalizeGhanaPhone(raw: string): string {
   const digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("2330") && digits.length >= 13) {
+    return `+233${digits.slice(4, 13)}`;
+  }
   if (digits.startsWith("233") && digits.length >= 12) {
     return `+${digits.slice(0, 12)}`;
   }
@@ -222,12 +261,571 @@ export function toGhanaLocalPhone(e164OrRaw: string): string {
   return e164OrRaw.replace(/\D/g, "");
 }
 
-function cleanEnvSecret(raw: string | undefined): string {
-  if (!raw) return "";
-  return raw
-    .trim()
-    .replace(/^["']|["']$/g, "")
-    .trim();
+function asUserPortalRole(role: string): UserPortalRole {
+  if (role === "vendor" || role === "courier") return role;
+  return "customer";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
+  const prefsRaw = isRecord(row.customer_preferences) ? row.customer_preferences : null;
+  const customerPreferences: CustomerPreferences | undefined = prefsRaw
+    ? {
+        ...(prefsRaw["defaultDeliveryType"] === "handover_point" ||
+        prefsRaw["defaultDeliveryType"] === "office"
+          ? { defaultDeliveryType: prefsRaw["defaultDeliveryType"] }
+          : {}),
+        ...(typeof prefsRaw["defaultHandoverPointId"] === "string"
+          ? { defaultHandoverPointId: prefsRaw["defaultHandoverPointId"] }
+          : {}),
+        ...(typeof prefsRaw["defaultDropPoint"] === "string"
+          ? { defaultDropPoint: prefsRaw["defaultDropPoint"] }
+          : row.default_drop_point
+            ? { defaultDropPoint: row.default_drop_point }
+            : {}),
+        ...(typeof prefsRaw["savedOfficeAddress"] === "string"
+          ? { savedOfficeAddress: prefsRaw["savedOfficeAddress"] }
+          : row.saved_office_address
+            ? { savedOfficeAddress: row.saved_office_address }
+            : {}),
+      }
+    : row.default_drop_point || row.saved_office_address
+      ? {
+          ...(row.default_drop_point ? { defaultDropPoint: row.default_drop_point } : {}),
+          ...(row.saved_office_address ? { savedOfficeAddress: row.saved_office_address } : {}),
+        }
+      : undefined;
+
+  const vendorProfile = isRecord(row.vendor_profile)
+    ? (row.vendor_profile as unknown as VendorProfileData)
+    : undefined;
+  const courierProfile = isRecord(row.courier_profile)
+    ? (row.courier_profile as unknown as CourierProfileData)
+    : undefined;
+
+  return {
+    id: row.id,
+    authUserId: row.auth_user_id,
+    role: asUserPortalRole(row.role),
+    fullName: row.full_name,
+    fullNameLocked: row.full_name_locked,
+    phone: row.phone,
+    email: row.email,
+    passwordHash: row.password_hash,
+    passwordSet: row.password_set,
+    profileCompleted: row.profile_completed,
+    onboardingStatus: row.onboarding_status === "active" ? "active" : "temporary",
+    ...(row.welcome_email_sent_at ? { welcomeEmailSentAt: row.welcome_email_sent_at } : {}),
+    ...(customerPreferences && Object.keys(customerPreferences).length > 0
+      ? { customerPreferences }
+      : {}),
+    ...(vendorProfile ? { vendorProfile } : {}),
+    ...(courierProfile ? { courierProfile } : {}),
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapStoredAccountToRow(
+  account: StoredAccount,
+): Database["public"]["Tables"]["portal_accounts"]["Insert"] {
+  return {
+    id: account.id,
+    auth_user_id: account.authUserId ?? null,
+    role: account.role,
+    full_name: account.fullName,
+    full_name_locked: account.fullNameLocked,
+    phone: account.phone,
+    email: account.email.toLowerCase(),
+    password_hash: account.passwordHash,
+    password_set: account.passwordSet,
+    profile_completed: account.profileCompleted,
+    onboarding_status: account.onboardingStatus,
+    welcome_email_sent_at: account.welcomeEmailSentAt ?? null,
+    default_drop_point:
+      account.customerPreferences?.defaultDropPoint || "Parliament House · Main gate",
+    saved_office_address: account.customerPreferences?.savedOfficeAddress || "",
+    customer_preferences: (account.customerPreferences ?? {}) as unknown as NonNullable<Json>,
+    vendor_profile: (account.vendorProfile ?? null) as unknown as Json | null,
+    courier_profile: (account.courierProfile ?? null) as unknown as Json | null,
+    updated_at: account.updatedAt,
+  };
+}
+
+function mapOtpRow(row: OtpChallengeRow): OtpChallenge {
+  return {
+    role: asUserPortalRole(row.role),
+    phone: row.phone,
+    fullName: row.full_name,
+    salt: row.salt,
+    codeHash: row.code_hash,
+    expiresAt: row.expires_at,
+    attempts: row.attempts,
+    lockedUntil: row.locked_until,
+  };
+}
+
+function mapAdminRow(row: AdminAuthRow): AdminAuthRecord {
+  return {
+    username: "admin",
+    totpSecretBase32: row.totp_secret_base32,
+    enrolled: row.enrolled,
+    lastUsedStep: row.last_used_step,
+    failedAttempts: row.failed_attempts,
+    lockedUntil: row.locked_until,
+    recoveryPasscodeHash: row.recovery_passcode_hash,
+  };
+}
+
+async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return;
+
+  if (account.role === "vendor" && account.vendorProfile) {
+    const vp = account.vendorProfile;
+    await supabase.from("vendors").upsert(
+      {
+        id: account.id,
+        owner_user_id: account.authUserId ?? null,
+        owner_name: account.fullName,
+        name: vp.shopName.trim(),
+        description:
+          vp.shopDescription.trim() || `${vp.cuisine || "Ghanaian"} lunch kitchen on Chopify.`,
+        cuisine: vp.cuisine.trim() || "Ghanaian local",
+        phone: account.phone,
+        momo_number: vp.momoNumber.trim() || account.phone,
+        momo_account_name: vp.momoAccountName.trim() || account.fullName,
+        shop_address: vp.shopAddress.trim(),
+        shop_place_id: vp.shopPlaceId.trim(),
+        shop_lat: vp.shopLat,
+        shop_lng: vp.shopLng,
+        menu_mode: vp.menuMode,
+        daily_capacity: Math.max(1, vp.dailyCapacity || 40),
+        opening_hours: vp.openingHours.trim() || "08:00 - 15:00",
+        hygiene_cert_number: vp.hygieneCertNumber.trim(),
+        hygiene_cert_expiry: vp.hygieneCertExpiry.trim() || null,
+        is_demo: false,
+        is_open: true,
+        billing_status: "active",
+        rating: 5.0,
+        review_count: 0,
+        commission_bps: 1000,
+        updated_at: account.updatedAt,
+      },
+      { onConflict: "id" },
+    );
+  }
+
+  if (account.role === "courier") {
+    const cp = account.courierProfile;
+    const { data: existingCourier } = await supabase
+      .from("couriers")
+      .select("id")
+      .eq("account_id", account.id)
+      .maybeSingle();
+
+    const payload: Omit<Database["public"]["Tables"]["couriers"]["Insert"], "id"> = {
+      account_id: account.id,
+      user_id: account.authUserId ?? null,
+      full_name: account.fullName || "Registered Courier",
+      phone: account.phone,
+      email: account.email,
+      vehicle_type: cp?.vehicleType ?? "motorbike",
+      plate_number: cp?.plateNumber ?? "",
+      ghana_card_id: cp?.ghanaCardId ?? "",
+      momo_number: cp?.momoNumber ?? account.phone,
+      guarantor_name: cp?.guarantorName ?? "",
+      guarantor_phone: cp?.guarantorPhone ?? "",
+      preferred_zone: cp?.preferredZone ?? "Parliament House",
+      status: account.profileCompleted ? "active" : "pending",
+      updated_at: account.updatedAt,
+    };
+
+    if (existingCourier?.id) {
+      await supabase.from("couriers").update(payload).eq("id", existingCourier.id);
+    } else {
+      await supabase.from("couriers").insert(payload);
+    }
+  }
+}
+
+async function ensureSupabaseAuthUser(
+  account: StoredAccount,
+  password: string,
+): Promise<string | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase || !account.email || !password) return account.authUserId ?? null;
+  try {
+    if (account.authUserId) {
+      await supabase.auth.admin.updateUserById(account.authUserId, {
+        email: account.email,
+        password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: account.fullName,
+          phone: account.phone,
+          role: account.role,
+        },
+      });
+      return account.authUserId;
+    }
+
+    const { data, error } = await supabase.auth.admin.createUser({
+      email: account.email,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: account.fullName,
+        phone: account.phone,
+        role: account.role,
+      },
+    });
+    if (!error && data.user?.id) {
+      return data.user.id;
+    }
+  } catch {
+    // Non-blocking: portal_accounts remains the source of truth for phone/email password auth
+  }
+  return account.authUserId ?? null;
+}
+
+async function getChallengeFromStore(key: string): Promise<OtpChallenge | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return readDb().otpChallenges[key] ?? null;
+  }
+
+  const { data, error } = await supabase
+    .from("otp_challenges")
+    .select("*")
+    .eq("challenge_key", key)
+    .maybeSingle();
+
+  if (error) {
+    throw formatSupabaseDbError("otp_challenges", error);
+  }
+  return data ? mapOtpRow(data) : null;
+}
+
+async function saveChallengeToStore(key: string, challenge: OtpChallenge): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    const db = readDb();
+    db.otpChallenges[key] = challenge;
+    writeDb(db);
+    return;
+  }
+
+  const { error } = await supabase.from("otp_challenges").upsert(
+    {
+      challenge_key: key,
+      role: challenge.role,
+      phone: challenge.phone,
+      full_name: challenge.fullName,
+      salt: challenge.salt,
+      code_hash: challenge.codeHash,
+      expires_at: challenge.expiresAt,
+      attempts: challenge.attempts,
+      locked_until: challenge.lockedUntil,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "challenge_key" },
+  );
+  if (error) {
+    throw formatSupabaseDbError("otp_challenges", error);
+  }
+}
+
+async function deleteChallengeFromStore(key: string): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    const db = readDb();
+    delete db.otpChallenges[key];
+    writeDb(db);
+    return;
+  }
+
+  const { error } = await supabase.from("otp_challenges").delete().eq("challenge_key", key);
+  if (error) {
+    throw formatSupabaseDbError("otp_challenges", error);
+  }
+}
+
+async function findAccountByIdInStore(id: string): Promise<StoredAccount | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return readDb().accounts.find((a) => a.id === id) ?? null;
+  }
+
+  const { data, error } = await supabase
+    .from("portal_accounts")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) {
+    throw formatSupabaseDbError("portal_accounts", error);
+  }
+  return data ? mapPortalRowToStoredAccount(data) : null;
+}
+
+async function findAccountByRoleAndPhoneInStore(
+  role: UserPortalRole,
+  normalizedPhone: string,
+): Promise<StoredAccount | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return readDb().accounts.find((a) => a.role === role && a.phone === normalizedPhone) ?? null;
+  }
+
+  const { data, error } = await supabase
+    .from("portal_accounts")
+    .select("*")
+    .eq("role", role)
+    .eq("phone", normalizedPhone)
+    .maybeSingle();
+  if (error) {
+    throw formatSupabaseDbError("portal_accounts", error);
+  }
+  return data ? mapPortalRowToStoredAccount(data) : null;
+}
+
+async function findAccountByRoleAndEmailInStore(
+  role: UserPortalRole,
+  emailLower: string,
+): Promise<StoredAccount | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return (
+      readDb().accounts.find((a) => a.role === role && a.email.toLowerCase() === emailLower) ?? null
+    );
+  }
+
+  const { data, error } = await supabase
+    .from("portal_accounts")
+    .select("*")
+    .eq("role", role)
+    .ilike("email", emailLower)
+    .maybeSingle();
+  if (error) {
+    throw formatSupabaseDbError("portal_accounts", error);
+  }
+  return data ? mapPortalRowToStoredAccount(data) : null;
+}
+
+async function findAccountsForLoginInStore(params: {
+  role: UserPortalRole;
+  isEmail: boolean;
+  emailLower: string;
+  normalizedPhone: string;
+}): Promise<StoredAccount[]> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    const db = readDb();
+    const matches = db.accounts.filter((a) => {
+      if (params.isEmail) {
+        return Boolean(a.email) && a.email.toLowerCase() === params.emailLower;
+      }
+      return Boolean(params.normalizedPhone) && a.phone === params.normalizedPhone;
+    });
+    return [
+      ...matches.filter((a) => a.role === params.role),
+      ...matches.filter((a) => a.role !== params.role),
+    ];
+  }
+
+  const query = supabase
+    .from("portal_accounts")
+    .select("*")
+    .in("role", ["customer", "vendor", "courier"]);
+
+  const { data, error } = params.isEmail
+    ? await query.ilike("email", params.emailLower)
+    : await query.eq("phone", params.normalizedPhone);
+
+  if (error) {
+    throw formatSupabaseDbError("portal_accounts", error);
+  }
+  const accounts = (data ?? []).map(mapPortalRowToStoredAccount);
+  return [
+    ...accounts.filter((a) => a.role === params.role),
+    ...accounts.filter((a) => a.role !== params.role),
+  ];
+}
+
+async function checkPhoneOrEmailConflict(params: {
+  excludeId: string;
+  role: UserPortalRole;
+  phone?: string;
+  emailLower?: string;
+}): Promise<{ phoneConflict: boolean; emailConflict: boolean }> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    const accounts = readDb().accounts;
+    return {
+      phoneConflict: Boolean(
+        params.phone &&
+        accounts.some(
+          (other) =>
+            other.id !== params.excludeId &&
+            other.role === params.role &&
+            other.phone === params.phone,
+        ),
+      ),
+      emailConflict: Boolean(
+        params.emailLower &&
+        accounts.some(
+          (other) =>
+            other.id !== params.excludeId &&
+            other.role === params.role &&
+            other.email.toLowerCase() === params.emailLower,
+        ),
+      ),
+    };
+  }
+
+  let phoneConflict = false;
+  if (params.phone) {
+    const { data, error } = await supabase
+      .from("portal_accounts")
+      .select("id")
+      .eq("role", params.role)
+      .eq("phone", params.phone)
+      .neq("id", params.excludeId)
+      .limit(1);
+    if (error) throw formatSupabaseDbError("portal_accounts", error);
+    phoneConflict = Boolean(data && data.length > 0);
+  }
+
+  let emailConflict = false;
+  if (params.emailLower) {
+    const { data, error } = await supabase
+      .from("portal_accounts")
+      .select("id")
+      .eq("role", params.role)
+      .ilike("email", params.emailLower)
+      .neq("id", params.excludeId)
+      .limit(1);
+    if (error) throw formatSupabaseDbError("portal_accounts", error);
+    emailConflict = Boolean(data && data.length > 0);
+  }
+
+  return { phoneConflict, emailConflict };
+}
+
+async function saveAccountToStore(account: StoredAccount): Promise<StoredAccount> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    const db = readDb();
+    const idx = db.accounts.findIndex((a) => a.id === account.id);
+    if (idx >= 0) {
+      db.accounts[idx] = account;
+    } else {
+      db.accounts.push(account);
+    }
+    writeDb(db);
+    return account;
+  }
+
+  const rowPayload = mapStoredAccountToRow(account);
+  const { data, error } = await supabase
+    .from("portal_accounts")
+    .upsert(rowPayload, { onConflict: "id" })
+    .select("*")
+    .single();
+  if (error) {
+    throw formatSupabaseDbError("portal_accounts", error);
+  }
+
+  const saved = mapPortalRowToStoredAccount(data);
+  await syncPartnerTablesInSupabase(saved);
+  return saved;
+}
+
+async function loadAdminAuthFromStore(): Promise<AdminAuthRecord> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return readDb().admin;
+  }
+
+  const { data, error } = await supabase
+    .from("admin_auth_settings")
+    .select("*")
+    .eq("id", "admin")
+    .maybeSingle();
+
+  if (error) {
+    throw formatSupabaseDbError("admin_auth_settings", error);
+  }
+
+  if (data) {
+    return mapAdminRow(data);
+  }
+
+  const envSecret = process.env["ADMIN_TOTP_SECRET"]?.toUpperCase().replace(/[^A-Z2-7]/g, "") || "";
+  const fresh: AdminAuthRecord = {
+    username: "admin",
+    totpSecretBase32: envSecret.length >= 16 ? envSecret : encodeBase32(randomBytes(20)),
+    enrolled: false,
+    lastUsedStep: null,
+    failedAttempts: 0,
+    lockedUntil: null,
+    recoveryPasscodeHash: null,
+  };
+
+  const { data: inserted, error: insertError } = await supabase
+    .from("admin_auth_settings")
+    .upsert(
+      {
+        id: "admin",
+        username: "admin",
+        totp_secret_base32: fresh.totpSecretBase32,
+        enrolled: false,
+        last_used_step: null,
+        failed_attempts: 0,
+        locked_until: null,
+        recovery_passcode_hash: null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "id" },
+    )
+    .select("*")
+    .single();
+
+  if (insertError) {
+    throw formatSupabaseDbError("admin_auth_settings", insertError);
+  }
+  return mapAdminRow(inserted);
+}
+
+async function saveAdminAuthToStore(admin: AdminAuthRecord): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    const db = readDb();
+    db.admin = admin;
+    writeDb(db);
+    return;
+  }
+
+  const { error } = await supabase.from("admin_auth_settings").upsert(
+    {
+      id: "admin",
+      username: "admin",
+      totp_secret_base32: admin.totpSecretBase32,
+      enrolled: admin.enrolled,
+      last_used_step: admin.lastUsedStep,
+      failed_attempts: admin.failedAttempts,
+      locked_until: admin.lockedUntil,
+      recovery_passcode_hash: admin.recoveryPasscodeHash ?? null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" },
+  );
+
+  if (error) {
+    throw formatSupabaseDbError("admin_auth_settings", error);
+  }
 }
 
 function readOpsSenderIdFallback(): string {
@@ -446,7 +1044,7 @@ function signToken(claims: Omit<TokenClaims, "exp">, ttlMs = 12 * 60 * 60 * 1000
     exp: Date.now() + ttlMs,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = createHmac("sha256", SESSION_SIGNING_SECRET).update(encoded).digest("base64url");
+  const sig = createHmac("sha256", getSessionSigningSecret()).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
@@ -456,7 +1054,7 @@ export function verifySessionToken(token: string | null | undefined): TokenClaim
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
-  const expectedSig = createHmac("sha256", SESSION_SIGNING_SECRET)
+  const expectedSig = createHmac("sha256", getSessionSigningSecret())
     .update(encoded)
     .digest("base64url");
   const a = Buffer.from(sig, "utf8");
@@ -473,7 +1071,7 @@ export function verifySessionToken(token: string | null | undefined): TokenClaim
 }
 
 function toPublicAccount(account: StoredAccount): AccountProfile {
-  const { passwordHash: _ignored, ...rest } = account;
+  const { passwordHash: _ignored, authUserId: _ignoredAuthId, ...rest } = account;
   return rest;
 }
 
@@ -496,16 +1094,15 @@ export async function requestSmsOtp(input: {
     throw new Error("Enter a valid 9-digit Ghana phone number.");
   }
 
-  const db = readDb();
   const key = `${input.role}:${normalizedPhone}`;
-  const existing = db.otpChallenges[key];
+  const existing = await getChallengeFromStore(key);
   if (existing?.lockedUntil && existing.lockedUntil > Date.now()) {
     throw new Error("Too many failed OTP attempts. Try again in 15 minutes.");
   }
 
   const code = String(randomInt(100000, 1000000));
   const salt = randomBytes(16).toString("hex");
-  db.otpChallenges[key] = {
+  await saveChallengeToStore(key, {
     role: input.role,
     phone: normalizedPhone,
     fullName,
@@ -514,8 +1111,7 @@ export async function requestSmsOtp(input: {
     expiresAt: Date.now() + 10 * 60 * 1000,
     attempts: 0,
     lockedUntil: null,
-  };
-  writeDb(db);
+  });
 
   const mnotify = resolveMnotifyBmsConfig();
   if (mnotify.apiKey) {
@@ -547,16 +1143,14 @@ export async function requestSmsOtp(input: {
         }
       }
     } catch {
-      delete db.otpChallenges[key];
-      writeDb(db);
+      await deleteChallengeFromStore(key);
       throw new Error(
         "Could not reach mNotify BMS SMS service. Check network access and try again.",
       );
     }
 
     if (!attempt.ok) {
-      delete db.otpChallenges[key];
-      writeDb(db);
+      await deleteChallengeFromStore(key);
       throw new Error(extractMnotifyError(attempt.payload, attempt.rawText, attempt.status));
     }
 
@@ -571,9 +1165,21 @@ export async function requestSmsOtp(input: {
   };
 }
 
-export function listRegisteredAccountsInternal(): AccountProfile[] {
-  const db = readDb();
-  return db.accounts.map(toPublicAccount);
+export async function listRegisteredAccountsInternal(): Promise<AccountProfile[]> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return readDb().accounts.map(toPublicAccount);
+  }
+  const { data, error } = await supabase
+    .from("portal_accounts")
+    .select("*")
+    .in("role", ["customer", "vendor", "courier"])
+    .order("updated_at", { ascending: false });
+
+  if (error) {
+    return readDb().accounts.map(toPublicAccount);
+  }
+  return (data ?? []).map(mapPortalRowToStoredAccount).map(toPublicAccount);
 }
 
 export function getNotifyConfigStatus(): {
@@ -770,21 +1376,20 @@ export async function sendNotifySmsBatch(input: {
   };
 }
 
-export function verifySmsOtp(input: {
+export async function verifySmsOtp(input: {
   role: UserPortalRole;
   fullName: string;
   phone: string;
   code: string;
-}): AuthSessionPayload {
+}): Promise<AuthSessionPayload> {
   const normalizedPhone = normalizeGhanaPhone(input.phone);
   const cleanCode = input.code.replace(/\D/g, "");
   if (!normalizedPhone || cleanCode.length !== 6) {
     throw new Error("Enter the 6-digit SMS code.");
   }
 
-  const db = readDb();
   const key = `${input.role}:${normalizedPhone}`;
-  const challenge = db.otpChallenges[key];
+  const challenge = await getChallengeFromStore(key);
   if (!challenge) {
     throw new Error("Request a new SMS verification code first.");
   }
@@ -792,8 +1397,7 @@ export function verifySmsOtp(input: {
     throw new Error("Too many failed attempts. Try again in 15 minutes.");
   }
   if (challenge.expiresAt < Date.now()) {
-    delete db.otpChallenges[key];
-    writeDb(db);
+    await deleteChallengeFromStore(key);
     throw new Error("This SMS code has expired. Request a new code.");
   }
 
@@ -804,23 +1408,26 @@ export function verifySmsOtp(input: {
 
   if (!match) {
     const nextAttempts = challenge.attempts + 1;
-    challenge.attempts = nextAttempts;
-    if (nextAttempts >= 3) {
-      challenge.lockedUntil = Date.now() + 15 * 60 * 1000;
-      writeDb(db);
+    const lockedUntil = nextAttempts >= 3 ? Date.now() + 15 * 60 * 1000 : null;
+    await saveChallengeToStore(key, {
+      ...challenge,
+      attempts: nextAttempts,
+      lockedUntil,
+    });
+    if (lockedUntil) {
       throw new Error("Too many failed attempts. Sign-in locked for 15 minutes.");
     }
-    writeDb(db);
     const left = 3 - nextAttempts;
     throw new Error(`Invalid SMS code. ${left} attempt${left === 1 ? "" : "s"} remaining.`);
   }
 
-  delete db.otpChallenges[key];
+  await deleteChallengeFromStore(key);
 
-  let account = db.accounts.find((a) => a.role === input.role && a.phone === normalizedPhone);
+  let account = await findAccountByRoleAndPhoneInStore(input.role, normalizedPhone);
+  const chosenName = input.fullName.trim() || challenge.fullName;
+
   if (!account) {
-    const chosenName = input.fullName.trim() || challenge.fullName;
-    account = {
+    account = await saveAccountToStore({
       id: randomUUID(),
       role: input.role,
       fullName: chosenName,
@@ -832,14 +1439,15 @@ export function verifySmsOtp(input: {
       profileCompleted: false,
       onboardingStatus: "temporary",
       updatedAt: new Date().toISOString(),
-    };
-    db.accounts.push(account);
-  } else if (!account.fullName && (input.fullName.trim() || challenge.fullName)) {
-    account.fullName = input.fullName.trim() || challenge.fullName;
-    account.fullNameLocked = true;
-    account.updatedAt = new Date().toISOString();
+    });
+  } else if (!account.fullName && chosenName) {
+    account = await saveAccountToStore({
+      ...account,
+      fullName: chosenName,
+      fullNameLocked: true,
+      updatedAt: new Date().toISOString(),
+    });
   }
-  writeDb(db);
 
   const token = signToken({
     sub: account.id,
@@ -854,55 +1462,75 @@ export function verifySmsOtp(input: {
   };
 }
 
-export function signInWithPassword(input: {
+export async function signInWithPassword(input: {
   role: UserPortalRole;
   identifier: string;
   password: string;
-}): AuthSessionPayload {
+}): Promise<AuthSessionPayload> {
   const idClean = input.identifier.trim();
-  const isEmailLogin = idClean.includes("@");
-  const normalizedPhone = isEmailLogin ? "" : normalizeGhanaPhone(idClean);
-  const db = readDb();
+  if (!idClean || !input.password) {
+    throw new Error("Enter your phone number or email and password.");
+  }
 
-  const account = db.accounts.find(
-    (a) =>
-      a.role === input.role &&
-      ((!isEmailLogin && normalizedPhone && a.phone === normalizedPhone) ||
-        (a.email && a.email.toLowerCase() === idClean.toLowerCase())),
+  const isEmailLogin = idClean.includes("@");
+  const emailLower = isEmailLogin ? idClean.toLowerCase() : "";
+  const normalizedPhone = isEmailLogin ? "" : normalizeGhanaPhone(idClean);
+
+  if (!isEmailLogin && (!normalizedPhone || normalizedPhone.length < 13)) {
+    throw new Error("Enter a valid registered Ghana phone number or email address.");
+  }
+
+  const candidates = await findAccountsForLoginInStore({
+    role: input.role,
+    isEmail: isEmailLogin,
+    emailLower,
+    normalizedPhone,
+  });
+
+  if (candidates.length === 0) {
+    throw new Error("No account found with that phone number or email. Please register first.");
+  }
+
+  const verifiedAccount = candidates.find(
+    (candidate) =>
+      Boolean(candidate.passwordHash) && verifySecret(input.password, candidate.passwordHash!),
   );
 
-  if (!account || !account.passwordHash || !verifySecret(input.password, account.passwordHash)) {
-    throw new Error("Invalid phone/email or password for this account role.");
+  if (!verifiedAccount) {
+    const anyWithoutPassword = candidates.some((c) => !c.passwordSet || !c.passwordHash);
+    if (anyWithoutPassword) {
+      throw new Error(
+        "Your temporary account does not have a password yet. Register with SMS OTP or set a password in My account.",
+      );
+    }
+    throw new Error("Incorrect password for this account. Check your password and try again.");
   }
 
   const token = signToken({
-    sub: account.id,
-    role: account.role,
-    temporary: !account.profileCompleted,
+    sub: verifiedAccount.id,
+    role: verifiedAccount.role,
+    temporary: !verifiedAccount.profileCompleted,
   });
 
   return {
     token,
-    role: account.role,
-    account: toPublicAccount(account),
+    role: verifiedAccount.role,
+    account: toPublicAccount(verifiedAccount),
   };
 }
 
-export function bridgeGoogleAccount(input: {
+export async function bridgeGoogleAccount(input: {
   role: UserPortalRole;
   email?: string | undefined;
   fullName?: string | undefined;
-}): AuthSessionPayload {
+}): Promise<AuthSessionPayload> {
   const cleanEmail = (input.email ?? "").trim().toLowerCase();
   const cleanName = (input.fullName ?? "").trim();
-  const db = readDb();
 
-  let account = cleanEmail
-    ? db.accounts.find((a) => a.role === input.role && a.email.toLowerCase() === cleanEmail)
-    : undefined;
+  let account = cleanEmail ? await findAccountByRoleAndEmailInStore(input.role, cleanEmail) : null;
 
   if (!account) {
-    account = {
+    account = await saveAccountToStore({
       id: randomUUID(),
       role: input.role,
       fullName: cleanName,
@@ -914,9 +1542,7 @@ export function bridgeGoogleAccount(input: {
       profileCompleted: false,
       onboardingStatus: "temporary",
       updatedAt: new Date().toISOString(),
-    };
-    db.accounts.push(account);
-    writeDb(db);
+    });
   }
 
   const token = signToken({
@@ -932,18 +1558,17 @@ export function bridgeGoogleAccount(input: {
   };
 }
 
-export function getAccountFromToken(token: string | null | undefined): {
+export async function getAccountFromToken(token: string | null | undefined): Promise<{
   role: PortalRole;
   account?: AccountProfile;
   adminUsername?: string;
-} | null {
+} | null> {
   const claims = verifySessionToken(token);
   if (!claims) return null;
   if (claims.role === "admin") {
     return { role: "admin", adminUsername: "admin" };
   }
-  const db = readDb();
-  const account = db.accounts.find((a) => a.id === claims.sub);
+  const account = await findAccountByIdInStore(claims.sub);
   if (!account) return null;
   return { role: account.role, account: toPublicAccount(account) };
 }
@@ -1212,8 +1837,7 @@ export async function saveAccountOnboarding(
     throw new Error("Sign in first to save your profile.");
   }
 
-  const db = readDb();
-  const account = db.accounts.find((a) => a.id === claims.sub);
+  const account = await findAccountByIdInStore(claims.sub);
   if (!account) {
     throw new Error("Account session not found. Please sign in again.");
   }
@@ -1221,32 +1845,29 @@ export async function saveAccountOnboarding(
   const wasCompleted = account.profileCompleted;
   const previousEmail = account.email.toLowerCase();
 
+  let nextName = account.fullName;
+  let nextNameLocked = account.fullNameLocked;
   if (!account.fullNameLocked) {
-    const nextName = (input.fullName ?? "").trim();
-    if (nextName.length < 2) {
+    const trimmedName = (input.fullName ?? "").trim();
+    if (trimmedName.length < 2) {
       throw new Error("Please provide your full name.");
     }
-    account.fullName = nextName;
-    account.fullNameLocked = true;
+    nextName = trimmedName;
+    nextNameLocked = true;
   }
 
+  let nextPhone = account.phone;
   if (typeof input.phone === "string" && input.phone.trim()) {
     const normalized = normalizeGhanaPhone(input.phone);
     if (!normalized || normalized.length < 13) {
       throw new Error("Enter a valid Ghana phone number.");
     }
-    const phoneConflict = db.accounts.some(
-      (other) =>
-        other.id !== account.id && other.role === account.role && other.phone === normalized,
-    );
-    if (phoneConflict) {
-      throw new Error("That phone number is already linked to another account.");
-    }
-    account.phone = normalized;
-  } else if (!account.phone) {
+    nextPhone = normalized;
+  } else if (!nextPhone) {
     throw new Error("A contact phone number is required.");
   }
 
+  let nextEmail = account.email;
   if (typeof input.email === "string") {
     const trimmedEmail = input.email.trim().toLowerCase();
     if (!trimmedEmail) {
@@ -1255,30 +1876,37 @@ export async function saveAccountOnboarding(
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       throw new Error("Enter a valid email address.");
     }
-    const emailConflict = db.accounts.some(
-      (other) =>
-        other.id !== account.id &&
-        other.role === account.role &&
-        other.email.toLowerCase() === trimmedEmail,
-    );
-    if (emailConflict) {
-      throw new Error("That email address is already registered to another account.");
-    }
-    account.email = trimmedEmail;
-  } else if (!account.email) {
+    nextEmail = trimmedEmail;
+  } else if (!nextEmail) {
     throw new Error("Enter your email address to complete permanent account setup.");
   }
 
+  const { phoneConflict, emailConflict } = await checkPhoneOrEmailConflict({
+    excludeId: account.id,
+    role: account.role,
+    phone: nextPhone,
+    emailLower: nextEmail.toLowerCase(),
+  });
+  if (phoneConflict) {
+    throw new Error("That phone number is already linked to another account.");
+  }
+  if (emailConflict) {
+    throw new Error("That email address is already registered to another account.");
+  }
+
+  let nextPasswordHash = account.passwordHash;
+  let nextPasswordSet = account.passwordSet;
   if (input.newPassword && input.newPassword.length > 0) {
     if (input.newPassword.length < 8) {
       throw new Error("Password must be at least 8 characters.");
     }
-    account.passwordHash = hashSecret(input.newPassword);
-    account.passwordSet = true;
-  } else if (!account.passwordSet) {
+    nextPasswordHash = hashSecret(input.newPassword);
+    nextPasswordSet = true;
+  } else if (!nextPasswordSet) {
     throw new Error("Set a password (at least 8 characters) to finish temporary access setup.");
   }
 
+  let nextVendorProfile = account.vendorProfile;
   if (account.role === "vendor" && input.vendorProfile) {
     if (!input.vendorProfile.shopName.trim()) {
       throw new Error("Enter your shop or kitchen name.");
@@ -1286,51 +1914,76 @@ export async function saveAccountOnboarding(
     if (input.vendorProfile.shopLat === null || input.vendorProfile.shopLng === null) {
       throw new Error("Pick your shop location on Google Maps.");
     }
-    account.vendorProfile = input.vendorProfile;
+    nextVendorProfile = input.vendorProfile;
   }
 
+  let nextCourierProfile = account.courierProfile;
   if (account.role === "courier" && input.courierProfile) {
     if (!input.courierProfile.ghanaCardId.trim()) {
       throw new Error("Enter your Ghana Card / national ID.");
     }
-    account.courierProfile = input.courierProfile;
+    nextCourierProfile = input.courierProfile;
   }
 
-  if (input.customerPreferences) {
-    account.customerPreferences = {
-      ...(account.customerPreferences ?? {}),
-      ...input.customerPreferences,
-    };
+  const nextCustomerPreferences = input.customerPreferences
+    ? {
+        ...(account.customerPreferences ?? {}),
+        ...input.customerPreferences,
+      }
+    : account.customerPreferences;
+
+  let updatedAccount: StoredAccount = {
+    ...account,
+    fullName: nextName,
+    fullNameLocked: nextNameLocked,
+    phone: nextPhone,
+    email: nextEmail,
+    passwordHash: nextPasswordHash,
+    passwordSet: nextPasswordSet,
+    profileCompleted: true,
+    onboardingStatus: "active",
+    ...(nextCustomerPreferences ? { customerPreferences: nextCustomerPreferences } : {}),
+    ...(nextVendorProfile ? { vendorProfile: nextVendorProfile } : {}),
+    ...(nextCourierProfile ? { courierProfile: nextCourierProfile } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (input.newPassword && input.newPassword.length >= 8 && updatedAccount.email) {
+    const authUserId = await ensureSupabaseAuthUser(updatedAccount, input.newPassword);
+    if (authUserId) {
+      updatedAccount = { ...updatedAccount, authUserId };
+    }
   }
 
-  account.profileCompleted = true;
-  account.onboardingStatus = "active";
-  account.updatedAt = new Date().toISOString();
-  writeDb(db);
+  updatedAccount = await saveAccountToStore(updatedAccount);
 
-  const emailChanged = Boolean(account.email) && account.email.toLowerCase() !== previousEmail;
+  const emailChanged =
+    Boolean(updatedAccount.email) && updatedAccount.email.toLowerCase() !== previousEmail;
   const shouldSendWelcomeEmail =
-    Boolean(account.email) && (!wasCompleted || emailChanged || !account.welcomeEmailSentAt);
+    Boolean(updatedAccount.email) &&
+    (!wasCompleted || emailChanged || !updatedAccount.welcomeEmailSentAt);
 
   let welcomeEmail: WelcomeEmailResult | undefined;
   if (shouldSendWelcomeEmail) {
-    welcomeEmail = await sendChopifyWelcomeEmail(account);
+    welcomeEmail = await sendChopifyWelcomeEmail(updatedAccount);
     if (welcomeEmail.sent) {
-      account.welcomeEmailSentAt = new Date().toISOString();
-      writeDb(db);
+      updatedAccount = await saveAccountToStore({
+        ...updatedAccount,
+        welcomeEmailSentAt: new Date().toISOString(),
+      });
     }
   }
 
   const nextToken = signToken({
-    sub: account.id,
-    role: account.role,
+    sub: updatedAccount.id,
+    role: updatedAccount.role,
     temporary: false,
   });
 
   return {
     token: nextToken,
-    role: account.role,
-    account: toPublicAccount(account),
+    role: updatedAccount.role,
+    account: toPublicAccount(updatedAccount),
     ...(welcomeEmail ? { welcomeEmail } : {}),
   };
 }
@@ -1343,8 +1996,7 @@ export async function resendWelcomeEmail(token: string | null | undefined): Prom
   if (!claims || claims.role === "admin") {
     throw new Error("Sign in first to send a confirmation email.");
   }
-  const db = readDb();
-  const account = db.accounts.find((a) => a.id === claims.sub);
+  const account = await findAccountByIdInStore(claims.sub);
   if (!account) {
     throw new Error("Account session not found.");
   }
@@ -1352,17 +2004,20 @@ export async function resendWelcomeEmail(token: string | null | undefined): Prom
     throw new Error("Add and save an email address on your account first.");
   }
   const welcomeEmail = await sendChopifyWelcomeEmail(account);
+  let latestAccount = account;
   if (welcomeEmail.sent) {
-    account.welcomeEmailSentAt = new Date().toISOString();
-    writeDb(db);
+    latestAccount = await saveAccountToStore({
+      ...account,
+      welcomeEmailSentAt: new Date().toISOString(),
+    });
   }
   return {
-    account: toPublicAccount(account),
+    account: toPublicAccount(latestAccount),
     welcomeEmail,
   };
 }
 
-function resolveAdminTotpSecret(db: AuthDatabase): {
+function resolveAdminTotpSecret(admin: AdminAuthRecord): {
   secretBase32: string;
   envSecretConfigured: boolean;
 } {
@@ -1370,7 +2025,7 @@ function resolveAdminTotpSecret(db: AuthDatabase): {
   if (envRaw.length >= 16) {
     return { secretBase32: envRaw, envSecretConfigured: true };
   }
-  return { secretBase32: db.admin.totpSecretBase32, envSecretConfigured: false };
+  return { secretBase32: admin.totpSecretBase32, envSecretConfigured: false };
 }
 
 async function buildAdminQrSetup(secretBase32: string) {
@@ -1392,8 +2047,8 @@ async function buildAdminQrSetup(secretBase32: string) {
   };
 }
 
-function hasAdminRecoveryPasscode(db: AuthDatabase): boolean {
-  return Boolean(process.env["ADMIN_PASSCODE"]?.trim() || db.admin.recoveryPasscodeHash);
+function hasAdminRecoveryPasscode(admin: AdminAuthRecord): boolean {
+  return Boolean(process.env["ADMIN_PASSCODE"]?.trim() || admin.recoveryPasscodeHash);
 }
 
 function verifyConstantTimeText(candidate: string, expected: string): boolean {
@@ -1403,12 +2058,12 @@ function verifyConstantTimeText(candidate: string, expected: string): boolean {
 }
 
 export async function getAdminTotpStatus(): Promise<AdminTotpStatus> {
-  const db = readDb();
-  const { secretBase32, envSecretConfigured } = resolveAdminTotpSecret(db);
+  const admin = await loadAdminAuthFromStore();
+  const { secretBase32, envSecretConfigured } = resolveAdminTotpSecret(admin);
   const serverTimeUtc = new Date().toISOString();
-  const hasRecoveryPasscode = hasAdminRecoveryPasscode(db);
+  const hasRecoveryPasscode = hasAdminRecoveryPasscode(admin);
 
-  if (db.admin.enrolled) {
+  if (admin.enrolled) {
     return {
       enrolled: true,
       serverTimeUtc,
@@ -1426,40 +2081,48 @@ export async function getAdminTotpStatus(): Promise<AdminTotpStatus> {
   };
 }
 
-export function verifyAdminTotpLogin(input: {
+export async function verifyAdminTotpLogin(input: {
   username: string;
   code: string;
-}): AuthSessionPayload {
-  const db = readDb();
+}): Promise<AuthSessionPayload> {
+  const admin = await loadAdminAuthFromStore();
   const cleanUser = input.username.trim().toLowerCase();
   if (cleanUser !== "admin") {
     throw new Error("Invalid admin username. Use username: admin.");
   }
 
-  if (db.admin.lockedUntil && db.admin.lockedUntil > Date.now()) {
-    throw new Error("Too many invalid authenticator codes. Try again in 5 minutes.");
-  }
-
-  const { secretBase32 } = resolveAdminTotpSecret(db);
-  const check = verifyTotpCode(secretBase32, input.code, db.admin.lastUsedStep);
-  if (!check.valid) {
-    db.admin.failedAttempts += 1;
-    if (db.admin.failedAttempts >= 5) {
-      db.admin.lockedUntil = Date.now() + 5 * 60 * 1000;
-      writeDb(db);
-      throw new Error("Too many invalid codes. Admin login locked for 5 minutes.");
-    }
-    writeDb(db);
+  if (admin.lockedUntil && admin.lockedUntil > Date.now()) {
+    const minutesLeft = Math.max(1, Math.ceil((admin.lockedUntil - Date.now()) / 60_000));
     throw new Error(
-      "Invalid 6-digit authenticator code. Verify your device clock is automatic and scan the current QR code.",
+      `Too many invalid authenticator codes. Try again in ${minutesLeft} minute${minutesLeft === 1 ? "" : "s"}.`,
     );
   }
 
-  db.admin.enrolled = true;
-  db.admin.lastUsedStep = check.step;
-  db.admin.failedAttempts = 0;
-  db.admin.lockedUntil = null;
-  writeDb(db);
+  const { secretBase32 } = resolveAdminTotpSecret(admin);
+  const check = verifyTotpCode(secretBase32, input.code);
+  if (!check.valid) {
+    const nextFailed = admin.failedAttempts + 1;
+    const lockedUntil = nextFailed >= 5 ? Date.now() + 5 * 60 * 1000 : null;
+    await saveAdminAuthToStore({
+      ...admin,
+      failedAttempts: nextFailed,
+      lockedUntil,
+    });
+    if (lockedUntil) {
+      throw new Error("Too many invalid codes. Admin login locked for 5 minutes.");
+    }
+    throw new Error(
+      "Invalid 6-digit authenticator code. Verify your device clock is automatic and check the latest 6-digit code in your Authenticator app.",
+    );
+  }
+
+  await saveAdminAuthToStore({
+    ...admin,
+    enrolled: true,
+    lastUsedStep: check.step,
+    failedAttempts: 0,
+    lockedUntil: null,
+  });
 
   const token = signToken({
     sub: "admin",
@@ -1478,12 +2141,12 @@ export async function resetAdminTotpWithPasscode(input: {
   username: string;
   passcode: string;
 }): Promise<AdminTotpStatus> {
-  const db = readDb();
+  const admin = await loadAdminAuthFromStore();
   const cleanUser = input.username.trim().toLowerCase();
   if (cleanUser !== "admin") {
     throw new Error("Invalid admin username. Use username: admin.");
   }
-  if (db.admin.lockedUntil && db.admin.lockedUntil > Date.now()) {
+  if (admin.lockedUntil && admin.lockedUntil > Date.now()) {
     throw new Error("Too many failed attempts. Try again in 5 minutes.");
   }
 
@@ -1492,33 +2155,38 @@ export async function resetAdminTotpWithPasscode(input: {
   if (!candidate) {
     throw new Error("Enter your admin recovery passcode.");
   }
-  if (!envPasscode && !db.admin.recoveryPasscodeHash) {
+  if (!envPasscode && !admin.recoveryPasscodeHash) {
     throw new Error(
       "No recovery passcode is configured. Add ADMIN_PASSCODE in Environment Secrets to reset QR setup.",
     );
   }
 
   const matchesEnv = envPasscode ? verifyConstantTimeText(candidate, envPasscode) : false;
-  const matchesStored = db.admin.recoveryPasscodeHash
-    ? verifySecret(candidate, db.admin.recoveryPasscodeHash)
+  const matchesStored = admin.recoveryPasscodeHash
+    ? verifySecret(candidate, admin.recoveryPasscodeHash)
     : false;
 
   if (!matchesEnv && !matchesStored) {
-    db.admin.failedAttempts += 1;
-    if (db.admin.failedAttempts >= 5) {
-      db.admin.lockedUntil = Date.now() + 5 * 60 * 1000;
-      writeDb(db);
+    const nextFailed = admin.failedAttempts + 1;
+    const lockedUntil = nextFailed >= 5 ? Date.now() + 5 * 60 * 1000 : null;
+    await saveAdminAuthToStore({
+      ...admin,
+      failedAttempts: nextFailed,
+      lockedUntil,
+    });
+    if (lockedUntil) {
       throw new Error("Too many invalid attempts. Locked for 5 minutes.");
     }
-    writeDb(db);
     throw new Error("Invalid admin recovery passcode.");
   }
 
-  db.admin.enrolled = false;
-  db.admin.lastUsedStep = null;
-  db.admin.failedAttempts = 0;
-  db.admin.lockedUntil = null;
-  writeDb(db);
+  await saveAdminAuthToStore({
+    ...admin,
+    enrolled: false,
+    lastUsedStep: null,
+    failedAttempts: 0,
+    lockedUntil: null,
+  });
 
   return getAdminTotpStatus();
 }
@@ -1530,12 +2198,12 @@ export async function getAuthenticatedAdminQrSetup(
   if (!claims || claims.role !== "admin") {
     throw new Error("Admin authentication required.");
   }
-  const db = readDb();
-  const { secretBase32, envSecretConfigured } = resolveAdminTotpSecret(db);
+  const admin = await loadAdminAuthFromStore();
+  const { secretBase32, envSecretConfigured } = resolveAdminTotpSecret(admin);
   return {
-    enrolled: db.admin.enrolled,
+    enrolled: admin.enrolled,
     serverTimeUtc: new Date().toISOString(),
-    hasRecoveryPasscode: hasAdminRecoveryPasscode(db),
+    hasRecoveryPasscode: hasAdminRecoveryPasscode(admin),
     envSecretConfigured,
     setup: await buildAdminQrSetup(secretBase32),
   };
@@ -1548,26 +2216,28 @@ export async function rotateAuthenticatedAdminTotp(
   if (!claims || claims.role !== "admin") {
     throw new Error("Admin authentication required.");
   }
-  const db = readDb();
-  const { envSecretConfigured } = resolveAdminTotpSecret(db);
+  const admin = await loadAdminAuthFromStore();
+  const { envSecretConfigured } = resolveAdminTotpSecret(admin);
   if (envSecretConfigured) {
     throw new Error(
       "ADMIN_TOTP_SECRET is set in Environment Secrets. Update or remove it there to rotate the secret.",
     );
   }
-  db.admin.totpSecretBase32 = encodeBase32(randomBytes(20));
-  db.admin.enrolled = false;
-  db.admin.lastUsedStep = null;
-  db.admin.failedAttempts = 0;
-  db.admin.lockedUntil = null;
-  writeDb(db);
+  await saveAdminAuthToStore({
+    ...admin,
+    totpSecretBase32: encodeBase32(randomBytes(20)),
+    enrolled: false,
+    lastUsedStep: null,
+    failedAttempts: 0,
+    lockedUntil: null,
+  });
   return getAuthenticatedAdminQrSetup(token);
 }
 
-export function setAdminRecoveryPasscode(
+export async function setAdminRecoveryPasscode(
   token: string | null | undefined,
   passcode: string,
-): { ok: true } {
+): Promise<{ ok: true }> {
   const claims = verifySessionToken(token);
   if (!claims || claims.role !== "admin") {
     throw new Error("Admin authentication required.");
@@ -1576,9 +2246,11 @@ export function setAdminRecoveryPasscode(
   if (clean.length < 8) {
     throw new Error("Recovery passcode must be at least 8 characters.");
   }
-  const db = readDb();
-  db.admin.recoveryPasscodeHash = hashSecret(clean);
-  writeDb(db);
+  const admin = await loadAdminAuthFromStore();
+  await saveAdminAuthToStore({
+    ...admin,
+    recoveryPasscodeHash: hashSecret(clean),
+  });
   return { ok: true };
 }
 

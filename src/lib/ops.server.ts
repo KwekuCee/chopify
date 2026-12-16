@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { SEED_MENU_ITEMS, SEED_VENDORS } from "@/integrations/supabase/mock-client";
+import type { AccountProfile } from "./auth-types";
 import {
   getAccountFromToken,
   getNotifyConfigStatus,
@@ -374,8 +375,11 @@ function buildSmsDispatchAlert(params: {
   };
 }
 
-function getMergedCouriers(db: OpsDatabase): RegisteredDispatchCourier[] {
-  const authCouriers = listRegisteredAccountsInternal()
+function getMergedCouriers(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+): RegisteredDispatchCourier[] {
+  const authCouriers = accounts
     .filter((a) => a.role === "courier")
     .map<RegisteredDispatchCourier>((a) => ({
       id: a.id,
@@ -400,7 +404,7 @@ function getMergedCouriers(db: OpsDatabase): RegisteredDispatchCourier[] {
   return [...authCouriers, ...extra.filter((c) => !c.phone || !seenPhones.has(c.phone))];
 }
 
-function getMergedVendors(db: OpsDatabase): RegisteredVendorSummary[] {
+function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): RegisteredVendorSummary[] {
   const seedList = SEED_VENDORS.map<RegisteredVendorSummary>((v) => ({
     id: v.id,
     name: v.name,
@@ -433,7 +437,7 @@ function getMergedVendors(db: OpsDatabase): RegisteredVendorSummary[] {
     source: "seed",
   }));
 
-  const authVendors = listRegisteredAccountsInternal()
+  const authVendors = accounts
     .filter((a) => a.role === "vendor")
     .map<RegisteredVendorSummary>((a) => ({
       id: a.id,
@@ -458,8 +462,11 @@ function getMergedVendors(db: OpsDatabase): RegisteredVendorSummary[] {
   return [...authVendors, ...seedList];
 }
 
-function getRegisteredCustomers(db: OpsDatabase): RegisteredCustomerSummary[] {
-  return listRegisteredAccountsInternal()
+function getRegisteredCustomers(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+): RegisteredCustomerSummary[] {
+  return accounts
     .filter((a) => a.role === "customer")
     .map((a) => {
       const custOrders = db.orders.filter(
@@ -553,9 +560,10 @@ function computeAdminFinances(db: OpsDatabase): AdminFinanceSummary {
   };
 }
 
-export function getPublicOpsConfig(): PublicOpsConfig {
+export async function getPublicOpsConfig(): Promise<PublicOpsConfig> {
   const db = readOpsDb();
-  const vendors = getMergedVendors(db);
+  const accounts = await listRegisteredAccountsInternal();
+  const vendors = getMergedVendors(db, accounts);
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((hp) => hp.active),
@@ -594,7 +602,10 @@ export async function placeConnectedOrderAndNotify(
     throw new Error("Choose between 1 and 20 menu items.");
   }
 
-  const caller = getAccountFromToken(token);
+  const [caller, registeredAccounts] = await Promise.all([
+    getAccountFromToken(token),
+    listRegisteredAccountsInternal(),
+  ]);
   const customerName =
     caller?.account?.fullName?.trim() || input.customerName?.trim() || "Preview Customer";
 
@@ -657,7 +668,7 @@ export async function placeConnectedOrderAndNotify(
     );
   }
 
-  const vendorMatch = getMergedVendors(db).find((v) => v.id === input.vendorId);
+  const vendorMatch = getMergedVendors(db, registeredAccounts).find((v) => v.id === input.vendorId);
   if (vendorMatch && vendorMatch.status !== "active") {
     throw new Error(`${vendorMatch.name} is currently paused for this lunch slot.`);
   }
@@ -707,7 +718,7 @@ export async function placeConnectedOrderAndNotify(
   db.orders.unshift(order);
 
   // Collect ALL active registered couriers to alert via mNotify BMS SMS
-  const activeCouriers = getMergedCouriers(db).filter(
+  const activeCouriers = getMergedCouriers(db, registeredAccounts).filter(
     (c) => c.status !== "suspended" && Boolean(c.phone),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
@@ -746,8 +757,10 @@ export async function placeConnectedOrderAndNotify(
   return { order, smsAlert };
 }
 
-export function getMyConnectedOrders(token: string | null | undefined): ConnectedOrder[] {
-  const caller = getAccountFromToken(token);
+export async function getMyConnectedOrders(
+  token: string | null | undefined,
+): Promise<ConnectedOrder[]> {
+  const caller = await getAccountFromToken(token);
   if (!caller) return [];
   const db = readOpsDb();
   if (caller.role === "admin") return db.orders;
@@ -758,11 +771,11 @@ export function getMyConnectedOrders(token: string | null | undefined): Connecte
   );
 }
 
-export function cancelCustomerConnectedOrder(
+export async function cancelCustomerConnectedOrder(
   token: string | null | undefined,
   input: { orderId?: string; orderNumber?: string },
-): ConnectedOrder | null {
-  const caller = getAccountFromToken(token);
+): Promise<ConnectedOrder | null> {
+  const caller = await getAccountFromToken(token);
   if (!caller) {
     throw new Error("Sign in to cancel your order.");
   }
@@ -798,11 +811,11 @@ export function cancelCustomerConnectedOrder(
   return order;
 }
 
-export function rateCustomerConnectedOrder(
+export async function rateCustomerConnectedOrder(
   token: string | null | undefined,
   input: { orderId?: string; orderNumber?: string; rating: number; comment?: string },
-): ConnectedOrder | null {
-  const caller = getAccountFromToken(token);
+): Promise<ConnectedOrder | null> {
+  const caller = await getAccountFromToken(token);
   if (!caller) {
     throw new Error("Sign in to rate your order.");
   }
@@ -840,16 +853,19 @@ export function rateCustomerConnectedOrder(
   return order;
 }
 
-export function getCourierPortalData(token: string | null | undefined): CourierPortalData {
+export async function getCourierPortalData(
+  token: string | null | undefined,
+): Promise<CourierPortalData> {
   const db = readOpsDb();
   const claims = verifySessionToken(token);
+  const accounts = await listRegisteredAccountsInternal();
   const isCourierOrAdmin = claims?.role === "courier" || claims?.role === "admin";
   if (!isCourierOrAdmin) {
     return {
       authenticated: false,
       settings: db.settings,
       handoverPoints: db.handoverPoints.filter((h) => h.active),
-      vendors: getMergedVendors(db),
+      vendors: getMergedVendors(db, accounts),
       orders: [],
       smsAlerts: [],
     };
@@ -858,17 +874,17 @@ export function getCourierPortalData(token: string | null | undefined): CourierP
     authenticated: true,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
-    vendors: getMergedVendors(db),
+    vendors: getMergedVendors(db, accounts),
     orders: db.orders,
     smsAlerts: db.smsAlerts,
   };
 }
 
-export function claimCourierOrder(
+export async function claimCourierOrder(
   token: string | null | undefined,
   orderId: string,
-): ConnectedOrder {
-  const caller = getAccountFromToken(token);
+): Promise<ConnectedOrder> {
+  const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
     throw new Error("Sign in as a Courier to accept delivery runs.");
   }
@@ -902,7 +918,7 @@ export async function advanceCourierOrderStatus(
   token: string | null | undefined,
   input: { orderId: string; status: "picked_up" | "at_gate" },
 ): Promise<{ order: ConnectedOrder; customerSmsSent: boolean }> {
-  const caller = getAccountFromToken(token);
+  const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
     throw new Error("Sign in as a Courier to update delivery stage.");
   }
@@ -952,11 +968,11 @@ export async function advanceCourierOrderStatus(
   return { order, customerSmsSent };
 }
 
-export function verifyCourierHandover(
+export async function verifyCourierHandover(
   token: string | null | undefined,
   input: { orderId: string; code: string },
-): { ok: boolean; locked: boolean; attemptsLeft: number; order: ConnectedOrder } {
-  const caller = getAccountFromToken(token);
+): Promise<{ ok: boolean; locked: boolean; attemptsLeft: number; order: ConnectedOrder }> {
+  const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
     throw new Error("Sign in as a Courier to verify handovers.");
   }
@@ -1004,21 +1020,24 @@ export function verifyCourierHandover(
   };
 }
 
-export function getVendorPortalData(token: string | null | undefined): VendorPortalData {
+export async function getVendorPortalData(
+  token: string | null | undefined,
+): Promise<VendorPortalData> {
   const db = readOpsDb();
   const claims = verifySessionToken(token);
+  const accounts = await listRegisteredAccountsInternal();
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
   return {
     authenticated: isVendorOrAdmin,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
-    vendors: getMergedVendors(db),
+    vendors: getMergedVendors(db, accounts),
     vendorSettlements: db.vendorSettlements,
     orders: isVendorOrAdmin ? db.orders : [],
   };
 }
 
-export function updateVendorConnectedOrder(
+export async function updateVendorConnectedOrder(
   token: string | null | undefined,
   input: {
     orderId: string;
@@ -1026,8 +1045,8 @@ export function updateVendorConnectedOrder(
     momoConfirmed?: boolean;
     vendorCashSettled?: boolean;
   },
-): ConnectedOrder {
-  const caller = getAccountFromToken(token);
+): Promise<ConnectedOrder> {
+  const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
     throw new Error("Sign in as a Vendor to update kitchen orders.");
   }
@@ -1064,11 +1083,11 @@ export function updateVendorConnectedOrder(
   return order;
 }
 
-export function toggleVendorOwnOpenStatus(
+export async function toggleVendorOwnOpenStatus(
   token: string | null | undefined,
   input: { vendorId: string; active: boolean },
-): { status: "active" | "paused" } {
-  const caller = getAccountFromToken(token);
+): Promise<{ status: "active" | "paused" }> {
+  const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
     throw new Error("Sign in as a Vendor to change kitchen availability.");
   }
@@ -1086,9 +1105,12 @@ export function toggleVendorOwnOpenStatus(
   return { status: nextStatus };
 }
 
-export function getAdminDashboardData(token: string | null | undefined): AdminDashboardData {
+export async function getAdminDashboardData(
+  token: string | null | undefined,
+): Promise<AdminDashboardData> {
   requireAdmin(token);
   const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
   const notifyStatus = getNotifyConfigStatus();
   return {
     settings: db.settings,
@@ -1097,9 +1119,9 @@ export function getAdminDashboardData(token: string | null | undefined): AdminDa
     smsAlerts: db.smsAlerts,
     auditLog: db.auditLog,
     incidents: db.incidents,
-    vendors: getMergedVendors(db),
-    couriers: getMergedCouriers(db),
-    customers: getRegisteredCustomers(db),
+    vendors: getMergedVendors(db, accounts),
+    couriers: getMergedCouriers(db, accounts),
+    customers: getRegisteredCustomers(db, accounts),
     vendorSettlements: db.vendorSettlements,
     financialAdjustments: db.financialAdjustments,
     finances: computeAdminFinances(db),
@@ -1210,7 +1232,7 @@ export function updateAdminSettings(
   return db.settings;
 }
 
-export function updateAdminOrder(
+export async function updateAdminOrder(
   token: string | null | undefined,
   input: {
     orderId: string;
@@ -1219,7 +1241,7 @@ export function updateAdminOrder(
     assignedCourierId?: string | null;
     reason?: string;
   },
-): ConnectedOrder {
+): Promise<ConnectedOrder> {
   requireAdmin(token);
   const db = readOpsDb();
   const order = db.orders.find((o) => o.id === input.orderId);
@@ -1243,7 +1265,8 @@ export function updateAdminOrder(
       order.assignedCourierName = null;
       order.assignedCourierPhone = null;
     } else {
-      const courier = getMergedCouriers(db).find((c) => c.id === input.assignedCourierId);
+      const accounts = await listRegisteredAccountsInternal();
+      const courier = getMergedCouriers(db, accounts).find((c) => c.id === input.assignedCourierId);
       if (courier) {
         order.assignedCourierId = courier.id;
         order.assignedCourierName = courier.fullName;
@@ -1270,7 +1293,8 @@ export async function broadcastCourierSms(
 ): Promise<SmsDispatchAlert> {
   requireAdmin(token);
   const db = readOpsDb();
-  const activeCouriers = getMergedCouriers(db).filter(
+  const accounts = await listRegisteredAccountsInternal();
+  const activeCouriers = getMergedCouriers(db, accounts).filter(
     (c) => c.status !== "suspended" && Boolean(c.phone),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);

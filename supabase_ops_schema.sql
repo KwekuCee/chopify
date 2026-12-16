@@ -104,16 +104,39 @@ CREATE TABLE IF NOT EXISTS public.portal_accounts (
   full_name_locked boolean NOT NULL DEFAULT false,
   phone text NOT NULL DEFAULT '',
   email text NOT NULL DEFAULT '',
+  password_hash text,
   password_set boolean NOT NULL DEFAULT false,
   profile_completed boolean NOT NULL DEFAULT false,
   onboarding_status text NOT NULL DEFAULT 'temporary' CHECK (onboarding_status IN ('temporary', 'active')),
+  welcome_email_sent_at timestamptz,
   default_drop_point text NOT NULL DEFAULT 'Parliament House · Main gate',
   saved_office_address text NOT NULL DEFAULT '',
+  customer_preferences jsonb NOT NULL DEFAULT '{}'::jsonb,
+  vendor_profile jsonb,
+  courier_profile jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Safe column upgrades if portal_accounts already existed from an earlier version
+ALTER TABLE public.portal_accounts
+  ADD COLUMN IF NOT EXISTS auth_user_id uuid,
+  ADD COLUMN IF NOT EXISTS password_hash text,
+  ADD COLUMN IF NOT EXISTS welcome_email_sent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS default_drop_point text NOT NULL DEFAULT 'Parliament House · Main gate',
+  ADD COLUMN IF NOT EXISTS saved_office_address text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS customer_preferences jsonb NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS vendor_profile jsonb,
+  ADD COLUMN IF NOT EXISTS courier_profile jsonb;
+
 CREATE INDEX IF NOT EXISTS portal_accounts_phone_role_idx ON public.portal_accounts (role, phone);
+CREATE UNIQUE INDEX IF NOT EXISTS portal_accounts_role_phone_uidx
+  ON public.portal_accounts (role, phone)
+  WHERE phone <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS portal_accounts_role_email_uidx
+  ON public.portal_accounts (role, lower(email))
+  WHERE email <> '';
+
 ALTER TABLE public.portal_accounts ENABLE ROW LEVEL SECURITY;
 GRANT ALL ON public.portal_accounts TO service_role;
 GRANT SELECT, UPDATE ON public.portal_accounts TO authenticated;
@@ -127,6 +150,39 @@ BEGIN
       FOR SELECT TO authenticated USING (auth_user_id = (SELECT auth.uid()));
   END IF;
 END $$;
+
+-- 5b. Persistent SMS OTP challenges for phone registration
+CREATE TABLE IF NOT EXISTS public.otp_challenges (
+  challenge_key text PRIMARY KEY,
+  role text NOT NULL CHECK (role IN ('customer', 'vendor', 'courier')),
+  phone text NOT NULL,
+  full_name text NOT NULL DEFAULT '',
+  salt text NOT NULL,
+  code_hash text NOT NULL,
+  expires_at bigint NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  locked_until bigint,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.otp_challenges ENABLE ROW LEVEL SECURITY;
+GRANT ALL ON public.otp_challenges TO service_role;
+
+-- 5c. Persistent Admin Authenticator (TOTP 2FA) state & recovery passcode
+CREATE TABLE IF NOT EXISTS public.admin_auth_settings (
+  id text PRIMARY KEY DEFAULT 'admin' CHECK (id = 'admin'),
+  username text NOT NULL DEFAULT 'admin',
+  totp_secret_base32 text NOT NULL,
+  enrolled boolean NOT NULL DEFAULT false,
+  last_used_step bigint,
+  failed_attempts integer NOT NULL DEFAULT 0,
+  locked_until bigint,
+  recovery_passcode_hash text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.admin_auth_settings ENABLE ROW LEVEL SECURITY;
+GRANT ALL ON public.admin_auth_settings TO service_role;
 
 -- 6. Couriers & Courier Credit Ledger
 CREATE TABLE IF NOT EXISTS public.couriers (
@@ -149,6 +205,9 @@ CREATE TABLE IF NOT EXISTS public.couriers (
 );
 
 CREATE INDEX IF NOT EXISTS couriers_status_idx ON public.couriers (status);
+CREATE UNIQUE INDEX IF NOT EXISTS couriers_account_id_uidx
+  ON public.couriers (account_id)
+  WHERE account_id IS NOT NULL;
 ALTER TABLE public.couriers ENABLE ROW LEVEL SECURITY;
 GRANT ALL ON public.couriers TO service_role;
 GRANT SELECT ON public.couriers TO authenticated;
