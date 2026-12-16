@@ -221,23 +221,143 @@ export function toGhanaLocalPhone(e164OrRaw: string): string {
   return e164OrRaw.replace(/\D/g, "");
 }
 
+function cleanEnvSecret(raw: string | undefined): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim();
+}
+
+function readOpsSenderIdFallback(): string {
+  try {
+    const opsFile = path.resolve(DATA_DIR, "chopify-ops.json");
+    if (!opsFile.startsWith(DATA_DIR + path.sep)) return "";
+    if (!fs.existsSync(opsFile)) return "";
+    const parsed = JSON.parse(fs.readFileSync(opsFile, "utf8")) as {
+      settings?: { notifySenderId?: string };
+    };
+    return parsed?.settings?.notifySenderId?.trim() || "";
+  } catch {
+    return "";
+  }
+}
+
 function resolveMnotifyBmsConfig(senderOverride?: string) {
   const apiKey =
-    process.env["MNOTIFY_BMS_API_KEY"]?.trim() ||
-    process.env["MNOTIFY_API_KEY"]?.trim() ||
-    process.env["NOTIFY_API_KEY"]?.trim() ||
-    "";
+    cleanEnvSecret(process.env["MNOTIFY_BMS_API_KEY"]) ||
+    cleanEnvSecret(process.env["MNOTIFY_API_KEY"]) ||
+    cleanEnvSecret(process.env["NOTIFY_API_KEY"]);
   const rawSender =
     senderOverride?.trim() ||
-    process.env["MNOTIFY_SENDER_ID"]?.trim() ||
-    process.env["NOTIFY_SENDER_ID"]?.trim() ||
+    cleanEnvSecret(process.env["MNOTIFY_SENDER_ID"]) ||
+    cleanEnvSecret(process.env["NOTIFY_SENDER_ID"]) ||
+    readOpsSenderIdFallback() ||
     "Chopify";
-  const senderId = rawSender.slice(0, 11);
-  const baseUrl =
-    process.env["MNOTIFY_BMS_URL"]?.trim() ||
-    process.env["NOTIFY_API_URL"]?.trim() ||
+  const senderId = rawSender.slice(0, 11) || "Chopify";
+  const rawUrl =
+    cleanEnvSecret(process.env["MNOTIFY_BMS_URL"]) ||
+    cleanEnvSecret(process.env["NOTIFY_API_URL"]) ||
     "https://api.mnotify.com/api/sms/quick";
+  let baseUrl = "https://api.mnotify.com/api/sms/quick";
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      baseUrl = parsed.toString();
+    }
+  } catch {
+    // Keep default mNotify BMS v2 endpoint
+  }
   return { apiKey, senderId, baseUrl };
+}
+
+type MnotifyRawPayload = {
+  status?: string;
+  code?: string | number;
+  message?: string;
+  error?: string;
+  errors?: Record<string, unknown>;
+  summary?: {
+    _id?: string;
+    credit_left?: number;
+    status?: string;
+    sender_name?: string;
+    is_otp?: boolean;
+    purpose?: string;
+  };
+};
+
+function extractMnotifyError(
+  payload: MnotifyRawPayload | null,
+  rawText: string,
+  status: number,
+): string {
+  if (payload?.errors && typeof payload.errors === "object") {
+    const flatErrors = Object.values(payload.errors)
+      .flatMap((v) => (Array.isArray(v) ? v : [v]))
+      .map((v) => String(v ?? "").trim())
+      .filter(Boolean);
+    if (flatErrors.length > 0) {
+      return `mNotify BMS (${status}): ${flatErrors.join(" ")}`;
+    }
+  }
+  const detail = payload?.error?.trim() || payload?.message?.trim();
+  if (detail) {
+    return `mNotify BMS (${status}): ${detail}`;
+  }
+  const cleanText = rawText
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  if (cleanText) {
+    return `mNotify BMS (${status}): ${cleanText}`;
+  }
+  return `mNotify BMS (${status}) could not send SMS. Check your API key, credits, and approved Sender ID.`;
+}
+
+async function postMnotifyQuickSms(
+  baseUrl: string,
+  apiKey: string,
+  body: Record<string, unknown>,
+): Promise<{
+  ok: boolean;
+  status: number;
+  payload: MnotifyRawPayload | null;
+  rawText: string;
+}> {
+  const url = new URL(baseUrl);
+  url.searchParams.set("key", apiKey);
+
+  const response = await fetch(url.toString(), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  const rawText = await response.text();
+  let payload: MnotifyRawPayload | null = null;
+  try {
+    payload = JSON.parse(rawText) as MnotifyRawPayload;
+  } catch {
+    payload = null;
+  }
+
+  const codeStr = payload?.code !== undefined ? String(payload.code) : "";
+  const apiError =
+    payload?.status === "error" ||
+    Boolean(payload?.error) ||
+    (Boolean(codeStr) && codeStr !== "2000");
+
+  return {
+    ok: response.ok && !apiError,
+    status: response.status,
+    payload,
+    rawText,
+  };
 }
 
 function hashSecret(value: string, salt = randomBytes(16).toString("hex")): string {
@@ -336,42 +456,45 @@ export async function requestSmsOtp(input: {
 
   const mnotify = resolveMnotifyBmsConfig();
   if (mnotify.apiKey) {
-    const url = new URL(mnotify.baseUrl);
-    url.searchParams.set("key", mnotify.apiKey);
-
     const recipient = toGhanaLocalPhone(normalizedPhone);
     const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
 
-    const response = await fetch(url.toString(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
+    let attempt: Awaited<ReturnType<typeof postMnotifyQuickSms>>;
+    try {
+      // Try OTP channel first; if the approved Sender ID is standard (not OTP-flagged), retry standard Quick SMS
+      attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
         recipient: [recipient],
         sender: mnotify.senderId,
         message,
         is_schedule: false,
         schedule_date: "",
         sms_type: "otp",
-      }),
-    });
+      });
 
-    let payload: { status?: string; code?: string; message?: string } | null = null;
-    try {
-      payload = (await response.json()) as { status?: string; code?: string; message?: string };
+      if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
+        const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+          recipient: [recipient],
+          sender: mnotify.senderId,
+          message,
+          is_schedule: false,
+          schedule_date: "",
+        });
+        if (standardAttempt.ok) {
+          attempt = standardAttempt;
+        }
+      }
     } catch {
-      payload = null;
+      delete db.otpChallenges[key];
+      writeDb(db);
+      throw new Error(
+        "Could not reach mNotify BMS SMS service. Check network access and try again.",
+      );
     }
 
-    const apiError = payload?.status === "error" || (payload?.code && payload.code !== "2000");
-    if (!response.ok || apiError) {
-      throw new Error(
-        payload?.message
-          ? `mNotify BMS error: ${payload.message}`
-          : "mNotify BMS could not send the verification code. Check your API key and Sender ID.",
-      );
+    if (!attempt.ok) {
+      delete db.otpChallenges[key];
+      writeDb(db);
+      throw new Error(extractMnotifyError(attempt.payload, attempt.rawText, attempt.status));
     }
 
     return { ok: true, phone: normalizedPhone, delivery: "notify" };
@@ -403,6 +526,65 @@ export function getNotifyConfigStatus(): {
   };
 }
 
+export async function checkMnotifySenderStatus(
+  token: string | null | undefined,
+  senderName?: string,
+): Promise<{
+  configured: boolean;
+  senderName: string;
+  status: string;
+  isOtp: boolean;
+  message: string;
+}> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role !== "admin") {
+    throw new Error("Admin authentication required.");
+  }
+  const cfg = resolveMnotifyBmsConfig(senderName);
+  const targetSender = (senderName?.trim() || cfg.senderId).slice(0, 11);
+  if (!cfg.apiKey) {
+    return {
+      configured: false,
+      senderName: targetSender,
+      status: "Not configured",
+      isOtp: false,
+      message: "Set MNOTIFY_BMS_API_KEY (or NOTIFY_API_KEY) in Environment Secrets first.",
+    };
+  }
+
+  const url = new URL("https://api.mnotify.com/api/senderid/status");
+  url.searchParams.set("key", cfg.apiKey);
+
+  const response = await fetch(url.toString(), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ sender_name: targetSender }),
+  });
+
+  const rawText = await response.text();
+  let payload: MnotifyRawPayload | null = null;
+  try {
+    payload = JSON.parse(rawText) as MnotifyRawPayload;
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok || payload?.status === "error" || payload?.error) {
+    throw new Error(extractMnotifyError(payload, rawText, response.status));
+  }
+
+  return {
+    configured: true,
+    senderName: payload?.summary?.sender_name || targetSender,
+    status: payload?.summary?.status || "Checked",
+    isOtp: Boolean(payload?.summary?.is_otp),
+    message: payload?.message || "Sender ID status retrieved from mNotify BMS.",
+  };
+}
+
 export async function sendNotifySmsBatch(input: {
   recipients: string[];
   message: string;
@@ -430,48 +612,33 @@ export async function sendNotifySmsBatch(input: {
   const mnotify = resolveMnotifyBmsConfig(input.senderId);
 
   if (mnotify.apiKey && uniquePhones.length > 0) {
-    const url = new URL(mnotify.baseUrl);
-    url.searchParams.set("key", mnotify.apiKey);
-
     try {
-      const response = await fetch(url.toString(), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          recipient: uniquePhones.map(toGhanaLocalPhone),
-          sender: mnotify.senderId,
-          message: input.message,
-          is_schedule: false,
-          schedule_date: "",
-        }),
+      const res = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+        recipient: uniquePhones.map(toGhanaLocalPhone),
+        sender: mnotify.senderId,
+        message: input.message,
+        is_schedule: false,
+        schedule_date: "",
       });
-      const payload = (await response.json().catch(() => null)) as {
-        status?: string;
-        code?: string;
-        message?: string;
-        summary?: { _id?: string; credit_left?: number };
-      } | null;
 
-      if (response.ok && payload?.status !== "error") {
+      if (res.ok) {
         return {
           channel: "notify",
           recipientCount: uniquePhones.length,
           recipientsMasked,
-          campaignId: payload?.summary?._id,
+          campaignId: res.payload?.summary?._id,
           creditLeft:
-            typeof payload?.summary?.credit_left === "number" ? payload.summary.credit_left : null,
-          providerMessage: payload?.message || "Sent via mNotify BMS",
+            typeof res.payload?.summary?.credit_left === "number"
+              ? res.payload.summary.credit_left
+              : null,
+          providerMessage: res.payload?.message || "Sent via mNotify BMS",
         };
       }
       return {
         channel: "preview",
         recipientCount: uniquePhones.length,
         recipientsMasked,
-        providerMessage:
-          payload?.message || `mNotify HTTP ${response.status} — saved in dispatch queue`,
+        providerMessage: extractMnotifyError(res.payload, res.rawText, res.status),
       };
     } catch {
       return {

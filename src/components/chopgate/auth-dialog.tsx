@@ -65,6 +65,7 @@ export function AuthDialog() {
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
@@ -86,6 +87,7 @@ export function AuthDialog() {
     setOtp(["", "", "", "", "", ""]);
     setPreviewOtpCode(null);
     setResendSeconds(0);
+    setFormError(null);
   };
 
   const completeSession = async (
@@ -112,12 +114,17 @@ export function AuthDialog() {
   };
 
   const handleSendOtp = async () => {
+    setFormError(null);
     if (fullName.trim().length < 2) {
-      toast.error("Please enter your full name before requesting an SMS code.");
+      const msg = "Please enter your full name before requesting an SMS code.";
+      setFormError(msg);
+      toast.error(msg);
       return;
     }
     if (phone.replace(/\D/g, "").length < 9) {
-      toast.error("Enter a valid 9-digit Ghana phone number.");
+      const msg = "Enter a valid 9-digit Ghana phone number.";
+      setFormError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -138,16 +145,19 @@ export function AuthDialog() {
         toast.success(`Preview SMS code: ${res.previewCode}`);
       } else {
         setPreviewOtpCode(null);
-        toast.success("SMS verification code sent via Notify Bulk SMS.");
+        toast.success("SMS verification code sent via mNotify BMS.");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not send SMS code.");
+      const msg = error instanceof Error ? error.message : "Could not send SMS code.";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
   };
 
   const handleVerifyOtp = async () => {
+    setFormError(null);
     const code = otp.join("");
     if (code.length !== 6) return;
     setBusy(true);
@@ -168,15 +178,20 @@ export function AuthDialog() {
           : `Signed in as ${currentRole.label}.`,
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Invalid SMS code.");
+      const msg = error instanceof Error ? error.message : "Invalid SMS code.";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
   };
 
   const handlePasswordSignIn = async () => {
+    setFormError(null);
     if (!identifier.trim() || !password) {
-      toast.error("Enter your phone or email and password.");
+      const msg = "Enter your phone or email and password.";
+      setFormError(msg);
+      toast.error(msg);
       return;
     }
     setBusy(true);
@@ -191,7 +206,9 @@ export function AuthDialog() {
       await completeSession(session, `Signed in as ${currentRole.label}.`);
       setPassword("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Sign-in failed.");
+      const msg = error instanceof Error ? error.message : "Sign-in failed.";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -263,19 +280,32 @@ export function AuthDialog() {
           <button
             type="button"
             className={authMode === "otp" ? "selected" : ""}
-            onClick={() => setAuthMode("otp")}
+            onClick={() => {
+              setFormError(null);
+              setAuthMode("otp");
+            }}
           >
             SMS Verification
           </button>
           <button
             type="button"
             className={authMode === "password" ? "selected" : ""}
-            onClick={() => setAuthMode("password")}
+            onClick={() => {
+              setFormError(null);
+              setAuthMode("password");
+            }}
           >
             <KeyRound size={13} />
             Password
           </button>
         </div>
+
+        {formError && (
+          <div className="preview-alert my-0" role="alert">
+            <strong>Could not complete sign in</strong>
+            <p>{formError}</p>
+          </div>
+        )}
 
         {authMode === "otp" ? (
           <>

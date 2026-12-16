@@ -109,6 +109,13 @@ export const setAdminRecoveryPasscodeFn = createServerFn({ method: "POST" })
     return setAdminRecoveryPasscode(extractBearerToken(), data.passcode);
   });
 
+export const checkMnotifySenderStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { senderName?: string }) => data)
+  .handler(async ({ data }) => {
+    const { checkMnotifySenderStatus } = await import("./auth.server");
+    return checkMnotifySenderStatus(extractBearerToken(), data.senderName);
+  });
+
 export const reverseGeocodeFn = createServerFn({ method: "POST" })
   .inputValidator((data: { lat: number; lng: number }) => data)
   .handler(async ({ data }) => {

@@ -39,6 +39,7 @@ import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate } from "@/components/chopgate/provider";
 import {
+  checkMnotifySenderStatusFn,
   getAdminTotpStatusFn,
   getAuthenticatedAdminQrSetupFn,
   resetAdminTotpWithPasscodeFn,
@@ -410,6 +411,13 @@ function AdminDashboard() {
   const [testSmsMessage, setTestSmsMessage] = useState("");
   const [testingSms, setTestingSms] = useState(false);
   const [lastTestResult, setLastTestResult] = useState<SmsDispatchAlert | null>(null);
+  const [checkingSender, setCheckingSender] = useState(false);
+  const [senderCheckResult, setSenderCheckResult] = useState<{
+    senderName: string;
+    status: string;
+    isOtp: boolean;
+    message: string;
+  } | null>(null);
 
   // Add courier form state
   const [newCourierName, setNewCourierName] = useState("");
@@ -2298,6 +2306,41 @@ function AdminDashboard() {
                   : ""}
               </div>
             )}
+            <div className="ops-actions mt-3 flex-wrap items-center">
+              <button
+                type="button"
+                className="outline-button"
+                disabled={checkingSender}
+                onClick={async () => {
+                  setCheckingSender(true);
+                  try {
+                    const res = await checkMnotifySenderStatusFn({
+                      data: { senderName: senderIdDraft.trim() || settings.notifySenderId },
+                    });
+                    setSenderCheckResult(res);
+                    toast.success(`Sender "${res.senderName}": ${res.status}`);
+                  } catch (err) {
+                    toast.error(
+                      err instanceof Error ? err.message : "Could not check Sender ID status.",
+                    );
+                  } finally {
+                    setCheckingSender(false);
+                  }
+                }}
+              >
+                {checkingSender
+                  ? "Checking Sender ID..."
+                  : `Check Sender ID "${senderIdDraft.trim() || settings.notifySenderId}" on mNotify`}
+              </button>
+              {senderCheckResult && (
+                <span className="text-xs muted">
+                  <strong>{senderCheckResult.senderName}</strong>: {senderCheckResult.status} ·{" "}
+                  {senderCheckResult.isOtp
+                    ? "OTP-enabled"
+                    : "Standard SMS (OTP auto-fallback active)"}
+                </span>
+              )}
+            </div>
           </section>
 
           <section className="checkout-section">
