@@ -208,7 +208,7 @@ function VendorPortal() {
       wasSignedInVendorRef.current = true;
     } else if (wasSignedInVendorRef.current) {
       wasSignedInVendorRef.current = false;
-      void navigate({ to: "/" });
+      void navigate({ to: "/", replace: true });
     }
   }, [isSignedInVendor, navigate]);
 

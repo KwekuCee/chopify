@@ -290,6 +290,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 onClick={async () => {
                   await signOutSession();
                   toast.success("Signed out of courier portal.");
+                  await navigate({ to: "/", replace: true });
                 }}
               >
                 <LogOut size={15} />
@@ -377,7 +378,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 onClick={async () => {
                   await signOutSession();
                   toast.success("Signed out of vendor portal.");
-                  void navigate({ to: "/" });
+                  await navigate({ to: "/", replace: true });
                 }}
               >
                 <LogOut size={15} />
