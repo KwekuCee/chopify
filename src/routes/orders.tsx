@@ -72,7 +72,9 @@ export const Route = createFileRoute("/orders")({
 });
 
 function Orders() {
-  const { user, account, openAuthForRole, add } = useChopGate();
+  const { user, account, openAuthForRole, signOutSession, add } = useChopGate();
+  const isCustomerSession = account?.role === "customer" || (!account && Boolean(user));
+  const isWrongRole = Boolean(account && account.role !== "customer");
   const queryClient = useQueryClient();
   const [rating, setRating] = useState<Record<string, number>>({});
   const [commentDraft, setCommentDraft] = useState<Record<string, string>>({});
@@ -80,13 +82,13 @@ function Orders() {
   const { data: catalog } = useQuery(catalogOptions);
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
-    enabled: Boolean(user || account),
+    enabled: isCustomerSession,
     queryFn: () => getMyConnectedOrdersFn(),
     refetchInterval: 10_000,
   });
   const { data, error, isLoading } = useQuery({
     queryKey: ["orders", user?.id],
-    enabled: !!user,
+    enabled: !!user && isCustomerSession,
     queryFn: async () => {
       const result = await supabase
         .from("preview_orders")
@@ -155,15 +157,45 @@ function Orders() {
         Track kitchen preparation, courier assignment, and your 4-digit handover code in real time.
       </p>
 
-      {!user && !account ? (
+      {!isCustomerSession ? (
         <div className="empty-state">
           <ReceiptText size={40} />
-          <h2>Your orders, all in one place.</h2>
-          <p>Sign in to see your lunch orders and live courier status.</p>
-          <button className="primary-button" onClick={() => openAuthForRole("customer")}>
-            Sign in
-            <ArrowRight size={18} />
-          </button>
+          <h2>
+            {isWrongRole && account
+              ? `Signed in as ${account.role}`
+              : "Your orders, all in one place."}
+          </h2>
+          <p>
+            {isWrongRole && account
+              ? `Customer order history is for Customer accounts. Switch to a Customer account or return to your ${account.role} portal.`
+              : "Sign in as a customer to see your lunch orders and live courier status."}
+          </p>
+          {isWrongRole && account ? (
+            <div className="ops-actions">
+              <button
+                type="button"
+                className="primary-button"
+                onClick={async () => {
+                  await signOutSession();
+                  openAuthForRole("customer", "signin");
+                }}
+              >
+                Switch to Customer account
+                <ArrowRight size={18} />
+              </button>
+              <Link
+                to={account.role === "vendor" ? "/vendor" : "/courier"}
+                className="outline-button"
+              >
+                Go to {account.role === "vendor" ? "Vendor" : "Courier"} portal
+              </Link>
+            </div>
+          ) : (
+            <button className="primary-button" onClick={() => openAuthForRole("customer")}>
+              Sign in
+              <ArrowRight size={18} />
+            </button>
+          )}
         </div>
       ) : isLoading && !connectedOrders ? (
         <p>Loading your orders…</p>
@@ -271,7 +303,9 @@ function Orders() {
                     </span>
                     <span>
                       <Clock3 size={16} />
-                      12:30 PM handover
+                      {connected?.deliveryWindow === "outside_break"
+                        ? `${connected.requestedDeliveryTime || "Outside break"} (Outside break)`
+                        : `${connected?.requestedDeliveryTime || "12:30 PM"} handover`}
                     </span>
                     <b>{money(order.food_total_pesewas + order.delivery_fee_pesewas)}</b>
                   </div>

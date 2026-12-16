@@ -29,7 +29,7 @@ import {
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
-import { money } from "@/lib/money";
+import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
 
@@ -86,7 +86,7 @@ function Home() {
 
   const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
   const primaryHandover = publicOps?.handoverPoints[0]?.name ?? "Parliament House · Main gate";
-  const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? 400;
+  const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
   const activeLunchOrder = (connectedOrders ?? []).find(
     (o) => !["delivered", "cancelled"].includes(o.status),
   );

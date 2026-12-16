@@ -15,6 +15,7 @@ import {
   createVendorMenuItem,
   getAdminDashboardData,
   getCourierPortalData,
+  getMyConnectedOrders,
   getPublicOpsConfig,
   getSyncedCatalog,
   manageCourierSecurity,
@@ -395,5 +396,136 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     const claimed = await claimCourierOrder(courierTempA.token, placed.order.id);
     expect(claimed.assignedCourierId).toBe(courierTempA.account!.id);
     expect(claimed.status).toBe("picked_up");
+  });
+
+  it("charges GH¢5.00 for 12–1 PM break orders and recalculates pooled outside-break fees (8 -> 7 -> 6 GHS)", async () => {
+    snapshotFiles();
+    const suffix = String(Date.now()).slice(-7);
+
+    const vPhone = `56${suffix}`;
+    await requestSmsOtp({ role: "vendor", fullName: "Pool Kitchen", phone: vPhone });
+    const vOtp = await requestSmsOtp({ role: "vendor", fullName: "Pool Kitchen", phone: vPhone });
+    const vendorSession = await verifySmsOtp({
+      role: "vendor",
+      fullName: "Pool Kitchen",
+      phone: vPhone,
+      code: vOtp.previewCode!,
+    });
+    await saveAccountOnboarding(vendorSession.token, {
+      email: `pool-vendor+${suffix}@example.com`,
+      newPassword: "VendorPass!12",
+      vendorProfile: {
+        shopName: "Pool Kitchen",
+        shopDescription: "Fresh lunch",
+        cuisine: "Ghanaian",
+        momoNumber: `0${vPhone}`,
+        momoAccountName: "Pool Kitchen",
+        menuMode: "daily",
+        dailyCapacity: 50,
+        openingHours: "08:00 - 16:00",
+        ghanaCardId: "GHA-123456789-0",
+        hygieneCertNumber: "FDA-55",
+        hygieneCertExpiry: "2027-01-01",
+        shopAddress: "Osu, Accra",
+        shopPlaceId: "p-osu-2",
+        shopLat: 5.556,
+        shopLng: -0.18,
+        priceParityDeclared: true,
+      },
+    });
+    const dish = await createVendorMenuItem(vendorSession.token, {
+      vendorId: vendorSession.account!.id,
+      name: "Banku & Tilapia",
+      pricePesewas: 4500,
+    });
+
+    const cPhone = `57${suffix}`;
+    const cOtp = await requestSmsOtp({ role: "customer", fullName: "Kwame Tester", phone: cPhone });
+    const custSession = await verifySmsOtp({
+      role: "customer",
+      fullName: "Kwame Tester",
+      phone: cPhone,
+      code: cOtp.previewCode!,
+    });
+
+    // Standard break order costs GH¢5.00 (500 pesewas)
+    const breakOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "cash",
+      notes: "",
+      deliveryType: "handover_point",
+      deliveryWindow: "break",
+    });
+    expect(breakOrder.order.deliveryFeePesewas).toBe(500);
+
+    // Reject outside-break order with a time inside 12:00 PM - 1:00 PM
+    await expect(
+      placeConnectedOrderAndNotify(custSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+        deliveryWindow: "outside_break",
+        requestedDeliveryTime: "12:30 PM",
+      }),
+    ).rejects.toThrow("12:00 PM – 1:00 PM break");
+
+    // Orders 1..3 outside break -> GH¢8.00 each (800 pesewas)
+    const outsideIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await placeConnectedOrderAndNotify(custSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+        deliveryWindow: "outside_break",
+        requestedDeliveryTime: "2:00 PM",
+      });
+      outsideIds.push(res.order.id);
+      expect(res.order.deliveryFeePesewas).toBe(800);
+    }
+
+    // 4th outside-break order drops pool to GH¢7.00 each (700 pesewas)
+    const fourth = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "cash",
+      notes: "",
+      deliveryType: "handover_point",
+      deliveryWindow: "outside_break",
+      requestedDeliveryTime: "2:30 PM",
+    });
+    outsideIds.push(fourth.order.id);
+    expect(fourth.order.deliveryFeePesewas).toBe(700);
+
+    const ordersAfterFour = await getMyConnectedOrders(custSession.token);
+    for (const id of outsideIds) {
+      expect(ordersAfterFour.find((o) => o.id === id)?.deliveryFeePesewas).toBe(700);
+    }
+
+    // Orders 5..7 drop pool to GH¢6.00 each (600 pesewas)
+    for (let i = 4; i < 7; i++) {
+      const res = await placeConnectedOrderAndNotify(custSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+        deliveryWindow: "outside_break",
+        requestedDeliveryTime: "3:00 PM",
+      });
+      outsideIds.push(res.order.id);
+    }
+
+    const ordersAfterSeven = await getMyConnectedOrders(custSession.token);
+    for (const id of outsideIds) {
+      expect(ordersAfterSeven.find((o) => o.id === id)?.deliveryFeePesewas).toBe(600);
+    }
+    expect(ordersAfterSeven.find((o) => o.id === breakOrder.order.id)?.deliveryFeePesewas).toBe(
+      500,
+    );
   });
 });

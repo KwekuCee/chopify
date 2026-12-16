@@ -62,6 +62,8 @@ export type ConnectedOrder = {
   dropPoint: string;
   officeAddress: string;
   deliveryContactPhone: string;
+  deliveryWindow?: "break" | "outside_break";
+  requestedDeliveryTime?: string;
   items: ConnectedOrderItem[];
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
@@ -224,6 +226,8 @@ export type PublicOpsConfig = {
   handoverPoints: HandoverPoint[];
   pausedVendorIds: string[];
   extraVendors: RegisteredVendorSummary[];
+  outsideBreakOrdersToday?: number;
+  outsideBreakFeePesewas?: number;
 };
 
 export type AdminDashboardData = {

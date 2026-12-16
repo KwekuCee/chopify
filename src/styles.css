@@ -44,8 +44,9 @@
   --hero-overlay: linear-gradient(
     90deg,
     oklch(0.44 0.175 26) 0%,
-    oklch(0.44 0.175 26 / 0.88) 14%,
-    transparent 48%
+    oklch(0.44 0.175 26) 3%,
+    oklch(0.44 0.175 26 / 0.9) 18%,
+    oklch(0.44 0.175 26 / 0) 52%
   );
   --shadow-soft: 0 5px 24px oklch(0.2 0.02 25 / 0.05);
   --dashboard-ink: oklch(0.29 0.075 155);
@@ -555,12 +556,15 @@ p {
   bottom: 0;
   right: 0;
   width: 57%;
+  overflow: hidden;
 }
 .banner-photo-wrap:after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 -2px;
   background: var(--hero-overlay);
+  z-index: 1;
+  pointer-events: none;
 }
 .banner-photo {
   width: 100%;

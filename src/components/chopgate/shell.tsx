@@ -132,6 +132,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isCourierPath = path.startsWith("/courier") || path.startsWith("/rider");
   const isVendorPath = path.startsWith("/vendor") && !path.startsWith("/vendors/");
   const isSignedInVendor = account?.role === "vendor";
+  const isSignedInCourier = account?.role === "courier";
+  const isSignedInCustomer = account?.role === "customer" || (!account && Boolean(user));
   const isCustomerPath = !isAdminPath && !isCourierPath && !isVendorPath;
 
   const activeHandoverPoints = publicOps?.handoverPoints ?? [];
@@ -249,20 +251,27 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="sidebar-label">COURIER DISPATCH PORTAL</div>
           <nav className="main-nav" aria-label="Courier navigation">
-            {COURIER_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  className={courierTab === item.key ? "active" : ""}
-                  onClick={() => setCourierTab(item.key)}
-                >
-                  <Icon size={19} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            {isSignedInCourier ? (
+              COURIER_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={courierTab === item.key ? "active" : ""}
+                    onClick={() => setCourierTab(item.key)}
+                  >
+                    <Icon size={19} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })
+            ) : (
+              <Link to="/">
+                <Home size={19} />
+                <span>Back to home</span>
+              </Link>
+            )}
           </nav>
 
           <div className="sidebar-bottom">
@@ -275,15 +284,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 New customer orders trigger an SMS dispatch alert directly to registered courier
                 phones.
               </p>
-              <button
-                type="button"
-                className="text-button p-0 text-xs"
-                onClick={() => setCourierTab("alerts")}
-              >
-                Open SMS inbox <ArrowUpRight size={14} />
-              </button>
+              {isSignedInCourier && (
+                <button
+                  type="button"
+                  className="text-button p-0 text-xs"
+                  onClick={() => setCourierTab("alerts")}
+                >
+                  Open SMS inbox <ArrowUpRight size={14} />
+                </button>
+              )}
             </div>
-            {account || user ? (
+            {isSignedInCourier ? (
               <button
                 type="button"
                 className="outline-button w-full"
@@ -370,7 +381,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </button>
               )}
             </div>
-            {account || user ? (
+            {isSignedInVendor ? (
               <button
                 type="button"
                 className="outline-button w-full"
@@ -577,7 +588,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <span className="avatar" aria-label="Admin signed in">
                 A
               </span>
-            ) : account || user ? (
+            ) : (isCourierPath && isSignedInCourier) ||
+              (isVendorPath && isSignedInVendor) ||
+              (isCustomerPath && isSignedInCustomer) ? (
               isCourierPath ? (
                 <button
                   type="button"
@@ -714,15 +727,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </nav>
       ) : isCourierPath ? (
         <nav className="mobile-nav" aria-label="Courier mobile navigation">
-          {COURIER_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button key={item.key} type="button" onClick={() => setCourierTab(item.key)}>
-                <Icon size={18} />
-                {item.shortLabel}
-              </button>
-            );
-          })}
+          {isSignedInCourier ? (
+            COURIER_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button key={item.key} type="button" onClick={() => setCourierTab(item.key)}>
+                  <Icon size={18} />
+                  {item.shortLabel}
+                </button>
+              );
+            })
+          ) : (
+            <Link to="/">
+              <Home size={18} />
+              Home
+            </Link>
+          )}
         </nav>
       ) : isVendorPath ? (
         <nav className="mobile-nav" aria-label="Vendor mobile navigation">

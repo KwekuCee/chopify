@@ -33,7 +33,7 @@ function Help() {
           ],
           [
             "Who do I pay?",
-            "Food is paid directly to the vendor by MoMo, or in cash to the courier where offered. The GH¢4.00 delivery fee is always cash to your courier. There is no customer platform fee.",
+            "Food is paid directly to the vendor by MoMo, or in cash to the courier where offered. Delivery is GH¢5.00 cash to your courier during the 12:00 PM – 1:00 PM break. Deliveries outside break time use pooled per-person rates (1–3 orders: GH¢8.00 each, 4–6 orders: GH¢7.00 each, 7+ orders: GH¢6.00 each). There is no customer platform fee.",
           ],
           [
             "Where do I meet my courier?",

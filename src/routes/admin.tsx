@@ -2985,7 +2985,7 @@ function AdminDashboard() {
                     data: {
                       cutoffLabel: cutoffDraft.trim() || "11:30 AM",
                       handoverLabel: handoverDraft.trim() || "12:30 PM",
-                      deliveryFeePesewas: Math.round(Number(deliveryFeeDraft || 4) * 100),
+                      deliveryFeePesewas: Math.round(Number(deliveryFeeDraft || 5) * 100),
                       serviceChargePesewas: Math.round(Number(serviceChargeDraft || 1.5) * 100),
                       courierMinCreditPesewas: Math.round(Number(minCreditDraft || 15) * 100),
                       courierCashCapPesewas: Math.round(Number(cashCapDraft || 300) * 100),

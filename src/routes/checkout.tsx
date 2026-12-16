@@ -11,6 +11,7 @@ import {
   MapPin,
   Building2,
   BellRing,
+  Clock3,
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
@@ -24,7 +25,15 @@ import {
   type PreviewOrder,
 } from "@/lib/catalog";
 import { supabase } from "@/lib/supabase-client";
-import { canPayCash, DELIVERY_FEE_PESEWAS, foodSubtotal, money } from "@/lib/money";
+import {
+  canPayCash,
+  DELIVERY_FEE_PESEWAS,
+  foodSubtotal,
+  isTimeInBreakWindow,
+  money,
+  outsideBreakDeliveryFeePesewas,
+  type DeliveryWindow,
+} from "@/lib/money";
 import { getPublicOpsConfigFn, placeConnectedOrderAndNotifyFn } from "@/lib/ops.functions";
 import type { SmsDispatchAlert } from "@/lib/ops-types";
 import { toast } from "sonner";
@@ -39,7 +48,8 @@ export const Route = createFileRoute("/checkout")({
 });
 
 function Checkout() {
-  const { cart, notes, setNotes, user, account, openAuthForRole, clear } = useChopGate();
+  const { cart, notes, setNotes, user, account, openAuthForRole, signOutSession, clear } =
+    useChopGate();
   const { data: catalog } = useQuery(catalogOptions);
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
@@ -53,7 +63,20 @@ function Checkout() {
   );
   const allowOfficeDelivery = publicOps?.settings.allowOfficeDelivery ?? true;
   const slotOpen = publicOps ? publicOps.settings.slotOpen : getLunchSlotOpen();
-  const deliveryFeePesewas = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
+  const standardBreakFeePesewas = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
+  const outsideBreakOrdersToday = publicOps?.outsideBreakOrdersToday ?? 0;
+  const outsideBreakFeePesewas =
+    publicOps?.outsideBreakFeePesewas ??
+    outsideBreakDeliveryFeePesewas(outsideBreakOrdersToday + 1);
+
+  const [deliveryWindow, setDeliveryWindow] = useState<DeliveryWindow>("break");
+  const [requestedDeliveryTime, setRequestedDeliveryTime] = useState("1:30 PM");
+  const deliveryFeePesewas =
+    deliveryWindow === "outside_break" ? outsideBreakFeePesewas : standardBreakFeePesewas;
+  const outsideBreakTimeInvalid =
+    deliveryWindow === "outside_break" &&
+    Boolean(requestedDeliveryTime.trim()) &&
+    isTimeInBreakWindow(requestedDeliveryTime);
 
   const maintenanceMode = publicOps?.settings.maintenanceMode ?? false;
   const maintenanceBanner =
@@ -81,7 +104,8 @@ function Checkout() {
   const vendorName =
     catalog?.vendors.find((v) => v.id === vendorId)?.name ?? "your selected kitchen";
   const vendorMomo = getVendorMomoNumber(vendorId);
-  const isSignedIn = Boolean(user || account);
+  const isSignedIn = account?.role === "customer" || (!account && Boolean(user));
+  const isWrongRole = Boolean(account && account.role !== "customer");
 
   useEffect(() => {
     if (!selectedHandoverId && activeHandoverPoints.length > 0) {
@@ -116,6 +140,11 @@ function Checkout() {
           throw new Error("Enter your delivery contact phone number so the courier can reach you.");
         }
       }
+      if (outsideBreakTimeInvalid) {
+        throw new Error(
+          "Selected time is inside the 12:00 PM – 1:00 PM break. Choose the standard break slot instead.",
+        );
+      }
 
       let previewOrder: PreviewOrder | null = null;
       if (user) {
@@ -141,6 +170,11 @@ function Checkout() {
           paymentMode: mode,
           notes,
           deliveryType,
+          deliveryWindow,
+          requestedDeliveryTime:
+            deliveryWindow === "outside_break"
+              ? requestedDeliveryTime.trim()
+              : (publicOps?.settings.handoverLabel ?? "12:30 PM"),
           handoverPointId:
             deliveryType === "handover_point" ? (selectedHandover?.id ?? null) : null,
           officeAddress: deliveryType === "office" ? officeAddress.trim() : "",
@@ -184,6 +218,7 @@ function Checkout() {
       clear();
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["connected-orders"] });
+      void qc.invalidateQueries({ queryKey: ["public-ops-config"] });
       void qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
@@ -312,16 +347,75 @@ function Checkout() {
         )}
         <section className="checkout-section">
           <h2>1. Where and when</h2>
-          <label>
-            Lunch slot
-            <select defaultValue="12:30" disabled={!slotOpen}>
-              <option value="12:30">
-                {slotOpen
-                  ? `Next open slot · ${publicOps?.settings.handoverLabel ?? "12:30 PM"} (order by ${publicOps?.settings.cutoffLabel ?? "11:30 AM"})`
-                  : "Closed · Recess / Holiday"}
-              </option>
-            </select>
-          </label>
+          <div className="space-y-2.5">
+            <span className="auth-phone-label block">Delivery window &amp; rate</span>
+            <button
+              type="button"
+              className={`payment-choice ${deliveryWindow === "break" ? "selected" : ""}`}
+              onClick={() => setDeliveryWindow("break")}
+              disabled={!slotOpen}
+            >
+              <Clock3 size={22} />
+              <span>
+                <strong>Break time (12:00 PM – 1:00 PM) · {money(standardBreakFeePesewas)}</strong>
+                <small>
+                  {slotOpen
+                    ? `Standard ${publicOps?.settings.handoverLabel ?? "12:30 PM"} lunch run (order by ${publicOps?.settings.cutoffLabel ?? "11:30 AM"}).`
+                    : "Closed · Recess / Holiday"}
+                </small>
+              </span>
+              <span className="radio-dot" />
+            </button>
+
+            <button
+              type="button"
+              className={`payment-choice ${deliveryWindow === "outside_break" ? "selected" : ""}`}
+              onClick={() => setDeliveryWindow("outside_break")}
+              disabled={!slotOpen}
+            >
+              <Clock3 size={22} />
+              <span>
+                <strong>Outside break time · {money(outsideBreakFeePesewas)} each right now</strong>
+                <small>
+                  Pooled rate for deliveries outside 12:00 PM – 1:00 PM ({outsideBreakOrdersToday}{" "}
+                  active today): 1–3 orders GH¢8.00 each · 4–6 orders GH¢7.00 each · 7+ orders
+                  GH¢6.00 each.
+                </small>
+              </span>
+              <span className="radio-dot" />
+            </button>
+          </div>
+
+          {deliveryWindow === "outside_break" && (
+            <div className="mt-4 space-y-2">
+              <label htmlFor="checkout-outside-break-time">
+                Preferred delivery time (outside 12:00 PM – 1:00 PM)
+                <select
+                  id="checkout-outside-break-time"
+                  value={requestedDeliveryTime}
+                  onChange={(e) => setRequestedDeliveryTime(e.target.value)}
+                >
+                  <option value="10:30 AM">10:30 AM (Before break)</option>
+                  <option value="11:00 AM">11:00 AM (Before break)</option>
+                  <option value="11:30 AM">11:30 AM (Before break)</option>
+                  <option value="1:30 PM">1:30 PM (After break)</option>
+                  <option value="2:00 PM">2:00 PM (After break)</option>
+                  <option value="2:30 PM">2:30 PM (After break)</option>
+                  <option value="3:00 PM">3:00 PM (After break)</option>
+                  <option value="4:00 PM">4:00 PM (After break)</option>
+                </select>
+              </label>
+              <p className="small muted">
+                As more outside-break orders come in today, everyone in today&apos;s outside-break
+                pool drops to the lower per-person tier automatically.
+              </p>
+              {outsideBreakTimeInvalid && (
+                <p className="small text-destructive">
+                  Please choose a time before 12:00 PM or after 1:00 PM.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="mt-4 space-y-2.5">
             <span className="auth-phone-label block">Delivery destination</span>
@@ -491,8 +585,23 @@ function Checkout() {
         )}
         <button
           className="primary-button place-order"
-          disabled={!consent || !slotOpen || maintenanceMode || mutation.isPending}
-          onClick={() => (isSignedIn ? mutation.mutate() : openAuthForRole("customer"))}
+          disabled={
+            !consent ||
+            !slotOpen ||
+            maintenanceMode ||
+            outsideBreakTimeInvalid ||
+            mutation.isPending
+          }
+          onClick={async () => {
+            if (isSignedIn) {
+              mutation.mutate();
+              return;
+            }
+            if (isWrongRole) {
+              await signOutSession();
+            }
+            openAuthForRole("customer");
+          }}
         >
           {mutation.isPending
             ? "Placing order & alerting couriers…"
@@ -502,11 +611,22 @@ function Checkout() {
                 ? "Slot closed"
                 : isSignedIn
                   ? "Place lunch order"
-                  : "Sign in to place lunch order"}
+                  : isWrongRole
+                    ? "Switch to Customer account to order"
+                    : "Sign in to place lunch order"}
           <ArrowRight size={18} />
         </button>
       </section>
-      <Basket checkout />
+      <Basket
+        checkout
+        deliveryFeePesewas={deliveryFeePesewas}
+        isOutsideBreak={deliveryWindow === "outside_break"}
+        handoverLabel={
+          deliveryWindow === "outside_break"
+            ? requestedDeliveryTime
+            : (publicOps?.settings.handoverLabel ?? "12:30 PM")
+        }
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -77,6 +77,29 @@ export function AuthDialog() {
   const [password, setPassword] = useState("");
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+
+  const lockedPortalRole: UserPortalRole =
+    path.startsWith("/vendor") && !path.startsWith("/vendors/")
+      ? "vendor"
+      : path.startsWith("/courier") || path.startsWith("/rider")
+        ? "courier"
+        : "customer";
+
+  useEffect(() => {
+    if (authRole !== lockedPortalRole) {
+      setAuthRole(lockedPortalRole);
+    }
+  }, [authRole, lockedPortalRole, setAuthRole]);
+
+  useEffect(() => {
+    if (!authOpen) {
+      setFormError(null);
+      return;
+    }
+    setAuthRole(lockedPortalRole);
+    setFormError(null);
+  }, [authOpen, lockedPortalRole, setAuthRole]);
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -95,7 +118,7 @@ export function AuthDialog() {
     return () => window.cancelAnimationFrame(frame);
   }, [otpSent]);
 
-  const currentRole = ROLE_OPTIONS.find((r) => r.role === authRole) ?? ROLE_OPTIONS[0]!;
+  const currentRole = ROLE_OPTIONS.find((r) => r.role === lockedPortalRole) ?? ROLE_OPTIONS[0]!;
   const RoleIcon = currentRole.icon;
 
   const resetOtpFlow = () => {
@@ -204,7 +227,7 @@ export function AuthDialog() {
       void navigate({ to: "/vendor" });
     } else if (session.role === "courier") {
       void navigate({ to: "/courier" });
-    } else if (session.account && !session.account.profileCompleted) {
+    } else if (path !== "/checkout") {
       void navigate({ to: "/account" });
     }
   };
@@ -348,27 +371,11 @@ export function AuthDialog() {
         <div className="brand-icon">
           <RoleIcon size={24} />
         </div>
-        <div className="role-switcher" role="tablist" aria-label="Choose your account type">
-          {ROLE_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
-            const selected = opt.role === currentRole.role;
-            return (
-              <button
-                key={opt.role}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                className={`role-pill${selected ? " selected" : ""}`}
-                onClick={() => {
-                  setAuthRole(opt.role);
-                  resetOtpFlow();
-                }}
-              >
-                <Icon size={14} />
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="role-switcher" aria-label="Portal account type">
+          <span className="role-pill selected">
+            <RoleIcon size={14} />
+            {currentRole.label} portal
+          </span>
         </div>
         <DialogTitle>{currentRole.title}</DialogTitle>
         <DialogDescription>
@@ -621,6 +628,27 @@ export function AuthDialog() {
           Continue with Google
         </button>
         <p className="small muted">{currentRole.note}</p>
+        <p className="small muted text-center">
+          {lockedPortalRole === "customer" ? (
+            <>
+              Partner?{" "}
+              <Link to="/vendor" className="underline" onClick={() => setAuthOpen(false)}>
+                Vendor portal
+              </Link>{" "}
+              ·{" "}
+              <Link to="/courier" className="underline" onClick={() => setAuthOpen(false)}>
+                Courier portal
+              </Link>
+            </>
+          ) : (
+            <>
+              Customer account?{" "}
+              <Link to="/account" className="underline" onClick={() => setAuthOpen(false)}>
+                Go to Customer sign-in
+              </Link>
+            </>
+          )}
+        </p>
       </DialogContent>
     </Dialog>
   );

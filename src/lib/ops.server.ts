@@ -25,6 +25,7 @@ import {
   type VendorMenuMode,
   type WeekdayKey,
 } from "./catalog";
+import { isTimeInBreakWindow, outsideBreakDeliveryFeePesewas } from "./money";
 import { getSupabaseAdminClient } from "./supabase-admin.server";
 import type {
   AdminDashboardData,
@@ -121,7 +122,7 @@ function defaultOpsDatabase(): OpsDatabase {
         "Want lunch brought straight to your office? Enter your building, floor, room, and mobile number.",
       cutoffLabel: "11:30 AM",
       handoverLabel: "12:30 PM",
-      deliveryFeePesewas: 400,
+      deliveryFeePesewas: 500,
       serviceChargePesewas: 150,
       courierMinCreditPesewas: 1500,
       courierCashCapPesewas: 30000,
@@ -568,15 +569,44 @@ function computeAdminFinances(db: OpsDatabase): AdminFinanceSummary {
   };
 }
 
+function getUtcDayKey(iso = new Date().toISOString()): string {
+  return iso.slice(0, 10);
+}
+
+function getTodayOutsideBreakOrders(db: OpsDatabase, now = new Date()): ConnectedOrder[] {
+  const today = getUtcDayKey(now.toISOString());
+  return db.orders.filter(
+    (o) =>
+      o.deliveryWindow === "outside_break" &&
+      o.status !== "cancelled" &&
+      getUtcDayKey(o.createdAt) === today,
+  );
+}
+
+function recalculateTodayOutsideBreakFees(db: OpsDatabase, now = new Date()): number {
+  const pool = getTodayOutsideBreakOrders(db, now);
+  if (pool.length === 0) return outsideBreakDeliveryFeePesewas(1);
+  const fee = outsideBreakDeliveryFeePesewas(pool.length);
+  for (const o of pool) {
+    if (o.status !== "delivered") {
+      o.deliveryFeePesewas = fee;
+    }
+  }
+  return fee;
+}
+
 export async function getPublicOpsConfig(): Promise<PublicOpsConfig> {
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
   const vendors = getMergedVendors(db, accounts);
+  const outsideBreakOrdersToday = getTodayOutsideBreakOrders(db).length;
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((hp) => hp.active),
     pausedVendorIds: vendors.filter((v) => v.status !== "active").map((v) => v.id),
     extraVendors: vendors.filter((v) => v.source === "signup" && v.status === "active"),
+    outsideBreakOrdersToday,
+    outsideBreakFeePesewas: outsideBreakDeliveryFeePesewas(outsideBreakOrdersToday + 1),
   };
 }
 
@@ -591,6 +621,8 @@ export async function placeConnectedOrderAndNotify(
     handoverPointId?: string | null;
     officeAddress?: string;
     deliveryContactPhone?: string;
+    deliveryWindow?: "break" | "outside_break";
+    requestedDeliveryTime?: string;
     customerName?: string;
     orderNumber?: string;
     handoverCode?: string;
@@ -728,6 +760,30 @@ export async function placeConnectedOrderAndNotify(
       ? input.handoverCode
       : String(randomInt(0, 10000)).padStart(4, "0");
 
+  const deliveryWindow: "break" | "outside_break" =
+    input.deliveryWindow === "outside_break" ? "outside_break" : "break";
+  const requestedDeliveryTime =
+    input.requestedDeliveryTime?.trim() ||
+    (deliveryWindow === "outside_break"
+      ? "Outside 12:00 PM – 1:00 PM break"
+      : db.settings.handoverLabel);
+  if (
+    deliveryWindow === "outside_break" &&
+    input.requestedDeliveryTime?.trim() &&
+    isTimeInBreakWindow(input.requestedDeliveryTime)
+  ) {
+    throw new Error(
+      "That delivery time is inside the 12:00 PM – 1:00 PM break. Choose the standard break slot instead.",
+    );
+  }
+
+  const outsideBreakPoolAfterAdd =
+    deliveryWindow === "outside_break" ? getTodayOutsideBreakOrders(db).length + 1 : 0;
+  const orderDeliveryFeePesewas =
+    deliveryWindow === "outside_break"
+      ? outsideBreakDeliveryFeePesewas(outsideBreakPoolAfterAdd)
+      : db.settings.deliveryFeePesewas;
+
   const nowIso = new Date().toISOString();
   const order: ConnectedOrder = {
     id: `ord-${randomUUID()}`,
@@ -741,9 +797,11 @@ export async function placeConnectedOrderAndNotify(
     dropPoint,
     officeAddress: input.deliveryType === "office" ? (input.officeAddress ?? "").trim() : "",
     deliveryContactPhone: normalizedContactPhone,
+    deliveryWindow,
+    requestedDeliveryTime,
     items: resolvedItems,
     foodTotalPesewas,
-    deliveryFeePesewas: db.settings.deliveryFeePesewas,
+    deliveryFeePesewas: orderDeliveryFeePesewas,
     paymentMode: input.paymentMode,
     momoConfirmed: input.paymentMode === "cash",
     vendorCashSettled: input.paymentMode === "momo",
@@ -762,6 +820,9 @@ export async function placeConnectedOrderAndNotify(
   };
 
   db.orders.unshift(order);
+  if (deliveryWindow === "outside_break") {
+    recalculateTodayOutsideBreakFees(db);
+  }
 
   // Alert only Admin-approved ("active") + Bonded couriers via mNotify BMS SMS
   const activeCouriers = getMergedCouriers(db, registeredAccounts).filter((courier) =>
@@ -769,7 +830,9 @@ export async function placeConnectedOrderAndNotify(
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
   const contactPart = order.deliveryContactPhone ? ` Contact: ${order.deliveryContactPhone}.` : "";
-  const smsMessage = `Chopify Alert ${order.orderNumber}: New order at ${order.vendorName} -> ${order.dropPoint}.${contactPart} Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Wait for Ready alert to pick up.`;
+  const windowPart =
+    deliveryWindow === "outside_break" ? ` [Outside break · ${requestedDeliveryTime}]` : "";
+  const smsMessage = `Chopify Alert ${order.orderNumber}: New order at ${order.vendorName} -> ${order.dropPoint}.${windowPart}${contactPart} Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Wait for Ready alert to pick up.`;
 
   const smsRes = await sendNotifySmsBatch({
     recipients: courierPhones,
@@ -780,7 +843,7 @@ export async function placeConnectedOrderAndNotify(
   const smsAlert = buildSmsDispatchAlert({
     orderId: order.id,
     orderNumber: order.orderNumber,
-    title: `New Order · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"})`,
+    title: `New Order · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"}${deliveryWindow === "outside_break" ? " · Outside Break" : ""})`,
     message: smsMessage,
     res: smsRes,
     createdAt: order.createdAt,
@@ -795,8 +858,8 @@ export async function placeConnectedOrderAndNotify(
     db,
     customerName,
     order.orderNumber,
-    `Order placed (${order.deliveryType === "office" ? "Office delivery" : "Handover point"})`,
-    `${order.dropPoint} · SMS alert dispatched to ${smsRes.recipientCount} approved courier(s) via ${smsRes.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
+    `Order placed (${order.deliveryType === "office" ? "Office delivery" : "Handover point"}${deliveryWindow === "outside_break" ? " · Outside break" : ""})`,
+    `${order.dropPoint} · Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)} · SMS alert dispatched to ${smsRes.recipientCount} approved courier(s) via ${smsRes.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
   );
 
   writeOpsDb(db);
@@ -846,6 +909,9 @@ export async function cancelCustomerConnectedOrder(
 
   order.status = "cancelled";
   order.updatedAt = new Date().toISOString();
+  if (order.deliveryWindow === "outside_break") {
+    recalculateTodayOutsideBreakFees(db);
+  }
   appendAudit(
     db,
     caller.account?.fullName || "Customer",
@@ -1694,6 +1760,10 @@ export async function updateAdminOrder(
     `Admin updated order (${order.status})`,
     input.reason?.trim() || `Assigned courier: ${order.assignedCourierName ?? "Unassigned"}`,
   );
+
+  if (order.deliveryWindow === "outside_break" && input.status === "cancelled") {
+    recalculateTodayOutsideBreakFees(db);
+  }
 
   if (previousStatus !== "ready" && order.status === "ready") {
     await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);

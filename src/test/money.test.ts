@@ -14,6 +14,8 @@ import {
   canAssignCodRun,
   calculateVendorStatement,
   isPriceParityWarning,
+  outsideBreakDeliveryFeePesewas,
+  isTimeInBreakWindow,
 } from "@/lib/money";
 import { BRAND_NAME, getVendorMenuSchedule, splitBrandParts } from "@/lib/catalog";
 import { resolveSubdomainRole } from "@/lib/portal";
@@ -34,9 +36,24 @@ describe("Chopify business rules", () => {
     expect(resolveSubdomainRole("admin.chopify.gh")).toBe("admin");
     expect(resolveSubdomainRole("chopify.gh")).toBe("customer");
   });
-  it("formats cedis with two decimals", () => expect(money(400)).toBe("GH¢4.00"));
-  it("keeps the fixed delivery fee at GH¢4.00 (400 pesewas)", () =>
-    expect(DELIVERY_FEE_PESEWAS).toBe(400));
+  it("formats cedis with two decimals", () => expect(money(500)).toBe("GH¢5.00"));
+  it("keeps the fixed delivery fee at GH¢5.00 (500 pesewas)", () =>
+    expect(DELIVERY_FEE_PESEWAS).toBe(500));
+  it("applies tiered outside-break delivery rates based on daily delivery count", () => {
+    expect(outsideBreakDeliveryFeePesewas(1)).toBe(800);
+    expect(outsideBreakDeliveryFeePesewas(3)).toBe(800);
+    expect(outsideBreakDeliveryFeePesewas(4)).toBe(700);
+    expect(outsideBreakDeliveryFeePesewas(6)).toBe(700);
+    expect(outsideBreakDeliveryFeePesewas(7)).toBe(600);
+    expect(outsideBreakDeliveryFeePesewas(12)).toBe(600);
+  });
+  it("detects whether a delivery time falls within the 12:00 PM – 1:00 PM break window", () => {
+    expect(isTimeInBreakWindow("12:00 PM")).toBe(true);
+    expect(isTimeInBreakWindow("12:30 PM")).toBe(true);
+    expect(isTimeInBreakWindow("1:00 PM")).toBe(true);
+    expect(isTimeInBreakWindow("11:30 AM")).toBe(false);
+    expect(isTimeInBreakWindow("1:30 PM")).toBe(false);
+  });
   it("keeps food subtotal separate from the cash delivery fee", () =>
     expect(
       foodSubtotal([
@@ -54,8 +71,8 @@ describe("Chopify business rules", () => {
   });
   it("calculates rider run service charges, delivery cash, and net earnings in pesewas", () => {
     expect(riderRunServiceCharge(12)).toBe(1800);
-    expect(riderRunDeliveryCash(12)).toBe(4800);
-    expect(riderNetEarnings(11)).toBe(2750);
+    expect(riderRunDeliveryCash(12)).toBe(6000);
+    expect(riderNetEarnings(11)).toBe(3850);
   });
   it("computes immutable rider ledger balance without allowing negatives", () => {
     expect(

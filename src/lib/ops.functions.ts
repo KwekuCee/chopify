@@ -31,6 +31,8 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       handoverPointId?: string | null;
       officeAddress?: string;
       deliveryContactPhone?: string;
+      deliveryWindow?: "break" | "outside_break";
+      requestedDeliveryTime?: string;
       customerName?: string;
       orderNumber?: string;
       handoverCode?: string;

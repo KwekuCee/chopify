@@ -624,7 +624,7 @@ async function findAccountsForLoginInStore(params: {
   isEmail: boolean;
   emailLower: string;
   normalizedPhone: string;
-}): Promise<StoredAccount[]> {
+}): Promise<{ matchingRole: StoredAccount[]; otherRoles: StoredAccount[] }> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) {
     const db = readDb();
@@ -634,10 +634,10 @@ async function findAccountsForLoginInStore(params: {
       }
       return Boolean(params.normalizedPhone) && a.phone === params.normalizedPhone;
     });
-    return [
-      ...matches.filter((a) => a.role === params.role),
-      ...matches.filter((a) => a.role !== params.role),
-    ];
+    return {
+      matchingRole: matches.filter((a) => a.role === params.role),
+      otherRoles: matches.filter((a) => a.role !== params.role),
+    };
   }
 
   const query = supabase
@@ -653,10 +653,10 @@ async function findAccountsForLoginInStore(params: {
     throw formatSupabaseDbError("portal_accounts", error);
   }
   const accounts = (data ?? []).map(mapPortalRowToStoredAccount);
-  return [
-    ...accounts.filter((a) => a.role === params.role),
-    ...accounts.filter((a) => a.role !== params.role),
-  ];
+  return {
+    matchingRole: accounts.filter((a) => a.role === params.role),
+    otherRoles: accounts.filter((a) => a.role !== params.role),
+  };
 }
 
 async function checkPhoneOrEmailConflict(params: {
@@ -1474,6 +1474,18 @@ export async function verifySmsOtp(input: {
   };
 }
 
+function formatRoleLabel(role: UserPortalRole): string {
+  if (role === "vendor") return "Vendor";
+  if (role === "courier") return "Courier";
+  return "Customer";
+}
+
+function formatRolePortalPath(role: UserPortalRole): string {
+  if (role === "vendor") return "/vendor";
+  if (role === "courier") return "/courier";
+  return "/account";
+}
+
 export async function signInWithPassword(input: {
   role: UserPortalRole;
   identifier: string;
@@ -1492,24 +1504,32 @@ export async function signInWithPassword(input: {
     throw new Error("Enter a valid registered Ghana phone number or email address.");
   }
 
-  const candidates = await findAccountsForLoginInStore({
+  const { matchingRole, otherRoles } = await findAccountsForLoginInStore({
     role: input.role,
     isEmail: isEmailLogin,
     emailLower,
     normalizedPhone,
   });
 
-  if (candidates.length === 0) {
-    throw new Error("No account found with that phone number or email. Please register first.");
+  if (matchingRole.length === 0) {
+    if (otherRoles.length > 0) {
+      const actualRole = otherRoles[0]!.role;
+      throw new Error(
+        `This account is registered as a ${formatRoleLabel(actualRole)}, not a ${formatRoleLabel(input.role)}. Please sign in on the ${formatRoleLabel(actualRole)} portal (${formatRolePortalPath(actualRole)}).`,
+      );
+    }
+    throw new Error(
+      `No ${formatRoleLabel(input.role).toLowerCase()} account found with that phone number or email. Please register first.`,
+    );
   }
 
-  const verifiedAccount = candidates.find(
+  const verifiedAccount = matchingRole.find(
     (candidate) =>
       Boolean(candidate.passwordHash) && verifySecret(input.password, candidate.passwordHash!),
   );
 
   if (!verifiedAccount) {
-    const anyWithoutPassword = candidates.some((c) => !c.passwordSet || !c.passwordHash);
+    const anyWithoutPassword = matchingRole.some((c) => !c.passwordSet || !c.passwordHash);
     if (anyWithoutPassword) {
       throw new Error(
         "Your temporary account does not have a password yet. Register with SMS OTP or set a password in My account.",
@@ -1581,7 +1601,7 @@ export async function getAccountFromToken(token: string | null | undefined): Pro
     return { role: "admin", adminUsername: "admin" };
   }
   const account = await findAccountByIdInStore(claims.sub);
-  if (!account) return null;
+  if (!account || account.role !== claims.role) return null;
   return { role: account.role, account: toPublicAccount(account) };
 }
 

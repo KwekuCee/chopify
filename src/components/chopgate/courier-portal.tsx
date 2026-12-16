@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -37,8 +38,6 @@ import {
   RIDER_MIN_ONLINE_PESEWAS,
   RIDER_MIN_TOPUP_PESEWAS,
   RIDER_SERVICE_CHARGE_PESEWAS,
-  riderNetEarnings,
-  riderRunDeliveryCash,
   riderRunServiceCharge,
   type RiderLedgerEntry,
 } from "@/lib/money";
@@ -75,6 +74,9 @@ type CourierDropOrder = {
   itemsSummary: string;
   paymentMode: "momo" | "cash";
   foodCashPesewas: number;
+  deliveryFeePesewas: number;
+  deliveryWindow: "break" | "outside_break";
+  requestedDeliveryTime: string;
   expectedCode: string;
   liveStatus: string;
   state: CourierOrderState;
@@ -84,8 +86,15 @@ type CourierDropOrder = {
 };
 
 export function CourierPortal() {
-  const { user, account, openAuthForRole, updateAccountProfile, courierTab, setCourierTab } =
-    useChopGate();
+  const {
+    user,
+    account,
+    openAuthForRole,
+    updateAccountProfile,
+    signOutSession,
+    courierTab,
+    setCourierTab,
+  } = useChopGate();
   const queryClient = useQueryClient();
   const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
@@ -137,6 +146,7 @@ export function CourierPortal() {
 
   const { data: courierData } = useQuery({
     queryKey: ["courier-portal-data", account?.id ?? "guest"],
+    enabled: isCourierAccount,
     queryFn: () => getCourierPortalDataFn(),
     refetchInterval: isCourierAccount ? 8_000 : false,
   });
@@ -217,6 +227,9 @@ export function CourierPortal() {
         itemsSummary: o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ") || "Lunch order",
         paymentMode: o.paymentMode,
         foodCashPesewas: o.paymentMode === "cash" ? o.foodTotalPesewas : 0,
+        deliveryFeePesewas: o.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS,
+        deliveryWindow: o.deliveryWindow ?? "break",
+        requestedDeliveryTime: o.requestedDeliveryTime ?? "",
         expectedCode: o.handoverCode,
         liveStatus: o.status,
         state:
@@ -269,6 +282,13 @@ export function CourierPortal() {
   );
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
+  const serviceChargePerDrop =
+    courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS;
+  const totalRunDeliveryCashPesewas = runOrders.reduce((s, o) => s + o.deliveryFeePesewas, 0);
+  const deliveredNetEarningsPesewas = deliveredOrders.reduce(
+    (s, o) => s + Math.max(0, o.deliveryFeePesewas - serviceChargePerDrop),
+    0,
+  );
   const visibleRunOrders = runOrders.filter((o) => {
     if (runFilter === "alerts") return !o.assignedCourierId;
     if (runFilter === "mine") {
@@ -561,6 +581,69 @@ export function CourierPortal() {
 
   const smsAlerts = courierData?.smsAlerts ?? [];
 
+  if (!isCourierAccount) {
+    return (
+      <div className="simple-page dashboard-page dashboard-courier">
+        <DashboardHero
+          tone="courier"
+          icon={Bike}
+          eyebrow="COURIER PORTAL · SIGN IN REQUIRED"
+          title="Courier Dispatch Portal"
+          description="Sign in with your courier account to view live order alerts, claim gate or office delivery runs, verify 4-digit handover codes, and manage your Courier Credit."
+        />
+
+        <section className="checkout-section mt-6">
+          <div className="section-heading">
+            <h2>
+              <Bike size={18} className="inline mr-2 text-primary" />
+              {account ? `Signed in as ${account.role}` : "Sign in to access courier dispatch"}
+            </h2>
+            <span className="subtle-tag">PRIVATE COURIER WORKSPACE</span>
+          </div>
+          <p className="small muted mb-4">
+            {account
+              ? `You are currently signed in as a ${account.role}. Sign out and switch to a Courier account to access dispatch runs and alerts.`
+              : "Live delivery runs, customer phone numbers, and courier payouts are only accessible after signing in to your courier account."}
+          </p>
+          <div className="ops-actions">
+            {account ? (
+              <button
+                type="button"
+                className="outline-button"
+                onClick={async () => {
+                  await signOutSession();
+                  openAuthForRole("courier", "signin");
+                }}
+              >
+                Switch to Courier account
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => openAuthForRole("courier", "signin")}
+                >
+                  Sign in as Courier
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => openAuthForRole("courier", "register")}
+                >
+                  Register as Courier
+                </button>
+              </>
+            )}
+            <Link to="/" className="outline-button">
+              Back to home
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="simple-page dashboard-page dashboard-courier">
       <DashboardHero
@@ -601,27 +684,6 @@ export function CourierPortal() {
           </button>
         </div>
       </DashboardHero>
-
-      {!isCourierAccount && (
-        <div className="portal-auth-banner">
-          <div>
-            <strong>
-              Sign in as a Courier to receive live ready-for-delivery SMS alerts &amp; claim runs
-            </strong>
-            <p>
-              Verify your name and phone number via SMS, complete Live Liveness + Ghana Card check,
-              and get approved by Admin before accepting orders.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="primary-button shrink-0"
-            onClick={() => openAuthForRole("courier")}
-          >
-            Sign in as Courier
-          </button>
-        </div>
-      )}
 
       {needsOnboarding && (
         <div className="preview-alert">
@@ -738,7 +800,7 @@ export function CourierPortal() {
           icon={Banknote}
           tone="neutral"
           label="Net earnings & cash cap"
-          value={money(riderNetEarnings(deliveredOrders.length))}
+          value={money(deliveredNetEarningsPesewas)}
           detail={`${cashCapRatio}% of ${money(effectiveCodCapPesewas)} active COD cap`}
         />
       </div>
@@ -1293,8 +1355,7 @@ export function CourierPortal() {
                 Live delivery runs &amp; incoming order alerts
               </h2>
               <span className="status-pill">
-                {pendingOrders.length} pending · {money(riderRunDeliveryCash(runOrders.length))}{" "}
-                fees
+                {pendingOrders.length} pending · {money(totalRunDeliveryCashPesewas)} fees
               </span>
             </div>
 
@@ -1310,7 +1371,8 @@ export function CourierPortal() {
               visibleRunOrders.map((order) => {
                 const usedAttempts = attempts[order.id] ?? 0;
                 const totalCashAtGate =
-                  DELIVERY_FEE_PESEWAS + (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
+                  order.deliveryFeePesewas +
+                  (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
                 const needsClaim = !order.assignedCourierId;
 
                 return (
@@ -1351,6 +1413,9 @@ export function CourierPortal() {
                         <span>
                           {order.deliveryType === "office" ? "Office Delivery:" : "Handover Point:"}{" "}
                           {order.dropPoint}
+                          {order.deliveryWindow === "outside_break"
+                            ? ` · Outside break (${order.requestedDeliveryTime || "Outside 12–1 PM"})`
+                            : ""}
                         </span>
                       </div>
                       {order.customerPhone && (
@@ -1374,7 +1439,10 @@ export function CourierPortal() {
 
                     <p className="small mt-2">
                       Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
-                      {money(DELIVERY_FEE_PESEWAS)} delivery fee
+                      {money(order.deliveryFeePesewas)}{" "}
+                      {order.deliveryWindow === "outside_break"
+                        ? "outside-break delivery fee"
+                        : "delivery fee"}
                       {order.paymentMode === "cash"
                         ? ` + ${money(order.foodCashPesewas)} vendor food cash`
                         : " · food paid via MoMo"}

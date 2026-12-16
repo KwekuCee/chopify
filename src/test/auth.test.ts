@@ -167,7 +167,7 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     });
     expect(emailLogin.account?.id).toBe(phoneLogin.account?.id);
 
-    // Register a vendor and confirm login succeeds even if modal defaults to customer role
+    // Register a vendor and a courier and verify logins are strictly role-isolated per portal
     const vendorSuffix = String(Date.now() + 7).slice(-7);
     const vendorPhone = `055${vendorSuffix}`;
     const vendorOtp = await requestSmsOtp({
@@ -205,13 +205,84 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
       },
     });
 
-    const vendorSignInFromDefaultTab = await signInWithPassword({
-      role: "customer",
+    const courierSuffix = String(Date.now() + 13).slice(-7);
+    const courierPhone = `024${courierSuffix}`;
+    const courierOtp = await requestSmsOtp({
+      role: "courier",
+      fullName: "Kojo Rider",
+      phone: courierPhone,
+    });
+    const courierTemp = await verifySmsOtp({
+      role: "courier",
+      fullName: "Kojo Rider",
+      phone: courierPhone,
+      code: courierOtp.previewCode!,
+    });
+    await saveAccountOnboarding(courierTemp.token, {
+      phone: courierPhone,
+      email: `kojo.rider+${courierSuffix}@example.com`,
+      newPassword: "CourierPassword!99",
+      courierProfile: {
+        vehicleType: "motorbike",
+        plateNumber: "M-25-GR 2026",
+        ghanaCardId: "GHA-222333444-5",
+        momoNumber: courierPhone,
+        guarantorName: "Ama Guarantor",
+        guarantorPhone: "0209998888",
+        preferredZone: "Parliament House",
+        orientationAccepted: true,
+      },
+    });
+
+    // Cross-role sign-in attempts must be rejected
+    await expect(
+      signInWithPassword({
+        role: "vendor",
+        identifier: courierPhone,
+        password: "CourierPassword!99",
+      }),
+    ).rejects.toThrow("registered as a Courier");
+
+    await expect(
+      signInWithPassword({
+        role: "courier",
+        identifier: vendorPhone,
+        password: "VendorPassword!99",
+      }),
+    ).rejects.toThrow("registered as a Vendor");
+
+    await expect(
+      signInWithPassword({
+        role: "customer",
+        identifier: vendorPhone,
+        password: "VendorPassword!99",
+      }),
+    ).rejects.toThrow("registered as a Vendor");
+
+    await expect(
+      signInWithPassword({
+        role: "vendor",
+        identifier: `0${phoneDigits}`,
+        password,
+      }),
+    ).rejects.toThrow("registered as a Customer");
+
+    // Matching-role logins succeed strictly with their respective role
+    const vendorSignIn = await signInWithPassword({
+      role: "vendor",
       identifier: vendorPhone,
       password: "VendorPassword!99",
     });
-    expect(vendorSignInFromDefaultTab.role).toBe("vendor");
-    expect(vendorSignInFromDefaultTab.account?.role).toBe("vendor");
+    expect(vendorSignIn.role).toBe("vendor");
+    expect(vendorSignIn.account?.role).toBe("vendor");
+
+    const courierSignIn = await signInWithPassword({
+      role: "courier",
+      identifier: courierPhone,
+      password: "CourierPassword!99",
+    });
+    expect(courierSignIn.role).toBe("courier");
+    expect(courierSignIn.account?.role).toBe("courier");
   });
 
   it("allows admin to sign in immediately again with the Authenticator 6-digit code after scanning QR", async () => {

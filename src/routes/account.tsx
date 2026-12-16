@@ -83,7 +83,9 @@ function Account() {
     }
   }, [account, user]);
 
-  const isSignedIn = Boolean(account || user);
+  const isCustomerAccount = account?.role === "customer" || (!account && Boolean(user));
+  const isWrongRole = Boolean(account && account.role !== "customer");
+  const isSignedIn = isCustomerAccount;
   const isTemporary = account ? account.onboardingStatus === "temporary" : false;
 
   const selectedHandoverName =
@@ -204,11 +206,33 @@ function Account() {
           )}
         </div>
         <p>
-          {isSignedIn
-            ? `Your account is connected (${activeRole} mode${account?.phone ? ` · ${account.phone}` : ""}).`
-            : "Sign in as a customer, vendor, or courier using SMS verification or Google."}
+          {isWrongRole && account
+            ? `You are currently signed in as a ${account.role}. This page is for Customer accounts.`
+            : isSignedIn
+              ? `Your customer account is connected (${activeRole} mode${account?.phone ? ` · ${account.phone}` : ""}).`
+              : "Sign in or register as a customer using your Ghana phone number, email, or Google."}
         </p>
-        {!isSignedIn ? (
+        {isWrongRole && account ? (
+          <div className="ops-actions mt-0 flex-wrap">
+            <Link
+              to={account.role === "vendor" ? "/vendor" : "/courier"}
+              className="primary-button"
+            >
+              {account.role === "vendor" ? <Store size={17} /> : <Bike size={17} />}
+              Go to {account.role === "vendor" ? "Vendor" : "Courier"} portal
+            </Link>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={async () => {
+                await signOutSession();
+                openAuthForRole("customer", "signin");
+              }}
+            >
+              Switch to Customer account
+            </button>
+          </div>
+        ) : !isSignedIn ? (
           <div className="ops-actions mt-0 flex-wrap">
             <button
               type="button"
@@ -240,7 +264,7 @@ function Account() {
         )}
       </div>
 
-      {account && (
+      {account && account.role === "customer" && (
         <section className="checkout-section">
           <div className="section-heading">
             <h2>Account setup, password &amp; delivery preferences</h2>
@@ -375,41 +399,18 @@ function Account() {
           <span className="subtle-tag">VENDOR · COURIER</span>
         </div>
         <p className="small muted">
-          Are you a kitchen partner or dispatch courier? Open your portal or sign in with your role
-          below.
+          Are you a kitchen partner or dispatch courier? Vendor and courier sign-in each happen on
+          their dedicated portal below.
         </p>
         <div className="ops-actions flex-wrap">
-          {isSignedIn ? (
-            <>
-              <Link to="/vendor" className="outline-button">
-                <Store size={16} />
-                Open Vendor portal
-              </Link>
-              <Link to="/courier" className="outline-button">
-                <Bike size={16} />
-                Open Courier portal
-              </Link>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={() => openAuthForRole("vendor")}
-              >
-                <Store size={16} />
-                Vendor login
-              </button>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={() => openAuthForRole("courier")}
-              >
-                <Bike size={16} />
-                Courier login
-              </button>
-            </>
-          )}
+          <Link to="/vendor" className="outline-button">
+            <Store size={16} />
+            Open Vendor portal
+          </Link>
+          <Link to="/courier" className="outline-button">
+            <Bike size={16} />
+            Open Courier portal
+          </Link>
         </div>
       </section>
 
