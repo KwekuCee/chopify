@@ -135,6 +135,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isSignedInCourier = account?.role === "courier";
   const isSignedInCustomer = account?.role === "customer" || (!account && Boolean(user));
   const isCustomerPath = !isAdminPath && !isCourierPath && !isVendorPath;
+  const showSidebar = isAdminPath
+    ? adminAuthenticated
+    : isCourierPath
+      ? isSignedInCourier
+      : isVendorPath
+        ? isSignedInVendor
+        : isSignedInCustomer;
 
   const activeHandoverPoints = publicOps?.handoverPoints ?? [];
   const primaryHandoverLabel = activeHandoverPoints[0]?.name ?? PILOT_SITE;
@@ -178,81 +185,81 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-shell">
-      {isAdminPath ? (
-        <aside className="sidebar sidebar-admin">
-          <div className="brand">
-            <span className="brand-icon">
-              <ShieldCheck size={22} />
-            </span>
-            {brand.primary}
-            {brand.accent && <span>{brand.accent}</span>}
-            <span className="brand-dot">.</span>
-          </div>
-          <div className="sidebar-label">COORDINATOR OPS CONSOLE</div>
-          <nav className="main-nav" aria-label="Admin navigation">
-            {ADMIN_NAV_GROUPS.map((group) => (
-              <div key={group.title} className="space-y-1">
-                <div className="sidebar-group-title">{group.title}</div>
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className={adminTab === item.key ? "active" : ""}
-                      onClick={() => setAdminTab(item.key)}
-                    >
-                      <Icon size={18} />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
-
-          <div className="sidebar-bottom">
-            <div className="lunch-note mb-3">
-              <span className="note-icon">
-                <MapPin size={20} />
+      {showSidebar &&
+        (isAdminPath ? (
+          <aside className="sidebar sidebar-admin">
+            <div className="brand">
+              <span className="brand-icon">
+                <ShieldCheck size={22} />
               </span>
-              <h3>
-                {activeHandoverPoints.length} handover point
-                {activeHandoverPoints.length === 1 ? "" : "s"}
-              </h3>
-              <p>
-                {slotOpen ? "Sitting day slot OPEN" : "Recess · Slots CLOSED"}
-                <br />
-                {allowOfficeDelivery ? "Office delivery active" : "Gate-only handover"}
-              </p>
+              {brand.primary}
+              {brand.accent && <span>{brand.accent}</span>}
+              <span className="brand-dot">.</span>
             </div>
-            <button
-              type="button"
-              className="outline-button w-full"
-              onClick={async () => {
-                await signOutSession();
-                toast.success("Admin session locked.");
-              }}
-            >
-              <LogOut size={15} />
-              Lock admin session
-            </button>
-          </div>
-        </aside>
-      ) : isCourierPath ? (
-        <aside className="sidebar portal-sidebar">
-          <div className="brand">
-            <span className="brand-icon">
-              <Bike size={22} />
-            </span>
-            {brand.primary}
-            {brand.accent && <span>{brand.accent}</span>}
-            <span className="brand-dot">.</span>
-          </div>
-          <div className="sidebar-label">COURIER DISPATCH PORTAL</div>
-          <nav className="main-nav" aria-label="Courier navigation">
-            {isSignedInCourier ? (
-              COURIER_NAV_ITEMS.map((item) => {
+            <div className="sidebar-label">COORDINATOR OPS CONSOLE</div>
+            <nav className="main-nav" aria-label="Admin navigation">
+              {ADMIN_NAV_GROUPS.map((group) => (
+                <div key={group.title} className="space-y-1">
+                  <div className="sidebar-group-title">{group.title}</div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className={adminTab === item.key ? "active" : ""}
+                        onClick={() => setAdminTab(item.key)}
+                      >
+                        <Icon size={18} />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+
+            <div className="sidebar-bottom">
+              <div className="lunch-note mb-3">
+                <span className="note-icon">
+                  <MapPin size={20} />
+                </span>
+                <h3>
+                  {activeHandoverPoints.length} handover point
+                  {activeHandoverPoints.length === 1 ? "" : "s"}
+                </h3>
+                <p>
+                  {slotOpen ? "Sitting day slot OPEN" : "Recess · Slots CLOSED"}
+                  <br />
+                  {allowOfficeDelivery ? "Office delivery active" : "Gate-only handover"}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="outline-button w-full"
+                onClick={async () => {
+                  await signOutSession();
+                  toast.success("Admin session locked.");
+                }}
+              >
+                <LogOut size={15} />
+                Lock admin session
+              </button>
+            </div>
+          </aside>
+        ) : isCourierPath ? (
+          <aside className="sidebar portal-sidebar">
+            <div className="brand">
+              <span className="brand-icon">
+                <Bike size={22} />
+              </span>
+              {brand.primary}
+              {brand.accent && <span>{brand.accent}</span>}
+              <span className="brand-dot">.</span>
+            </div>
+            <div className="sidebar-label">COURIER DISPATCH PORTAL</div>
+            <nav className="main-nav" aria-label="Courier navigation">
+              {COURIER_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
@@ -265,26 +272,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <span>{item.label}</span>
                   </button>
                 );
-              })
-            ) : (
-              <Link to="/">
-                <Home size={19} />
-                <span>Back to home</span>
-              </Link>
-            )}
-          </nav>
+              })}
+            </nav>
 
-          <div className="sidebar-bottom">
-            <div className="lunch-note">
-              <span className="note-icon">
-                <Smartphone size={21} />
-              </span>
-              <h3>Instant SMS alerts</h3>
-              <p>
-                New customer orders trigger an SMS dispatch alert directly to registered courier
-                phones.
-              </p>
-              {isSignedInCourier && (
+            <div className="sidebar-bottom">
+              <div className="lunch-note">
+                <span className="note-icon">
+                  <Smartphone size={21} />
+                </span>
+                <h3>Instant SMS alerts</h3>
+                <p>
+                  New customer orders trigger an SMS dispatch alert directly to registered courier
+                  phones.
+                </p>
                 <button
                   type="button"
                   className="text-button p-0 text-xs"
@@ -292,9 +292,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 >
                   Open SMS inbox <ArrowUpRight size={14} />
                 </button>
-              )}
-            </div>
-            {isSignedInCourier ? (
+              </div>
               <button
                 type="button"
                 className="outline-button w-full"
@@ -306,40 +304,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <LogOut size={15} />
                 Sign out
               </button>
-            ) : (
-              <div className="grid gap-2">
-                <button
-                  type="button"
-                  className="primary-button w-full"
-                  onClick={() => openAuthForRole("courier", "signin")}
-                >
-                  Sign in
-                </button>
-                <button
-                  type="button"
-                  className="outline-button w-full"
-                  onClick={() => openAuthForRole("courier", "register")}
-                >
-                  Register
-                </button>
-              </div>
-            )}
-          </div>
-        </aside>
-      ) : isVendorPath ? (
-        <aside className="sidebar portal-sidebar">
-          <div className="brand">
-            <span className="brand-icon">
-              <ChefHat size={22} />
-            </span>
-            {brand.primary}
-            {brand.accent && <span>{brand.accent}</span>}
-            <span className="brand-dot">.</span>
-          </div>
-          <div className="sidebar-label">VENDOR KITCHEN PORTAL</div>
-          <nav className="main-nav" aria-label="Vendor navigation">
-            {isSignedInVendor ? (
-              VENDOR_NAV_ITEMS.map((item) => {
+            </div>
+          </aside>
+        ) : isVendorPath ? (
+          <aside className="sidebar portal-sidebar">
+            <div className="brand">
+              <span className="brand-icon">
+                <ChefHat size={22} />
+              </span>
+              {brand.primary}
+              {brand.accent && <span>{brand.accent}</span>}
+              <span className="brand-dot">.</span>
+            </div>
+            <div className="sidebar-label">VENDOR KITCHEN PORTAL</div>
+            <nav className="main-nav" aria-label="Vendor navigation">
+              {VENDOR_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
@@ -352,26 +331,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <span>{item.label}</span>
                   </button>
                 );
-              })
-            ) : (
-              <Link to="/">
-                <Home size={19} />
-                <span>Back to home</span>
-              </Link>
-            )}
-          </nav>
+              })}
+            </nav>
 
-          <div className="sidebar-bottom">
-            <div className="lunch-note">
-              <span className="note-icon">
-                <Store size={21} />
-              </span>
-              <h3>Kitchen &amp; Pickup</h3>
-              <p>
-                Keep your menu current before {publicOps?.settings.cutoffLabel ?? "11:30 AM"} and
-                keep your pickup street address up to date.
-              </p>
-              {isSignedInVendor && (
+            <div className="sidebar-bottom">
+              <div className="lunch-note">
+                <span className="note-icon">
+                  <Store size={21} />
+                </span>
+                <h3>Kitchen &amp; Pickup</h3>
+                <p>
+                  Keep your menu current before {publicOps?.settings.cutoffLabel ?? "11:30 AM"} and
+                  keep your pickup street address up to date.
+                </p>
                 <button
                   type="button"
                   className="text-button p-0 text-xs"
@@ -379,9 +351,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 >
                   Manage shop profile <ArrowUpRight size={14} />
                 </button>
-              )}
-            </div>
-            {isSignedInVendor ? (
+              </div>
               <button
                 type="button"
                 className="outline-button w-full"
@@ -394,174 +364,172 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <LogOut size={15} />
                 Sign out
               </button>
+            </div>
+          </aside>
+        ) : (
+          <aside className="sidebar">
+            <Link to="/" className="brand">
+              <span className="brand-icon">
+                <Utensils size={22} />
+              </span>
+              {brand.primary}
+              {brand.accent && <span>{brand.accent}</span>}
+              <span className="brand-dot">.</span>
+            </Link>
+            <div className="sidebar-label">YOUR LUNCH, SORTED.</div>
+            <nav className="main-nav" aria-label="Customer navigation">
+              <Link to="/" className={path === "/" || path.startsWith("/vendors") ? "active" : ""}>
+                <Home size={20} />
+                Home
+              </Link>
+              <Link to="/orders" className={path === "/orders" ? "active" : ""}>
+                <ReceiptText size={20} />
+                My orders
+              </Link>
+              <Link to="/account" className={path === "/account" ? "active" : ""}>
+                <UserRound size={20} />
+                My account
+              </Link>
+            </nav>
+
+            <div className="sidebar-bottom">
+              <div className="lunch-note">
+                <span className="note-icon">
+                  <Utensils size={23} />
+                </span>
+                <h3>
+                  A little less walking.
+                  <br />A lot more lunch.
+                </h3>
+                <p>
+                  Local favourites.
+                  <br />
+                  Right at your gate or office.
+                </p>
+                <Link to="/how-it-works">
+                  How {BRAND_NAME} works <ArrowUpRight size={15} />
+                </Link>
+              </div>
+              <Link className="support-link" to="/help">
+                <Headphones size={19} />
+                Need a hand?
+                <ArrowUpRight size={15} />
+              </Link>
+              <span className="sidebar-copy">Made for your lunch break.</span>
+            </div>
+          </aside>
+        ))}
+
+      <div
+        className={`workspace${
+          isAdminPath ? " workspace-admin" : !showSidebar ? " workspace-standalone" : ""
+        }`}
+      >
+        <header className="topbar">
+          <div className="topbar-left">
+            {!showSidebar && (
+              <Link to="/" className="brand topbar-brand">
+                <span className="brand-icon">
+                  <Utensils size={20} />
+                </span>
+                {brand.primary}
+                {brand.accent && <span>{brand.accent}</span>}
+                <span className="brand-dot">.</span>
+              </Link>
+            )}
+            {isAdminPath ? (
+              <div className="location-wrap">
+                <div className="location-button">
+                  <span className="location-icon">
+                    <ShieldCheck size={20} />
+                  </span>
+                  <span>
+                    <small>OPERATIONS CONTROL</small>
+                    <strong>
+                      {slotOpen ? "Sitting day active" : "Recess / Closed"}{" "}
+                      <span>
+                        · {activeHandoverPoints.length} handover point
+                        {activeHandoverPoints.length === 1 ? "" : "s"}
+                      </span>
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            ) : isCourierPath ? (
+              <div className="location-wrap">
+                <div className="location-button">
+                  <span className="location-icon">
+                    <Bike size={20} />
+                  </span>
+                  <span>
+                    <small>COURIER DISPATCH ZONE</small>
+                    <strong>
+                      {primaryHandoverLabel}{" "}
+                      <span>{allowOfficeDelivery ? "· + Office drops" : "· Gate drops"}</span>
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            ) : isVendorPath ? (
+              <div className="location-wrap">
+                <div className="location-button">
+                  <span className="location-icon">
+                    <ChefHat size={20} />
+                  </span>
+                  <span>
+                    <small>VENDOR KITCHEN PORTAL</small>
+                    <strong>
+                      {account?.vendorProfile?.shopName || "Partner Kitchens"}{" "}
+                      <span>· {publicOps?.settings.handoverLabel ?? "12:30 PM"} batch</span>
+                    </strong>
+                  </span>
+                </div>
+              </div>
             ) : (
-              <div className="grid gap-2">
-                <button
-                  type="button"
-                  className="primary-button w-full"
-                  onClick={() => openAuthForRole("vendor", "signin")}
-                >
-                  Sign in
+              <div className="location-wrap">
+                <button className="location-button" onClick={() => setLocation(!location)}>
+                  <span className="location-icon">
+                    <MapPin size={20} />
+                  </span>
+                  <span>
+                    <small>AVAILABLE HANDOVER POINTS</small>
+                    <strong>
+                      {primaryHandoverLabel}{" "}
+                      <span>
+                        {activeHandoverPoints.length > 1
+                          ? `· +${activeHandoverPoints.length - 1} more`
+                          : allowOfficeDelivery
+                            ? "· or Office delivery"
+                            : ""}
+                      </span>
+                    </strong>
+                  </span>
+                  <ChevronDown size={16} />
                 </button>
-                <button
-                  type="button"
-                  className="outline-button w-full"
-                  onClick={() => openAuthForRole("vendor", "register")}
-                >
-                  Register
-                </button>
+                {location && (
+                  <div className="location-popover">
+                    <strong>Active delivery &amp; handover points</strong>
+                    <ul className="mt-2 space-y-1.5 text-xs">
+                      {activeHandoverPoints.map((hp) => (
+                        <li key={hp.id} className="border-b border-border pb-1.5 last:border-b-0">
+                          <span className="font-semibold text-foreground block">{hp.name}</span>
+                          <span className="muted block">{hp.instructions}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {allowOfficeDelivery && (
+                      <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-primary">
+                        <Building2 size={14} className="mt-0.5 shrink-0" />
+                        <span>
+                          Office delivery available at checkout (enter building, floor &amp; phone).
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
-        </aside>
-      ) : (
-        <aside className="sidebar">
-          <Link to="/" className="brand">
-            <span className="brand-icon">
-              <Utensils size={22} />
-            </span>
-            {brand.primary}
-            {brand.accent && <span>{brand.accent}</span>}
-            <span className="brand-dot">.</span>
-          </Link>
-          <div className="sidebar-label">YOUR LUNCH, SORTED.</div>
-          <nav className="main-nav" aria-label="Customer navigation">
-            <Link to="/" className={path === "/" || path.startsWith("/vendors") ? "active" : ""}>
-              <Home size={20} />
-              Home
-            </Link>
-            <Link to="/orders" className={path === "/orders" ? "active" : ""}>
-              <ReceiptText size={20} />
-              My orders
-            </Link>
-            <Link to="/account" className={path === "/account" ? "active" : ""}>
-              <UserRound size={20} />
-              My account
-            </Link>
-          </nav>
-
-          <div className="sidebar-bottom">
-            <div className="lunch-note">
-              <span className="note-icon">
-                <Utensils size={23} />
-              </span>
-              <h3>
-                A little less walking.
-                <br />A lot more lunch.
-              </h3>
-              <p>
-                Local favourites.
-                <br />
-                Right at your gate or office.
-              </p>
-              <Link to="/how-it-works">
-                How {BRAND_NAME} works <ArrowUpRight size={15} />
-              </Link>
-            </div>
-            <Link className="support-link" to="/help">
-              <Headphones size={19} />
-              Need a hand?
-              <ArrowUpRight size={15} />
-            </Link>
-            <span className="sidebar-copy">Made for your lunch break.</span>
-          </div>
-        </aside>
-      )}
-
-      <div className={`workspace${isAdminPath ? " workspace-admin" : ""}`}>
-        <header className="topbar">
-          {isAdminPath ? (
-            <div className="location-wrap">
-              <div className="location-button">
-                <span className="location-icon">
-                  <ShieldCheck size={20} />
-                </span>
-                <span>
-                  <small>OPERATIONS CONTROL</small>
-                  <strong>
-                    {slotOpen ? "Sitting day active" : "Recess / Closed"}{" "}
-                    <span>
-                      · {activeHandoverPoints.length} handover point
-                      {activeHandoverPoints.length === 1 ? "" : "s"}
-                    </span>
-                  </strong>
-                </span>
-              </div>
-            </div>
-          ) : isCourierPath ? (
-            <div className="location-wrap">
-              <div className="location-button">
-                <span className="location-icon">
-                  <Bike size={20} />
-                </span>
-                <span>
-                  <small>COURIER DISPATCH ZONE</small>
-                  <strong>
-                    {primaryHandoverLabel}{" "}
-                    <span>{allowOfficeDelivery ? "· + Office drops" : "· Gate drops"}</span>
-                  </strong>
-                </span>
-              </div>
-            </div>
-          ) : isVendorPath ? (
-            <div className="location-wrap">
-              <div className="location-button">
-                <span className="location-icon">
-                  <ChefHat size={20} />
-                </span>
-                <span>
-                  <small>VENDOR KITCHEN PORTAL</small>
-                  <strong>
-                    {account?.vendorProfile?.shopName || "Partner Kitchens"}{" "}
-                    <span>· {publicOps?.settings.handoverLabel ?? "12:30 PM"} batch</span>
-                  </strong>
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="location-wrap">
-              <button className="location-button" onClick={() => setLocation(!location)}>
-                <span className="location-icon">
-                  <MapPin size={20} />
-                </span>
-                <span>
-                  <small>AVAILABLE HANDOVER POINTS</small>
-                  <strong>
-                    {primaryHandoverLabel}{" "}
-                    <span>
-                      {activeHandoverPoints.length > 1
-                        ? `· +${activeHandoverPoints.length - 1} more`
-                        : allowOfficeDelivery
-                          ? "· or Office delivery"
-                          : ""}
-                    </span>
-                  </strong>
-                </span>
-                <ChevronDown size={16} />
-              </button>
-              {location && (
-                <div className="location-popover">
-                  <strong>Active delivery &amp; handover points</strong>
-                  <ul className="mt-2 space-y-1.5 text-xs">
-                    {activeHandoverPoints.map((hp) => (
-                      <li key={hp.id} className="border-b border-border pb-1.5 last:border-b-0">
-                        <span className="font-semibold text-foreground block">{hp.name}</span>
-                        <span className="muted block">{hp.instructions}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  {allowOfficeDelivery && (
-                    <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-primary">
-                      <Building2 size={14} className="mt-0.5 shrink-0" />
-                      <span>
-                        Office delivery available at checkout (enter building, floor &amp; phone).
-                      </span>
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
 
           <div className="topbar-actions">
             <span className="pilot-tag">
@@ -667,6 +635,26 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       </span>
                     </div>
                   </DropdownMenuItem>
+                  {isCustomerPath && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">
+                        Partner portals
+                      </DropdownMenuLabel>
+                      <DropdownMenuItem asChild className="cursor-pointer py-2">
+                        <Link to="/vendor">
+                          <Store size={15} />
+                          <span>Vendor portal</span>
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild className="cursor-pointer py-2">
+                        <Link to="/courier">
+                          <Bike size={15} />
+                          <span>Courier portal</span>
+                        </Link>
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

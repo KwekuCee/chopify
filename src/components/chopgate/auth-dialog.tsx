@@ -368,16 +368,39 @@ export function AuthDialog() {
   return (
     <Dialog open={authOpen} onOpenChange={setAuthOpen}>
       <DialogContent className="auth-dialog">
-        <div className="brand-icon">
-          <RoleIcon size={24} />
+        <div className="flex items-center gap-3 pr-7">
+          <div className="brand-icon shrink-0 mb-0">
+            <RoleIcon size={20} />
+          </div>
+          <div className="min-w-0">
+            <DialogTitle>{currentRole.title}</DialogTitle>
+          </div>
         </div>
-        <div className="role-switcher" aria-label="Portal account type">
-          <span className="role-pill selected">
-            <RoleIcon size={14} />
-            {currentRole.label} portal
-          </span>
+        <div className="role-switcher" aria-label="Choose account portal">
+          {ROLE_OPTIONS.map((option) => {
+            const Icon = option.icon;
+            const isCurrent = option.role === lockedPortalRole;
+            if (isCurrent) {
+              return (
+                <span key={option.role} className="role-pill selected" aria-current="page">
+                  <Icon size={13} />
+                  {option.label}
+                </span>
+              );
+            }
+            return (
+              <Link
+                key={option.role}
+                to={option.route}
+                className="role-pill"
+                onClick={() => setAuthOpen(false)}
+              >
+                <Icon size={13} />
+                {option.label}
+              </Link>
+            );
+          })}
         </div>
-        <DialogTitle>{currentRole.title}</DialogTitle>
         <DialogDescription>
           {authMode === "signin" ? currentRole.signInDescription : currentRole.registerDescription}
         </DialogDescription>
@@ -627,28 +650,7 @@ export function AuthDialog() {
           </svg>
           Continue with Google
         </button>
-        <p className="small muted">{currentRole.note}</p>
-        <p className="small muted text-center">
-          {lockedPortalRole === "customer" ? (
-            <>
-              Partner?{" "}
-              <Link to="/vendor" className="underline" onClick={() => setAuthOpen(false)}>
-                Vendor portal
-              </Link>{" "}
-              ·{" "}
-              <Link to="/courier" className="underline" onClick={() => setAuthOpen(false)}>
-                Courier portal
-              </Link>
-            </>
-          ) : (
-            <>
-              Customer account?{" "}
-              <Link to="/account" className="underline" onClick={() => setAuthOpen(false)}>
-                Go to Customer sign-in
-              </Link>
-            </>
-          )}
-        </p>
+        <p className="small muted leading-snug">{currentRole.note}</p>
       </DialogContent>
     </Dialog>
   );

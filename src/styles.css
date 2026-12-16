@@ -312,6 +312,24 @@ p {
   padding: 0 38px;
   gap: 14px;
 }
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+.topbar-brand {
+  font-size: 21px;
+  padding-right: 20px;
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.topbar-brand .brand-icon {
+  width: 32px;
+  height: 34px;
+  border-radius: 9px;
+  margin-right: 8px;
+}
 .location-button {
   display: flex;
   align-items: center;
@@ -1669,12 +1687,15 @@ p {
   max-width: 720px;
 }
 .auth-dialog {
-  padding: 30px;
+  padding: 24px;
   border-radius: 16px !important;
-  gap: 18px;
+  gap: 14px;
+  max-height: min(88dvh, 720px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .auth-dialog .brand-icon {
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 .auth-dialog .outline-button,
 .auth-dialog .google-button {
@@ -1698,6 +1719,11 @@ p {
   color: var(--muted-foreground);
   font-size: 11px;
   font-weight: 600;
+}
+a.role-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: color-mix(in oklch, var(--secondary) 65%, var(--card));
 }
 .auth-mode-switch {
   display: grid;
@@ -2351,6 +2377,9 @@ p {
     height: 77px;
     padding: 0 18px;
   }
+  .topbar-brand {
+    display: none;
+  }
   .location-icon {
     width: 33px;
     height: 33px;
@@ -2375,7 +2404,7 @@ p {
     align-items: flex-start;
   }
   .role-switcher {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .sign-in-button {
     font-size: 11px;
@@ -2741,8 +2770,25 @@ p {
     padding: 12px 6px;
   }
   .auth-dialog {
-    width: calc(100% - 36px);
-    padding: 26px;
+    width: calc(100% - 32px);
+    max-width: 400px;
+    max-height: calc(100dvh - 48px);
+    padding: 18px 16px;
+    gap: 11px;
+  }
+  .auth-dialog .brand-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .auth-dialog .auth-text-input,
+  .auth-dialog .auth-phone input,
+  .auth-dialog .auth-phone span {
+    padding: 9px 11px;
+  }
+  .auth-dialog .primary-button,
+  .auth-dialog .google-button {
+    height: 40px;
+    font-size: 13px;
   }
   .account-row {
     flex-wrap: wrap;
@@ -2777,7 +2823,11 @@ p {
   border: 1px solid color-mix(in oklch, var(--dashboard-hero-foreground) 10%, transparent);
   border-radius: 22px;
   background:
-    radial-gradient(circle at 88% 12%, color-mix(in oklch, var(--dashboard-gold) 22%, transparent), transparent 32%),
+    radial-gradient(
+      circle at 88% 12%,
+      color-mix(in oklch, var(--dashboard-gold) 22%, transparent),
+      transparent 32%
+    ),
     linear-gradient(125deg, var(--dashboard-ink), var(--dashboard-ink-soft));
   color: var(--dashboard-hero-foreground);
   box-shadow: var(--shadow-dashboard);
@@ -3019,7 +3069,11 @@ p {
 .dashboard-page .ops-order {
   border-color: var(--dashboard-line);
   border-radius: 16px;
-  background: linear-gradient(120deg, var(--card), color-mix(in oklch, var(--dashboard-surface) 35%, var(--card)));
+  background: linear-gradient(
+    120deg,
+    var(--card),
+    color-mix(in oklch, var(--dashboard-surface) 35%, var(--card))
+  );
 }
 .dashboard-page .ops-order + .ops-order {
   margin-top: 14px;
@@ -3104,7 +3158,11 @@ p {
   flex: 1;
 }
 .account-partner-panel {
-  background: linear-gradient(120deg, var(--card), color-mix(in oklch, var(--dashboard-surface) 45%, var(--card)));
+  background: linear-gradient(
+    120deg,
+    var(--card),
+    color-mix(in oklch, var(--dashboard-surface) 45%, var(--card))
+  );
 }
 .admin-login-page {
   max-width: 790px;
@@ -3231,7 +3289,10 @@ p {
   color: var(--muted-foreground);
   font-size: 11px;
   font-weight: 600;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
 
 .weekday-chip.selected {
@@ -3305,4 +3366,3 @@ p {
     display: none !important;
   }
 }
-
