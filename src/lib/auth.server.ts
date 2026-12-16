@@ -243,6 +243,53 @@ function readOpsSenderIdFallback(): string {
   }
 }
 
+const DEFAULT_MNOTIFY_BMS_URL = "https://api.mnotify.com/api/sms/quick";
+
+function normalizeMnotifyEndpoint(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return DEFAULT_MNOTIFY_BMS_URL;
+    }
+    const host = parsed.hostname.toLowerCase();
+    // Block loopback/private hosts
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host === "169.254.169.254"
+    ) {
+      return DEFAULT_MNOTIFY_BMS_URL;
+    }
+
+    // Redirect mNotify/BMS web portals or incomplete API paths to the official v2 Quick SMS endpoint
+    const isPortalHost =
+      host === "bms.africa" ||
+      host === "www.bms.africa" ||
+      host === "app.bms.africa" ||
+      host === "bms.mnotify.com";
+    const normalizedPath = parsed.pathname.replace(/\/+$/, "");
+    const isIncompleteApiPath =
+      host === "api.mnotify.com" &&
+      (normalizedPath === "" || normalizedPath === "/api" || normalizedPath === "/api/sms");
+
+    if (isPortalHost || isIncompleteApiPath) {
+      return DEFAULT_MNOTIFY_BMS_URL;
+    }
+
+    if (host === "api.mnotify.com") {
+      parsed.protocol = "https:";
+    }
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return DEFAULT_MNOTIFY_BMS_URL;
+  }
+}
+
 function resolveMnotifyBmsConfig(senderOverride?: string) {
   const apiKey =
     cleanEnvSecret(process.env["MNOTIFY_BMS_API_KEY"]) ||
@@ -258,16 +305,8 @@ function resolveMnotifyBmsConfig(senderOverride?: string) {
   const rawUrl =
     cleanEnvSecret(process.env["MNOTIFY_BMS_URL"]) ||
     cleanEnvSecret(process.env["NOTIFY_API_URL"]) ||
-    "https://api.mnotify.com/api/sms/quick";
-  let baseUrl = "https://api.mnotify.com/api/sms/quick";
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      baseUrl = parsed.toString();
-    }
-  } catch {
-    // Keep default mNotify BMS v2 endpoint
-  }
+    DEFAULT_MNOTIFY_BMS_URL;
+  const baseUrl = normalizeMnotifyEndpoint(rawUrl);
   return { apiKey, senderId, baseUrl };
 }
 
@@ -277,6 +316,8 @@ type MnotifyRawPayload = {
   message?: string;
   error?: string;
   errors?: Record<string, unknown>;
+  balance?: number | string;
+  bonus?: number | string;
   summary?: {
     _id?: string;
     credit_left?: number;
@@ -316,8 +357,8 @@ function extractMnotifyError(
   return `mNotify BMS (${status}) could not send SMS. Check your API key, credits, and approved Sender ID.`;
 }
 
-async function postMnotifyQuickSms(
-  baseUrl: string,
+async function executeMnotifyPost(
+  endpointUrl: string,
   apiKey: string,
   body: Record<string, unknown>,
 ): Promise<{
@@ -326,7 +367,7 @@ async function postMnotifyQuickSms(
   payload: MnotifyRawPayload | null;
   rawText: string;
 }> {
-  const url = new URL(baseUrl);
+  const url = new URL(endpointUrl);
   url.searchParams.set("key", apiKey);
 
   const response = await fetch(url.toString(), {
@@ -358,6 +399,27 @@ async function postMnotifyQuickSms(
     payload,
     rawText,
   };
+}
+
+async function postMnotifyQuickSms(
+  baseUrl: string,
+  apiKey: string,
+  body: Record<string, unknown>,
+): Promise<{
+  ok: boolean;
+  status: number;
+  payload: MnotifyRawPayload | null;
+  rawText: string;
+}> {
+  const first = await executeMnotifyPost(baseUrl, apiKey, body);
+  if (
+    !first.ok &&
+    (first.status === 405 || first.status === 404) &&
+    baseUrl !== DEFAULT_MNOTIFY_BMS_URL
+  ) {
+    return executeMnotifyPost(DEFAULT_MNOTIFY_BMS_URL, apiKey, body);
+  }
+  return first;
 }
 
 function hashSecret(value: string, salt = randomBytes(16).toString("hex")): string {
@@ -582,6 +644,53 @@ export async function checkMnotifySenderStatus(
     status: payload?.summary?.status || "Checked",
     isOtp: Boolean(payload?.summary?.is_otp),
     message: payload?.message || "Sender ID status retrieved from mNotify BMS.",
+  };
+}
+
+export async function checkMnotifySmsBalance(token: string | null | undefined): Promise<{
+  configured: boolean;
+  balance: number | null;
+  bonus: number | null;
+  message: string;
+}> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role !== "admin") {
+    throw new Error("Admin authentication required.");
+  }
+  const cfg = resolveMnotifyBmsConfig();
+  if (!cfg.apiKey) {
+    return {
+      configured: false,
+      balance: null,
+      bonus: null,
+      message: "Set MNOTIFY_BMS_API_KEY (or NOTIFY_API_KEY) in Environment Secrets first.",
+    };
+  }
+
+  const url = new URL("https://api.mnotify.com/api/balance/sms");
+  url.searchParams.set("key", cfg.apiKey);
+
+  const response = await fetch(url.toString(), {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const rawText = await response.text();
+  let payload: MnotifyRawPayload | null = null;
+  try {
+    payload = JSON.parse(rawText) as MnotifyRawPayload;
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok || payload?.status === "error" || payload?.error) {
+    throw new Error(extractMnotifyError(payload, rawText, response.status));
+  }
+
+  return {
+    configured: true,
+    balance: payload?.balance !== undefined ? Number(payload.balance) : null,
+    bonus: payload?.bonus !== undefined ? Number(payload.bonus) : null,
+    message: payload?.message || "mNotify SMS wallet balance retrieved.",
   };
 }
 

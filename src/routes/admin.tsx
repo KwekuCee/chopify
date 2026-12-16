@@ -40,6 +40,7 @@ import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate } from "@/components/chopgate/provider";
 import {
   checkMnotifySenderStatusFn,
+  checkMnotifySmsBalanceFn,
   getAdminTotpStatusFn,
   getAuthenticatedAdminQrSetupFn,
   resetAdminTotpWithPasscodeFn,
@@ -416,6 +417,12 @@ function AdminDashboard() {
     senderName: string;
     status: string;
     isOtp: boolean;
+    message: string;
+  } | null>(null);
+  const [checkingBalance, setCheckingBalance] = useState(false);
+  const [balanceResult, setBalanceResult] = useState<{
+    balance: number | null;
+    bonus: number | null;
     message: string;
   } | null>(null);
 
@@ -2332,12 +2339,42 @@ function AdminDashboard() {
                   ? "Checking Sender ID..."
                   : `Check Sender ID "${senderIdDraft.trim() || settings.notifySenderId}" on mNotify`}
               </button>
+              <button
+                type="button"
+                className="outline-button"
+                disabled={checkingBalance}
+                onClick={async () => {
+                  setCheckingBalance(true);
+                  try {
+                    const res = await checkMnotifySmsBalanceFn();
+                    setBalanceResult(res);
+                    toast.success(
+                      res.balance !== null ? `mNotify SMS credits: ${res.balance}` : res.message,
+                    );
+                  } catch (err) {
+                    toast.error(
+                      err instanceof Error ? err.message : "Could not check SMS balance.",
+                    );
+                  } finally {
+                    setCheckingBalance(false);
+                  }
+                }}
+              >
+                {checkingBalance ? "Checking balance..." : "Check mNotify SMS balance"}
+              </button>
               {senderCheckResult && (
                 <span className="text-xs muted">
                   <strong>{senderCheckResult.senderName}</strong>: {senderCheckResult.status} ·{" "}
                   {senderCheckResult.isOtp
                     ? "OTP-enabled"
                     : "Standard SMS (OTP auto-fallback active)"}
+                </span>
+              )}
+              {balanceResult && (
+                <span className="text-xs muted">
+                  <strong>SMS Credits:</strong>{" "}
+                  {balanceResult.balance !== null ? balanceResult.balance : "—"}
+                  {balanceResult.bonus !== null ? ` (Bonus: ${balanceResult.bonus})` : ""}
                 </span>
               )}
             </div>
