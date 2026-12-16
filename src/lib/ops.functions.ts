@@ -88,19 +88,11 @@ export const verifyCourierHandoverFn = createServerFn({ method: "POST" })
     return verifyCourierHandover(extractBearerToken(), data);
   });
 
-export const uploadCourierVerificationMediaFn = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: {
-      kind: "ghana_card" | "liveness_selfie";
-      fileName: string;
-      contentType: string;
-      base64Data: string;
-      challenge?: string;
-    }) => data,
-  )
-  .handler(async ({ data }) => {
-    const { uploadCourierVerificationMedia } = await import("./ops.server");
-    return uploadCourierVerificationMedia(extractBearerToken(), data);
+export const submitCourierIdentityVerificationFn = createServerFn({ method: "POST" })
+  .validator((data: Record<string, never>) => data)
+  .handler(async () => {
+    const { submitCourierIdentityVerification } = await import("./ops.server");
+    return submitCourierIdentityVerification(extractBearerToken());
   });
 
 export const submitCourierBondDepositFn = createServerFn({ method: "POST" })

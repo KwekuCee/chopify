@@ -23,7 +23,7 @@ import {
   pageHead,
   type PreviewOrder,
 } from "@/lib/catalog";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { canPayCash, DELIVERY_FEE_PESEWAS, foodSubtotal, money } from "@/lib/money";
 import { getPublicOpsConfigFn, placeConnectedOrderAndNotifyFn } from "@/lib/ops.functions";
 import type { SmsDispatchAlert } from "@/lib/ops-types";

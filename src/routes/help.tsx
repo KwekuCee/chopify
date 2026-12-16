@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BRAND_NAME, pageHead } from "@/lib/catalog";
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { toast } from "sonner";
 export const Route = createFileRoute("/help")({

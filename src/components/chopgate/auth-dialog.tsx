@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { lovable } from "@/integrations/lovable";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useChopGate, type UserPortalRole } from "./provider";
@@ -331,10 +330,11 @@ export function AuthDialog() {
           : currentRole.role === "courier"
             ? "/courier"
             : "/account";
-      const result = await lovable.auth.signInWithOAuth("google", {
-        redirect_uri: `${window.location.origin}${targetRoute}`,
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}${targetRoute}` },
       });
-      if (result.error) toast.error("Google sign-in did not finish. Please try again.");
+      if (error) toast.error("Google sign-in did not finish. Please try again.");
     } catch {
       toast.error("Google sign-in could not connect. Please try again.");
     } finally {

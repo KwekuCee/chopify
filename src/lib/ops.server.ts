@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { supabase as publicSupabase } from "@/integrations/supabase/client";
+import { supabase as publicSupabase } from "@/lib/supabase-client";
 import type { Database } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
@@ -9,7 +9,6 @@ import {
   getNotifyConfigStatus,
   listRegisteredAccountsInternal,
   normalizeGhanaPhone,
-  saveCourierVerificationMediaToAccount,
   sendNotifySmsBatch,
   sendTransactionalEmail,
   setVendorAccountMenuMode,
@@ -124,10 +123,10 @@ function defaultOpsDatabase(): OpsDatabase {
       handoverLabel: "12:30 PM",
       deliveryFeePesewas: 400,
       serviceChargePesewas: 150,
-      courierMinCreditPesewas: 2000,
+      courierMinCreditPesewas: 1500,
       courierCashCapPesewas: 30000,
-      courierRequiredBondPesewas: 50000,
-      courierProbationDropsLimit: 10,
+      courierRequiredBondPesewas: 1500,
+      courierProbationDropsLimit: 3,
       courierProbationMaxOrdersPerRun: 2,
       courierProbationCodCapPesewas: 15000,
       maxOrdersPerRun: 20,
@@ -218,9 +217,7 @@ function readOpsDb(): OpsDatabase {
           parsed.courierSecurity && typeof parsed.courierSecurity === "object"
             ? parsed.courierSecurity
             : {},
-        courierBondLedger: Array.isArray(parsed.courierBondLedger)
-          ? parsed.courierBondLedger
-          : [],
+        courierBondLedger: Array.isArray(parsed.courierBondLedger) ? parsed.courierBondLedger : [],
         vendorSettlements:
           parsed.vendorSettlements && typeof parsed.vendorSettlements === "object"
             ? parsed.vendorSettlements
@@ -328,24 +325,20 @@ function buildSmsDispatchAlert(params: {
 function getCourierSecurityRecord(
   db: OpsDatabase,
   courierId: string,
-  account?: AccountProfile,
   extra?: RegisteredDispatchCourier,
 ): CourierSecurityRecord {
   const existing = db.courierSecurity[courierId];
   const deliveredCount = db.orders.filter(
     (o) => o.assignedCourierId === courierId && o.status === "delivered",
   ).length;
-  const hasSubmittedPhotos = Boolean(
-    account?.courierProfile?.ghanaCardPhotoUrl && account?.courierProfile?.livenessSelfieUrl,
-  );
   const derivedLiveness: CourierLivenessStatus =
-    existing?.livenessStatus ??
-    extra?.livenessStatus ??
-    (hasSubmittedPhotos ? "submitted" : "not_submitted");
-  const probationLimitDrops =
+    existing?.livenessStatus ?? extra?.livenessStatus ?? "not_submitted";
+  const probationLimitDrops = Math.min(
     existing?.probationLimitDrops ??
-    extra?.probationLimitDrops ??
-    db.settings.courierProbationDropsLimit;
+      extra?.probationLimitDrops ??
+      db.settings.courierProbationDropsLimit,
+    db.settings.courierProbationDropsLimit,
+  );
   const probationCompletedDrops = Math.max(
     existing?.probationCompletedDrops ?? extra?.probationCompletedDrops ?? 0,
     deliveredCount,
@@ -376,6 +369,20 @@ function hasValidCourierBond(
   );
 }
 
+function canReceiveCourierOrderAlert(
+  db: OpsDatabase,
+  courier: RegisteredDispatchCourier,
+  order: ConnectedOrder,
+): boolean {
+  if (courier.status !== "active" || !courier.phone || !hasValidCourierBond(db, courier)) {
+    return false;
+  }
+  return (
+    order.deliveryType !== "office" ||
+    getCourierSecurityRecord(db, courier.id, courier).probationGraduated
+  );
+}
+
 function getCourierActiveRunOrders(db: OpsDatabase, courierId: string): ConnectedOrder[] {
   return db.orders.filter(
     (o) =>
@@ -391,7 +398,7 @@ function getMergedCouriers(
   const authCouriers = accounts
     .filter((a) => a.role === "courier")
     .map<RegisteredDispatchCourier>((a) => {
-      const sec = getCourierSecurityRecord(db, a.id, a);
+      const sec = getCourierSecurityRecord(db, a.id);
       return {
         id: a.id,
         fullName: a.fullName || "Registered Courier",
@@ -400,18 +407,6 @@ function getMergedCouriers(
         vehicleType: a.courierProfile?.vehicleType ?? "motorbike",
         plateNumber: a.courierProfile?.plateNumber ?? "Pending plate",
         ghanaCardId: a.courierProfile?.ghanaCardId ?? "Pending ID",
-        ...(a.courierProfile?.ghanaCardPhotoUrl
-          ? { ghanaCardPhotoUrl: a.courierProfile.ghanaCardPhotoUrl }
-          : {}),
-        ...(a.courierProfile?.livenessSelfieUrl
-          ? { livenessSelfieUrl: a.courierProfile.livenessSelfieUrl }
-          : {}),
-        ...(a.courierProfile?.livenessChallenge
-          ? { livenessChallenge: a.courierProfile.livenessChallenge }
-          : {}),
-        ...(a.courierProfile?.livenessCapturedAt
-          ? { livenessCapturedAt: a.courierProfile.livenessCapturedAt }
-          : {}),
         livenessStatus: sec.livenessStatus,
         securityBondPesewas: sec.securityBondPesewas,
         securityBondStatus: sec.securityBondStatus,
@@ -433,7 +428,7 @@ function getMergedCouriers(
     });
 
   const extra = db.extraCouriers.map((c) => {
-    const sec = getCourierSecurityRecord(db, c.id, undefined, c);
+    const sec = getCourierSecurityRecord(db, c.id, c);
     return {
       ...c,
       livenessStatus: sec.livenessStatus,
@@ -769,8 +764,8 @@ export async function placeConnectedOrderAndNotify(
   db.orders.unshift(order);
 
   // Alert only Admin-approved ("active") + Bonded couriers via mNotify BMS SMS
-  const activeCouriers = getMergedCouriers(db, registeredAccounts).filter(
-    (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
+  const activeCouriers = getMergedCouriers(db, registeredAccounts).filter((courier) =>
+    canReceiveCourierOrderAlert(db, courier, order),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
   const contactPart = order.deliveryContactPhone ? ` Contact: ${order.deliveryContactPhone}.` : "";
@@ -936,16 +931,6 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
     db.partnerStatuses[account.id] = "pending";
   }
 
-  const cp = account.courierProfile;
-  const hasBothPhotos = Boolean(cp?.ghanaCardPhotoUrl && cp?.livenessSelfieUrl);
-  const existingSec = getCourierSecurityRecord(db, account.id, account);
-  if (hasBothPhotos && existingSec.livenessStatus !== "verified") {
-    db.courierSecurity[account.id] = {
-      ...existingSec,
-      livenessStatus: "submitted",
-    };
-  }
-
   if (currentStatus === "active") {
     writeOpsDb(db);
     return { emailSent: false, smsSent: false };
@@ -961,10 +946,8 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
 
   const name = account.fullName || "New Courier";
   const phone = account.phone || "No phone provided";
-  const ghanaCard = cp?.ghanaCardId || "Pending ID";
-  const livenessLabel = hasBothPhotos
-    ? `Captured (${cp?.livenessChallenge || "Live selfie + Ghana Card photo"})`
-    : "Photos not yet uploaded";
+  const cp = account.courierProfile;
+  const livenessLabel = "Manual identity check required";
   const vehicle = `${cp?.vehicleType || "motorbike"} (${cp?.plateNumber || "No plate"})`;
   const guarantor = cp?.guarantorName
     ? `${cp.guarantorName} (${cp.guarantorPhone || "No guarantor phone"})`
@@ -979,18 +962,18 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
       html: `
         <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5ddd6;border-radius:12px;">
           <h2 style="margin:0 0 12px;color:#9e2a2b;">New Courier Registration Pending Verification</h2>
-          <p style="font-size:14px;color:#333;">A rider has registered for Chopify dispatch and requires your in-person + liveness verification before receiving delivery orders:</p>
+          <p style="font-size:14px;color:#333;">A rider has registered for Chopify dispatch and requires an in-person or live-video identity check before receiving delivery orders:</p>
           <ul style="font-size:14px;line-height:1.7;color:#222;">
             <li><strong>Name:</strong> ${escapeTicketHtml(name)}</li>
             <li><strong>Phone:</strong> ${escapeTicketHtml(phone)}</li>
             <li><strong>Email:</strong> ${escapeTicketHtml(account.email || "Not set")}</li>
-            <li><strong>Ghana Card ID:</strong> ${escapeTicketHtml(ghanaCard)}</li>
-            <li><strong>Liveness + Card Capture:</strong> ${escapeTicketHtml(livenessLabel)}</li>
+            <li><strong>Ghana Card ID:</strong> Available in the secure courier application record</li>
+            <li><strong>Manual identity check:</strong> ${escapeTicketHtml(livenessLabel)}</li>
             <li><strong>Vehicle &amp; Plate:</strong> ${escapeTicketHtml(vehicle)}</li>
             <li><strong>Preferred Zone:</strong> ${escapeTicketHtml(zone)}</li>
             <li><strong>Guarantor:</strong> ${escapeTicketHtml(guarantor)}</li>
           </ul>
-          <p style="font-size:13px;color:#555;">Inspect the live liveness selfie &amp; Ghana Card in <strong>/admin &rarr; Approvals &amp; incidents</strong>, confirm their refundable Security Bond, and approve to start their ${db.settings.courierProbationDropsLimit}-drop probation.</p>
+          <p style="font-size:13px;color:#555;">Arrange a live identity check, inspect the applicant's physical Ghana Card, record the outcome in <strong>/admin &rarr; Approvals &amp; incidents</strong>, confirm their refundable Courier Credit, and start their ${db.settings.courierProbationDropsLimit}-run probation.</p>
         </div>
       `,
       text: [
@@ -998,19 +981,19 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
         `Name: ${name}`,
         `Phone: ${phone}`,
         `Email: ${account.email || "Not set"}`,
-        `Ghana Card: ${ghanaCard}`,
-        `Liveness + Card Capture: ${livenessLabel}`,
+        "Ghana Card: Available in the secure courier application record",
+        `Manual identity check: ${livenessLabel}`,
         `Vehicle: ${vehicle}`,
         `Preferred Zone: ${zone}`,
         `Guarantor: ${guarantor}`,
-        "Verify this courier in /admin -> Approvals, confirm their security bond, and start probation.",
+        "Arrange an in-person or live-video identity check, record the outcome in /admin -> Approvals, confirm their refundable Courier Credit, and start probation.",
       ].join("\n"),
     });
     emailSent = emailRes.sent;
   }
 
   let smsSent = false;
-  const smsMessage = `Chopify Admin Alert: New courier ${name} (${phone}, ID: ${ghanaCard}, Liveness: ${hasBothPhotos ? "Captured" : "Pending"}) awaits verification. Open /admin to review.`;
+  const smsMessage = `Chopify Admin Alert: New courier ${name} (${phone}) awaits in-person verification or a live video identity check. Open /admin to review.`;
   if (adminPhone && adminPhone.length >= 13) {
     const smsRes = await sendNotifySmsBatch({
       recipients: [adminPhone],
@@ -1045,8 +1028,8 @@ export async function dispatchReadyForDeliverySmsToCouriers(
   accounts: AccountProfile[],
   order: ConnectedOrder,
 ): Promise<SmsDispatchAlert> {
-  const activeCouriers = getMergedCouriers(db, accounts).filter(
-    (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
+  const activeCouriers = getMergedCouriers(db, accounts).filter((courier) =>
+    canReceiveCourierOrderAlert(db, courier, order),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
   const vendor = getMergedVendors(db, accounts).find((v) => v.id === order.vendorId);
@@ -1113,23 +1096,11 @@ export async function getCourierPortalData(
     const courierAcc = accounts.find((a) => a.id === claims.sub);
     const match = getMergedCouriers(db, accounts).find((c) => c.id === claims.sub);
     courierStatus = match?.status ?? "pending";
-    const sec = getCourierSecurityRecord(db, claims.sub, courierAcc, match);
+    const sec = getCourierSecurityRecord(db, claims.sub, match);
     const activeClaimedCount = getCourierActiveRunOrders(db, claims.sub).length;
     courierSecurity = {
       livenessStatus: sec.livenessStatus,
       ghanaCardId: courierAcc?.courierProfile?.ghanaCardId ?? match?.ghanaCardId ?? "",
-      ...(courierAcc?.courierProfile?.ghanaCardPhotoUrl
-        ? { ghanaCardPhotoUrl: courierAcc.courierProfile.ghanaCardPhotoUrl }
-        : {}),
-      ...(courierAcc?.courierProfile?.livenessSelfieUrl
-        ? { livenessSelfieUrl: courierAcc.courierProfile.livenessSelfieUrl }
-        : {}),
-      ...(courierAcc?.courierProfile?.livenessChallenge
-        ? { livenessChallenge: courierAcc.courierProfile.livenessChallenge }
-        : {}),
-      ...(courierAcc?.courierProfile?.livenessCapturedAt
-        ? { livenessCapturedAt: courierAcc.courierProfile.livenessCapturedAt }
-        : {}),
       securityBondPesewas: sec.securityBondPesewas,
       securityBondStatus: sec.securityBondStatus,
       ...(sec.securityBondReference ? { securityBondReference: sec.securityBondReference } : {}),
@@ -1194,10 +1165,15 @@ export async function claimCourierOrder(
   }
 
   if (caller.role === "courier" && caller.account) {
-    const sec = getCourierSecurityRecord(db, caller.account.id, caller.account);
+    const sec = getCourierSecurityRecord(db, caller.account.id);
     if (!hasValidCourierBond(db, sec)) {
       throw new Error(
         `Security Bond required: Post and get Admin confirmation for your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable bond before accepting delivery runs.`,
+      );
+    }
+    if (!sec.probationGraduated && order.deliveryType === "office") {
+      throw new Error(
+        `Probation couriers must complete ${sec.probationLimitDrops} verified gate handovers before claiming office deliveries.`,
       );
     }
 
@@ -1334,7 +1310,7 @@ export async function verifyCourierHandover(
     const courierId = order.assignedCourierId || caller.account?.id;
     if (!wasDelivered && courierId && courierId !== "admin") {
       const courierAcc = accounts.find((a) => a.id === courierId);
-      const sec = getCourierSecurityRecord(db, courierId, courierAcc);
+      const sec = getCourierSecurityRecord(db, courierId);
       const nextDrops = sec.probationCompletedDrops;
       const graduatedNow = !sec.probationGraduated && nextDrops >= sec.probationLimitDrops;
       db.courierSecurity[courierId] = {
@@ -1835,6 +1811,22 @@ export async function updatePartnerManagement(
   requireAdmin(token);
   const db = readOpsDb();
   const previousStatus = db.partnerStatuses[input.partnerId];
+  if (input.partnerKind === "courier" && input.status === "active") {
+    const accounts = await listRegisteredAccountsInternal();
+    const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
+    if (!courierAcc) throw new Error("Courier account was not found.");
+    const security = getCourierSecurityRecord(db, input.partnerId);
+    if (security.livenessStatus !== "verified") {
+      throw new Error(
+        "Complete and record the manual Ghana Card and liveness check before approval.",
+      );
+    }
+    if (!hasValidCourierBond(db, security)) {
+      throw new Error(
+        `Confirm the refundable GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} Courier Credit before approval.`,
+      );
+    }
+  }
   if (input.status) {
     db.partnerStatuses[input.partnerId] = input.status;
   }
@@ -1860,15 +1852,10 @@ export async function updatePartnerManagement(
     if (input.status === "active") {
       const accounts = await listRegisteredAccountsInternal();
       const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
-      const sec = getCourierSecurityRecord(db, input.partnerId, courierAcc);
+      const sec = getCourierSecurityRecord(db, input.partnerId);
       db.courierSecurity[input.partnerId] = {
         ...sec,
-        livenessStatus:
-          courierAcc?.courierProfile?.livenessSelfieUrl &&
-          courierAcc?.courierProfile?.ghanaCardPhotoUrl &&
-          sec.livenessStatus !== "rejected"
-            ? "verified"
-            : sec.livenessStatus,
+        livenessStatus: sec.livenessStatus,
       };
 
       if (previousStatus !== "active") {
@@ -2783,117 +2770,40 @@ export async function sendVendorA6TicketEmail(
   return emailRes;
 }
 
-export async function uploadCourierVerificationMedia(
+export async function submitCourierIdentityVerification(
   token: string | null | undefined,
-  input: {
-    kind: "ghana_card" | "liveness_selfie";
-    fileName: string;
-    contentType: string;
-    base64Data: string;
-    challenge?: string;
-  },
-): Promise<{
-  imageUrl: string;
-  storage: "supabase" | "inline";
-  livenessStatus: CourierLivenessStatus;
-  account: AccountProfile | null;
-}> {
+): Promise<{ ok: true; livenessStatus: CourierLivenessStatus }> {
   const caller = await getAccountFromToken(token);
-  if (!caller || (caller.role !== "courier" && caller.role !== "admin") || !caller.account) {
-    throw new Error("Sign in as a Courier to upload verification photos.");
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to request an identity check.");
+  }
+  const cardId = caller.account.courierProfile?.ghanaCardId?.trim() ?? "";
+  if (!caller.account.profileCompleted || !/^GHA-\d{9}-\d$/i.test(cardId)) {
+    throw new Error("Complete your courier profile and enter a valid Ghana Card ID first.");
   }
 
-  const allowedTypes: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/jpg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
-  const mime = input.contentType.trim().toLowerCase();
-  const ext = allowedTypes[mime];
-  if (!ext) {
-    throw new Error("Capture or upload a JPG, PNG, or WebP verification photo.");
-  }
-
-  const stripped = input.base64Data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
-  if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
-    throw new Error("Invalid verification image payload.");
-  }
-  const buffer = Buffer.from(stripped, "base64");
-  if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
-    throw new Error("Verification photo must be under 4 MB.");
-  }
-
-  const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime;
-  let imageUrl = `data:${normalizedMime};base64,${buffer.toString("base64")}`;
-  let storage: "supabase" | "inline" = "inline";
-
-  const supabaseAdmin = getSupabaseAdminClient();
-  if (supabaseAdmin) {
-    try {
-      const bucketCheck = await supabaseAdmin.storage.getBucket(MENU_IMAGES_BUCKET);
-      if (bucketCheck.error) {
-        await supabaseAdmin.storage.createBucket(MENU_IMAGES_BUCKET, {
-          public: true,
-          fileSizeLimit: 5 * 1024 * 1024,
-          allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
-        });
-      }
-      const objectPath = `courier-verification/${caller.account.id}/${input.kind}-${Date.now()}.${ext}`;
-      const uploadRes = await supabaseAdmin.storage
-        .from(MENU_IMAGES_BUCKET)
-        .upload(objectPath, buffer, {
-          contentType: normalizedMime,
-          upsert: true,
-        });
-      if (!uploadRes.error) {
-        imageUrl = supabaseAdmin.storage.from(MENU_IMAGES_BUCKET).getPublicUrl(objectPath).data.publicUrl;
-        storage = "supabase";
-      }
-    } catch {
-      // Keep inline data URI fallback
-    }
-  }
-
-  const nowIso = new Date().toISOString();
-  const patch =
-    input.kind === "ghana_card"
-      ? { ghanaCardPhotoUrl: imageUrl }
-      : {
-          livenessSelfieUrl: imageUrl,
-          livenessChallenge:
-            input.challenge?.trim() || "Hold Ghana Card beside your face and look directly at camera",
-          livenessCapturedAt: nowIso,
-        };
-
-  const updatedAccount = await saveCourierVerificationMediaToAccount(caller.account.id, patch);
   const db = readOpsDb();
-  const sec = getCourierSecurityRecord(db, caller.account.id, updatedAccount ?? caller.account);
-  const hasBoth = Boolean(
-    updatedAccount?.courierProfile?.ghanaCardPhotoUrl &&
-      updatedAccount?.courierProfile?.livenessSelfieUrl,
-  );
-  const nextLiveness: CourierLivenessStatus =
-    sec.livenessStatus === "verified" ? "verified" : hasBoth ? "submitted" : "not_submitted";
+  const sec = getCourierSecurityRecord(db, caller.account.id);
+  if (sec.livenessStatus === "verified") {
+    return { ok: true, livenessStatus: "verified" };
+  }
+  if (sec.livenessStatus === "submitted") {
+    return { ok: true, livenessStatus: "submitted" };
+  }
   db.courierSecurity[caller.account.id] = {
     ...sec,
-    livenessStatus: nextLiveness,
+    livenessStatus: "submitted",
   };
   appendAudit(
     db,
     caller.account.fullName || "Courier",
     caller.account.id,
-    input.kind === "ghana_card" ? "Uploaded Ghana Card photo" : "Captured live liveness selfie",
-    `${input.kind === "liveness_selfie" ? `Challenge: ${patch.livenessChallenge} · ` : ""}Storage: ${storage}`,
+    "Requested manual courier identity check",
+    "Applicant will present their physical Ghana Card during an in-person or live-video liveness check.",
   );
   writeOpsDb(db);
-
-  return {
-    imageUrl,
-    storage,
-    livenessStatus: nextLiveness,
-    account: updatedAccount,
-  };
+  await notifyAdminOfPendingCourier(caller.account);
+  return { ok: true, livenessStatus: "submitted" };
 }
 
 export async function submitCourierBondDeposit(
@@ -2923,7 +2833,7 @@ export async function submitCourierBondDeposit(
     );
   }
 
-  const sec = getCourierSecurityRecord(db, caller.account.id, caller.account);
+  const sec = getCourierSecurityRecord(db, caller.account.id);
   db.courierSecurity[caller.account.id] = {
     ...sec,
     securityBondStatus: "pending_review",
@@ -3012,7 +2922,7 @@ export async function manageCourierSecurity(
 
   const courierName = courierAcc?.fullName || extra?.fullName || input.courierId;
   const courierPhone = courierAcc?.phone || extra?.phone || "";
-  const sec = getCourierSecurityRecord(db, input.courierId, courierAcc, extra);
+  const sec = getCourierSecurityRecord(db, input.courierId, extra);
   const nextSec: CourierSecurityRecord = { ...sec };
 
   if (input.action === "verify_liveness") {
@@ -3021,8 +2931,8 @@ export async function manageCourierSecurity(
       db,
       "Admin",
       input.courierId,
-      "Liveness & Ghana Card verified",
-      `${courierName} biometric + Ghana Card inspection passed.${input.note ? ` ${input.note}` : ""}`,
+      "Manual identity check verified",
+      `${courierName} physical Ghana Card and live liveness check passed.${input.note ? ` ${input.note}` : ""}`,
     );
   } else if (input.action === "reject_liveness") {
     nextSec.livenessStatus = "rejected";
@@ -3031,13 +2941,14 @@ export async function manageCourierSecurity(
       db,
       "Admin",
       input.courierId,
-      "Liveness / Ghana Card rejected",
-      input.note?.trim() || `${courierName} must recapture live selfie and Ghana Card clearly.`,
+      "Manual identity check rejected",
+      input.note?.trim() ||
+        `${courierName} must repeat the physical Ghana Card and live liveness check.`,
     );
     if (courierPhone) {
       await sendNotifySmsBatch({
         recipients: [courierPhone],
-        message: `Chopify Verification: Please re-upload a clear Ghana Card photo and Live Liveness selfie in Courier Portal. Reason: ${input.note?.trim() || "Face/ID unclear"}.`,
+        message: `Chopify Verification: Please contact Admin to arrange another in-person or live-video identity check. Reason: ${input.note?.trim() || "Identity check incomplete"}.`,
         senderId: db.settings.notifySenderId,
       });
     }
@@ -3078,12 +2989,16 @@ export async function manageCourierSecurity(
       });
     }
   } else if (input.action === "slash_bond") {
-    const slashAmt = Math.max(100, Math.round(Number(input.amountPesewas ?? sec.securityBondPesewas)));
+    const slashAmt = Math.max(
+      100,
+      Math.round(Number(input.amountPesewas ?? sec.securityBondPesewas)),
+    );
     const actualSlash = Math.min(sec.securityBondPesewas, slashAmt);
     const remaining = Math.max(0, sec.securityBondPesewas - actualSlash);
     nextSec.securityBondPesewas = remaining;
     nextSec.securityBondStatus =
-      remaining >= db.settings.courierRequiredBondPesewas && db.settings.courierRequiredBondPesewas > 0
+      remaining >= db.settings.courierRequiredBondPesewas &&
+      db.settings.courierRequiredBondPesewas > 0
         ? "posted"
         : "slashed";
     if (nextSec.securityBondStatus === "slashed") {
@@ -3167,4 +3082,3 @@ export async function manageCourierSecurity(
   writeOpsDb(db);
   return { ok: true };
 }
-

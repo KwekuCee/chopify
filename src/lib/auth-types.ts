@@ -24,10 +24,6 @@ export type CourierProfileData = {
   vehicleType: "motorbike" | "bicycle" | "foot";
   plateNumber: string;
   ghanaCardId: string;
-  ghanaCardPhotoUrl?: string;
-  livenessSelfieUrl?: string;
-  livenessChallenge?: string;
-  livenessCapturedAt?: string;
   momoNumber: string;
   guarantorName: string;
   guarantorPhone: string;

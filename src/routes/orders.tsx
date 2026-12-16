@@ -14,7 +14,7 @@ import {
   Building2,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { money } from "@/lib/money";
 import {

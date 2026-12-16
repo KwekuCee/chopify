@@ -17,7 +17,9 @@ import {
   getCourierPortalData,
   getPublicOpsConfig,
   getSyncedCatalog,
+  manageCourierSecurity,
   placeConnectedOrderAndNotify,
+  submitCourierIdentityVerification,
   updateAdminSettings,
   updatePartnerManagement,
   updateVendorConnectedOrder,
@@ -294,12 +296,58 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
       "pending in-person Admin verification",
     );
 
-    // 3. Approve Courier A in Admin & also register pending Courier B
+    // Approval requires a completed manual identity check and the refundable Courier Credit.
+    await expect(
+      updatePartnerManagement(adminSession.token, {
+        partnerId: courierTempA.account!.id,
+        partnerKind: "courier",
+        status: "active",
+      }),
+    ).rejects.toThrow("manual Ghana Card and liveness check");
+    await submitCourierIdentityVerification(courierTempA.token);
+    await manageCourierSecurity(adminSession.token, {
+      courierId: courierTempA.account!.id,
+      action: "verify_liveness",
+      note: "Physical card and live-video prompt checked.",
+    });
+    await expect(
+      updatePartnerManagement(adminSession.token, {
+        partnerId: courierTempA.account!.id,
+        partnerKind: "courier",
+        status: "active",
+      }),
+    ).rejects.toThrow("refundable GH¢15.00 Courier Credit");
+    await manageCourierSecurity(adminSession.token, {
+      courierId: courierTempA.account!.id,
+      action: "confirm_bond",
+      amountPesewas: 1500,
+      reference: `bond-${suffix}`,
+    });
+
+    // Approve Courier A in Admin & also register pending Courier B
     await updatePartnerManagement(adminSession.token, {
       partnerId: courierTempA.account!.id,
       partnerKind: "courier",
       status: "active",
     });
+    const officeOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "momo",
+      notes: "",
+      deliveryType: "office",
+      officeAddress: "Job 600, 4th Floor",
+    });
+    await expect(claimCourierOrder(courierTempA.token, officeOrder.order.id)).rejects.toThrow(
+      "verified gate handovers before claiming office deliveries",
+    );
+    expect(
+      smsPayloads.some(
+        (sms) =>
+          sms.recipient.includes(courierTempA.account!.phone) &&
+          sms.message.includes(officeOrder.order.orderNumber),
+      ),
+    ).toBe(false);
 
     const courierBPhone = `27${suffix}`;
     await requestSmsOtp({ role: "courier", fullName: "Pending Rider B", phone: courierBPhone });

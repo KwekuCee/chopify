@@ -20,7 +20,7 @@ import { DashboardHero } from "@/components/chopgate/dashboard";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { toast } from "sonner";
 import { useEffect, useState } from "react";
 

@@ -1670,7 +1670,7 @@ function AdminDashboard() {
 
           <section className="checkout-section">
             <div className="section-heading">
-              <h2>Registered couriers, liveness, bonds &amp; probation ({couriers.length})</h2>
+              <h2>Registered couriers, identity reviews &amp; probation ({couriers.length})</h2>
               <span className="subtle-tag">
                 {couriers.filter((c) => c.status === "active").length} APPROVED ·{" "}
                 {pendingCouriers.length} PENDING
@@ -1679,8 +1679,9 @@ function AdminDashboard() {
             {couriers.length === 0 ? (
               <p className="small muted mt-2">
                 No registered couriers yet. When riders register, their accounts enter Pending
-                approval and alert you via Email &amp; SMS so you can verify their Ghana Card,
-                live selfie, and refundable Security Bond.
+                approval and alert you via Email &amp; SMS so you can inspect their physical Ghana
+                Card during an in-person or live-video check and confirm their refundable Courier
+                Credit.
               </p>
             ) : (
               <div className="space-y-3">
@@ -1709,7 +1710,7 @@ function AdminDashboard() {
                         <div className="flex flex-wrap gap-1.5">
                           <span className="status-pill">{c.status.toUpperCase()}</span>
                           <span className="subtle-tag">
-                            LIVENESS: {c.livenessStatus.replace("_", " ").toUpperCase()}
+                            IDENTITY CHECK: {c.livenessStatus.replace("_", " ").toUpperCase()}
                           </span>
                           <span className="subtle-tag">
                             {c.probationGraduated
@@ -1755,45 +1756,12 @@ function AdminDashboard() {
                         </div>
                       </div>
 
-                      {(c.ghanaCardPhotoUrl || c.livenessSelfieUrl) && (
-                        <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-border bg-background p-3">
-                          <div>
-                            <span className="text-xs font-semibold block mb-1">
-                              Ghana Card Front ({c.ghanaCardId || "No ID"})
-                            </span>
-                            {c.ghanaCardPhotoUrl ? (
-                              <img
-                                src={c.ghanaCardPhotoUrl}
-                                alt={`${c.fullName} Ghana Card`}
-                                className="h-32 w-full rounded object-cover border border-border"
-                              />
-                            ) : (
-                              <p className="text-xs muted">No Ghana Card photo uploaded.</p>
-                            )}
-                          </div>
-                          <div>
-                            <span className="text-xs font-semibold block mb-1">
-                              Live Liveness Selfie{" "}
-                              {c.livenessChallenge ? `· "${c.livenessChallenge}"` : ""}
-                            </span>
-                            {c.livenessSelfieUrl ? (
-                              <img
-                                src={c.livenessSelfieUrl}
-                                alt={`${c.fullName} live selfie`}
-                                className="h-32 w-full rounded object-cover border border-border"
-                              />
-                            ) : (
-                              <p className="text-xs muted">No live selfie captured.</p>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
                       <div className="ops-actions flex-wrap">
                         {c.status !== "active" ? (
                           <button
                             type="button"
                             className="primary-button"
+                            disabled={c.livenessStatus !== "verified" || !bondOk}
                             onClick={async () => {
                               await updatePartnerManagementFn({
                                 data: { partnerId: c.id, partnerKind: "courier", status: "active" },
@@ -1804,7 +1772,7 @@ function AdminDashboard() {
                               );
                             }}
                           >
-                            <CheckCircle2 size={14} /> Verify in person &amp; Approve
+                            <CheckCircle2 size={14} /> Approve verified courier
                           </button>
                         ) : (
                           <button
@@ -1834,11 +1802,11 @@ function AdminDashboard() {
                             onClick={() =>
                               void runCourierSecurityAction(
                                 { courierId: c.id, action: "verify_liveness" },
-                                `${c.fullName} liveness & Ghana Card verified.`,
+                                `${c.fullName} physical Ghana Card and live liveness verified.`,
                               )
                             }
                           >
-                            <Camera size={14} /> Verify Liveness &amp; ID
+                            <Camera size={14} /> Confirm live ID &amp; liveness check
                           </button>
                         ) : (
                           <button
@@ -1848,11 +1816,11 @@ function AdminDashboard() {
                             onClick={() =>
                               void runCourierSecurityAction(
                                 { courierId: c.id, action: "reject_liveness" },
-                                `${c.fullName} prompted to recapture Ghana Card & live selfie.`,
+                                `${c.fullName} asked to repeat the in-person or live-video identity check.`,
                               )
                             }
                           >
-                            Request selfie recapture
+                            Request identity recheck
                           </button>
                         )}
 
@@ -1867,7 +1835,9 @@ function AdminDashboard() {
                                   courierId: c.id,
                                   action: "confirm_bond",
                                   amountPesewas: settings.courierRequiredBondPesewas,
-                                  reference: c.securityBondReference,
+                                  ...(c.securityBondReference
+                                    ? { reference: c.securityBondReference }
+                                    : {}),
                                 },
                                 `${c.fullName} Security Bond (${money(settings.courierRequiredBondPesewas)}) confirmed.`,
                               )
@@ -2368,7 +2338,7 @@ function AdminDashboard() {
                             {c.guarantorPhone || "—"})
                           </p>
                           <p className="small muted">
-                            Liveness:{" "}
+                            Identity check:{" "}
                             <strong>{c.livenessStatus.replace("_", " ").toUpperCase()}</strong> ·
                             Bond:{" "}
                             <strong>
@@ -2387,11 +2357,11 @@ function AdminDashboard() {
                               onClick={() =>
                                 void runCourierSecurityAction(
                                   { courierId: c.id, action: "verify_liveness" },
-                                  `${c.fullName} liveness & Ghana Card marked verified.`,
+                                  `${c.fullName} physical Ghana Card and live liveness verified.`,
                                 )
                               }
                             >
-                              <Camera size={14} /> Verify Liveness &amp; ID
+                              <Camera size={14} /> Confirm live identity check
                             </button>
                           )}
                           <button
@@ -2401,11 +2371,11 @@ function AdminDashboard() {
                             onClick={() =>
                               void runCourierSecurityAction(
                                 { courierId: c.id, action: "reject_liveness" },
-                                `${c.fullName} asked to recapture Ghana Card & selfie.`,
+                                `${c.fullName} asked to repeat the in-person or live-video identity check.`,
                               )
                             }
                           >
-                            Request Recapture
+                            Request identity recheck
                           </button>
                           {!bondOk && (
                             <button
@@ -2418,7 +2388,9 @@ function AdminDashboard() {
                                     courierId: c.id,
                                     action: "confirm_bond",
                                     amountPesewas: settings.courierRequiredBondPesewas,
-                                    reference: c.securityBondReference,
+                                    ...(c.securityBondReference
+                                      ? { reference: c.securityBondReference }
+                                      : {}),
                                   },
                                   `${c.fullName} Security Bond confirmed.`,
                                 )
@@ -2431,6 +2403,7 @@ function AdminDashboard() {
                           <button
                             type="button"
                             className="primary-button"
+                            disabled={c.livenessStatus !== "verified" || !bondOk}
                             onClick={async () => {
                               await updatePartnerManagementFn({
                                 data: { partnerId: c.id, partnerKind: "courier", status: "active" },
@@ -2441,7 +2414,7 @@ function AdminDashboard() {
                               );
                             }}
                           >
-                            <CheckCircle2 size={14} /> Verify in person &amp; Approve
+                            <CheckCircle2 size={14} /> Approve verified courier
                           </button>
                           <button
                             type="button"
@@ -2460,42 +2433,6 @@ function AdminDashboard() {
                           >
                             Reject / Suspend
                           </button>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-border bg-background p-3">
-                        <div>
-                          <span className="text-xs font-semibold block mb-1">
-                            Ghana Card Front Photo ({c.ghanaCardId || "Pending"})
-                          </span>
-                          {c.ghanaCardPhotoUrl ? (
-                            <img
-                              src={c.ghanaCardPhotoUrl}
-                              alt={`${c.fullName} Ghana Card`}
-                              className="h-36 w-full rounded object-cover border border-border"
-                            />
-                          ) : (
-                            <p className="text-xs muted">
-                              Not uploaded yet — ask courier to upload in Courier Profile.
-                            </p>
-                          )}
-                        </div>
-                        <div>
-                          <span className="text-xs font-semibold block mb-1">
-                            Live Liveness Selfie{" "}
-                            {c.livenessChallenge ? `(Prompt: ${c.livenessChallenge})` : ""}
-                          </span>
-                          {c.livenessSelfieUrl ? (
-                            <img
-                              src={c.livenessSelfieUrl}
-                              alt={`${c.fullName} live selfie`}
-                              className="h-36 w-full rounded object-cover border border-border"
-                            />
-                          ) : (
-                            <p className="text-xs muted">
-                              Not captured yet — ask courier to complete live selfie challenge.
-                            </p>
-                          )}
                         </div>
                       </div>
                     </div>
@@ -3050,11 +2987,9 @@ function AdminDashboard() {
                       handoverLabel: handoverDraft.trim() || "12:30 PM",
                       deliveryFeePesewas: Math.round(Number(deliveryFeeDraft || 4) * 100),
                       serviceChargePesewas: Math.round(Number(serviceChargeDraft || 1.5) * 100),
-                      courierMinCreditPesewas: Math.round(Number(minCreditDraft || 20) * 100),
+                      courierMinCreditPesewas: Math.round(Number(minCreditDraft || 15) * 100),
                       courierCashCapPesewas: Math.round(Number(cashCapDraft || 300) * 100),
-                      courierRequiredBondPesewas: Math.round(
-                        Number(requiredBondDraft || 0) * 100,
-                      ),
+                      courierRequiredBondPesewas: Math.round(Number(requiredBondDraft || 0) * 100),
                       courierProbationDropsLimit: Math.max(
                         0,
                         Math.round(Number(probationDropsDraft || 0)),

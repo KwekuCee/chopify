@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS public.platform_settings (
   handover_label text NOT NULL DEFAULT '12:30 PM',
   delivery_fee_pesewas integer NOT NULL DEFAULT 400 CHECK (delivery_fee_pesewas >= 0),
   service_charge_pesewas integer NOT NULL DEFAULT 150 CHECK (service_charge_pesewas >= 0),
-  courier_min_credit_pesewas integer NOT NULL DEFAULT 2000 CHECK (courier_min_credit_pesewas >= 0),
+  courier_min_credit_pesewas integer NOT NULL DEFAULT 1500 CHECK (courier_min_credit_pesewas >= 0),
   courier_cash_cap_pesewas integer NOT NULL DEFAULT 30000 CHECK (courier_cash_cap_pesewas >= 0),
   max_orders_per_run integer NOT NULL DEFAULT 20 CHECK (max_orders_per_run >= 1),
   max_orders_per_slot integer NOT NULL DEFAULT 60 CHECK (max_orders_per_slot >= 1),
@@ -445,24 +445,20 @@ DELETE FROM public.menu_items WHERE vendor_id IN ('efua', 'waakye', 'mama', 'gri
 DELETE FROM public.preview_orders WHERE vendor_id IN ('efua', 'waakye', 'mama', 'grill');
 DELETE FROM public.vendors WHERE is_demo = true OR id IN ('efua', 'waakye', 'mama', 'grill');
 
--- 14. Courier Live Liveness + Ghana Card verification, Refundable Security Bond, and Probation Cap
+-- 14. Manual courier identity review, Refundable Courier Credit, and Probation Cap
 ALTER TABLE public.platform_settings
-  ADD COLUMN IF NOT EXISTS courier_required_bond_pesewas integer NOT NULL DEFAULT 50000 CHECK (courier_required_bond_pesewas >= 0),
-  ADD COLUMN IF NOT EXISTS courier_probation_drops_limit integer NOT NULL DEFAULT 10 CHECK (courier_probation_drops_limit >= 1),
+  ADD COLUMN IF NOT EXISTS courier_required_bond_pesewas integer NOT NULL DEFAULT 1500 CHECK (courier_required_bond_pesewas >= 0),
+  ADD COLUMN IF NOT EXISTS courier_probation_drops_limit integer NOT NULL DEFAULT 3 CHECK (courier_probation_drops_limit >= 1),
   ADD COLUMN IF NOT EXISTS courier_probation_max_orders_per_run integer NOT NULL DEFAULT 2 CHECK (courier_probation_max_orders_per_run >= 1),
   ADD COLUMN IF NOT EXISTS courier_probation_cod_cap_pesewas integer NOT NULL DEFAULT 15000 CHECK (courier_probation_cod_cap_pesewas >= 0);
 
 ALTER TABLE public.couriers
-  ADD COLUMN IF NOT EXISTS ghana_card_photo_url text NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS liveness_selfie_url text NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS liveness_challenge text NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS liveness_captured_at timestamptz,
   ADD COLUMN IF NOT EXISTS liveness_status text NOT NULL DEFAULT 'not_submitted' CHECK (liveness_status IN ('not_submitted', 'submitted', 'verified', 'rejected')),
   ADD COLUMN IF NOT EXISTS security_bond_pesewas integer NOT NULL DEFAULT 0 CHECK (security_bond_pesewas >= 0),
   ADD COLUMN IF NOT EXISTS security_bond_status text NOT NULL DEFAULT 'unpaid' CHECK (security_bond_status IN ('unpaid', 'pending_review', 'posted', 'slashed', 'refunded')),
   ADD COLUMN IF NOT EXISTS security_bond_reference text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS probation_completed_drops integer NOT NULL DEFAULT 0 CHECK (probation_completed_drops >= 0),
-  ADD COLUMN IF NOT EXISTS probation_limit_drops integer NOT NULL DEFAULT 10 CHECK (probation_limit_drops >= 1),
+  ADD COLUMN IF NOT EXISTS probation_limit_drops integer NOT NULL DEFAULT 3 CHECK (probation_limit_drops >= 1),
   ADD COLUMN IF NOT EXISTS probation_graduated boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS public.courier_bond_ledger (

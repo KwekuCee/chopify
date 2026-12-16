@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { toast } from "sonner";
 import type { MenuItem } from "@/lib/catalog";
 import { getCutOffCountdown } from "@/lib/catalog";

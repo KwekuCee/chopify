@@ -1940,40 +1940,6 @@ export async function setVendorAccountMenuMode(
   return toPublicAccount(saved);
 }
 
-export async function saveCourierVerificationMediaToAccount(
-  accountId: string,
-  patch: Partial<
-    Pick<
-      CourierProfileData,
-      "ghanaCardPhotoUrl" | "livenessSelfieUrl" | "livenessChallenge" | "livenessCapturedAt"
-    >
-  >,
-): Promise<AccountProfile | null> {
-  const existing = await findAccountByIdInStore(accountId);
-  if (!existing || existing.role !== "courier") return null;
-
-  const currentProfile: CourierProfileData = existing.courierProfile ?? {
-    vehicleType: "motorbike",
-    plateNumber: "",
-    ghanaCardId: "",
-    momoNumber: existing.phone,
-    guarantorName: "",
-    guarantorPhone: "",
-    preferredZone: "Parliament House",
-    orientationAccepted: false,
-  };
-
-  const saved = await saveAccountToStore({
-    ...existing,
-    courierProfile: {
-      ...currentProfile,
-      ...patch,
-    },
-    updatedAt: new Date().toISOString(),
-  });
-  return toPublicAccount(saved);
-}
-
 export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {

@@ -48,7 +48,7 @@ import {
   type WeekdayKey,
 } from "@/lib/catalog";
 import { commission, isPriceParityWarning, money } from "@/lib/money";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import {

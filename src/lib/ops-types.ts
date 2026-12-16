@@ -119,11 +119,7 @@ export type OpsIncident = {
 export type CourierLivenessStatus = "not_submitted" | "submitted" | "verified" | "rejected";
 
 export type CourierSecurityBondStatus =
-  | "unpaid"
-  | "pending_review"
-  | "posted"
-  | "slashed"
-  | "refunded";
+  "unpaid" | "pending_review" | "posted" | "slashed" | "refunded";
 
 export type CourierBondEntry = {
   id: string;
@@ -144,10 +140,6 @@ export type RegisteredDispatchCourier = {
   vehicleType: string;
   plateNumber: string;
   ghanaCardId: string;
-  ghanaCardPhotoUrl?: string;
-  livenessSelfieUrl?: string;
-  livenessChallenge?: string;
-  livenessCapturedAt?: string;
   livenessStatus: CourierLivenessStatus;
   securityBondPesewas: number;
   securityBondStatus: CourierSecurityBondStatus;
@@ -255,10 +247,6 @@ export type AdminDashboardData = {
 export type CourierSecuritySnapshot = {
   livenessStatus: CourierLivenessStatus;
   ghanaCardId: string;
-  ghanaCardPhotoUrl?: string;
-  livenessSelfieUrl?: string;
-  livenessChallenge?: string;
-  livenessCapturedAt?: string;
   securityBondPesewas: number;
   securityBondStatus: CourierSecurityBondStatus;
   securityBondReference?: string;

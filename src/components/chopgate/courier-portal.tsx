@@ -42,7 +42,7 @@ import {
   riderRunServiceCharge,
   type RiderLedgerEntry,
 } from "@/lib/money";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
@@ -262,7 +262,10 @@ export function CourierPortal() {
   const activeClaimedCount = sec?.activeClaimedCount ?? 0;
 
   const unclaimedConnectedOrders = connectedRunOrders.filter(
-    (o) => !o.assignedCourierId && o.state === "pending",
+    (o) =>
+      !o.assignedCourierId &&
+      o.state === "pending" &&
+      (!isCourierAccount || probationGraduated || o.deliveryType !== "office"),
   );
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
@@ -339,11 +342,6 @@ export function CourierPortal() {
       toast.error("Enter a valid Ghana Card ID in format GHA-XXXXXXXXX-X.");
       return;
     }
-    if (!account.courierProfile?.ghanaCardPhotoUrl || !account.courierProfile?.livenessSelfieUrl) {
-      toast.warning(
-        "Tip: Upload your Ghana Card photo and capture your Live Liveness selfie below so Admin can approve you faster.",
-      );
-    }
     setSavingProfile(true);
     try {
       const res = await saveAccountOnboardingFn({
@@ -356,18 +354,6 @@ export function CourierPortal() {
             vehicleType,
             plateNumber: plateNumber.trim(),
             ghanaCardId: cleanedCard,
-            ...(account.courierProfile?.ghanaCardPhotoUrl
-              ? { ghanaCardPhotoUrl: account.courierProfile.ghanaCardPhotoUrl }
-              : {}),
-            ...(account.courierProfile?.livenessSelfieUrl
-              ? { livenessSelfieUrl: account.courierProfile.livenessSelfieUrl }
-              : {}),
-            ...(account.courierProfile?.livenessChallenge
-              ? { livenessChallenge: account.courierProfile.livenessChallenge }
-              : {}),
-            ...(account.courierProfile?.livenessCapturedAt
-              ? { livenessCapturedAt: account.courierProfile.livenessCapturedAt }
-              : {}),
             momoNumber: momoNumber.trim(),
             guarantorName: guarantorName.trim(),
             guarantorPhone: guarantorPhone.trim(),
@@ -639,11 +625,13 @@ export function CourierPortal() {
 
       {needsOnboarding && (
         <div className="preview-alert">
-          <strong>Temporary courier access — finish registration &amp; Live Liveness check</strong>
+          <strong>
+            Temporary courier access — finish registration &amp; request identity review
+          </strong>
           <p>
-            Set your password, email, Ghana Card (with front photo &amp; live selfie), and guarantor
-            details in Courier profile. Once submitted, Admin receives an Email &amp; SMS alert to
-            verify you.
+            Set your password, email, Ghana Card ID, and guarantor details in Courier profile. Admin
+            will verify your physical card during an in-person or live-video check; do not upload
+            identity photos.
           </p>
         </div>
       )}
@@ -655,9 +643,8 @@ export function CourierPortal() {
             Account pending Admin verification (Approval required)
           </strong>
           <p>
-            Your registration &amp; liveness check have been sent to the Admin dashboard. Make sure
-            your Ghana Card photo and Live Liveness selfie are uploaded in Courier profile while
-            Admin verifies you.
+            Your registration is with the Admin team. Request an identity review and present your
+            physical Ghana Card during an in-person or live-video check; do not upload ID photos.
           </p>
         </div>
       )}
@@ -695,7 +682,8 @@ export function CourierPortal() {
               Probation Cap Active ({probationCompletedDrops}/{probationLimitDrops} verified drops)
             </strong>
             <p className="small muted">
-              Limited to <strong>{effectiveMaxActiveRuns} active run(s)</strong> per batch and{" "}
+              Gate handovers only (no office drops); limited to{" "}
+              <strong>{effectiveMaxActiveRuns} active run(s)</strong> per batch and{" "}
               <strong>{money(effectiveCodCapPesewas)}</strong> COD food cash until you complete{" "}
               {probationLimitDrops} verified 4-digit handover deliveries.
             </p>
@@ -888,24 +876,8 @@ export function CourierPortal() {
             </div>
           </div>
           <CourierLivenessCheck
-            ghanaCardId={ghanaCardId}
             livenessStatus={sec?.livenessStatus ?? "not_submitted"}
-            ghanaCardPhotoUrl={
-              account.courierProfile?.ghanaCardPhotoUrl ?? sec?.ghanaCardPhotoUrl
-            }
-            livenessSelfieUrl={
-              account.courierProfile?.livenessSelfieUrl ?? sec?.livenessSelfieUrl
-            }
-            livenessChallenge={
-              account.courierProfile?.livenessChallenge ?? sec?.livenessChallenge
-            }
-            livenessCapturedAt={
-              account.courierProfile?.livenessCapturedAt ?? sec?.livenessCapturedAt
-            }
-            onMediaSaved={(updatedAcc) => {
-              if (updatedAcc) {
-                updateAccountProfile(updatedAcc);
-              }
+            onSubmitted={() => {
               void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
             }}
           />
@@ -1329,7 +1301,7 @@ export function CourierPortal() {
             {visibleRunOrders.length === 0 ? (
               <p className="small muted mt-3">
                 {isPendingApproval
-                  ? "Delivery runs are locked until Admin verifies your Ghana Card, liveness selfie, and approves your courier registration."
+                  ? "Delivery runs are locked until Admin verifies your physical Ghana Card and live identity check, then approves your registration."
                   : needsBondGate
                     ? `Delivery runs are locked until your refundable ${money(requiredBondPesewas)} Security Bond is posted and confirmed by Admin in Courier Credit & Bond.`
                     : "No active delivery runs yet. Approved bonded couriers receive an SMS alert whenever a vendor marks an order Ready for delivery."}

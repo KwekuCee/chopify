@@ -1,5 +1,4 @@
 -- ChopGate production upgrade: apply in Supabase SQL Editor.
--- Lovable does not manage this file; Lovable/database changes must be applied through Lovable's connected database.
 
 create extension if not exists pgcrypto;
 
