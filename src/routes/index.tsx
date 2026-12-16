@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
@@ -14,6 +14,8 @@ import {
   Flame,
   Sun,
   MapPin,
+  Bell,
+  Navigation,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -29,6 +31,10 @@ import {
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
+import {
+  ActiveDeliveryCard,
+  connectedToTrackingOrder,
+} from "@/components/chopgate/delivery-tracker";
 import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
@@ -70,6 +76,7 @@ function Home() {
   }, []);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const routerNavigate = useRouterNavigate();
 
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
@@ -77,9 +84,10 @@ function Home() {
     staleTime: 10_000,
   });
 
+  const isCustomerSignedIn = account?.role === "customer" || (!account && Boolean(user));
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
-    enabled: Boolean(user || account),
+    enabled: isCustomerSignedIn,
     queryFn: () => getMyConnectedOrdersFn(),
     refetchInterval: 15_000,
   });
@@ -87,9 +95,10 @@ function Home() {
   const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
   const primaryHandover = publicOps?.handoverPoints[0]?.name ?? "Parliament House · Main gate";
   const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
-  const activeLunchOrder = (connectedOrders ?? []).find(
-    (o) => !["delivered", "cancelled"].includes(o.status),
+  const activeLunchOrders = (connectedOrders ?? []).filter(
+    (o) => !["delivered", "cancelled", "locked"].includes(o.status),
   );
+  const firstName = account?.fullName?.trim().split(/\s+/)[0] || "";
 
   const categories = [
     { name: "All kitchens", icon: Utensils },
@@ -138,96 +147,147 @@ function Home() {
   return (
     <div className="customer-layout">
       <section className="home-content">
-        <div className="greeting">
-          <div>
-            <span className="eyebrow">A GOOD AFTERNOON STARTS WITH GOOD FOOD</span>
-            <h1>
-              Lunch, without the long walk<span>.</span>
-            </h1>
-            <p>Your favourite local kitchens. Gate pickup or direct office drop.</p>
-          </div>
-          <span className="greeting-sun">
-            <Sun size={29} />
-          </span>
-        </div>
+        {/* Hero Command Card tailored to first reference UX with Chopify palette */}
+        <section className="cg-home-hero" aria-label="Lunch ordering and live tracking overview">
+          <div className="cg-hero-left">
+            <div className="cg-hero-user-row">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="cg-hero-avatar">
+                  {firstName ? firstName.slice(0, 1).toUpperCase() : <Sun size={18} />}
+                </span>
+                <div className="min-w-0">
+                  <span className="cg-hero-kicker">
+                    {firstName ? `Hello, ${firstName}` : "Good lunch starts here"}
+                  </span>
+                  <h1>
+                    Lunch, without the long walk<span>.</span>
+                  </h1>
+                </div>
+              </div>
+              <Link
+                to="/orders"
+                className="cg-hero-bell"
+                aria-label="Open order notifications and tracking"
+              >
+                <Bell size={18} />
+                {activeLunchOrders.length > 0 && <span className="cg-hero-bell-dot" />}
+              </Link>
+            </div>
 
-        {activeLunchOrder && (
-          <div className="checkout-info mb-4 justify-between">
-            <div className="flex items-center gap-3">
-              {activeLunchOrder.assignedCourierPhotoUrl ? (
-                <img
-                  src={activeLunchOrder.assignedCourierPhotoUrl}
-                  alt={activeLunchOrder.assignedCourierName || "Courier"}
-                  className="h-10 w-10 shrink-0 rounded-full object-cover border border-primary/25"
-                />
-              ) : (
-                <Bike size={20} className="shrink-0 text-primary" />
+            <form
+              className="cg-hero-search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const q = (search.q ?? "").trim();
+                if (/^#?ch-/i.test(q)) {
+                  void routerNavigate({
+                    to: "/orders",
+                    search: { q: q.replace(/^#/, "") },
+                  });
+                } else {
+                  document.getElementById("kitchens")?.scrollIntoView({ behavior: "smooth" });
+                }
+              }}
+            >
+              <Search size={17} className="shrink-0 text-muted-foreground" />
+              <input
+                aria-label="Search kitchens, dishes, or order number"
+                placeholder="Search kitchens, dishes, or #CH- order..."
+                value={search.q ?? ""}
+                onChange={(e) =>
+                  navigate({
+                    to: ".",
+                    search: (prev) => ({ ...prev, q: e.target.value || undefined }),
+                    replace: true,
+                  })
+                }
+              />
+              {search.q && /^#?ch-/i.test(search.q.trim()) && (
+                <button type="submit" className="cg-hero-search-go">
+                  Track
+                </button>
               )}
-              <span>
-                <strong>Live order {activeLunchOrder.orderNumber}:</strong>{" "}
-                {activeLunchOrder.status.replace("_", " ").toUpperCase()} ·{" "}
-                {activeLunchOrder.dropPoint} · Handover code{" "}
-                <strong>{activeLunchOrder.handoverCode}</strong>
-                {activeLunchOrder.assignedCourierName
-                  ? ` · Courier: ${activeLunchOrder.assignedCourierName}`
-                  : " · Waiting for courier"}
-              </span>
-            </div>
-            <Link to="/orders" className="text-button shrink-0">
-              Track order <ArrowRight size={14} />
-            </Link>
-          </div>
-        )}
+            </form>
 
-        <section className="lunch-banner">
-          <div className="banner-text">
-            <span className="banner-eyebrow">
-              <span />
-              YOUR NEXT LUNCH RUN
-            </span>
-            <h2>
-              Made fresh.
-              <br />
-              Meet you at <span>{publicOps?.settings.handoverLabel ?? "12:30"}.</span>
-            </h2>
-            <p>
-              Order before {publicOps?.settings.cutoffLabel ?? "11:30 AM"}. Collect at{" "}
-              {primaryHandover} or your office floor.
-            </p>
-            <a href="#kitchens" className="banner-button">
-              Find your lunch
-              <ArrowRight size={17} />
-            </a>
-            <div className="banner-bottom">
-              <ShieldCheck size={15} />
-              Same shop prices<span>·</span>
-              <Bike size={16} />
-              {money(deliveryFee)} delivery
+            <div className="cg-hero-actions">
+              <a href="#kitchens" className="cg-hero-action-tile">
+                <span className="cg-hero-tile-icon">
+                  <Utensils size={16} />
+                </span>
+                <div>
+                  <strong>Order lunch</strong>
+                  <small>{openVendors.length} kitchens open</small>
+                </div>
+              </a>
+              <Link to="/orders" className="cg-hero-action-tile">
+                <span className="cg-hero-tile-icon alt">
+                  <Navigation size={16} />
+                </span>
+                <div>
+                  <strong>Track order</strong>
+                  <small>
+                    {activeLunchOrders.length > 0
+                      ? `${activeLunchOrders.length} active run`
+                      : "Live courier route"}
+                  </small>
+                </div>
+              </Link>
             </div>
           </div>
-          <div className="banner-photo-wrap">
+
+          <div className="cg-hero-media">
             <img
               src={foodImages["jollof"]}
-              className="banner-photo"
+              className="cg-hero-photo"
               alt="Ghanaian jollof rice with grilled chicken and golden plantain"
               fetchPriority="high"
             />
-            <div className="photo-caption">
-              <span className="caption-icon">
-                <Utensils size={19} />
-              </span>
-              <span>
-                Good food. Local hands.
-                <small>
-                  {openVendors[0]?.name
-                    ? `Fresh from ${openVendors[0].name}`
-                    : "Fresh Ghanaian lunch kitchens"}
-                </small>
-              </span>
+            <div className="cg-hero-media-scrim" />
+            <div className="cg-hero-media-caption">
+              <div className="cg-hero-media-meta">
+                <ShieldCheck size={14} />
+                <span>Same shop prices</span>
+                <span>·</span>
+                <Bike size={14} />
+                <span className="tabular-nums">{money(deliveryFee)} delivery</span>
+              </div>
+              <strong>
+                Made fresh · Meet you at{" "}
+                <span>{publicOps?.settings.handoverLabel ?? "12:30"}.</span>
+              </strong>
+              <small>
+                Order before {publicOps?.settings.cutoffLabel ?? "11:30 AM"} · {primaryHandover}
+              </small>
             </div>
           </div>
-          <span className="banner-doodle">✳</span>
         </section>
+
+        {/* Active Delivery Section (Reference Image 1 pattern) */}
+        {activeLunchOrders.length > 0 && (
+          <section className="mb-6" aria-label="Active deliveries">
+            <div className="section-heading mb-3">
+              <h2>Active delivery</h2>
+              <Link to="/orders" className="text-button inline-flex items-center gap-1">
+                Open live map <ArrowRight size={14} />
+              </Link>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {activeLunchOrders.slice(0, 2).map((order) => (
+                <ActiveDeliveryCard
+                  key={order.id}
+                  order={connectedToTrackingOrder(order)}
+                  catalogItems={data.items}
+                  onSelect={() => {
+                    void routerNavigate({
+                      to: "/orders",
+                      search: { order: order.orderNumber },
+                    });
+                  }}
+                />
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="slot-strip">
           <div>
@@ -286,22 +346,6 @@ function Home() {
               <span />
               {openVendors.length} kitchens open
             </span>
-          </div>
-          <div className="search-field">
-            <Search size={19} />
-            <input
-              aria-label="Search kitchens or dishes"
-              placeholder="What are you craving? Search kitchens or dishes"
-              value={search.q ?? ""}
-              onChange={(e) =>
-                navigate({
-                  to: ".",
-                  search: (prev) => ({ ...prev, q: e.target.value || undefined }),
-                  replace: true,
-                })
-              }
-            />
-            <span className="search-shortcut">Find your favourite</span>
           </div>
           <div className="category-chips">
             {categories.map(({ name, icon: Icon }) => (

@@ -752,21 +752,32 @@ export function Shell({ children }: { children: React.ReactNode }) {
           )}
         </nav>
       ) : (
-        <nav className="mobile-nav" aria-label="Customer mobile navigation">
-          <Link to="/">
-            <Home size={20} />
+        <nav className="mobile-nav mobile-nav-customer" aria-label="Customer mobile navigation">
+          <Link to="/" className={path === "/" || path.startsWith("/vendors") ? "active" : ""}>
+            <Home size={19} />
             Home
           </Link>
-          <Link to="/orders">
-            <ReceiptText size={20} />
-            Orders
+          <Link to="/orders" className={path === "/orders" ? "active" : ""}>
+            <Navigation size={19} />
+            Track
           </Link>
-          <Link to="/checkout">
-            <ShoppingBag size={20} />
+          <Link
+            to="/checkout"
+            className={`mobile-nav-center ${path === "/checkout" ? "active" : ""}`}
+            aria-label={`Basket, ${basketCount} items`}
+          >
+            <span className="mobile-nav-fab">
+              <ShoppingBag size={20} />
+              {basketCount > 0 && <b className="tabular-nums">{basketCount}</b>}
+            </span>
             Basket
           </Link>
-          <Link to="/account">
-            <UserRound size={20} />
+          <Link to="/how-it-works" className={path === "/how-it-works" ? "active" : ""}>
+            <Utensils size={19} />
+            Guide
+          </Link>
+          <Link to="/account" className={path === "/account" ? "active" : ""}>
+            <UserRound size={19} />
             Account
           </Link>
         </nav>

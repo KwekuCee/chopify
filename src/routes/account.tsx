@@ -12,6 +12,7 @@ import {
   Clock3,
   Building2,
   MailCheck,
+  Navigation,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -415,6 +416,17 @@ function Account() {
       </section>
 
       <div className="account-quick-grid">
+        <Link
+          to="/orders"
+          className="account-row hover:bg-muted/40 transition-colors px-2 rounded-xl"
+        >
+          <Navigation />
+          <div>
+            <strong>Orders &amp; live delivery tracking</strong>
+            <p>Follow active routes, courier portraits, and 4-digit handover codes.</p>
+          </div>
+          <ArrowRight size={17} />
+        </Link>
         <div className="account-row">
           {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
           <div>

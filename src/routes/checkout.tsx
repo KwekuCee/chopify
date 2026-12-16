@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
+import { ActiveDeliveryCard } from "@/components/chopgate/delivery-tracker";
 import {
   BRAND_NAME,
   catalogOptions,
@@ -290,7 +291,7 @@ function Checkout() {
             {order.order_number} · {confirmedVendor}
           </span>
           <h3>Handover code</h3>
-          <strong className="handover-code">{order.handover_code}</strong>
+          <strong className="handover-code tabular-nums">{order.handover_code}</strong>
           <p>
             <MapPin size={16} />
             {order.drop_point}
@@ -302,8 +303,27 @@ function Checkout() {
             {money(totalPesewas)}
           </span>
         </div>
-        <Link to="/orders" className="primary-button">
-          View my orders
+        <div className="w-full max-w-xl text-left">
+          <ActiveDeliveryCard
+            order={{
+              id: order.id,
+              orderNumber: order.order_number,
+              vendorId: order.vendor_id,
+              vendorName: confirmedVendor,
+              items: Array.isArray(order.items) ? order.items : [],
+              foodTotalPesewas: order.food_total_pesewas,
+              deliveryFeePesewas: order.delivery_fee_pesewas,
+              paymentMode: order.payment_mode,
+              dropPoint: order.drop_point,
+              handoverCode: order.handover_code,
+              status: order.status,
+              createdAt: order.created_at,
+            }}
+            catalogItems={catalog?.items}
+          />
+        </div>
+        <Link to="/orders" search={{ order: order.order_number }} className="primary-button">
+          Track live delivery
           <ArrowRight size={18} />
         </Link>
       </div>
