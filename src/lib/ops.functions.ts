@@ -113,6 +113,36 @@ export const toggleVendorOwnOpenStatusFn = createServerFn({ method: "POST" })
     return toggleVendorOwnOpenStatus(extractBearerToken(), data);
   });
 
+export const createVendorMenuItemFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      vendorId: string;
+      name: string;
+      pricePesewas: number;
+      description?: string;
+      category?: string;
+      imageKey?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { createVendorMenuItem } = await import("./ops.server");
+    return createVendorMenuItem(extractBearerToken(), data);
+  });
+
+export const updateVendorMenuItemFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      itemId: string;
+      available?: boolean;
+      pricePesewas?: number;
+      stockLimit?: number | null;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updateVendorMenuItem } = await import("./ops.server");
+    return updateVendorMenuItem(extractBearerToken(), data);
+  });
+
 export const getAdminDashboardDataFn = createServerFn({ method: "GET" }).handler(async () => {
   const { getAdminDashboardData } = await import("./ops.server");
   return getAdminDashboardData(extractBearerToken());

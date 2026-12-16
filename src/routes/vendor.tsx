@@ -42,9 +42,11 @@ import {
 } from "@/components/chopgate/vendor-location-picker";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
+  createVendorMenuItemFn,
   getVendorPortalDataFn,
   toggleVendorOwnOpenStatusFn,
   updateVendorConnectedOrderFn,
+  updateVendorMenuItemFn,
 } from "@/lib/ops.functions";
 import type { ConnectedOrderStatus } from "@/lib/ops-types";
 import { toast } from "sonner";
@@ -176,7 +178,10 @@ function VendorPortal() {
     vendorTab: tab,
     setVendorTab: setTab,
   } = useChopGate();
-  const [selectedVendorId, setSelectedVendorId] = useState(catalog.vendors[0]?.id ?? "efua");
+  const [selectedVendorId, setSelectedVendorId] = useState(() =>
+    account?.role === "vendor" ? account.id : (catalog.vendors[0]?.id ?? "efua"),
+  );
+  const [vendorManuallyChosen, setVendorManuallyChosen] = useState(false);
   const isIncompleteVendor = account?.role === "vendor" && !account.profileCompleted;
   const [showTicket, setShowTicket] = useState(false);
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
@@ -263,6 +268,16 @@ function VendorPortal() {
       });
     }
   }, [account, setTab]);
+
+  useEffect(() => {
+    if (
+      account?.role === "vendor" &&
+      !vendorManuallyChosen &&
+      catalog.vendors.some((v) => v.id === account.id)
+    ) {
+      setSelectedVendorId(account.id);
+    }
+  }, [account, catalog.vendors, vendorManuallyChosen]);
 
   useEffect(() => {
     setMenuMode(getVendorMenuMode(selectedVendorId));
@@ -467,19 +482,28 @@ function VendorPortal() {
   };
 
   const toggleItemAvailability = async (itemId: string, nextAvailable: boolean, name: string) => {
-    const res = await supabase
-      .from("menu_items")
-      .update({ available: nextAvailable })
-      .eq("id", itemId);
-    if (res.error) {
-      toast.error(res.error.message);
+    if (!account) {
+      toast.error("Sign in as a Vendor to update menu items.");
+      openAuthForRole("vendor", "signin");
       return;
     }
-    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-    toast.success(`${name} is now ${nextAvailable ? "Available" : "Sold out"} to customers.`);
+    try {
+      await updateVendorMenuItemFn({
+        data: { itemId, available: nextAvailable },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      toast.success(`${name} is now ${nextAvailable ? "Available" : "Sold out"} to customers.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update dish availability.");
+    }
   };
 
   const updateItemPrice = async (itemId: string, oldPricePesewas: number, name: string) => {
+    if (!account) {
+      toast.error("Sign in as a Vendor to update menu prices.");
+      openAuthForRole("vendor", "signin");
+      return;
+    }
     const raw = (priceDrafts[itemId] ?? "").trim();
     const parsedCedis = Number(raw);
     if (!Number.isFinite(parsedCedis) || parsedCedis <= 0) {
@@ -487,21 +511,20 @@ function VendorPortal() {
       return;
     }
     const nextPesewas = Math.round(parsedCedis * 100);
-    const res = await supabase
-      .from("menu_items")
-      .update({ price_pesewas: nextPesewas })
-      .eq("id", itemId);
-    if (res.error) {
-      toast.error(res.error.message);
-      return;
-    }
-    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-    if (isPriceParityWarning(oldPricePesewas, nextPesewas)) {
-      toast.warning(
-        `Price updated to ${money(nextPesewas)} (>10% weekly jump). Parity warning sent to coordinator.`,
-      );
-    } else {
-      toast.success(`${name} price updated to ${money(nextPesewas)}.`);
+    try {
+      await updateVendorMenuItemFn({
+        data: { itemId, pricePesewas: nextPesewas },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      if (isPriceParityWarning(oldPricePesewas, nextPesewas)) {
+        toast.warning(
+          `Price updated to ${money(nextPesewas)} (>10% weekly jump). Parity warning sent to coordinator.`,
+        );
+      } else {
+        toast.success(`${name} price updated to ${money(nextPesewas)}.`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update dish price.");
     }
   };
 
@@ -561,7 +584,12 @@ function VendorPortal() {
       });
       if (res.account) {
         updateAccountProfile(res.account);
+        setSelectedVendorId(res.account.id);
       }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+      ]);
       setPassword("");
       setConfirmPassword("");
       if (res.welcomeEmail?.sent) {
@@ -594,7 +622,10 @@ function VendorPortal() {
           <select
             id="vendor-select"
             value={selectedVendorId}
-            onChange={(e) => setSelectedVendorId(e.target.value)}
+            onChange={(e) => {
+              setVendorManuallyChosen(true);
+              setSelectedVendorId(e.target.value);
+            }}
             className="rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground"
           >
             {catalog.vendors.map((v) => (
@@ -1271,31 +1302,35 @@ function VendorPortal() {
                 type="button"
                 className="primary-button"
                 onClick={async () => {
+                  if (!account) {
+                    toast.error("Sign in as a Vendor to add menu items.");
+                    openAuthForRole("vendor", "signin");
+                    return;
+                  }
                   const price = Math.round(Number(newItemPrice) * 100);
-                  if (!newItemName.trim() || price <= 0) {
+                  if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
                     toast.error("Enter a dish name and valid price.");
                     return;
                   }
-                  const id = `${selectedVendorId}-${newItemName
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]+/g, "-")
-                    .replace(/^-|-$/g, "")}-${Date.now()}`;
-                  const { error } = await supabase.from("menu_items").insert({
-                    id,
-                    vendor_id: selectedVendorId,
-                    name: newItemName.trim(),
-                    description: "Vendor-created dish",
-                    price_pesewas: price,
-                    category: "Local dishes",
-                    image_key: "jollof",
-                    available: true,
-                  });
-                  if (error) toast.error(error.message);
-                  else {
+                  try {
+                    await createVendorMenuItemFn({
+                      data: {
+                        vendorId: selectedVendorId,
+                        name: newItemName.trim(),
+                        pricePesewas: price,
+                        description: "Vendor-created dish",
+                        category: "Local dishes",
+                        imageKey: "jollof",
+                      },
+                    });
                     setNewItemName("");
                     setNewItemPrice("");
                     await queryClient.invalidateQueries({ queryKey: ["catalog"] });
                     toast.success("Dish added to the menu.");
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error ? error.message : "Could not add dish to the menu.",
+                    );
                   }
                 }}
               >
@@ -1364,14 +1399,26 @@ function VendorPortal() {
                     type="button"
                     className="outline-button"
                     onClick={async () => {
+                      if (!account) {
+                        toast.error("Sign in as a Vendor to update daily slot capacity.");
+                        openAuthForRole("vendor", "signin");
+                        return;
+                      }
                       const stockLimit = slotCapacity[item.id];
                       if (stockLimit === undefined) return;
-                      const { error } = await supabase
-                        .from("menu_items")
-                        .update({ stock_limit: stockLimit })
-                        .eq("id", item.id);
-                      if (error) toast.error(error.message);
-                      else toast.success(`Daily slot capacity set to ${stockLimit}.`);
+                      try {
+                        await updateVendorMenuItemFn({
+                          data: { itemId: item.id, stockLimit },
+                        });
+                        await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                        toast.success(`Daily slot capacity set to ${stockLimit}.`);
+                      } catch (error) {
+                        toast.error(
+                          error instanceof Error
+                            ? error.message
+                            : "Could not save daily slot capacity.",
+                        );
+                      }
                     }}
                   >
                     Save daily slot capacity

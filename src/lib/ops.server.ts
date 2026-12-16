@@ -1,7 +1,9 @@
 import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { supabase as publicSupabase } from "@/integrations/supabase/client";
 import { SEED_MENU_ITEMS, SEED_VENDORS } from "@/integrations/supabase/mock-client";
+import type { Database } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
   getAccountFromToken,
@@ -11,6 +13,7 @@ import {
   sendNotifySmsBatch,
   verifySessionToken,
 } from "./auth.server";
+import { getSupabaseAdminClient } from "./supabase-admin.server";
 import type {
   AdminDashboardData,
   AdminFinanceSummary,
@@ -31,6 +34,16 @@ import type {
   VendorPortalData,
 } from "./ops-types";
 
+type VendorRow = Database["public"]["Tables"]["vendors"]["Row"];
+type MenuItemRow = Database["public"]["Tables"]["menu_items"]["Row"];
+type MenuItemOverride = {
+  available?: boolean;
+  price_pesewas?: number;
+  stock_limit?: number | null;
+};
+
+const DEMO_VENDOR_IDS = new Set(SEED_VENDORS.map((v) => v.id));
+
 type OpsDatabase = {
   settings: OpsSettings;
   handoverPoints: HandoverPoint[];
@@ -43,6 +56,8 @@ type OpsDatabase = {
   extraCouriers: RegisteredDispatchCourier[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
   financialAdjustments: FinancialAdjustment[];
+  customMenuItems: MenuItemRow[];
+  menuItemOverrides: Record<string, MenuItemOverride>;
 };
 
 const DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -250,6 +265,8 @@ function defaultOpsDatabase(): OpsDatabase {
     ],
     vendorSettlements: {},
     financialAdjustments: [],
+    customMenuItems: [],
+    menuItemOverrides: {},
   };
 }
 
@@ -289,6 +306,11 @@ function readOpsDb(): OpsDatabase {
         financialAdjustments: Array.isArray(parsed.financialAdjustments)
           ? parsed.financialAdjustments
           : [],
+        customMenuItems: Array.isArray(parsed.customMenuItems) ? parsed.customMenuItems : [],
+        menuItemOverrides:
+          parsed.menuItemOverrides && typeof parsed.menuItemOverrides === "object"
+            ? parsed.menuItemOverrides
+            : {},
       };
       return memoryOpsDb;
     }
@@ -1581,6 +1603,302 @@ export function resetDemoOrders(token: string | null | undefined): { ok: true } 
     "Test orders & SMS dispatch log reset",
     "Handover points, platform settings, and registered accounts preserved.",
   );
+  writeOpsDb(db);
+  return { ok: true };
+}
+
+function buildVendorRowFromAccount(account: AccountProfile, status?: string): VendorRow {
+  const vp = account.vendorProfile;
+  return {
+    id: account.id,
+    owner_user_id: null,
+    owner_name: account.fullName,
+    name: vp?.shopName?.trim() || account.fullName || "Partner Kitchen",
+    description:
+      vp?.shopDescription?.trim() ||
+      `${vp?.cuisine?.trim() || "Ghanaian"} lunch kitchen on Chopify.`,
+    cuisine: vp?.cuisine?.trim() || "Ghanaian local",
+    phone: account.phone,
+    momo_number: vp?.momoNumber?.trim() || account.phone,
+    momo_account_name: vp?.momoAccountName?.trim() || account.fullName,
+    shop_address: vp?.shopAddress?.trim() || "",
+    shop_place_id: vp?.shopPlaceId?.trim() || "",
+    shop_lat: vp?.shopLat ?? null,
+    shop_lng: vp?.shopLng ?? null,
+    menu_mode: vp?.menuMode ?? "daily",
+    daily_capacity: Math.max(1, vp?.dailyCapacity || 40),
+    opening_hours: vp?.openingHours?.trim() || "08:00 - 15:00",
+    hygiene_cert_number: vp?.hygieneCertNumber?.trim() || "",
+    hygiene_cert_expiry: vp?.hygieneCertExpiry?.trim() || null,
+    is_demo: false,
+    is_open: status ? status === "active" : true,
+    billing_status: "active",
+    rating: 5.0,
+    review_count: 0,
+    commission_bps: 1000,
+    updated_at: account.updatedAt,
+  };
+}
+
+export async function getSyncedCatalog(): Promise<{
+  vendors: VendorRow[];
+  items: MenuItemRow[];
+}> {
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+
+  let baseVendors: VendorRow[] = [...SEED_VENDORS];
+  let baseItems: MenuItemRow[] = [...SEED_MENU_ITEMS];
+
+  try {
+    const reader = getSupabaseAdminClient() ?? publicSupabase;
+    const [vendorsRes, itemsRes] = await Promise.all([
+      reader.from("vendors").select("*").order("id").limit(100),
+      reader.from("menu_items").select("*").order("id").limit(400),
+    ]);
+    if (!vendorsRes.error && vendorsRes.data && vendorsRes.data.length > 0) {
+      baseVendors = vendorsRes.data;
+    }
+    if (!itemsRes.error && itemsRes.data) {
+      baseItems = itemsRes.data.length > 0 ? itemsRes.data : baseItems;
+    }
+  } catch (error) {
+    console.warn("[Chopify] Catalog DB read failed, using fallback catalog:", error);
+  }
+
+  const vendorMap = new Map<string, VendorRow>();
+  for (const v of baseVendors) {
+    const partnerStatus = db.partnerStatuses[v.id];
+    vendorMap.set(v.id, partnerStatus ? { ...v, is_open: partnerStatus === "active" } : v);
+  }
+  for (const acc of accounts) {
+    if (acc.role !== "vendor") continue;
+    if (!vendorMap.has(acc.id)) {
+      const partnerStatus = db.partnerStatuses[acc.id];
+      vendorMap.set(acc.id, buildVendorRowFromAccount(acc, partnerStatus));
+    }
+  }
+
+  const itemMap = new Map<string, MenuItemRow>();
+  for (const item of baseItems) {
+    const ov = db.menuItemOverrides[item.id];
+    itemMap.set(item.id, ov ? { ...item, ...ov } : item);
+  }
+  for (const customItem of db.customMenuItems) {
+    if (!itemMap.has(customItem.id)) {
+      const ov = db.menuItemOverrides[customItem.id];
+      itemMap.set(customItem.id, ov ? { ...customItem, ...ov } : customItem);
+    }
+  }
+
+  return {
+    vendors: Array.from(vendorMap.values()),
+    items: Array.from(itemMap.values()),
+  };
+}
+
+function assertVendorCanManage(
+  caller: NonNullable<Awaited<ReturnType<typeof getAccountFromToken>>>,
+  vendorId: string,
+): void {
+  if (caller.role === "admin") return;
+  if (caller.role !== "vendor") {
+    throw new Error("Sign in as a Vendor to manage menu items.");
+  }
+  if (vendorId === caller.account?.id || DEMO_VENDOR_IDS.has(vendorId)) {
+    return;
+  }
+  throw new Error("You can only manage menu items for your own kitchen.");
+}
+
+export async function createVendorMenuItem(
+  token: string | null | undefined,
+  input: {
+    vendorId: string;
+    name: string;
+    pricePesewas: number;
+    description?: string | undefined;
+    category?: string | undefined;
+    imageKey?: string | undefined;
+  },
+): Promise<MenuItemRow> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to add menu items.");
+  }
+
+  const vendorId = input.vendorId.trim();
+  if (!vendorId) {
+    throw new Error("Select a kitchen before adding a dish.");
+  }
+  assertVendorCanManage(caller, vendorId);
+
+  const name = input.name.trim();
+  if (name.length < 2) {
+    throw new Error("Enter a valid dish name.");
+  }
+  const pricePesewas = Math.round(Number(input.pricePesewas));
+  if (!Number.isFinite(pricePesewas) || pricePesewas <= 0) {
+    throw new Error("Enter a valid dish price.");
+  }
+
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32) || "dish";
+  const id = `${vendorId}-${slug}-${Date.now()}`;
+
+  const newItem: MenuItemRow = {
+    id,
+    vendor_id: vendorId,
+    name,
+    description: input.description?.trim() || "Vendor-created dish",
+    price_pesewas: pricePesewas,
+    category: input.category?.trim() || "Local dishes",
+    image_key: input.imageKey?.trim() || "jollof",
+    available: true,
+    stock_limit: null,
+  };
+
+  const db = readOpsDb();
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    if (caller.account && vendorId === caller.account.id) {
+      const row = buildVendorRowFromAccount(caller.account, db.partnerStatuses[vendorId]);
+      await supabaseAdmin.from("vendors").upsert(row, { onConflict: "id" });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("menu_items")
+      .insert({
+        id: newItem.id,
+        vendor_id: newItem.vendor_id,
+        name: newItem.name,
+        description: newItem.description,
+        price_pesewas: newItem.price_pesewas,
+        category: newItem.category,
+        image_key: newItem.image_key,
+        available: newItem.available,
+      })
+      .select("*")
+      .single();
+
+    if (error) {
+      throw new Error(error.message || "Could not add dish to menu.");
+    }
+
+    appendAudit(
+      db,
+      caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Vendor",
+      vendorId,
+      "Menu dish added",
+      `${newItem.name} (GH¢${(newItem.price_pesewas / 100).toFixed(2)})`,
+    );
+    writeOpsDb(db);
+    return data ?? newItem;
+  }
+
+  db.customMenuItems.push(newItem);
+  appendAudit(
+    db,
+    caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Vendor",
+    vendorId,
+    "Menu dish added",
+    `${newItem.name} (GH¢${(newItem.price_pesewas / 100).toFixed(2)})`,
+  );
+  writeOpsDb(db);
+  return newItem;
+}
+
+export async function updateVendorMenuItem(
+  token: string | null | undefined,
+  input: {
+    itemId: string;
+    available?: boolean | undefined;
+    pricePesewas?: number | undefined;
+    stockLimit?: number | null | undefined;
+  },
+): Promise<{ ok: true }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to update menu items.");
+  }
+
+  const itemId = input.itemId.trim();
+  if (!itemId) {
+    throw new Error("Menu item ID is required.");
+  }
+
+  const patch: Database["public"]["Tables"]["menu_items"]["Update"] = {};
+  if (typeof input.available === "boolean") {
+    patch.available = input.available;
+  }
+  if (input.pricePesewas !== undefined) {
+    const nextPrice = Math.round(Number(input.pricePesewas));
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+      throw new Error("Enter a valid shop price in cedis.");
+    }
+    patch.price_pesewas = nextPrice;
+  }
+  if (input.stockLimit !== undefined) {
+    if (input.stockLimit !== null && (!Number.isFinite(input.stockLimit) || input.stockLimit < 0)) {
+      throw new Error("Enter a valid daily slot capacity.");
+    }
+    patch.stock_limit = input.stockLimit === null ? null : Math.round(input.stockLimit);
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return { ok: true };
+  }
+
+  const db = readOpsDb();
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    const { data: existing, error: fetchError } = await supabaseAdmin
+      .from("menu_items")
+      .select("id, vendor_id")
+      .eq("id", itemId)
+      .maybeSingle();
+
+    if (fetchError) {
+      throw new Error(fetchError.message || "Could not locate menu item.");
+    }
+    if (existing) {
+      assertVendorCanManage(caller, existing.vendor_id);
+      const { error: updateError } = await supabaseAdmin
+        .from("menu_items")
+        .update(patch)
+        .eq("id", itemId);
+      if (updateError) {
+        throw new Error(updateError.message || "Could not update menu item.");
+      }
+      writeOpsDb(db);
+      return { ok: true };
+    }
+  }
+
+  const customItem = db.customMenuItems.find((i) => i.id === itemId);
+  const seedItem = SEED_MENU_ITEMS.find((i) => i.id === itemId);
+  const targetVendorId = customItem?.vendor_id ?? seedItem?.vendor_id;
+  if (!targetVendorId) {
+    throw new Error("Menu item not found.");
+  }
+  assertVendorCanManage(caller, targetVendorId);
+
+  if (customItem) {
+    if (patch.available !== undefined) customItem.available = patch.available;
+    if (patch.price_pesewas !== undefined) customItem.price_pesewas = patch.price_pesewas;
+    if (patch.stock_limit !== undefined) customItem.stock_limit = patch.stock_limit;
+  } else {
+    db.menuItemOverrides[itemId] = {
+      ...(db.menuItemOverrides[itemId] ?? {}),
+      ...(patch.available !== undefined ? { available: patch.available } : {}),
+      ...(patch.price_pesewas !== undefined ? { price_pesewas: patch.price_pesewas } : {}),
+      ...(patch.stock_limit !== undefined ? { stock_limit: patch.stock_limit } : {}),
+    };
+  }
   writeOpsDb(db);
   return { ok: true };
 }
