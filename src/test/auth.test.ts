@@ -63,6 +63,7 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     delete process.env["RESEND_API_KEY"];
     delete process.env["RESEND_FROM_EMAIL"];
     delete process.env["ADMIN_PASSCODE"];
+    delete process.env["MNOTIFY_BMS_API_KEY"];
     if (hadAuthSnapshot && originalAuthSnapshot !== null) {
       fs.writeFileSync(AUTH_FILE, originalAuthSnapshot, "utf8");
     } else if (!hadAuthSnapshot && fs.existsSync(AUTH_FILE)) {
@@ -245,5 +246,44 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     });
     expect(secondLogin.role).toBe("admin");
     expect(secondLogin.token).toBeTruthy();
+  });
+
+  it("falls back to preview OTP when mNotify BMS rejects the server IP with 403", async () => {
+    snapshotAuthFile();
+    process.env["MNOTIFY_BMS_API_KEY"] = "test_mnotify_key";
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () =>
+        JSON.stringify({
+          status: "error",
+          message:
+            "this api key cannot be used from your ip address (13.218.114.89). add it to the key's allowed ip list on the developer page of your dashboard.",
+        }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const uniqueSuffix = String(Date.now() + 19).slice(-7);
+    const phoneDigits = `24${uniqueSuffix}`;
+    const otpReq = await requestSmsOtp({
+      role: "customer",
+      fullName: "Kofi Ghana",
+      phone: phoneDigits,
+    });
+
+    expect(otpReq.delivery).toBe("preview");
+    expect(otpReq.previewCode).toMatch(/^\d{6}$/);
+    expect(otpReq.providerWarning).toContain("mNotify BMS (403)");
+    expect(otpReq.providerWarning).toContain("hosting server's outbound IP");
+
+    const session = await verifySmsOtp({
+      role: "customer",
+      fullName: "Kofi Ghana",
+      phone: phoneDigits,
+      code: otpReq.previewCode!,
+    });
+    expect(session.role).toBe("customer");
+    expect(session.account?.phone).toBe(`+233${phoneDigits}`);
   });
 });

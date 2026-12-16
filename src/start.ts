@@ -33,6 +33,10 @@ const csrfMiddleware = createCsrfMiddleware({
     if (fwdHost && (origin === `${fwdProto}://${fwdHost}` || origin === `https://${fwdHost}`)) {
       return true;
     }
+    const hostHeader = ctx.request.headers.get("host")?.split(",")[0]?.trim();
+    if (hostHeader && (origin === `https://${hostHeader}` || origin === `http://${hostHeader}`)) {
+      return true;
+    }
     return false;
   },
 });

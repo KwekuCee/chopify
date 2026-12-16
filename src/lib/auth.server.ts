@@ -932,18 +932,29 @@ function extractMnotifyError(
   rawText: string,
   status: number,
 ): string {
+  const formatMsg = (msg: string) => {
+    const lower = msg.toLowerCase();
+    if (
+      status === 403 &&
+      (lower.includes("ip address") || lower.includes("allowed ip") || lower.includes("ip list"))
+    ) {
+      return `mNotify BMS (${status}): ${msg} This IP is your hosting server's outbound IP (users in Ghana are not blocked by the app). Clear IP restrictions or add this server IP on your mNotify Developer API key page.`;
+    }
+    return `mNotify BMS (${status}): ${msg}`;
+  };
+
   if (payload?.errors && typeof payload.errors === "object") {
     const flatErrors = Object.values(payload.errors)
       .flatMap((v) => (Array.isArray(v) ? v : [v]))
       .map((v) => String(v ?? "").trim())
       .filter(Boolean);
     if (flatErrors.length > 0) {
-      return `mNotify BMS (${status}): ${flatErrors.join(" ")}`;
+      return formatMsg(flatErrors.join(" "));
     }
   }
   const detail = payload?.error?.trim() || payload?.message?.trim();
   if (detail) {
-    return `mNotify BMS (${status}): ${detail}`;
+    return formatMsg(detail);
   }
   const cleanText = rawText
     .replace(/<[^>]+>/g, " ")
@@ -951,7 +962,7 @@ function extractMnotifyError(
     .trim()
     .slice(0, 180);
   if (cleanText) {
-    return `mNotify BMS (${status}): ${cleanText}`;
+    return formatMsg(cleanText);
   }
   return `mNotify BMS (${status}) could not send SMS. Check your API key, credits, and approved Sender ID.`;
 }
@@ -1084,6 +1095,7 @@ export async function requestSmsOtp(input: {
   phone: string;
   delivery: "notify" | "preview";
   previewCode?: string;
+  providerWarning?: string;
 }> {
   const fullName = input.fullName.trim();
   if (fullName.length < 2) {
@@ -1143,15 +1155,31 @@ export async function requestSmsOtp(input: {
         }
       }
     } catch {
-      await deleteChallengeFromStore(key);
-      throw new Error(
-        "Could not reach mNotify BMS SMS service. Check network access and try again.",
-      );
+      const warning = "Could not reach mNotify BMS SMS service — using preview verification code.";
+      console.warn(`[Chopify] ${warning}`);
+      return {
+        ok: true,
+        phone: normalizedPhone,
+        delivery: "preview",
+        previewCode: code,
+        providerWarning: warning,
+      };
     }
 
     if (!attempt.ok) {
+      const message = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
+      if (attempt.status === 403) {
+        console.warn(`[Chopify] ${message} Falling back to preview verification code.`);
+        return {
+          ok: true,
+          phone: normalizedPhone,
+          delivery: "preview",
+          previewCode: code,
+          providerWarning: message,
+        };
+      }
       await deleteChallengeFromStore(key);
-      throw new Error(extractMnotifyError(attempt.payload, attempt.rawText, attempt.status));
+      throw new Error(message);
     }
 
     return { ok: true, phone: normalizedPhone, delivery: "notify" };

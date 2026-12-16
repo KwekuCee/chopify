@@ -73,6 +73,7 @@ export function AuthDialog() {
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
+  const [previewReason, setPreviewReason] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -103,6 +104,7 @@ export function AuthDialog() {
     setOtpSent(false);
     setOtp(["", "", "", "", "", ""]);
     setPreviewOtpCode(null);
+    setPreviewReason(null);
     setResendSeconds(0);
     setFormError(null);
   };
@@ -239,9 +241,11 @@ export function AuthDialog() {
       setResendSeconds(30);
       if (res.delivery === "preview" && res.previewCode) {
         setPreviewOtpCode(res.previewCode);
+        setPreviewReason(res.providerWarning ?? null);
         toast.success(`Preview SMS code: ${res.previewCode}`);
       } else {
         setPreviewOtpCode(null);
+        setPreviewReason(null);
         toast.success("SMS verification code sent via mNotify BMS.");
       }
     } catch (error) {
@@ -517,7 +521,10 @@ export function AuthDialog() {
                 </label>
                 {previewOtpCode && (
                   <p className="small muted">
-                    Preview SMS code (Notify API key not set): <strong>{previewOtpCode}</strong>
+                    {previewReason
+                      ? `Preview SMS fallback (${previewReason}): `
+                      : "Preview SMS code (Notify API key not set): "}
+                    <strong>{previewOtpCode}</strong>
                   </p>
                 )}
                 <div className="otp-grid">
