@@ -43,6 +43,7 @@ type AdminAuthRecord = {
   lastUsedStep: number | null;
   failedAttempts: number;
   lockedUntil: number | null;
+  recoveryPasscodeHash?: string | null;
 };
 
 type AuthDatabase = {
@@ -62,8 +63,13 @@ const DATA_DIR = path.resolve(process.cwd(), ".data");
 const DATA_FILE = path.resolve(DATA_DIR, "chopify-auth.json");
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+const globalAuthStore = globalThis as typeof globalThis & {
+  __chopifySessionSecret?: string;
+};
+
 const SESSION_SIGNING_SECRET =
-  process.env["AUTH_SESSION_SECRET"] || randomBytes(32).toString("hex");
+  process.env["AUTH_SESSION_SECRET"]?.trim() ||
+  (globalAuthStore.__chopifySessionSecret ??= randomBytes(32).toString("hex"));
 
 function encodeBase32(bytes: Uint8Array): string {
   let bits = 0;
@@ -123,9 +129,10 @@ function verifyTotpCode(
   const clean = code.replace(/\D/g, "");
   if (clean.length !== 6) return { valid: false, step: 0 };
   const currentStep = Math.floor(Date.now() / 1000 / 30);
-  for (const delta of [-1, 0, 1]) {
+  // Allow +/- 90 seconds clock drift across mobile authenticator devices
+  for (const delta of [0, -1, 1, -2, 2, -3, 3]) {
     const candidateStep = currentStep + delta;
-    if (lastUsedStep !== null && candidateStep <= lastUsedStep) continue;
+    if (lastUsedStep !== null && candidateStep === lastUsedStep) continue;
     const expected = generateTotpCode(secretBase32, candidateStep);
     const a = Buffer.from(expected, "utf8");
     const b = Buffer.from(clean, "utf8");
@@ -765,24 +772,67 @@ export function saveAccountOnboarding(
   };
 }
 
-export async function getAdminTotpStatus(): Promise<AdminTotpStatus> {
-  const db = readDb();
-  if (db.admin.enrolled) {
-    return { enrolled: true };
+function resolveAdminTotpSecret(db: AuthDatabase): {
+  secretBase32: string;
+  envSecretConfigured: boolean;
+} {
+  const envRaw = process.env["ADMIN_TOTP_SECRET"]?.toUpperCase().replace(/[^A-Z2-7]/g, "") || "";
+  if (envRaw.length >= 16) {
+    return { secretBase32: envRaw, envSecretConfigured: true };
   }
-  const otpauthUri = `otpauth://totp/Chopify:admin?secret=${db.admin.totpSecretBase32}&issuer=Chopify&algorithm=SHA1&digits=6&period=30`;
+  return { secretBase32: db.admin.totpSecretBase32, envSecretConfigured: false };
+}
+
+async function buildAdminQrSetup(secretBase32: string) {
+  const otpauthUri = `otpauth://totp/${encodeURIComponent("Chopify:admin")}?secret=${secretBase32}&issuer=Chopify&algorithm=SHA1&digits=6&period=30`;
   const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
     width: 220,
     margin: 2,
+    errorCorrectionLevel: "M",
+    color: {
+      dark: "#111827",
+      light: "#FFFFFF",
+    },
   });
   return {
+    qrDataUrl,
+    manualKey: secretBase32,
+    issuer: "Chopify",
+    accountName: "admin",
+  };
+}
+
+function hasAdminRecoveryPasscode(db: AuthDatabase): boolean {
+  return Boolean(process.env["ADMIN_PASSCODE"]?.trim() || db.admin.recoveryPasscodeHash);
+}
+
+function verifyConstantTimeText(candidate: string, expected: string): boolean {
+  const a = createHash("sha256").update(candidate, "utf8").digest();
+  const b = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
+
+export async function getAdminTotpStatus(): Promise<AdminTotpStatus> {
+  const db = readDb();
+  const { secretBase32, envSecretConfigured } = resolveAdminTotpSecret(db);
+  const serverTimeUtc = new Date().toISOString();
+  const hasRecoveryPasscode = hasAdminRecoveryPasscode(db);
+
+  if (db.admin.enrolled) {
+    return {
+      enrolled: true,
+      serverTimeUtc,
+      hasRecoveryPasscode,
+      envSecretConfigured,
+    };
+  }
+
+  return {
     enrolled: false,
-    setup: {
-      qrDataUrl,
-      manualKey: db.admin.totpSecretBase32,
-      issuer: "Chopify",
-      accountName: "admin",
-    },
+    serverTimeUtc,
+    hasRecoveryPasscode,
+    envSecretConfigured,
+    setup: await buildAdminQrSetup(secretBase32),
   };
 }
 
@@ -800,7 +850,8 @@ export function verifyAdminTotpLogin(input: {
     throw new Error("Too many invalid authenticator codes. Try again in 5 minutes.");
   }
 
-  const check = verifyTotpCode(db.admin.totpSecretBase32, input.code, db.admin.lastUsedStep);
+  const { secretBase32 } = resolveAdminTotpSecret(db);
+  const check = verifyTotpCode(secretBase32, input.code, db.admin.lastUsedStep);
   if (!check.valid) {
     db.admin.failedAttempts += 1;
     if (db.admin.failedAttempts >= 5) {
@@ -810,7 +861,7 @@ export function verifyAdminTotpLogin(input: {
     }
     writeDb(db);
     throw new Error(
-      "Invalid 6-digit authenticator code. Check your Google or Microsoft Authenticator app.",
+      "Invalid 6-digit authenticator code. Verify your device clock is automatic and scan the current QR code.",
     );
   }
 
@@ -831,6 +882,114 @@ export function verifyAdminTotpLogin(input: {
     role: "admin",
     adminUsername: "admin",
   };
+}
+
+export async function resetAdminTotpWithPasscode(input: {
+  username: string;
+  passcode: string;
+}): Promise<AdminTotpStatus> {
+  const db = readDb();
+  const cleanUser = input.username.trim().toLowerCase();
+  if (cleanUser !== "admin") {
+    throw new Error("Invalid admin username. Use username: admin.");
+  }
+  if (db.admin.lockedUntil && db.admin.lockedUntil > Date.now()) {
+    throw new Error("Too many failed attempts. Try again in 5 minutes.");
+  }
+
+  const envPasscode = process.env["ADMIN_PASSCODE"]?.trim() || "";
+  const candidate = input.passcode.trim();
+  if (!candidate) {
+    throw new Error("Enter your admin recovery passcode.");
+  }
+  if (!envPasscode && !db.admin.recoveryPasscodeHash) {
+    throw new Error(
+      "No recovery passcode is configured. Add ADMIN_PASSCODE in Environment Secrets to reset QR setup.",
+    );
+  }
+
+  const matchesEnv = envPasscode ? verifyConstantTimeText(candidate, envPasscode) : false;
+  const matchesStored = db.admin.recoveryPasscodeHash
+    ? verifySecret(candidate, db.admin.recoveryPasscodeHash)
+    : false;
+
+  if (!matchesEnv && !matchesStored) {
+    db.admin.failedAttempts += 1;
+    if (db.admin.failedAttempts >= 5) {
+      db.admin.lockedUntil = Date.now() + 5 * 60 * 1000;
+      writeDb(db);
+      throw new Error("Too many invalid attempts. Locked for 5 minutes.");
+    }
+    writeDb(db);
+    throw new Error("Invalid admin recovery passcode.");
+  }
+
+  db.admin.enrolled = false;
+  db.admin.lastUsedStep = null;
+  db.admin.failedAttempts = 0;
+  db.admin.lockedUntil = null;
+  writeDb(db);
+
+  return getAdminTotpStatus();
+}
+
+export async function getAuthenticatedAdminQrSetup(
+  token: string | null | undefined,
+): Promise<AdminTotpStatus> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role !== "admin") {
+    throw new Error("Admin authentication required.");
+  }
+  const db = readDb();
+  const { secretBase32, envSecretConfigured } = resolveAdminTotpSecret(db);
+  return {
+    enrolled: db.admin.enrolled,
+    serverTimeUtc: new Date().toISOString(),
+    hasRecoveryPasscode: hasAdminRecoveryPasscode(db),
+    envSecretConfigured,
+    setup: await buildAdminQrSetup(secretBase32),
+  };
+}
+
+export async function rotateAuthenticatedAdminTotp(
+  token: string | null | undefined,
+): Promise<AdminTotpStatus> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role !== "admin") {
+    throw new Error("Admin authentication required.");
+  }
+  const db = readDb();
+  const { envSecretConfigured } = resolveAdminTotpSecret(db);
+  if (envSecretConfigured) {
+    throw new Error(
+      "ADMIN_TOTP_SECRET is set in Environment Secrets. Update or remove it there to rotate the secret.",
+    );
+  }
+  db.admin.totpSecretBase32 = encodeBase32(randomBytes(20));
+  db.admin.enrolled = false;
+  db.admin.lastUsedStep = null;
+  db.admin.failedAttempts = 0;
+  db.admin.lockedUntil = null;
+  writeDb(db);
+  return getAuthenticatedAdminQrSetup(token);
+}
+
+export function setAdminRecoveryPasscode(
+  token: string | null | undefined,
+  passcode: string,
+): { ok: true } {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role !== "admin") {
+    throw new Error("Admin authentication required.");
+  }
+  const clean = passcode.trim();
+  if (clean.length < 8) {
+    throw new Error("Recovery passcode must be at least 8 characters.");
+  }
+  const db = readDb();
+  db.admin.recoveryPasscodeHash = hashSecret(clean);
+  writeDb(db);
+  return { ok: true };
 }
 
 export async function reverseGeocodeCoordinates(input: { lat: number; lng: number }): Promise<{

@@ -81,6 +81,34 @@ export const verifyAdminTotpFn = createServerFn({ method: "POST" })
     return verifyAdminTotpLogin(data);
   });
 
+export const resetAdminTotpWithPasscodeFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { username: string; passcode: string }) => data)
+  .handler(async ({ data }) => {
+    const { resetAdminTotpWithPasscode } = await import("./auth.server");
+    return resetAdminTotpWithPasscode(data);
+  });
+
+export const getAuthenticatedAdminQrSetupFn = createServerFn({ method: "GET" }).handler(
+  async () => {
+    const { getAuthenticatedAdminQrSetup } = await import("./auth.server");
+    return getAuthenticatedAdminQrSetup(extractBearerToken());
+  },
+);
+
+export const rotateAuthenticatedAdminTotpFn = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { rotateAuthenticatedAdminTotp } = await import("./auth.server");
+    return rotateAuthenticatedAdminTotp(extractBearerToken());
+  },
+);
+
+export const setAdminRecoveryPasscodeFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { passcode: string }) => data)
+  .handler(async ({ data }) => {
+    const { setAdminRecoveryPasscode } = await import("./auth.server");
+    return setAdminRecoveryPasscode(extractBearerToken(), data.passcode);
+  });
+
 export const reverseGeocodeFn = createServerFn({ method: "POST" })
   .inputValidator((data: { lat: number; lng: number }) => data)
   .handler(async ({ data }) => {

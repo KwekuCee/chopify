@@ -24,6 +24,17 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
 // from cross-site requests.
 const csrfMiddleware = createCsrfMiddleware({
   filter: (ctx) => ctx.handlerType === "serverFn",
+  secFetchSite: ["same-origin"],
+  origin: (origin, ctx) => {
+    const reqOrigin = new URL(ctx.request.url).origin;
+    if (origin === reqOrigin) return true;
+    const fwdHost = ctx.request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const fwdProto = ctx.request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    if (fwdHost && (origin === `${fwdProto}://${fwdHost}` || origin === `https://${fwdHost}`)) {
+      return true;
+    }
+    return false;
+  },
 });
 
 // requestMiddleware runs on every request; functionMiddleware only on server functions, where

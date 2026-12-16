@@ -38,7 +38,14 @@ import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate } from "@/components/chopgate/provider";
-import { getAdminTotpStatusFn, verifyAdminTotpFn } from "@/lib/auth.functions";
+import {
+  getAdminTotpStatusFn,
+  getAuthenticatedAdminQrSetupFn,
+  resetAdminTotpWithPasscodeFn,
+  rotateAuthenticatedAdminTotpFn,
+  setAdminRecoveryPasscodeFn,
+  verifyAdminTotpFn,
+} from "@/lib/auth.functions";
 import {
   addDispatchCourierPhoneFn,
   addFinancialAdjustmentFn,
@@ -81,29 +88,40 @@ function AdminLoginGate() {
   const [code, setCode] = useState("");
   const [totpStatus, setTotpStatus] = useState<AdminTotpStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [recoveryPasscode, setRecoveryPasscode] = useState("");
+  const [resettingQr, setResettingQr] = useState(false);
+
+  const loadTotpStatus = async () => {
+    setLoadingStatus(true);
+    setStatusError(null);
+    try {
+      const res = await getAdminTotpStatusFn();
+      setTotpStatus(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not load admin authenticator status.";
+      setStatusError(msg);
+      toast.error(msg);
+    } finally {
+      setLoadingStatus(false);
+    }
+  };
 
   useEffect(() => {
-    let cancelled = false;
-    getAdminTotpStatusFn()
-      .then((res) => {
-        if (!cancelled) setTotpStatus(res);
-      })
-      .catch(() => {
-        if (!cancelled) toast.error("Could not load admin authenticator status.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingStatus(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    void loadTotpStatus();
   }, []);
 
-  const handleVerifyAuthenticator = async () => {
-    const cleanCode = code.replace(/\D/g, "");
+  const handleVerifyAuthenticator = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setAuthError(null);
+    const cleanCode = code.replace(/\D/g, "").slice(0, 6);
     if (cleanCode.length !== 6) {
-      toast.error("Enter the 6-digit code from Google or Microsoft Authenticator.");
+      const msg = "Enter the 6-digit code from Google or Microsoft Authenticator.";
+      setAuthError(msg);
+      toast.error(msg);
       return;
     }
     setVerifying(true);
@@ -117,9 +135,38 @@ function AdminLoginGate() {
       applyAuthSession(session);
       toast.success("Admin authenticator verified.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Invalid authenticator code.");
+      const msg = error instanceof Error ? error.message : "Invalid authenticator code.";
+      setAuthError(msg);
+      toast.error(msg);
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleResetQrWithPasscode = async () => {
+    if (!recoveryPasscode.trim()) {
+      toast.error("Enter your admin recovery passcode.");
+      return;
+    }
+    setResettingQr(true);
+    setAuthError(null);
+    try {
+      const nextStatus = await resetAdminTotpWithPasscodeFn({
+        data: {
+          username: username.trim(),
+          passcode: recoveryPasscode.trim(),
+        },
+      });
+      setTotpStatus(nextStatus);
+      setRecoveryPasscode("");
+      setShowRecovery(false);
+      toast.success("QR setup unlocked. Scan the QR code with your Authenticator app.");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Could not reset QR setup.";
+      setAuthError(msg);
+      toast.error(msg);
+    } finally {
+      setResettingQr(false);
     }
   };
 
@@ -142,9 +189,19 @@ function AdminLoginGate() {
 
         {loadingStatus ? (
           <p className="small muted">Checking authenticator registration...</p>
+        ) : statusError || !totpStatus ? (
+          <div className="space-y-3">
+            <div className="preview-alert my-0">
+              <strong>Could not load authenticator status</strong>
+              <p>{statusError ?? "Unable to reach admin authentication service."}</p>
+            </div>
+            <button type="button" className="outline-button" onClick={() => void loadTotpStatus()}>
+              <RotateCcw size={14} /> Retry loading QR setup
+            </button>
+          </div>
         ) : (
-          <div className="space-y-4">
-            {!totpStatus?.enrolled && totpStatus?.setup ? (
+          <form className="space-y-4" onSubmit={(e) => void handleVerifyAuthenticator(e)}>
+            {!totpStatus.enrolled && totpStatus.setup ? (
               <div className="rounded-xl border border-border bg-background p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <strong className="text-xs">First-time Authenticator Setup</strong>
@@ -156,15 +213,17 @@ function AdminLoginGate() {
                   complete registration.
                 </p>
                 <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-4">
-                  <img
-                    src={totpStatus.setup.qrDataUrl}
-                    alt="Admin 2FA QR Code for Google or Microsoft Authenticator"
-                    width={190}
-                    height={190}
-                    className="rounded-md"
-                  />
+                  <div className="rounded-lg bg-white p-2.5 shadow-sm">
+                    <img
+                      src={totpStatus.setup.qrDataUrl}
+                      alt="Admin 2FA QR Code for Google or Microsoft Authenticator"
+                      width={196}
+                      height={196}
+                      className="block rounded"
+                    />
+                  </div>
                   <div className="text-center">
-                    <span className="small muted block">Manual setup key</span>
+                    <span className="small muted block">Manual setup key (Time-based · SHA1)</span>
                     <div className="mt-1 flex items-center justify-center gap-2">
                       <code className="rounded bg-muted px-2 py-1 text-xs font-mono font-semibold">
                         {totpStatus.setup.manualKey}
@@ -184,12 +243,69 @@ function AdminLoginGate() {
                 </div>
               </div>
             ) : (
-              <div className="checkout-info my-0">
-                <ShieldCheck size={18} />
-                <span>
-                  Authenticator 2FA is active for <strong>admin</strong>. Open Google Authenticator
-                  or Microsoft Authenticator to get your current 6-digit code.
-                </span>
+              <div className="space-y-3">
+                <div className="checkout-info my-0">
+                  <ShieldCheck size={18} />
+                  <span>
+                    Authenticator 2FA is active for <strong>admin</strong>. Open Google
+                    Authenticator or Microsoft Authenticator to get your current 6-digit code.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="muted">
+                    Server UTC: {new Date(totpStatus.serverTimeUtc).toUTCString()}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-button p-0 text-xs"
+                    onClick={() => setShowRecovery((v) => !v)}
+                  >
+                    {showRecovery ? "Hide QR recovery" : "Lost phone or need QR code?"}
+                  </button>
+                </div>
+                {showRecovery && (
+                  <div className="rounded-xl border border-border bg-background p-3 space-y-2">
+                    <strong className="text-xs block">Re-pair Admin Authenticator QR</strong>
+                    {totpStatus.hasRecoveryPasscode ? (
+                      <>
+                        <p className="small muted">
+                          Enter your Admin Recovery Passcode (or configured{" "}
+                          <code>ADMIN_PASSCODE</code>) to display the QR setup again.
+                        </p>
+                        <div className="flex gap-2">
+                          <input
+                            type="password"
+                            className="auth-text-input"
+                            placeholder="Admin recovery passcode"
+                            value={recoveryPasscode}
+                            onChange={(e) => setRecoveryPasscode(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="outline-button shrink-0"
+                            disabled={resettingQr}
+                            onClick={() => void handleResetQrWithPasscode()}
+                          >
+                            {resettingQr ? "Checking..." : "Unlock QR"}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="small muted">
+                        No backup recovery passcode has been set yet. To reset QR pairing, add{" "}
+                        <code>ADMIN_PASSCODE</code> in Environment Secrets and reload, then enter it
+                        here.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {authError && (
+              <div className="preview-alert my-0" role="alert">
+                <strong>Verification did not succeed</strong>
+                <p>{authError}</p>
               </div>
             )}
 
@@ -217,29 +333,25 @@ function AdminLoginGate() {
                 className="auth-text-input mt-1.5 font-mono text-lg tracking-widest"
                 type="text"
                 inputMode="numeric"
-                maxLength={6}
                 autoComplete="one-time-code"
                 placeholder="000000"
                 value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && code.length === 6) {
-                    void handleVerifyAuthenticator();
-                  }
+                onChange={(e) => {
+                  setAuthError(null);
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6));
                 }}
               />
             </div>
 
             <button
-              type="button"
+              type="submit"
               className="primary-button w-full"
               disabled={verifying || !username.trim() || code.length !== 6}
-              onClick={handleVerifyAuthenticator}
             >
               <KeyRound size={16} />
               {verifying ? "Verifying..." : "Verify with Google / Microsoft Authenticator"}
             </button>
-          </div>
+          </form>
         )}
       </div>
     </div>
@@ -256,13 +368,26 @@ function AdminRouteGate() {
 
 function AdminDashboard() {
   const queryClient = useQueryClient();
-  const { adminTab, setAdminTab } = useChopGate();
+  const { adminTab, setAdminTab, signOutSession } = useChopGate();
 
-  const { data: adminData, isLoading } = useQuery({
+  const {
+    data: adminData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["admin-dashboard-data"],
     queryFn: () => getAdminDashboardDataFn(),
     refetchInterval: 10_000,
+    retry: 1,
   });
+
+  // Admin 2FA QR & backup passcode state (Settings tab)
+  const [adminQrData, setAdminQrData] = useState<AdminTotpStatus | null>(null);
+  const [loadingAdminQr, setLoadingAdminQr] = useState(false);
+  const [newRecoveryPasscode, setNewRecoveryPasscode] = useState("");
+  const [savingPasscode, setSavingPasscode] = useState(false);
 
   // Handover point form state
   const [editingPointId, setEditingPointId] = useState<string | null>(null);
@@ -340,6 +465,27 @@ function AdminDashboard() {
       queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
     ]);
   };
+
+  if (isError) {
+    return (
+      <div className="simple-page max-w-lg">
+        <div className="checkout-section space-y-3">
+          <strong>Could not open Admin Dashboard</strong>
+          <p className="small muted">
+            {error instanceof Error ? error.message : "Admin session check failed."}
+          </p>
+          <div className="ops-actions">
+            <button type="button" className="primary-button" onClick={() => void refetch()}>
+              Retry
+            </button>
+            <button type="button" className="outline-button" onClick={() => void signOutSession()}>
+              Return to Admin Sign In
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading || !adminData) {
     return (
@@ -2258,6 +2404,118 @@ function AdminDashboard() {
                 }}
               >
                 <RotateCcw size={14} /> Reset test orders &amp; alerts
+              </button>
+            </div>
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <KeyRound size={18} className="inline mr-2 text-primary" />
+                Admin Authenticator QR &amp; backup recovery
+              </h2>
+              <span className="subtle-tag">2FA SECURITY</span>
+            </div>
+            <p className="small muted mt-2">
+              View the current Admin Authenticator QR code to pair another device, or set an 8+
+              character backup recovery passcode in case you ever lose access to your phone.
+            </p>
+            <div className="ops-actions mt-3 flex-wrap">
+              <button
+                type="button"
+                className="outline-button"
+                disabled={loadingAdminQr}
+                onClick={async () => {
+                  setLoadingAdminQr(true);
+                  try {
+                    const res = await getAuthenticatedAdminQrSetupFn();
+                    setAdminQrData(res);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not load QR setup.");
+                  } finally {
+                    setLoadingAdminQr(false);
+                  }
+                }}
+              >
+                {loadingAdminQr
+                  ? "Loading QR..."
+                  : adminQrData
+                    ? "Refresh QR code"
+                    : "Show Admin QR code"}
+              </button>
+              <button
+                type="button"
+                className="outline-button"
+                disabled={loadingAdminQr}
+                onClick={async () => {
+                  setLoadingAdminQr(true);
+                  try {
+                    const res = await rotateAuthenticatedAdminTotpFn();
+                    setAdminQrData(res);
+                    toast.success("Generated a new Admin Authenticator QR secret. Scan it now.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not rotate secret.");
+                  } finally {
+                    setLoadingAdminQr(false);
+                  }
+                }}
+              >
+                <RotateCcw size={14} /> Rotate QR secret
+              </button>
+            </div>
+
+            {adminQrData?.setup && (
+              <div className="mt-4 flex flex-col items-center gap-3 rounded-xl border border-border bg-background p-4 sm:flex-row">
+                <div className="rounded-lg bg-white p-2 shadow-sm shrink-0">
+                  <img
+                    src={adminQrData.setup.qrDataUrl}
+                    alt="Admin Authenticator QR Setup"
+                    width={150}
+                    height={150}
+                    className="block rounded"
+                  />
+                </div>
+                <div className="space-y-2 text-xs">
+                  <strong className="block">
+                    Active QR pairing key ({adminQrData.setup.issuer})
+                  </strong>
+                  <code className="block rounded bg-muted px-2 py-1 font-mono font-semibold">
+                    {adminQrData.setup.manualKey}
+                  </code>
+                  <p className="muted">
+                    Server UTC: {new Date(adminQrData.serverTimeUtc).toUTCString()}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="ops-form mt-4">
+              <input
+                type="password"
+                placeholder="Set backup recovery passcode (min 8 chars)"
+                value={newRecoveryPasscode}
+                onChange={(e) => setNewRecoveryPasscode(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={savingPasscode || newRecoveryPasscode.trim().length < 8}
+                onClick={async () => {
+                  setSavingPasscode(true);
+                  try {
+                    await setAdminRecoveryPasscodeFn({
+                      data: { passcode: newRecoveryPasscode.trim() },
+                    });
+                    setNewRecoveryPasscode("");
+                    toast.success("Admin backup recovery passcode saved.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not save passcode.");
+                  } finally {
+                    setSavingPasscode(false);
+                  }
+                }}
+              >
+                {savingPasscode ? "Saving..." : "Save recovery passcode"}
               </button>
             </div>
           </section>

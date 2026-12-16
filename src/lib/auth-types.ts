@@ -63,6 +63,9 @@ export type AuthSessionPayload = {
 
 export type AdminTotpStatus = {
   enrolled: boolean;
+  serverTimeUtc: string;
+  hasRecoveryPasscode: boolean;
+  envSecretConfigured: boolean;
   setup?: {
     qrDataUrl: string;
     manualKey: string;
