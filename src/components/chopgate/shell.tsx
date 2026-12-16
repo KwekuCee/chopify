@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   Home,
@@ -97,7 +97,7 @@ const VENDOR_NAV_ITEMS: Array<{
   { key: "orders", label: "Batch orders", shortLabel: "Orders", icon: ClipboardList },
   { key: "menu", label: "Menu & parity", shortLabel: "Menu", icon: UtensilsCrossed },
   { key: "statements", label: "Commission statements", shortLabel: "Billing", icon: ReceiptText },
-  { key: "profile", label: "Shop profile & map", shortLabel: "Shop", icon: Store },
+  { key: "profile", label: "Shop profile & location", shortLabel: "Shop", icon: Store },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -116,6 +116,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     vendorTab,
     setVendorTab,
   } = useChopGate();
+  const navigate = useNavigate();
   const [location, setLocation] = useState(false);
   const brand = splitBrandParts(BRAND_NAME);
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
@@ -130,6 +131,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isAdminPath = path.startsWith("/admin");
   const isCourierPath = path.startsWith("/courier") || path.startsWith("/rider");
   const isVendorPath = path.startsWith("/vendor") && !path.startsWith("/vendors/");
+  const isSignedInVendor = account?.role === "vendor";
   const isCustomerPath = !isAdminPath && !isCourierPath && !isVendorPath;
 
   const activeHandoverPoints = publicOps?.handoverPoints ?? [];
@@ -325,20 +327,27 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="sidebar-label">VENDOR KITCHEN PORTAL</div>
           <nav className="main-nav" aria-label="Vendor navigation">
-            {VENDOR_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  className={vendorTab === item.key ? "active" : ""}
-                  onClick={() => setVendorTab(item.key)}
-                >
-                  <Icon size={19} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            {isSignedInVendor ? (
+              VENDOR_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={vendorTab === item.key ? "active" : ""}
+                    onClick={() => setVendorTab(item.key)}
+                  >
+                    <Icon size={19} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })
+            ) : (
+              <Link to="/">
+                <Home size={19} />
+                <span>Back to home</span>
+              </Link>
+            )}
           </nav>
 
           <div className="sidebar-bottom">
@@ -346,18 +355,20 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <span className="note-icon">
                 <Store size={21} />
               </span>
-              <h3>Kitchen &amp; Map pin</h3>
+              <h3>Kitchen &amp; Pickup</h3>
               <p>
                 Keep your menu current before {publicOps?.settings.cutoffLabel ?? "11:30 AM"} and
-                verify your pickup pin on Google Maps.
+                keep your pickup street address up to date.
               </p>
-              <button
-                type="button"
-                className="text-button p-0 text-xs"
-                onClick={() => setVendorTab("profile")}
-              >
-                Manage shop profile <ArrowUpRight size={14} />
-              </button>
+              {isSignedInVendor && (
+                <button
+                  type="button"
+                  className="text-button p-0 text-xs"
+                  onClick={() => setVendorTab("profile")}
+                >
+                  Manage shop profile <ArrowUpRight size={14} />
+                </button>
+              )}
             </div>
             {account || user ? (
               <button
@@ -366,6 +377,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 onClick={async () => {
                   await signOutSession();
                   toast.success("Signed out of vendor portal.");
+                  void navigate({ to: "/" });
                 }}
               >
                 <LogOut size={15} />
@@ -714,15 +726,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </nav>
       ) : isVendorPath ? (
         <nav className="mobile-nav" aria-label="Vendor mobile navigation">
-          {VENDOR_NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button key={item.key} type="button" onClick={() => setVendorTab(item.key)}>
-                <Icon size={18} />
-                {item.shortLabel}
-              </button>
-            );
-          })}
+          {isSignedInVendor ? (
+            VENDOR_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button key={item.key} type="button" onClick={() => setVendorTab(item.key)}>
+                  <Icon size={18} />
+                  {item.shortLabel}
+                </button>
+              );
+            })
+          ) : (
+            <Link to="/">
+              <Home size={18} />
+              Home
+            </Link>
+          )}
         </nav>
       ) : (
         <nav className="mobile-nav" aria-label="Customer mobile navigation">

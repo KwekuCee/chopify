@@ -77,7 +77,7 @@ function Checkout() {
   const [consent, setConsent] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
-  const vendorId = cart[0]?.vendor_id ?? "efua";
+  const vendorId = cart[0]?.vendor_id ?? "";
   const vendorName =
     catalog?.vendors.find((v) => v.id === vendorId)?.name ?? "your selected kitchen";
   const vendorMomo = getVendorMomoNumber(vendorId);

@@ -9,8 +9,6 @@ import {
   Banknote,
   AlertTriangle,
   MapPin,
-  Eye,
-  EyeOff,
   WifiOff,
   UserCheck,
   BellRing,
@@ -18,11 +16,16 @@ import {
   Phone,
   Smartphone,
   PackageCheck,
-  Navigation,
-  ExternalLink,
+  ShieldCheck,
+  Lock,
+  Award,
 } from "lucide-react";
-import { catalogOptions, PILOT_SITE, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
+import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
+  COURIER_PROBATION_COD_CAP_PESEWAS,
+  COURIER_PROBATION_DROPS_LIMIT,
+  COURIER_PROBATION_MAX_ORDERS_PER_RUN,
+  COURIER_REQUIRED_BOND_PESEWAS,
   canAcceptRun,
   canAssignCodRun,
   computeRiderLedgerBalance,
@@ -42,11 +45,13 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
+import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   advanceCourierOrderStatusFn,
   claimCourierOrderFn,
   getCourierPortalDataFn,
+  submitCourierBondDepositFn,
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
 import { toast } from "sonner";
@@ -75,58 +80,19 @@ type CourierDropOrder = {
   state: CourierOrderState;
   assignedCourierId: string | null;
   assignedCourierName: string | null;
-  source: "connected" | "sample";
+  source: "connected";
 };
-
-const INITIAL_LEDGER: RiderLedgerEntry[] = [
-  {
-    id: "led-init",
-    type: "topup",
-    amountPesewas: 5000,
-    balanceAfterPesewas: 5000,
-    referenceId: "MOMO-INIT-01",
-    reason: "Opening Courier Credit balance (MoMo top-up)",
-    createdAt: "08:15 GMT",
-  },
-];
-
-const SAMPLE_RUN_ORDERS: CourierDropOrder[] = [
-  {
-    id: "sample-run-1046",
-    orderNumber: "CH-1046",
-    vendorId: "grill",
-    vendorName: "Osu Grill House",
-    vendorAddress: "Osu / Parliament Catchment, Accra",
-    vendorLat: 5.5542,
-    vendorLng: -0.1932,
-    customerName: "Abena (Legal)",
-    customerPhone: "",
-    deliveryType: "handover_point",
-    dropPoint: PILOT_SITE,
-    officeAddress: "",
-    itemsSummary: "1× Banku & grilled tilapia",
-    paymentMode: "cash",
-    foodCashPesewas: 5500,
-    expectedCode: "1954",
-    liveStatus: "ready",
-    state: "pending",
-    assignedCourierId: "sample",
-    assignedCourierName: "Sample Run",
-    source: "sample",
-  },
-];
 
 export function CourierPortal() {
   const { user, account, openAuthForRole, updateAccountProfile, courierTab, setCourierTab } =
     useChopGate();
   const queryClient = useQueryClient();
-  const [ledger, setLedger] = useState<RiderLedgerEntry[]>(INITIAL_LEDGER);
+  const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
   const [runFilter, setRunFilter] = useState<"all" | "alerts" | "mine" | "delivered">("all");
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
-  const [revealedCodes, setRevealedCodes] = useState<Record<string, boolean>>({});
   const [offlineMode, setOfflineMode] = useState(false);
   const [offlineQueue, setOfflineQueue] = useState<
     Array<{ order: CourierDropOrder; code: string }>
@@ -160,6 +126,11 @@ export function CourierPortal() {
     account?.courierProfile?.orientationAccepted ?? false,
   );
   const [savingProfile, setSavingProfile] = useState(false);
+  const [bondReference, setBondReference] = useState("");
+  const [bondAmountCedis, setBondAmountCedis] = useState(
+    String(COURIER_REQUIRED_BOND_PESEWAS / 100),
+  );
+  const [submittingBond, setSubmittingBond] = useState(false);
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
 
   useQuery(catalogOptions);
@@ -257,13 +228,38 @@ export function CourierPortal() {
       };
     });
 
-  const runOrders: CourierDropOrder[] = [
-    ...connectedRunOrders,
-    ...SAMPLE_RUN_ORDERS.map((o) => ({
-      ...o,
-      state: orderStates[o.id] ?? o.state,
-    })),
-  ];
+  const runOrders: CourierDropOrder[] = connectedRunOrders;
+  const courierStatus =
+    courierData?.courierStatus ??
+    (isCourierAccount && account?.profileCompleted ? "pending" : undefined);
+  const isPendingApproval =
+    isCourierAccount && Boolean(account?.profileCompleted) && courierStatus === "pending";
+  const isSuspendedCourier = isCourierAccount && courierStatus === "suspended";
+
+  const sec = courierData?.courierSecurity;
+  const requiredBondPesewas =
+    courierData?.settings.courierRequiredBondPesewas ?? COURIER_REQUIRED_BOND_PESEWAS;
+  const bondPostedPesewas = sec?.securityBondPesewas ?? 0;
+  const bondStatus = sec?.securityBondStatus ?? "unpaid";
+  const bondSatisfied =
+    requiredBondPesewas <= 0 ||
+    (bondStatus === "posted" && bondPostedPesewas >= requiredBondPesewas);
+  const needsBondGate = isCourierAccount && courierStatus === "active" && !bondSatisfied;
+  const probationCompletedDrops = sec?.probationCompletedDrops ?? 0;
+  const probationLimitDrops =
+    sec?.probationLimitDrops ??
+    courierData?.settings.courierProbationDropsLimit ??
+    COURIER_PROBATION_DROPS_LIMIT;
+  const probationGraduated = sec?.probationGraduated ?? false;
+  const effectiveMaxActiveRuns =
+    sec?.effectiveMaxActiveRuns ??
+    courierData?.settings.courierProbationMaxOrdersPerRun ??
+    COURIER_PROBATION_MAX_ORDERS_PER_RUN;
+  const effectiveCodCapPesewas =
+    sec?.effectiveCodCapPesewas ??
+    courierData?.settings.courierProbationCodCapPesewas ??
+    COURIER_PROBATION_COD_CAP_PESEWAS;
+  const activeClaimedCount = sec?.activeClaimedCount ?? 0;
 
   const unclaimedConnectedOrders = connectedRunOrders.filter(
     (o) => !o.assignedCourierId && o.state === "pending",
@@ -271,11 +267,9 @@ export function CourierPortal() {
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
   const visibleRunOrders = runOrders.filter((o) => {
-    if (runFilter === "alerts") return o.source === "connected" && !o.assignedCourierId;
+    if (runFilter === "alerts") return !o.assignedCourierId;
     if (runFilter === "mine") {
-      return (
-        o.state === "pending" && (o.assignedCourierId === account?.id || o.source === "sample")
-      );
+      return o.state === "pending" && o.assignedCourierId === account?.id;
     }
     if (runFilter === "delivered") return o.state === "delivered";
     return true;
@@ -340,9 +334,15 @@ export function CourierPortal() {
       toast.error("Set a password of at least 8 characters.");
       return;
     }
-    if (!ghanaCardId.trim()) {
-      toast.error("Enter your Ghana Card / national ID.");
+    const cleanedCard = ghanaCardId.trim().toUpperCase();
+    if (!/^GHA-\d{9}-\d$/.test(cleanedCard)) {
+      toast.error("Enter a valid Ghana Card ID in format GHA-XXXXXXXXX-X.");
       return;
+    }
+    if (!account.courierProfile?.ghanaCardPhotoUrl || !account.courierProfile?.livenessSelfieUrl) {
+      toast.warning(
+        "Tip: Upload your Ghana Card photo and capture your Live Liveness selfie below so Admin can approve you faster.",
+      );
     }
     setSavingProfile(true);
     try {
@@ -355,7 +355,19 @@ export function CourierPortal() {
           courierProfile: {
             vehicleType,
             plateNumber: plateNumber.trim(),
-            ghanaCardId: ghanaCardId.trim(),
+            ghanaCardId: cleanedCard,
+            ...(account.courierProfile?.ghanaCardPhotoUrl
+              ? { ghanaCardPhotoUrl: account.courierProfile.ghanaCardPhotoUrl }
+              : {}),
+            ...(account.courierProfile?.livenessSelfieUrl
+              ? { livenessSelfieUrl: account.courierProfile.livenessSelfieUrl }
+              : {}),
+            ...(account.courierProfile?.livenessChallenge
+              ? { livenessChallenge: account.courierProfile.livenessChallenge }
+              : {}),
+            ...(account.courierProfile?.livenessCapturedAt
+              ? { livenessCapturedAt: account.courierProfile.livenessCapturedAt }
+              : {}),
             momoNumber: momoNumber.trim(),
             guarantorName: guarantorName.trim(),
             guarantorPhone: guarantorPhone.trim(),
@@ -369,13 +381,18 @@ export function CourierPortal() {
       }
       setPassword("");
       setConfirmPassword("");
+      await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
       setCourierTab("runs");
       if (res.welcomeEmail?.sent) {
-        toast.success(`Courier profile saved & confirmation email sent to ${res.welcomeEmail.to}.`);
+        toast.success(
+          `Courier registration submitted for Admin verification & confirmation sent to ${res.welcomeEmail.to}.`,
+        );
       } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
         toast.warning(res.welcomeEmail.message);
       } else {
-        toast.success("Courier profile saved! Your phone is subscribed to live SMS order alerts.");
+        toast.success(
+          "Courier registration submitted! An admin will verify you in person before activating delivery runs & SMS alerts.",
+        );
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save courier profile.");
@@ -587,7 +604,7 @@ export function CourierPortal() {
           <button
             type="button"
             className={online ? "primary-button" : "outline-button"}
-            disabled={!canGoOnline}
+            disabled={!canGoOnline || isPendingApproval || isSuspendedCourier || !bondSatisfied}
             onClick={() => {
               setOnline(!online);
               toast.success(!online ? "You are Online for lunch runs." : "You are Offline.");
@@ -603,11 +620,11 @@ export function CourierPortal() {
         <div className="portal-auth-banner">
           <div>
             <strong>
-              Sign in as a Courier to receive live customer order SMS alerts &amp; claim runs
+              Sign in as a Courier to receive live ready-for-delivery SMS alerts &amp; claim runs
             </strong>
             <p>
-              Verify your name and phone number via SMS to subscribe your phone to instant dispatch
-              alerts and view office/gate drop details.
+              Verify your name and phone number via SMS, complete Live Liveness + Ghana Card check,
+              and get approved by Admin before accepting orders.
             </p>
           </div>
           <button
@@ -622,10 +639,79 @@ export function CourierPortal() {
 
       {needsOnboarding && (
         <div className="preview-alert">
-          <strong>Temporary courier access — finish onboarding</strong>
+          <strong>Temporary courier access — finish registration &amp; Live Liveness check</strong>
           <p>
-            Set your password and Ghana Card details in Courier profile so your phone number stays
-            active for dispatch alerts.
+            Set your password, email, Ghana Card (with front photo &amp; live selfie), and guarantor
+            details in Courier profile. Once submitted, Admin receives an Email &amp; SMS alert to
+            verify you.
+          </p>
+        </div>
+      )}
+
+      {isPendingApproval && (
+        <div className="preview-alert border-amber-500/50 bg-amber-50/70" role="status">
+          <strong>
+            <ShieldAlert size={15} className="inline mr-1 text-amber-700" />
+            Account pending Admin verification (Approval required)
+          </strong>
+          <p>
+            Your registration &amp; liveness check have been sent to the Admin dashboard. Make sure
+            your Ghana Card photo and Live Liveness selfie are uploaded in Courier profile while
+            Admin verifies you.
+          </p>
+        </div>
+      )}
+
+      {needsBondGate && (
+        <div className="portal-auth-banner border-amber-500/50 bg-amber-50/70" role="alert">
+          <div>
+            <strong>
+              <Lock size={15} className="inline mr-1.5 text-amber-700" />
+              {bondStatus === "pending_review"
+                ? "Security Bond deposit awaiting Admin confirmation"
+                : `Post your refundable ${money(requiredBondPesewas)} Security Bond to unlock runs`}
+            </strong>
+            <p>
+              {bondStatus === "pending_review"
+                ? `MoMo Ref ${sec?.securityBondReference || "—"} is under Admin review. Ready-for-delivery SMS alerts unlock as soon as confirmed.`
+                : `For food & cash safety, approved couriers must hold a refundable ${money(requiredBondPesewas)} Security Bond before receiving SMS job alerts or claiming orders.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => setCourierTab("wallet")}
+          >
+            {bondStatus === "pending_review" ? "View bond status" : "Post Security Bond"}
+          </button>
+        </div>
+      )}
+
+      {isCourierAccount && courierStatus === "active" && bondSatisfied && !probationGraduated && (
+        <div className="checkout-info my-3" role="status">
+          <Award size={18} className="text-primary shrink-0" />
+          <div className="flex-1">
+            <strong>
+              Probation Cap Active ({probationCompletedDrops}/{probationLimitDrops} verified drops)
+            </strong>
+            <p className="small muted">
+              Limited to <strong>{effectiveMaxActiveRuns} active run(s)</strong> per batch and{" "}
+              <strong>{money(effectiveCodCapPesewas)}</strong> COD food cash until you complete{" "}
+              {probationLimitDrops} verified 4-digit handover deliveries.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isSuspendedCourier && (
+        <div className="preview-alert border-destructive/50" role="alert">
+          <strong>
+            <ShieldAlert size={15} className="inline mr-1 text-destructive" />
+            Courier account suspended
+          </strong>
+          <p>
+            Your courier access is currently paused. Contact the coordinator to reactivate your
+            account.
           </p>
         </div>
       )}
@@ -647,21 +733,25 @@ export function CourierPortal() {
           icon={BellRing}
           label="Available delivery alerts"
           value={`${unclaimedConnectedOrders.length} open`}
-          detail={`${smsAlerts.length} SMS alert(s) dispatched to couriers`}
+          detail={
+            isCourierAccount
+              ? `Probation: ${probationCompletedDrops}/${probationLimitDrops} drops · Max ${effectiveMaxActiveRuns} active run(s)`
+              : `${smsAlerts.length} SMS alert(s) dispatched to couriers`
+          }
         />
         <DashboardMetric
-          icon={Wallet}
+          icon={ShieldCheck}
           tone="gold"
-          label="Available Courier Credit"
-          value={money(availablePesewas)}
-          detail={`Total ${money(balancePesewas)} · Reserved ${money(reservedPesewas)}`}
+          label="Security Bond & Credit"
+          value={`${money(bondPostedPesewas)} bond`}
+          detail={`${bondStatus.replace("_", " ").toUpperCase()} (req ${money(requiredBondPesewas)}) · Credit ${money(availablePesewas)}`}
         />
         <DashboardMetric
           icon={Banknote}
           tone="neutral"
           label="Net earnings & cash cap"
           value={money(riderNetEarnings(deliveredOrders.length))}
-          detail={`${cashCapRatio}% of ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap`}
+          detail={`${cashCapRatio}% of ${money(effectiveCodCapPesewas)} active COD cap`}
         />
       </div>
 
@@ -673,12 +763,19 @@ export function CourierPortal() {
               Courier onboarding, SMS alert phone &amp; vehicle
             </h2>
             <span className="subtle-tag">
-              {account.onboardingStatus === "temporary" ? "TEMPORARY ACCESS" : "VERIFIED COURIER"}
+              {account.onboardingStatus === "temporary"
+                ? "TEMPORARY ACCESS"
+                : isPendingApproval
+                  ? "PENDING ADMIN APPROVAL"
+                  : isSuspendedCourier
+                    ? "SUSPENDED"
+                    : "APPROVED COURIER"}
             </span>
           </div>
           <p className="small muted mb-4">
-            Your contact phone receives instant mNotify BMS SMS notifications whenever a customer
-            places a lunch order.
+            Once an admin verifies your Ghana Card and details in person and activates your account,
+            your phone receives mNotify BMS SMS alerts whenever an order is marked Ready for
+            delivery.
           </p>
           <IdentityFields
             fullName={fullName}
@@ -790,13 +887,36 @@ export function CourierPortal() {
               />
             </div>
           </div>
+          <CourierLivenessCheck
+            ghanaCardId={ghanaCardId}
+            livenessStatus={sec?.livenessStatus ?? "not_submitted"}
+            ghanaCardPhotoUrl={
+              account.courierProfile?.ghanaCardPhotoUrl ?? sec?.ghanaCardPhotoUrl
+            }
+            livenessSelfieUrl={
+              account.courierProfile?.livenessSelfieUrl ?? sec?.livenessSelfieUrl
+            }
+            livenessChallenge={
+              account.courierProfile?.livenessChallenge ?? sec?.livenessChallenge
+            }
+            livenessCapturedAt={
+              account.courierProfile?.livenessCapturedAt ?? sec?.livenessCapturedAt
+            }
+            onMediaSaved={(updatedAcc) => {
+              if (updatedAcc) {
+                updateAccountProfile(updatedAcc);
+              }
+              void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
+            }}
+          />
+
           <label className="consent-line mt-4">
             <input
               type="checkbox"
               checked={orientationAccepted}
               onChange={(e) => setOrientationAccepted(e.target.checked)}
             />
-            I accept courier orientation and a shadowed pilot run.
+            I accept courier orientation, Security Bond terms, and probation drop limits.
           </label>
           <div className="ops-actions">
             <button
@@ -821,14 +941,16 @@ export function CourierPortal() {
             <span className="subtle-tag">MNOTIFY BMS SMS FEED</span>
           </div>
           <p className="small muted mb-4">
-            Every alert below was broadcast to registered couriers on the platform as soon as a
-            customer placed an order.
+            Approved couriers receive an instant SMS alert as soon as a kitchen marks an order Ready
+            for delivery so you can accept the run and pick it up.
           </p>
           {smsAlerts.length === 0 ? (
             <p className="small muted">
-              {isCourierAccount
-                ? "No new SMS dispatch alerts yet. When a customer places an order, it appears here and pushes to your phone."
-                : "Sign in as a Courier to inspect live SMS order alerts."}
+              {isPendingApproval
+                ? "Your courier account is pending in-person Admin approval. Dispatch SMS alerts unlock once approved."
+                : isCourierAccount
+                  ? "No ready-for-delivery SMS alerts yet. When a kitchen finishes an order and marks it Ready for delivery, it pushes to your phone and appears here."
+                  : "Sign in as an approved Courier to inspect live SMS order alerts."}
             </p>
           ) : (
             <div className="space-y-3">
@@ -872,6 +994,134 @@ export function CourierPortal() {
 
       {courierTab === "wallet" && (
         <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <ShieldCheck size={18} className="inline mr-2 text-primary" />
+                Refundable Security Bond &amp; Probation Cap
+              </h2>
+              <span className="status-pill">{bondStatus.replace("_", " ").toUpperCase()}</span>
+            </div>
+            <div className="metric-grid mt-3">
+              <div className="metric-card">
+                <span>Required Security Bond</span>
+                <b>{money(requiredBondPesewas)}</b>
+                <p>Held as collateral; 100% refundable upon exit with no pending runs</p>
+              </div>
+              <div className="metric-card">
+                <span>Your Bond Held</span>
+                <b>{money(bondPostedPesewas)}</b>
+                <p>
+                  {sec?.securityBondReference
+                    ? `Ref: ${sec.securityBondReference}`
+                    : "Submit MoMo reference below"}
+                </p>
+              </div>
+              <div className="metric-card">
+                <span>Probation Progress</span>
+                <b>
+                  {probationGraduated
+                    ? "GRADUATED"
+                    : `${probationCompletedDrops} / ${probationLimitDrops} drops`}
+                </b>
+                <p>
+                  Active batch cap: {activeClaimedCount}/{effectiveMaxActiveRuns} runs · COD cap{" "}
+                  {money(effectiveCodCapPesewas)}
+                </p>
+              </div>
+            </div>
+
+            {!bondSatisfied && isCourierAccount && (
+              <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
+                <strong className="text-xs block">
+                  Submit Refundable Security Bond MoMo Deposit
+                </strong>
+                <p className="small muted">
+                  Send your refundable {money(requiredBondPesewas)} Security Bond to the Chopify
+                  Trust MoMo merchant line, then enter the MoMo Transaction ID below for Admin
+                  confirmation.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <input
+                    placeholder="MoMo Transaction ID (e.g. MP260416...)"
+                    value={bondReference}
+                    onChange={(e) => setBondReference(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    min={requiredBondPesewas / 100}
+                    step="10"
+                    placeholder={`Amount GH¢ (min ${(requiredBondPesewas / 100).toFixed(0)})`}
+                    value={bondAmountCedis}
+                    onChange={(e) => setBondAmountCedis(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={submittingBond || bondReference.trim().length < 4}
+                    onClick={async () => {
+                      setSubmittingBond(true);
+                      try {
+                        const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
+                        await submitCourierBondDepositFn({
+                          data: {
+                            reference: bondReference.trim(),
+                            amountPesewas: pesewas,
+                          },
+                        });
+                        setBondReference("");
+                        await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
+                        toast.success(
+                          "Security Bond reference submitted! Admin has been notified to confirm receipt.",
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not submit bond reference.",
+                        );
+                      } finally {
+                        setSubmittingBond(false);
+                      }
+                    }}
+                  >
+                    {submittingBond ? "Submitting..." : "Submit Bond Reference"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(sec?.bondLedger?.length ?? 0) > 0 && (
+              <table className="ops-table mt-4">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Reference</th>
+                    <th>Amount</th>
+                    <th>Bond Held After</th>
+                    <th>Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sec!.bondLedger.map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="uppercase text-xs">{entry.kind.replace("_", " ")}</td>
+                      <td>
+                        <strong>{entry.reference}</strong>
+                      </td>
+                      <td>
+                        {entry.amountPesewas >= 0 ? "+" : "-"}
+                        {money(Math.abs(entry.amountPesewas))}
+                      </td>
+                      <td>
+                        <strong>{money(entry.balanceAfterPesewas)}</strong>
+                      </td>
+                      <td className="text-xs muted">{entry.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
           {!canGoOnline && (
             <div className="preview-alert">
               <strong>Go Online disabled.</strong>
@@ -1076,210 +1326,196 @@ export function CourierPortal() {
               </span>
             </div>
 
-            {visibleRunOrders.map((order) => {
-              const usedAttempts = attempts[order.id] ?? 0;
-              const totalCashAtGate =
-                DELIVERY_FEE_PESEWAS + (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
-              const needsClaim = order.source === "connected" && !order.assignedCourierId;
-              const mapsUrl =
-                order.vendorLat !== null && order.vendorLng !== null
-                  ? `https://www.google.com/maps/search/?api=1&query=${order.vendorLat},${order.vendorLng}`
-                  : null;
+            {visibleRunOrders.length === 0 ? (
+              <p className="small muted mt-3">
+                {isPendingApproval
+                  ? "Delivery runs are locked until Admin verifies your Ghana Card, liveness selfie, and approves your courier registration."
+                  : needsBondGate
+                    ? `Delivery runs are locked until your refundable ${money(requiredBondPesewas)} Security Bond is posted and confirmed by Admin in Courier Credit & Bond.`
+                    : "No active delivery runs yet. Approved bonded couriers receive an SMS alert whenever a vendor marks an order Ready for delivery."}
+              </p>
+            ) : (
+              visibleRunOrders.map((order) => {
+                const usedAttempts = attempts[order.id] ?? 0;
+                const totalCashAtGate =
+                  DELIVERY_FEE_PESEWAS + (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
+                const needsClaim = !order.assignedCourierId;
 
-              return (
-                <article className="ops-order" key={order.id}>
-                  <div className="section-heading">
-                    <div>
-                      <h3>
-                        {order.orderNumber} · {order.customerName}
-                      </h3>
-                      <p>
-                        {order.vendorName} — {order.itemsSummary}
-                      </p>
-                    </div>
-                    <span className="status-pill">
-                      {order.state === "delivered" && <CheckCircle2 size={13} />}
-                      {order.state === "locked" && <ShieldAlert size={13} />}
-                      {needsClaim
-                        ? "NEW ALERT · UNCLAIMED"
-                        : `${order.liveStatus.replace("_", " ").toUpperCase()}`}
-                    </span>
-                  </div>
-
-                  <div className="mt-2 rounded-lg border border-border bg-background p-3 text-xs space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="muted">
-                        <strong>Pickup kitchen:</strong> {order.vendorName} ({order.vendorAddress})
-                      </span>
-                      {mapsUrl && (
-                        <a
-                          href={mapsUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-primary underline font-medium"
-                        >
-                          <Navigation size={12} /> Maps directions <ExternalLink size={11} />
-                        </a>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                      {order.deliveryType === "office" ? (
-                        <Building2 size={14} className="text-primary" />
-                      ) : (
-                        <MapPin size={14} className="text-primary" />
-                      )}
-                      <span>
-                        {order.deliveryType === "office" ? "Office Delivery:" : "Handover Point:"}{" "}
-                        {order.dropPoint}
+                return (
+                  <article className="ops-order" key={order.id}>
+                    <div className="section-heading">
+                      <div>
+                        <h3>
+                          {order.orderNumber} · {order.customerName}
+                        </h3>
+                        <p>
+                          {order.vendorName} — {order.itemsSummary}
+                        </p>
+                      </div>
+                      <span className="status-pill">
+                        {order.state === "delivered" && <CheckCircle2 size={13} />}
+                        {order.state === "locked" && <ShieldAlert size={13} />}
+                        {needsClaim
+                          ? order.liveStatus === "ready"
+                            ? "READY FOR PICKUP · UNCLAIMED"
+                            : "NEW ALERT · UNCLAIMED"
+                          : `${order.liveStatus.replace("_", " ").toUpperCase()}`}
                       </span>
                     </div>
-                    {order.customerPhone && (
-                      <div className="flex items-center gap-1.5 muted">
-                        <Phone size={13} />
-                        <span>
-                          Customer contact:{" "}
-                          <a href={`tel:${order.customerPhone}`} className="underline font-medium">
-                            {order.customerPhone}
-                          </a>
+
+                    <div className="mt-2 rounded-lg border border-border bg-background p-3 text-xs space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="muted">
+                          <strong>Pickup kitchen:</strong> {order.vendorName} ({order.vendorAddress}
+                          )
                         </span>
                       </div>
-                    )}
-                    {order.assignedCourierName && (
-                      <div className="muted">Assigned courier: {order.assignedCourierName}</div>
-                    )}
-                  </div>
-
-                  <p className="small mt-2">
-                    Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
-                    {money(DELIVERY_FEE_PESEWAS)} delivery fee
-                    {order.paymentMode === "cash"
-                      ? ` + ${money(order.foodCashPesewas)} vendor food cash`
-                      : " · food paid via MoMo"}
-                    ){" "}
-                    {order.source === "sample" && (
-                      <button
-                        type="button"
-                        className="text-button ml-2 inline-flex items-center gap-1"
-                        onClick={() =>
-                          setRevealedCodes((prev) => ({
-                            ...prev,
-                            [order.id]: !prev[order.id],
-                          }))
-                        }
-                      >
-                        {revealedCodes[order.id] ? <EyeOff size={12} /> : <Eye size={12} />}
-                        {revealedCodes[order.id]
-                          ? `Demo code: ${order.expectedCode}`
-                          : "Show demo test code"}
-                      </button>
-                    )}
-                  </p>
-
-                  {needsClaim ? (
-                    <div className="ops-actions mt-3">
-                      <button
-                        type="button"
-                        className="primary-button"
-                        onClick={() => handleClaimRun(order)}
-                      >
-                        <BellRing size={15} />
-                        Accept &amp; claim delivery run
-                      </button>
-                    </div>
-                  ) : (
-                    order.state === "pending" && (
-                      <div className="space-y-3 mt-3">
-                        {order.source === "connected" && (
-                          <div className="ops-actions flex-wrap">
-                            {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate" && (
-                              <button
-                                type="button"
-                                className="outline-button"
-                                onClick={() => handleStageTransition(order, "picked_up")}
-                              >
-                                <PackageCheck size={15} />
-                                Mark picked up from kitchen
-                              </button>
-                            )}
-                            {order.liveStatus !== "at_gate" && (
-                              <button
-                                type="button"
-                                className="outline-button"
-                                onClick={() => handleStageTransition(order, "at_gate")}
-                              >
-                                <BellRing size={15} />
-                                Arrived at drop (SMS customer)
-                              </button>
-                            )}
-                          </div>
+                      <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                        {order.deliveryType === "office" ? (
+                          <Building2 size={14} className="text-primary" />
+                        ) : (
+                          <MapPin size={14} className="text-primary" />
                         )}
-                        <div className="ops-form">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={4}
-                            aria-label={`4-digit handover code for ${order.orderNumber}`}
-                            placeholder="Enter 4-digit customer code"
-                            value={codeInputs[order.id] ?? ""}
-                            onChange={(e) =>
-                              setCodeInputs((prev) => ({
-                                ...prev,
-                                [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
-                              }))
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="primary-button shrink-0"
-                            onClick={() => handleVerifyCode(order)}
-                          >
-                            <KeyRound size={16} />
-                            Verify handover
-                          </button>
-                          <button
-                            type="button"
-                            className="outline-button shrink-0"
-                            onClick={() => {
-                              if (noShowSeconds === 0) handleNoShow(order);
-                              else {
-                                setNoShowSeconds(300);
-                                toast.info(
-                                  "No-show countdown started. Make two calls before marking no-show.",
-                                );
-                              }
-                            }}
-                          >
-                            {noShowSeconds && noShowSeconds > 0
-                              ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
-                              : "No-show (5m)"}
-                          </button>
-                        </div>
+                        <span>
+                          {order.deliveryType === "office" ? "Office Delivery:" : "Handover Point:"}{" "}
+                          {order.dropPoint}
+                        </span>
                       </div>
-                    )
-                  )}
-
-                  {usedAttempts > 0 && order.state === "pending" && (
-                    <p className="small text-destructive mt-2">
-                      Warning: {usedAttempts}/3 failed code attempts. 3 wrong attempts lock handover
-                      and notify the coordinator.
-                    </p>
-                  )}
-
-                  {order.state === "locked" && (
-                    <div className="preview-alert mt-3">
-                      <strong>
-                        <ShieldAlert size={15} className="inline mr-1" />
-                        Handover locked after 3 wrong code attempts.
-                      </strong>
-                      <p>
-                        The coordinator has been notified. Do not release the meal until the
-                        coordinator verifies the customer.
-                      </p>
+                      {order.customerPhone && (
+                        <div className="flex items-center gap-1.5 muted">
+                          <Phone size={13} />
+                          <span>
+                            Customer contact:{" "}
+                            <a
+                              href={`tel:${order.customerPhone}`}
+                              className="underline font-medium"
+                            >
+                              {order.customerPhone}
+                            </a>
+                          </span>
+                        </div>
+                      )}
+                      {order.assignedCourierName && (
+                        <div className="muted">Assigned courier: {order.assignedCourierName}</div>
+                      )}
                     </div>
-                  )}
-                </article>
-              );
-            })}
+
+                    <p className="small mt-2">
+                      Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
+                      {money(DELIVERY_FEE_PESEWAS)} delivery fee
+                      {order.paymentMode === "cash"
+                        ? ` + ${money(order.foodCashPesewas)} vendor food cash`
+                        : " · food paid via MoMo"}
+                      )
+                    </p>
+
+                    {needsClaim ? (
+                      <div className="ops-actions mt-3">
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => handleClaimRun(order)}
+                        >
+                          <BellRing size={15} />
+                          Accept &amp; claim delivery run
+                        </button>
+                      </div>
+                    ) : (
+                      order.state === "pending" && (
+                        <div className="space-y-3 mt-3">
+                          {order.source === "connected" && (
+                            <div className="ops-actions flex-wrap">
+                              {order.liveStatus !== "picked_up" &&
+                                order.liveStatus !== "at_gate" && (
+                                  <button
+                                    type="button"
+                                    className="outline-button"
+                                    onClick={() => handleStageTransition(order, "picked_up")}
+                                  >
+                                    <PackageCheck size={15} />
+                                    Mark picked up from kitchen
+                                  </button>
+                                )}
+                              {order.liveStatus !== "at_gate" && (
+                                <button
+                                  type="button"
+                                  className="outline-button"
+                                  onClick={() => handleStageTransition(order, "at_gate")}
+                                >
+                                  <BellRing size={15} />
+                                  Arrived at drop (SMS customer)
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          <div className="ops-form">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              aria-label={`4-digit handover code for ${order.orderNumber}`}
+                              placeholder="Enter 4-digit customer code"
+                              value={codeInputs[order.id] ?? ""}
+                              onChange={(e) =>
+                                setCodeInputs((prev) => ({
+                                  ...prev,
+                                  [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="primary-button shrink-0"
+                              onClick={() => handleVerifyCode(order)}
+                            >
+                              <KeyRound size={16} />
+                              Verify handover
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button shrink-0"
+                              onClick={() => {
+                                if (noShowSeconds === 0) handleNoShow(order);
+                                else {
+                                  setNoShowSeconds(300);
+                                  toast.info(
+                                    "No-show countdown started. Make two calls before marking no-show.",
+                                  );
+                                }
+                              }}
+                            >
+                              {noShowSeconds && noShowSeconds > 0
+                                ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
+                                : "No-show (5m)"}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    {usedAttempts > 0 && order.state === "pending" && (
+                      <p className="small text-destructive mt-2">
+                        Warning: {usedAttempts}/3 failed code attempts. 3 wrong attempts lock
+                        handover and notify the coordinator.
+                      </p>
+                    )}
+
+                    {order.state === "locked" && (
+                      <div className="preview-alert mt-3">
+                        <strong>
+                          <ShieldAlert size={15} className="inline mr-1" />
+                          Handover locked after 3 wrong code attempts.
+                        </strong>
+                        <p>
+                          The coordinator has been notified. Do not release the meal until the
+                          coordinator verifies the customer.
+                        </p>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
 
             {vendorFoodCashCollected > 0 && (
               <div className="ops-actions mt-4">

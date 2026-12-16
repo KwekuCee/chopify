@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import type { VendorMenuMode, WeekdayKey } from "./catalog";
 import type {
   ConnectedOrderStatus,
   FinancialAdjustment,
@@ -87,6 +88,50 @@ export const verifyCourierHandoverFn = createServerFn({ method: "POST" })
     return verifyCourierHandover(extractBearerToken(), data);
   });
 
+export const uploadCourierVerificationMediaFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      kind: "ghana_card" | "liveness_selfie";
+      fileName: string;
+      contentType: string;
+      base64Data: string;
+      challenge?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { uploadCourierVerificationMedia } = await import("./ops.server");
+    return uploadCourierVerificationMedia(extractBearerToken(), data);
+  });
+
+export const submitCourierBondDepositFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { reference: string; amountPesewas: number }) => data)
+  .handler(async ({ data }) => {
+    const { submitCourierBondDeposit } = await import("./ops.server");
+    return submitCourierBondDeposit(extractBearerToken(), data);
+  });
+
+export const manageCourierSecurityFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      courierId: string;
+      action:
+        | "verify_liveness"
+        | "reject_liveness"
+        | "confirm_bond"
+        | "slash_bond"
+        | "refund_bond"
+        | "graduate_probation"
+        | "reset_probation";
+      amountPesewas?: number;
+      reference?: string;
+      note?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { manageCourierSecurity } = await import("./ops.server");
+    return manageCourierSecurity(extractBearerToken(), data);
+  });
+
 export const getVendorPortalDataFn = createServerFn({ method: "GET" }).handler(async () => {
   const { getVendorPortalData } = await import("./ops.server");
   return getVendorPortalData(extractBearerToken());
@@ -122,6 +167,7 @@ export const createVendorMenuItemFn = createServerFn({ method: "POST" })
       description?: string;
       category?: string;
       imageKey?: string;
+      availableDays?: WeekdayKey[];
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -136,11 +182,51 @@ export const updateVendorMenuItemFn = createServerFn({ method: "POST" })
       available?: boolean;
       pricePesewas?: number;
       stockLimit?: number | null;
+      imageKey?: string;
+      availableDays?: WeekdayKey[];
     }) => data,
   )
   .handler(async ({ data }) => {
     const { updateVendorMenuItem } = await import("./ops.server");
     return updateVendorMenuItem(extractBearerToken(), data);
+  });
+
+export const updateVendorMenuScheduleFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { vendorId: string; menuMode: VendorMenuMode }) => data)
+  .handler(async ({ data }) => {
+    const { updateVendorMenuSchedule } = await import("./ops.server");
+    return updateVendorMenuSchedule(extractBearerToken(), data);
+  });
+
+export const uploadVendorDishImageFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { vendorId: string; fileName: string; contentType: string; base64Data: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { uploadVendorDishImage } = await import("./ops.server");
+    return uploadVendorDishImage(extractBearerToken(), data);
+  });
+
+export const sendVendorA6TicketEmailFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      vendorId: string;
+      recipientType: "vendor" | "customer";
+      orderId?: string;
+      fallbackOrders?: Array<{
+        orderNumber: string;
+        customerLabel: string;
+        dropPoint: string;
+        itemsSummary: string;
+        notes: string;
+        paymentSummary: string;
+        foodTotalPesewas: number;
+      }>;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { sendVendorA6TicketEmail } = await import("./ops.server");
+    return sendVendorA6TicketEmail(extractBearerToken(), data);
   });
 
 export const getAdminDashboardDataFn = createServerFn({ method: "GET" }).handler(async () => {

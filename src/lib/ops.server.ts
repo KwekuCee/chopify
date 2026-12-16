@@ -2,7 +2,6 @@ import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabase as publicSupabase } from "@/integrations/supabase/client";
-import { SEED_MENU_ITEMS, SEED_VENDORS } from "@/integrations/supabase/mock-client";
 import type { Database } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
@@ -10,16 +9,34 @@ import {
   getNotifyConfigStatus,
   listRegisteredAccountsInternal,
   normalizeGhanaPhone,
+  saveCourierVerificationMediaToAccount,
   sendNotifySmsBatch,
+  sendTransactionalEmail,
+  setVendorAccountMenuMode,
   verifySessionToken,
 } from "./auth.server";
+import {
+  ALL_WEEKDAYS,
+  getGhanaWeekdayKey,
+  getWeekdayLabel,
+  isItemScheduledForDay,
+  PILOT_SITE,
+  SLOT_CUTOFF_LABEL,
+  SLOT_HANDOVER_LABEL,
+  type VendorMenuMode,
+  type WeekdayKey,
+} from "./catalog";
 import { getSupabaseAdminClient } from "./supabase-admin.server";
 import type {
   AdminDashboardData,
   AdminFinanceSummary,
   ConnectedOrder,
   ConnectedOrderStatus,
+  CourierBondEntry,
+  CourierLivenessStatus,
   CourierPortalData,
+  CourierSecurityBondStatus,
+  CourierSecuritySnapshot,
   FinancialAdjustment,
   HandoverPoint,
   OpsAuditEntry,
@@ -40,9 +57,22 @@ type MenuItemOverride = {
   available?: boolean;
   price_pesewas?: number;
   stock_limit?: number | null;
+  image_key?: string;
 };
 
-const DEMO_VENDOR_IDS = new Set(SEED_VENDORS.map((v) => v.id));
+const DEMO_VENDOR_IDS = new Set(["efua", "waakye", "mama", "grill"]);
+const MENU_IMAGES_BUCKET = "menu-images";
+const VALID_WEEKDAY_SET = new Set<WeekdayKey>(ALL_WEEKDAYS);
+
+type CourierSecurityRecord = {
+  livenessStatus: CourierLivenessStatus;
+  securityBondPesewas: number;
+  securityBondStatus: CourierSecurityBondStatus;
+  securityBondReference: string;
+  probationCompletedDrops: number;
+  probationLimitDrops: number;
+  probationGraduated: boolean;
+};
 
 type OpsDatabase = {
   settings: OpsSettings;
@@ -54,10 +84,14 @@ type OpsDatabase = {
   vendorRatesBps: Record<string, number>;
   partnerStatuses: Record<string, "active" | "paused" | "suspended" | "pending">;
   extraCouriers: RegisteredDispatchCourier[];
+  courierSecurity: Record<string, CourierSecurityRecord>;
+  courierBondLedger: CourierBondEntry[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
   financialAdjustments: FinancialAdjustment[];
   customMenuItems: MenuItemRow[];
   menuItemOverrides: Record<string, MenuItemOverride>;
+  vendorMenuModes: Record<string, VendorMenuMode>;
+  menuItemDays: Record<string, WeekdayKey[]>;
 };
 
 const DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -75,6 +109,7 @@ function formatGmtNow(): string {
 
 function defaultOpsDatabase(): OpsDatabase {
   const nowIso = new Date().toISOString();
+  const rawAdminPhone = process.env["ADMIN_PHONE"]?.trim() || "";
   return {
     settings: {
       slotOpen: true,
@@ -91,12 +126,18 @@ function defaultOpsDatabase(): OpsDatabase {
       serviceChargePesewas: 150,
       courierMinCreditPesewas: 2000,
       courierCashCapPesewas: 30000,
+      courierRequiredBondPesewas: 50000,
+      courierProbationDropsLimit: 10,
+      courierProbationMaxOrdersPerRun: 2,
+      courierProbationCodCapPesewas: 15000,
       maxOrdersPerRun: 20,
       maxOrdersPerSlot: 60,
       notifySenderId:
         process.env["MNOTIFY_SENDER_ID"]?.trim() ||
         process.env["NOTIFY_SENDER_ID"]?.trim() ||
         "Chopify",
+      adminNotificationEmail: process.env["ADMIN_EMAIL"]?.trim() || "primehaven26@gmail.com",
+      adminNotificationPhone: rawAdminPhone ? normalizeGhanaPhone(rawAdminPhone) : "",
     },
     handoverPoints: [
       {
@@ -126,147 +167,21 @@ function defaultOpsDatabase(): OpsDatabase {
         createdAt: nowIso,
       },
     ],
-    orders: [
-      {
-        id: "seed-order-1042",
-        orderNumber: "CH-1042",
-        vendorId: "efua",
-        vendorName: "Auntie Efua’s Kitchen",
-        customerName: "Ama Mensah · Committee Clerk",
-        customerPhone: "+233240009001",
-        deliveryType: "handover_point",
-        handoverPointId: "hp-main-gate",
-        dropPoint: "Parliament House · Main gate",
-        officeAddress: "",
-        deliveryContactPhone: "+233240009001",
-        items: [
-          { id: "jollof", name: "Jollof & grilled chicken", quantity: 2, price_pesewas: 4000 },
-          { id: "plantain", name: "Jollof & plantain", quantity: 1, price_pesewas: 3000 },
-        ],
-        foodTotalPesewas: 11000,
-        deliveryFeePesewas: 400,
-        paymentMode: "momo",
-        momoConfirmed: false,
-        vendorCashSettled: true,
-        notes: "Less pepper on one jollof please.",
-        handoverCode: "4821",
-        status: "awaiting_payment",
-        assignedCourierId: "courier-seed-yaw",
-        assignedCourierName: "Yaw Mensah",
-        assignedCourierPhone: "+233240001011",
-        failedHandoverAttempts: 0,
-        customerRating: null,
-        ratingComment: "",
-        commissionBpsSnapshot: 1000,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      {
-        id: "seed-order-1044",
-        orderNumber: "CH-1044",
-        vendorId: "waakye",
-        vendorName: "The Waakye Spot",
-        customerName: "Esi Kwarteng · Hansard",
-        customerPhone: "+233240009002",
-        deliveryType: "office",
-        handoverPointId: null,
-        dropPoint: "Office · Job 600, 4th Floor, Room 412",
-        officeAddress: "Job 600, 4th Floor, Room 412",
-        deliveryContactPhone: "+233240009002",
-        items: [
-          { id: "waakye-special", name: "Waakye special", quantity: 2, price_pesewas: 3500 },
-          { id: "waakye-egg", name: "Waakye & egg", quantity: 1, price_pesewas: 2500 },
-        ],
-        foodTotalPesewas: 9500,
-        deliveryFeePesewas: 400,
-        paymentMode: "cash",
-        momoConfirmed: true,
-        vendorCashSettled: false,
-        notes: "Extra shito on the side. Call on arrival at 4th floor.",
-        handoverCode: "7309",
-        status: "ready",
-        assignedCourierId: null,
-        assignedCourierName: null,
-        assignedCourierPhone: null,
-        failedHandoverAttempts: 0,
-        customerRating: null,
-        ratingComment: "",
-        commissionBpsSnapshot: 1000,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-    ],
+    orders: [],
     smsAlerts: [],
-    auditLog: [
-      {
-        id: "aud-seed-1",
-        timestamp: "11:30 GMT",
-        actor: "System (close-slot)",
-        orderNumber: "SLOT-1230",
-        event: "Lunch slot opened for Parliament House pilot",
-        reason: "3 active handover points + custom office delivery enabled.",
-      },
-      {
-        id: "aud-seed-2",
-        timestamp: "11:42 GMT",
-        actor: "Auntie Efua’s Kitchen",
-        orderNumber: "CH-1042",
-        event: "Order logged (Awaiting MoMo)",
-        reason: "Customer selected Parliament House · Main gate handover.",
-      },
-    ],
-    incidents: [
-      {
-        id: "inc-1042",
-        ticket: "SUP-1042",
-        category: "Missing item",
-        summary: "CH-1042 customer reported missing shito sachet in yesterday’s batch.",
-        status: "open",
-        createdAt: nowIso,
-      },
-      {
-        id: "inc-1044",
-        ticket: "SUP-1044",
-        category: "Food safety",
-        summary: "Routine hygiene certificate expiry check requested for Osu Grill House.",
-        status: "investigating",
-        createdAt: nowIso,
-      },
-    ],
+    auditLog: [],
+    incidents: [],
     vendorRatesBps: {},
     partnerStatuses: {},
-    extraCouriers: [
-      {
-        id: "courier-seed-yaw",
-        fullName: "Yaw Mensah",
-        phone: "+233240001011",
-        email: "yaw.courier@chopify.gh",
-        vehicleType: "motorbike",
-        plateNumber: "M-24-GR 4812",
-        ghanaCardId: "GHA-712345678-1",
-        preferredZone: "Parliament House · Main gate & Job 600",
-        status: "active",
-        source: "admin",
-        updatedAt: nowIso,
-      },
-      {
-        id: "courier-seed-kwesi",
-        fullName: "Kwesi Boateng",
-        phone: "+233240001022",
-        email: "kwesi.courier@chopify.gh",
-        vehicleType: "motorbike",
-        plateNumber: "M-24-GR 2104",
-        ghanaCardId: "GHA-798765432-4",
-        preferredZone: "Ministries Enclave · Ridge",
-        status: "active",
-        source: "admin",
-        updatedAt: nowIso,
-      },
-    ],
+    extraCouriers: [],
+    courierSecurity: {},
+    courierBondLedger: [],
     vendorSettlements: {},
     financialAdjustments: [],
     customMenuItems: [],
     menuItemOverrides: {},
+    vendorMenuModes: {},
+    menuItemDays: {},
   };
 }
 
@@ -299,6 +214,13 @@ function readOpsDb(): OpsDatabase {
         extraCouriers: Array.isArray(parsed.extraCouriers)
           ? parsed.extraCouriers
           : fallback.extraCouriers,
+        courierSecurity:
+          parsed.courierSecurity && typeof parsed.courierSecurity === "object"
+            ? parsed.courierSecurity
+            : {},
+        courierBondLedger: Array.isArray(parsed.courierBondLedger)
+          ? parsed.courierBondLedger
+          : [],
         vendorSettlements:
           parsed.vendorSettlements && typeof parsed.vendorSettlements === "object"
             ? parsed.vendorSettlements
@@ -311,6 +233,12 @@ function readOpsDb(): OpsDatabase {
           parsed.menuItemOverrides && typeof parsed.menuItemOverrides === "object"
             ? parsed.menuItemOverrides
             : {},
+        vendorMenuModes:
+          parsed.vendorMenuModes && typeof parsed.vendorMenuModes === "object"
+            ? parsed.vendorMenuModes
+            : {},
+        menuItemDays:
+          parsed.menuItemDays && typeof parsed.menuItemDays === "object" ? parsed.menuItemDays : {},
       };
       return memoryOpsDb;
     }
@@ -397,69 +325,134 @@ function buildSmsDispatchAlert(params: {
   };
 }
 
+function getCourierSecurityRecord(
+  db: OpsDatabase,
+  courierId: string,
+  account?: AccountProfile,
+  extra?: RegisteredDispatchCourier,
+): CourierSecurityRecord {
+  const existing = db.courierSecurity[courierId];
+  const deliveredCount = db.orders.filter(
+    (o) => o.assignedCourierId === courierId && o.status === "delivered",
+  ).length;
+  const hasSubmittedPhotos = Boolean(
+    account?.courierProfile?.ghanaCardPhotoUrl && account?.courierProfile?.livenessSelfieUrl,
+  );
+  const derivedLiveness: CourierLivenessStatus =
+    existing?.livenessStatus ??
+    extra?.livenessStatus ??
+    (hasSubmittedPhotos ? "submitted" : "not_submitted");
+  const probationLimitDrops =
+    existing?.probationLimitDrops ??
+    extra?.probationLimitDrops ??
+    db.settings.courierProbationDropsLimit;
+  const probationCompletedDrops = Math.max(
+    existing?.probationCompletedDrops ?? extra?.probationCompletedDrops ?? 0,
+    deliveredCount,
+  );
+  const probationGraduated =
+    Boolean(existing?.probationGraduated ?? extra?.probationGraduated) ||
+    probationCompletedDrops >= probationLimitDrops;
+
+  return {
+    livenessStatus: derivedLiveness,
+    securityBondPesewas: existing?.securityBondPesewas ?? extra?.securityBondPesewas ?? 0,
+    securityBondStatus: existing?.securityBondStatus ?? extra?.securityBondStatus ?? "unpaid",
+    securityBondReference: existing?.securityBondReference ?? extra?.securityBondReference ?? "",
+    probationCompletedDrops,
+    probationLimitDrops,
+    probationGraduated,
+  };
+}
+
+function hasValidCourierBond(
+  db: OpsDatabase,
+  sec: Pick<CourierSecurityRecord, "securityBondStatus" | "securityBondPesewas">,
+): boolean {
+  if (db.settings.courierRequiredBondPesewas <= 0) return true;
+  return (
+    sec.securityBondStatus === "posted" &&
+    sec.securityBondPesewas >= db.settings.courierRequiredBondPesewas
+  );
+}
+
+function getCourierActiveRunOrders(db: OpsDatabase, courierId: string): ConnectedOrder[] {
+  return db.orders.filter(
+    (o) =>
+      o.assignedCourierId === courierId &&
+      ["placed", "accepted", "ready", "picked_up", "at_gate"].includes(o.status),
+  );
+}
+
 function getMergedCouriers(
   db: OpsDatabase,
   accounts: AccountProfile[],
 ): RegisteredDispatchCourier[] {
   const authCouriers = accounts
     .filter((a) => a.role === "courier")
-    .map<RegisteredDispatchCourier>((a) => ({
-      id: a.id,
-      fullName: a.fullName || "Registered Courier",
-      phone: a.phone,
-      email: a.email,
-      vehicleType: a.courierProfile?.vehicleType ?? "motorbike",
-      plateNumber: a.courierProfile?.plateNumber ?? "Pending plate",
-      ghanaCardId: a.courierProfile?.ghanaCardId ?? "Pending ID",
-      preferredZone: a.courierProfile?.preferredZone ?? "Parliament House",
-      status: toCourierStatus(db.partnerStatuses[a.id], a.profileCompleted ? "active" : "pending"),
-      source: "signup",
-      updatedAt: a.updatedAt,
-    }));
+    .map<RegisteredDispatchCourier>((a) => {
+      const sec = getCourierSecurityRecord(db, a.id, a);
+      return {
+        id: a.id,
+        fullName: a.fullName || "Registered Courier",
+        phone: a.phone,
+        email: a.email,
+        vehicleType: a.courierProfile?.vehicleType ?? "motorbike",
+        plateNumber: a.courierProfile?.plateNumber ?? "Pending plate",
+        ghanaCardId: a.courierProfile?.ghanaCardId ?? "Pending ID",
+        ...(a.courierProfile?.ghanaCardPhotoUrl
+          ? { ghanaCardPhotoUrl: a.courierProfile.ghanaCardPhotoUrl }
+          : {}),
+        ...(a.courierProfile?.livenessSelfieUrl
+          ? { livenessSelfieUrl: a.courierProfile.livenessSelfieUrl }
+          : {}),
+        ...(a.courierProfile?.livenessChallenge
+          ? { livenessChallenge: a.courierProfile.livenessChallenge }
+          : {}),
+        ...(a.courierProfile?.livenessCapturedAt
+          ? { livenessCapturedAt: a.courierProfile.livenessCapturedAt }
+          : {}),
+        livenessStatus: sec.livenessStatus,
+        securityBondPesewas: sec.securityBondPesewas,
+        securityBondStatus: sec.securityBondStatus,
+        ...(sec.securityBondReference ? { securityBondReference: sec.securityBondReference } : {}),
+        probationCompletedDrops: sec.probationCompletedDrops,
+        probationLimitDrops: sec.probationLimitDrops,
+        probationGraduated: sec.probationGraduated,
+        ...(a.courierProfile?.guarantorName
+          ? { guarantorName: a.courierProfile.guarantorName }
+          : {}),
+        ...(a.courierProfile?.guarantorPhone
+          ? { guarantorPhone: a.courierProfile.guarantorPhone }
+          : {}),
+        preferredZone: a.courierProfile?.preferredZone ?? "Parliament House",
+        status: toCourierStatus(db.partnerStatuses[a.id], "pending"),
+        source: "signup",
+        updatedAt: a.updatedAt,
+      };
+    });
 
-  const extra = db.extraCouriers.map((c) => ({
-    ...c,
-    status: toCourierStatus(db.partnerStatuses[c.id], c.status),
-  }));
+  const extra = db.extraCouriers.map((c) => {
+    const sec = getCourierSecurityRecord(db, c.id, undefined, c);
+    return {
+      ...c,
+      livenessStatus: sec.livenessStatus,
+      securityBondPesewas: sec.securityBondPesewas,
+      securityBondStatus: sec.securityBondStatus,
+      ...(sec.securityBondReference ? { securityBondReference: sec.securityBondReference } : {}),
+      probationCompletedDrops: sec.probationCompletedDrops,
+      probationLimitDrops: sec.probationLimitDrops,
+      probationGraduated: sec.probationGraduated,
+      status: toCourierStatus(db.partnerStatuses[c.id], c.status),
+    };
+  });
 
   const seenPhones = new Set(authCouriers.map((c) => c.phone).filter(Boolean));
   return [...authCouriers, ...extra.filter((c) => !c.phone || !seenPhones.has(c.phone))];
 }
 
 function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): RegisteredVendorSummary[] {
-  const seedList = SEED_VENDORS.map<RegisteredVendorSummary>((v) => ({
-    id: v.id,
-    name: v.name,
-    ownerName: v.name,
-    phone:
-      v.id === "efua"
-        ? "+233245550101"
-        : v.id === "waakye"
-          ? "+233245550102"
-          : v.id === "mama"
-            ? "+233245550103"
-            : "+233245550104",
-    momoNumber:
-      v.id === "efua"
-        ? "024 555 0101"
-        : v.id === "waakye"
-          ? "024 555 0102"
-          : v.id === "mama"
-            ? "024 555 0103"
-            : "024 555 0104",
-    cuisine: v.cuisine,
-    shopAddress: "Osu / Parliament Catchment, Accra",
-    shopLat: 5.5542,
-    shopLng: -0.1932,
-    menuMode: v.id === "efua" || v.id === "mama" ? "daily" : "weekly",
-    hygieneCertNumber: `FDA-${v.id.toUpperCase()}-2026`,
-    hygieneCertExpiry: "2027-06-30",
-    commissionBps: db.vendorRatesBps[v.id] ?? v.commission_bps,
-    status: (db.partnerStatuses[v.id] as "active" | "paused" | "pending") ?? "active",
-    source: "seed",
-  }));
-
-  const authVendors = accounts
+  return accounts
     .filter((a) => a.role === "vendor")
     .map<RegisteredVendorSummary>((a) => ({
       id: a.id,
@@ -468,7 +461,7 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
       phone: a.phone,
       momoNumber: a.vendorProfile?.momoNumber || a.phone,
       cuisine: a.vendorProfile?.cuisine || "Ghanaian local",
-      shopAddress: a.vendorProfile?.shopAddress || "Location pending on Google Maps",
+      shopAddress: a.vendorProfile?.shopAddress || "Location pending",
       shopLat: a.vendorProfile?.shopLat ?? null,
       shopLng: a.vendorProfile?.shopLng ?? null,
       menuMode: a.vendorProfile?.menuMode ?? "daily",
@@ -480,8 +473,6 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
         (a.profileCompleted ? "active" : "pending"),
       source: "signup",
     }));
-
-  return [...authVendors, ...seedList];
 }
 
 function getRegisteredCustomers(
@@ -665,16 +656,54 @@ export async function placeConnectedOrderAndNotify(
 
   let foodTotalPesewas = 0;
   const resolvedItems: ConnectedOrder["items"] = [];
+  const todayKey = getGhanaWeekdayKey();
+  const vendorMenuMode: VendorMenuMode =
+    db.vendorMenuModes[input.vendorId] ??
+    registeredAccounts.find((a) => a.id === input.vendorId && a.role === "vendor")?.vendorProfile
+      ?.menuMode ??
+    "daily";
+
+  let supabaseMenuItems: MenuItemRow[] = [];
+  try {
+    const reader = getSupabaseAdminClient() ?? publicSupabase;
+    const itemsRes = await reader
+      .from("menu_items")
+      .select("*")
+      .eq("vendor_id", input.vendorId)
+      .limit(200);
+    if (!itemsRes.error && itemsRes.data) {
+      supabaseMenuItems = itemsRes.data;
+    }
+  } catch {
+    // Use local store fallback if Supabase read fails
+  }
+
   for (const line of input.items) {
     const qty = Number(line.quantity);
     if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
       throw new Error("Each item quantity must be between 1 and 20.");
     }
-    const seedItem = SEED_MENU_ITEMS.find((m) => m.id === line.id);
-    const unitPrice = seedItem
-      ? seedItem.price_pesewas
-      : Math.max(100, Math.round(Number(line.price_pesewas ?? 0)));
-    const itemName = seedItem ? seedItem.name : String(line.name ?? line.id);
+    const customItem = db.customMenuItems.find((m) => m.id === line.id);
+    const dbItem = supabaseMenuItems.find((m) => m.id === line.id);
+    const knownItem = customItem ?? dbItem;
+    const itemName = knownItem ? knownItem.name : String(line.name ?? line.id);
+    if (
+      !isItemScheduledForDay({
+        menuMode: vendorMenuMode,
+        itemDays: db.menuItemDays[line.id],
+        dayKey: todayKey,
+      })
+    ) {
+      throw new Error(
+        `${itemName} is not scheduled for today's (${getWeekdayLabel(todayKey)}) menu.`,
+      );
+    }
+    const override = db.menuItemOverrides[line.id];
+    const unitPrice =
+      override?.price_pesewas ??
+      (knownItem
+        ? knownItem.price_pesewas
+        : Math.max(100, Math.round(Number(line.price_pesewas ?? 0))));
     foodTotalPesewas += unitPrice * qty;
     resolvedItems.push({
       id: line.id,
@@ -739,13 +768,13 @@ export async function placeConnectedOrderAndNotify(
 
   db.orders.unshift(order);
 
-  // Collect ALL active registered couriers to alert via mNotify BMS SMS
+  // Alert only Admin-approved ("active") + Bonded couriers via mNotify BMS SMS
   const activeCouriers = getMergedCouriers(db, registeredAccounts).filter(
-    (c) => c.status !== "suspended" && Boolean(c.phone),
+    (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
   const contactPart = order.deliveryContactPhone ? ` Contact: ${order.deliveryContactPhone}.` : "";
-  const smsMessage = `Chopify Alert ${order.orderNumber}: Pickup ${order.vendorName} -> ${order.dropPoint}.${contactPart} Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Accept in Courier Portal.`;
+  const smsMessage = `Chopify Alert ${order.orderNumber}: New order at ${order.vendorName} -> ${order.dropPoint}.${contactPart} Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Wait for Ready alert to pick up.`;
 
   const smsRes = await sendNotifySmsBatch({
     recipients: courierPhones,
@@ -756,7 +785,7 @@ export async function placeConnectedOrderAndNotify(
   const smsAlert = buildSmsDispatchAlert({
     orderId: order.id,
     orderNumber: order.orderNumber,
-    title: `New Delivery · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"})`,
+    title: `New Order · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"})`,
     message: smsMessage,
     res: smsRes,
     createdAt: order.createdAt,
@@ -772,7 +801,7 @@ export async function placeConnectedOrderAndNotify(
     customerName,
     order.orderNumber,
     `Order placed (${order.deliveryType === "office" ? "Office delivery" : "Handover point"})`,
-    `${order.dropPoint} · SMS alert dispatched to ${smsRes.recipientCount} courier(s) via ${smsRes.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
+    `${order.dropPoint} · SMS alert dispatched to ${smsRes.recipientCount} approved courier(s) via ${smsRes.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
   );
 
   writeOpsDb(db);
@@ -875,6 +904,189 @@ export async function rateCustomerConnectedOrder(
   return order;
 }
 
+function assertCourierApproved(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  caller: NonNullable<Awaited<ReturnType<typeof getAccountFromToken>>>,
+): "active" | "pending" | "suspended" {
+  if (caller.role === "admin") return "active";
+  if (caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as an approved Courier to access dispatch runs.");
+  }
+  const match = getMergedCouriers(db, accounts).find((c) => c.id === caller.account?.id);
+  const status = match?.status ?? "pending";
+  if (status === "pending") {
+    throw new Error(
+      "Your courier account is pending in-person Admin verification. Runs and SMS alerts unlock after approval.",
+    );
+  }
+  if (status === "suspended") {
+    throw new Error("Your courier account is suspended. Contact the operations coordinator.");
+  }
+  return status;
+}
+
+export async function notifyAdminOfPendingCourier(account: AccountProfile): Promise<{
+  emailSent: boolean;
+  smsSent: boolean;
+}> {
+  const db = readOpsDb();
+  const currentStatus = db.partnerStatuses[account.id];
+  if (!currentStatus) {
+    db.partnerStatuses[account.id] = "pending";
+  }
+
+  const cp = account.courierProfile;
+  const hasBothPhotos = Boolean(cp?.ghanaCardPhotoUrl && cp?.livenessSelfieUrl);
+  const existingSec = getCourierSecurityRecord(db, account.id, account);
+  if (hasBothPhotos && existingSec.livenessStatus !== "verified") {
+    db.courierSecurity[account.id] = {
+      ...existingSec,
+      livenessStatus: "submitted",
+    };
+  }
+
+  if (currentStatus === "active") {
+    writeOpsDb(db);
+    return { emailSent: false, smsSent: false };
+  }
+
+  const adminEmail =
+    db.settings.adminNotificationEmail?.trim() ||
+    process.env["ADMIN_EMAIL"]?.trim() ||
+    "primehaven26@gmail.com";
+  const rawAdminPhone =
+    db.settings.adminNotificationPhone?.trim() || process.env["ADMIN_PHONE"]?.trim() || "";
+  const adminPhone = rawAdminPhone ? normalizeGhanaPhone(rawAdminPhone) : "";
+
+  const name = account.fullName || "New Courier";
+  const phone = account.phone || "No phone provided";
+  const ghanaCard = cp?.ghanaCardId || "Pending ID";
+  const livenessLabel = hasBothPhotos
+    ? `Captured (${cp?.livenessChallenge || "Live selfie + Ghana Card photo"})`
+    : "Photos not yet uploaded";
+  const vehicle = `${cp?.vehicleType || "motorbike"} (${cp?.plateNumber || "No plate"})`;
+  const guarantor = cp?.guarantorName
+    ? `${cp.guarantorName} (${cp.guarantorPhone || "No guarantor phone"})`
+    : "Not listed";
+  const zone = cp?.preferredZone || "Parliament House";
+
+  let emailSent = false;
+  if (adminEmail) {
+    const emailRes = await sendTransactionalEmail({
+      to: adminEmail,
+      subject: `Chopify Admin Action: Verify new courier ${name} (${phone})`,
+      html: `
+        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5ddd6;border-radius:12px;">
+          <h2 style="margin:0 0 12px;color:#9e2a2b;">New Courier Registration Pending Verification</h2>
+          <p style="font-size:14px;color:#333;">A rider has registered for Chopify dispatch and requires your in-person + liveness verification before receiving delivery orders:</p>
+          <ul style="font-size:14px;line-height:1.7;color:#222;">
+            <li><strong>Name:</strong> ${escapeTicketHtml(name)}</li>
+            <li><strong>Phone:</strong> ${escapeTicketHtml(phone)}</li>
+            <li><strong>Email:</strong> ${escapeTicketHtml(account.email || "Not set")}</li>
+            <li><strong>Ghana Card ID:</strong> ${escapeTicketHtml(ghanaCard)}</li>
+            <li><strong>Liveness + Card Capture:</strong> ${escapeTicketHtml(livenessLabel)}</li>
+            <li><strong>Vehicle &amp; Plate:</strong> ${escapeTicketHtml(vehicle)}</li>
+            <li><strong>Preferred Zone:</strong> ${escapeTicketHtml(zone)}</li>
+            <li><strong>Guarantor:</strong> ${escapeTicketHtml(guarantor)}</li>
+          </ul>
+          <p style="font-size:13px;color:#555;">Inspect the live liveness selfie &amp; Ghana Card in <strong>/admin &rarr; Approvals &amp; incidents</strong>, confirm their refundable Security Bond, and approve to start their ${db.settings.courierProbationDropsLimit}-drop probation.</p>
+        </div>
+      `,
+      text: [
+        "NEW COURIER REGISTRATION PENDING VERIFICATION",
+        `Name: ${name}`,
+        `Phone: ${phone}`,
+        `Email: ${account.email || "Not set"}`,
+        `Ghana Card: ${ghanaCard}`,
+        `Liveness + Card Capture: ${livenessLabel}`,
+        `Vehicle: ${vehicle}`,
+        `Preferred Zone: ${zone}`,
+        `Guarantor: ${guarantor}`,
+        "Verify this courier in /admin -> Approvals, confirm their security bond, and start probation.",
+      ].join("\n"),
+    });
+    emailSent = emailRes.sent;
+  }
+
+  let smsSent = false;
+  const smsMessage = `Chopify Admin Alert: New courier ${name} (${phone}, ID: ${ghanaCard}, Liveness: ${hasBothPhotos ? "Captured" : "Pending"}) awaits verification. Open /admin to review.`;
+  if (adminPhone && adminPhone.length >= 13) {
+    const smsRes = await sendNotifySmsBatch({
+      recipients: [adminPhone],
+      message: smsMessage,
+      senderId: db.settings.notifySenderId,
+    });
+    smsSent = smsRes.channel === "notify" && smsRes.recipientCount > 0;
+    db.smsAlerts.unshift(
+      buildSmsDispatchAlert({
+        orderId: `courier-app-${account.id}`,
+        orderNumber: "COURIER-APP",
+        title: `Admin Alert · Pending Courier (${name})`,
+        message: smsMessage,
+        res: smsRes,
+      }),
+    );
+  }
+
+  appendAudit(
+    db,
+    "System (Courier Onboarding)",
+    account.id,
+    "Courier account submitted (Pending approval)",
+    `${name} (${phone}) · Liveness: ${livenessLabel} · Admin notified (Email: ${emailSent ? "sent" : adminEmail ? "logged" : "none"}, SMS: ${smsSent ? "sent" : adminPhone ? "preview" : "no admin phone set"}).`,
+  );
+  writeOpsDb(db);
+  return { emailSent, smsSent };
+}
+
+export async function dispatchReadyForDeliverySmsToCouriers(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  order: ConnectedOrder,
+): Promise<SmsDispatchAlert> {
+  const activeCouriers = getMergedCouriers(db, accounts).filter(
+    (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
+  );
+  const courierPhones = activeCouriers.map((c) => c.phone);
+  const vendor = getMergedVendors(db, accounts).find((v) => v.id === order.vendorId);
+  const vendorLocation =
+    vendor?.shopAddress && vendor.shopAddress !== "Location pending"
+      ? ` (${vendor.shopAddress})`
+      : "";
+  const contactPart = order.deliveryContactPhone ? ` Drop tel: ${order.deliveryContactPhone}.` : "";
+  const smsMessage = `Chopify READY FOR DELIVERY ${order.orderNumber}: Pick up at ${order.vendorName}${vendorLocation} -> Deliver to ${order.dropPoint}.${contactPart} Payout GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Open Courier Portal to accept now!`;
+
+  const smsRes = await sendNotifySmsBatch({
+    recipients: courierPhones,
+    message: smsMessage,
+    senderId: db.settings.notifySenderId,
+  });
+
+  const alert = buildSmsDispatchAlert({
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    title: `Ready for Delivery · ${order.orderNumber}`,
+    message: smsMessage,
+    res: smsRes,
+  });
+
+  db.smsAlerts.unshift(alert);
+  if (db.smsAlerts.length > 150) {
+    db.smsAlerts = db.smsAlerts.slice(0, 150);
+  }
+
+  appendAudit(
+    db,
+    "Dispatch System",
+    order.orderNumber,
+    "Ready-for-delivery SMS sent to couriers",
+    `Alerted ${smsRes.recipientCount} approved courier(s) via ${smsRes.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
+  );
+
+  return alert;
+}
+
 export async function getCourierPortalData(
   token: string | null | undefined,
 ): Promise<CourierPortalData> {
@@ -882,21 +1094,82 @@ export async function getCourierPortalData(
   const claims = verifySessionToken(token);
   const accounts = await listRegisteredAccountsInternal();
   const isCourierOrAdmin = claims?.role === "courier" || claims?.role === "admin";
+  const vendors = getMergedVendors(db, accounts);
   if (!isCourierOrAdmin) {
     return {
       authenticated: false,
       settings: db.settings,
       handoverPoints: db.handoverPoints.filter((h) => h.active),
-      vendors: getMergedVendors(db, accounts),
+      vendors,
       orders: [],
       smsAlerts: [],
     };
   }
+
+  let courierStatus: "active" | "pending" | "suspended" = "active";
+  let courierSecurity: CourierSecuritySnapshot | undefined;
+
+  if (claims.role === "courier") {
+    const courierAcc = accounts.find((a) => a.id === claims.sub);
+    const match = getMergedCouriers(db, accounts).find((c) => c.id === claims.sub);
+    courierStatus = match?.status ?? "pending";
+    const sec = getCourierSecurityRecord(db, claims.sub, courierAcc, match);
+    const activeClaimedCount = getCourierActiveRunOrders(db, claims.sub).length;
+    courierSecurity = {
+      livenessStatus: sec.livenessStatus,
+      ghanaCardId: courierAcc?.courierProfile?.ghanaCardId ?? match?.ghanaCardId ?? "",
+      ...(courierAcc?.courierProfile?.ghanaCardPhotoUrl
+        ? { ghanaCardPhotoUrl: courierAcc.courierProfile.ghanaCardPhotoUrl }
+        : {}),
+      ...(courierAcc?.courierProfile?.livenessSelfieUrl
+        ? { livenessSelfieUrl: courierAcc.courierProfile.livenessSelfieUrl }
+        : {}),
+      ...(courierAcc?.courierProfile?.livenessChallenge
+        ? { livenessChallenge: courierAcc.courierProfile.livenessChallenge }
+        : {}),
+      ...(courierAcc?.courierProfile?.livenessCapturedAt
+        ? { livenessCapturedAt: courierAcc.courierProfile.livenessCapturedAt }
+        : {}),
+      securityBondPesewas: sec.securityBondPesewas,
+      securityBondStatus: sec.securityBondStatus,
+      ...(sec.securityBondReference ? { securityBondReference: sec.securityBondReference } : {}),
+      probationCompletedDrops: sec.probationCompletedDrops,
+      probationLimitDrops: sec.probationLimitDrops,
+      probationGraduated: sec.probationGraduated,
+      activeClaimedCount,
+      effectiveMaxActiveRuns: sec.probationGraduated
+        ? db.settings.maxOrdersPerRun
+        : db.settings.courierProbationMaxOrdersPerRun,
+      effectiveCodCapPesewas: sec.probationGraduated
+        ? db.settings.courierCashCapPesewas
+        : db.settings.courierProbationCodCapPesewas,
+      bondLedger: db.courierBondLedger.filter((entry) => entry.courierId === claims.sub),
+    };
+  }
+
+  const bondSatisfied =
+    claims.role === "admin" || (courierSecurity ? hasValidCourierBond(db, courierSecurity) : false);
+
+  if (courierStatus !== "active" || !bondSatisfied) {
+    return {
+      authenticated: true,
+      courierStatus,
+      ...(courierSecurity ? { courierSecurity } : {}),
+      settings: db.settings,
+      handoverPoints: db.handoverPoints.filter((h) => h.active),
+      vendors,
+      orders: [],
+      smsAlerts: [],
+    };
+  }
+
   return {
     authenticated: true,
+    courierStatus,
+    ...(courierSecurity ? { courierSecurity } : {}),
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
-    vendors: getMergedVendors(db, accounts),
+    vendors,
     orders: db.orders,
     smsAlerts: db.smsAlerts,
   };
@@ -911,10 +1184,51 @@ export async function claimCourierOrder(
     throw new Error("Sign in as a Courier to accept delivery runs.");
   }
   const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  assertCourierApproved(db, accounts, caller);
+
   const order = db.orders.find((o) => o.id === orderId);
   if (!order) throw new Error("Order not found.");
   if (order.assignedCourierId && order.assignedCourierId !== (caller.account?.id ?? "admin")) {
     throw new Error(`Already claimed by ${order.assignedCourierName || "another courier"}.`);
+  }
+
+  if (caller.role === "courier" && caller.account) {
+    const sec = getCourierSecurityRecord(db, caller.account.id, caller.account);
+    if (!hasValidCourierBond(db, sec)) {
+      throw new Error(
+        `Security Bond required: Post and get Admin confirmation for your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable bond before accepting delivery runs.`,
+      );
+    }
+
+    const activeRuns = getCourierActiveRunOrders(db, caller.account.id);
+    const alreadyMine = activeRuns.some((o) => o.id === order.id);
+    const maxRuns = sec.probationGraduated
+      ? db.settings.maxOrdersPerRun
+      : db.settings.courierProbationMaxOrdersPerRun;
+    if (!alreadyMine && activeRuns.length >= maxRuns) {
+      throw new Error(
+        sec.probationGraduated
+          ? `Active run limit reached (${maxRuns} orders). Deliver an order before accepting another.`
+          : `Probation cap: You can carry at most ${maxRuns} active run(s) per batch until completing ${sec.probationLimitDrops} verified drops (${sec.probationCompletedDrops}/${sec.probationLimitDrops} done).`,
+      );
+    }
+
+    if (order.paymentMode === "cash") {
+      const effectiveCodCap = sec.probationGraduated
+        ? db.settings.courierCashCapPesewas
+        : db.settings.courierProbationCodCapPesewas;
+      const currentCashHeld = activeRuns
+        .filter((o) => o.paymentMode === "cash" && o.id !== order.id)
+        .reduce((sum, o) => sum + o.foodTotalPesewas, 0);
+      if (currentCashHeld + order.foodTotalPesewas > effectiveCodCap) {
+        throw new Error(
+          sec.probationGraduated
+            ? `Cash carrying cap exceeded (GH¢${(effectiveCodCap / 100).toFixed(2)}). Settle cash before taking more COD orders.`
+            : `Probation COD cap: Carrying this order exceeds your GH¢${(effectiveCodCap / 100).toFixed(2)} probation cash limit.`,
+        );
+      }
+    }
   }
 
   order.assignedCourierId = caller.account?.id ?? "admin";
@@ -945,6 +1259,9 @@ export async function advanceCourierOrderStatus(
     throw new Error("Sign in as a Courier to update delivery stage.");
   }
   const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  assertCourierApproved(db, accounts, caller);
+
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
 
@@ -999,6 +1316,9 @@ export async function verifyCourierHandover(
     throw new Error("Sign in as a Courier to verify handovers.");
   }
   const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  assertCourierApproved(db, accounts, caller);
+
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
   if (order.status === "locked") {
@@ -1007,8 +1327,39 @@ export async function verifyCourierHandover(
 
   const cleanCode = input.code.replace(/\D/g, "");
   if (cleanCode === order.handoverCode) {
+    const wasDelivered = order.status === "delivered";
     order.status = "delivered";
     order.updatedAt = new Date().toISOString();
+
+    const courierId = order.assignedCourierId || caller.account?.id;
+    if (!wasDelivered && courierId && courierId !== "admin") {
+      const courierAcc = accounts.find((a) => a.id === courierId);
+      const sec = getCourierSecurityRecord(db, courierId, courierAcc);
+      const nextDrops = sec.probationCompletedDrops;
+      const graduatedNow = !sec.probationGraduated && nextDrops >= sec.probationLimitDrops;
+      db.courierSecurity[courierId] = {
+        ...sec,
+        probationCompletedDrops: nextDrops,
+        probationGraduated: sec.probationGraduated || graduatedNow,
+      };
+      if (graduatedNow) {
+        appendAudit(
+          db,
+          "System (Probation)",
+          order.orderNumber,
+          "Courier graduated from probation",
+          `${courierAcc?.fullName || order.assignedCourierName || courierId} completed ${sec.probationLimitDrops} verified handovers. Full run & COD caps unlocked.`,
+        );
+        if (courierAcc?.phone) {
+          await sendNotifySmsBatch({
+            recipients: [courierAcc.phone],
+            message: `Chopify: Congrats ${courierAcc.fullName}! You completed ${sec.probationLimitDrops} verified drops and graduated from probation. Full batch & COD limits are now unlocked.`,
+            senderId: db.settings.notifySenderId,
+          });
+        }
+      }
+    }
+
     appendAudit(
       db,
       caller.account?.fullName || "Courier",
@@ -1042,6 +1393,18 @@ export async function verifyCourierHandover(
   };
 }
 
+function findCustomerAccountForOrder(
+  order: ConnectedOrder,
+  accounts: AccountProfile[],
+): AccountProfile | undefined {
+  return accounts.find(
+    (a) =>
+      Boolean(a.email) &&
+      ((order.customerPhone && a.phone === order.customerPhone) ||
+        (order.customerName && a.fullName && a.fullName === order.customerName)),
+  );
+}
+
 export async function getVendorPortalData(
   token: string | null | undefined,
 ): Promise<VendorPortalData> {
@@ -1049,13 +1412,19 @@ export async function getVendorPortalData(
   const claims = verifySessionToken(token);
   const accounts = await listRegisteredAccountsInternal();
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
+  const orders = isVendorOrAdmin
+    ? db.orders.map((o) => ({
+        ...o,
+        customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
+      }))
+    : [];
   return {
     authenticated: isVendorOrAdmin,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors: getMergedVendors(db, accounts),
     vendorSettlements: db.vendorSettlements,
-    orders: isVendorOrAdmin ? db.orders : [],
+    orders,
   };
 }
 
@@ -1075,6 +1444,8 @@ export async function updateVendorConnectedOrder(
   const db = readOpsDb();
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
+
+  const previousStatus = order.status;
 
   if (typeof input.momoConfirmed === "boolean") {
     order.momoConfirmed = input.momoConfirmed;
@@ -1101,6 +1472,12 @@ export async function updateVendorConnectedOrder(
         ? "MoMo transfer confirmed by kitchen."
         : `Kitchen status -> ${order.status}.`,
   );
+
+  if (previousStatus !== "ready" && order.status === "ready") {
+    const accounts = await listRegisteredAccountsInternal();
+    await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
+  }
+
   writeOpsDb(db);
   return order;
 }
@@ -1143,6 +1520,7 @@ export async function getAdminDashboardData(
     incidents: db.incidents,
     vendors: getMergedVendors(db, accounts),
     couriers: getMergedCouriers(db, accounts),
+    courierBondLedger: db.courierBondLedger,
     customers: getRegisteredCustomers(db, accounts),
     vendorSettlements: db.vendorSettlements,
     financialAdjustments: db.financialAdjustments,
@@ -1219,6 +1597,12 @@ export function updateAdminSettings(
 ): OpsSettings {
   requireAdmin(token);
   const db = readOpsDb();
+  const nextAdminPhone =
+    patch.adminNotificationPhone !== undefined
+      ? patch.adminNotificationPhone.trim()
+        ? normalizeGhanaPhone(patch.adminNotificationPhone.trim())
+        : ""
+      : db.settings.adminNotificationPhone;
   db.settings = {
     ...db.settings,
     ...patch,
@@ -1238,10 +1622,37 @@ export function updateAdminSettings(
       0,
       Number(patch.courierCashCapPesewas ?? db.settings.courierCashCapPesewas),
     ),
+    courierRequiredBondPesewas: Math.max(
+      0,
+      Number(patch.courierRequiredBondPesewas ?? db.settings.courierRequiredBondPesewas),
+    ),
+    courierProbationDropsLimit: Math.max(
+      1,
+      Math.round(
+        Number(patch.courierProbationDropsLimit ?? db.settings.courierProbationDropsLimit),
+      ),
+    ),
+    courierProbationMaxOrdersPerRun: Math.max(
+      1,
+      Math.round(
+        Number(
+          patch.courierProbationMaxOrdersPerRun ?? db.settings.courierProbationMaxOrdersPerRun,
+        ),
+      ),
+    ),
+    courierProbationCodCapPesewas: Math.max(
+      0,
+      Number(patch.courierProbationCodCapPesewas ?? db.settings.courierProbationCodCapPesewas),
+    ),
     maxOrdersPerRun: Math.max(1, Number(patch.maxOrdersPerRun ?? db.settings.maxOrdersPerRun)),
     maxOrdersPerSlot: Math.max(1, Number(patch.maxOrdersPerSlot ?? db.settings.maxOrdersPerSlot)),
     notifySenderId:
       (patch.notifySenderId ?? db.settings.notifySenderId).trim().slice(0, 11) || "Chopify",
+    adminNotificationEmail:
+      patch.adminNotificationEmail !== undefined
+        ? patch.adminNotificationEmail.trim()
+        : db.settings.adminNotificationEmail,
+    adminNotificationPhone: nextAdminPhone,
   };
   appendAudit(
     db,
@@ -1269,6 +1680,9 @@ export async function updateAdminOrder(
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
 
+  const previousStatus = order.status;
+  const accounts = await listRegisteredAccountsInternal();
+
   if (typeof input.momoConfirmed === "boolean") {
     order.momoConfirmed = input.momoConfirmed;
     if (input.momoConfirmed && order.status === "awaiting_payment") {
@@ -1287,7 +1701,6 @@ export async function updateAdminOrder(
       order.assignedCourierName = null;
       order.assignedCourierPhone = null;
     } else {
-      const accounts = await listRegisteredAccountsInternal();
       const courier = getMergedCouriers(db, accounts).find((c) => c.id === input.assignedCourierId);
       if (courier) {
         order.assignedCourierId = courier.id;
@@ -1305,6 +1718,11 @@ export async function updateAdminOrder(
     `Admin updated order (${order.status})`,
     input.reason?.trim() || `Assigned courier: ${order.assignedCourierName ?? "Unassigned"}`,
   );
+
+  if (previousStatus !== "ready" && order.status === "ready") {
+    await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
+  }
+
   writeOpsDb(db);
   return order;
 }
@@ -1317,7 +1735,7 @@ export async function broadcastCourierSms(
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
   const activeCouriers = getMergedCouriers(db, accounts).filter(
-    (c) => c.status !== "suspended" && Boolean(c.phone),
+    (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
 
@@ -1336,7 +1754,7 @@ export async function broadcastCourierSms(
   }
 
   if (message.length < 5) {
-    throw new Error("Enter an SMS message to send to registered couriers.");
+    throw new Error("Enter an SMS message to send to approved couriers.");
   }
 
   const res = await sendNotifySmsBatch({
@@ -1359,7 +1777,7 @@ export async function broadcastCourierSms(
     "Admin",
     orderNumber,
     "Courier SMS alert broadcast",
-    `Sent to ${res.recipientCount} registered courier(s) via ${res.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
+    `Sent to ${res.recipientCount} approved courier(s) via ${res.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
   );
   writeOpsDb(db);
   return alert;
@@ -1405,7 +1823,7 @@ export async function testMnotifySms(
   return alert;
 }
 
-export function updatePartnerManagement(
+export async function updatePartnerManagement(
   token: string | null | undefined,
   input: {
     partnerId: string;
@@ -1413,9 +1831,10 @@ export function updatePartnerManagement(
     status?: "active" | "paused" | "suspended" | "pending";
     commissionBps?: number;
   },
-): { ok: true } {
+): Promise<{ ok: true }> {
   requireAdmin(token);
   const db = readOpsDb();
+  const previousStatus = db.partnerStatuses[input.partnerId];
   if (input.status) {
     db.partnerStatuses[input.partnerId] = input.status;
   }
@@ -1427,6 +1846,55 @@ export function updatePartnerManagement(
   ) {
     db.vendorRatesBps[input.partnerId] = input.commissionBps;
   }
+
+  if (input.partnerKind === "courier" && input.status) {
+    const supabaseAdmin = getSupabaseAdminClient();
+    const mappedCourierStatus = input.status === "paused" ? "suspended" : input.status;
+    if (supabaseAdmin) {
+      await supabaseAdmin
+        .from("couriers")
+        .update({ status: mappedCourierStatus, updated_at: new Date().toISOString() })
+        .eq("account_id", input.partnerId);
+    }
+
+    if (input.status === "active") {
+      const accounts = await listRegisteredAccountsInternal();
+      const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
+      const sec = getCourierSecurityRecord(db, input.partnerId, courierAcc);
+      db.courierSecurity[input.partnerId] = {
+        ...sec,
+        livenessStatus:
+          courierAcc?.courierProfile?.livenessSelfieUrl &&
+          courierAcc?.courierProfile?.ghanaCardPhotoUrl &&
+          sec.livenessStatus !== "rejected"
+            ? "verified"
+            : sec.livenessStatus,
+      };
+
+      if (previousStatus !== "active") {
+        const needsBond = !hasValidCourierBond(db, sec);
+        const bondSuffix = needsBond
+          ? ` Post your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable security bond in Courier Portal to unlock runs.`
+          : ` Probation started (${sec.probationCompletedDrops}/${sec.probationLimitDrops} drops).`;
+        if (courierAcc?.phone) {
+          await sendNotifySmsBatch({
+            recipients: [courierAcc.phone],
+            message: `Chopify: Congratulations ${courierAcc.fullName}! Your courier account is verified & approved.${bondSuffix}`,
+            senderId: db.settings.notifySenderId,
+          });
+        }
+        if (courierAcc?.email) {
+          await sendTransactionalEmail({
+            to: courierAcc.email,
+            subject: "Chopify Courier Account Approved — Verification Complete",
+            html: `<p>Hello ${escapeTicketHtml(courierAcc.fullName || "Courier")},</p><p>Your Chopify courier account has passed verification and is now <strong>Active</strong>.${escapeTicketHtml(bondSuffix)}</p>`,
+            text: `Hello ${courierAcc.fullName || "Courier"}, your Chopify courier account is verified and Active.${bondSuffix}`,
+          });
+        }
+      }
+    }
+  }
+
   appendAudit(
     db,
     "Admin",
@@ -1451,18 +1919,36 @@ export function addDispatchCourierPhone(
   }
 
   const db = readOpsDb();
+  const requiredBond = db.settings.courierRequiredBondPesewas;
+  const courierId = `courier-${randomUUID().slice(0, 6)}`;
   const courier: RegisteredDispatchCourier = {
-    id: `courier-${randomUUID().slice(0, 6)}`,
+    id: courierId,
     fullName,
     phone: normalizedPhone,
     email: "",
     vehicleType: input.vehicleType?.trim() || "motorbike",
     plateNumber: "Assigned at briefing",
     ghanaCardId: "Verified by Admin",
+    livenessStatus: "verified",
+    securityBondPesewas: requiredBond,
+    securityBondStatus: "posted",
+    securityBondReference: "ADMIN-BRIEFED",
+    probationCompletedDrops: 0,
+    probationLimitDrops: db.settings.courierProbationDropsLimit,
+    probationGraduated: false,
     preferredZone: input.preferredZone?.trim() || "Parliament House · All gates",
     status: "active",
     source: "admin",
     updatedAt: new Date().toISOString(),
+  };
+  db.courierSecurity[courierId] = {
+    livenessStatus: "verified",
+    securityBondPesewas: requiredBond,
+    securityBondStatus: "posted",
+    securityBondReference: "ADMIN-BRIEFED",
+    probationCompletedDrops: 0,
+    probationLimitDrops: db.settings.courierProbationDropsLimit,
+    probationGraduated: false,
   };
   db.extraCouriers.unshift(courier);
   appendAudit(
@@ -1470,7 +1956,7 @@ export function addDispatchCourierPhone(
     "Admin",
     courier.id,
     "Added courier to SMS dispatch roster",
-    `${courier.fullName} (${courier.phone}) added for mNotify BMS order alerts.`,
+    `${courier.fullName} (${courier.phone}) briefed in person & added for mNotify BMS order alerts (Probation 0/${db.settings.courierProbationDropsLimit}).`,
   );
   writeOpsDb(db);
   return courier;
@@ -1591,17 +2077,18 @@ export function resolveAdminIncident(
 export function resetDemoOrders(token: string | null | undefined): { ok: true } {
   requireAdmin(token);
   const db = readOpsDb();
-  const fresh = defaultOpsDatabase();
-  db.orders = fresh.orders;
+  db.orders = [];
   db.smsAlerts = [];
+  db.incidents = [];
+  db.extraCouriers = [];
   db.financialAdjustments = [];
   db.vendorSettlements = {};
   appendAudit(
     db,
     "Admin",
     "MAINTENANCE",
-    "Test orders & SMS dispatch log reset",
-    "Handover points, platform settings, and registered accounts preserved.",
+    "Operations data wiped clean",
+    "Orders, SMS log, incidents, and test courier entries cleared. Handover points, platform settings, and registered accounts preserved.",
   );
   writeOpsDb(db);
   return { ok: true };
@@ -1640,15 +2127,29 @@ function buildVendorRowFromAccount(account: AccountProfile, status?: string): Ve
   };
 }
 
+function normalizeWeekdayList(days: unknown): WeekdayKey[] | undefined {
+  if (!Array.isArray(days)) return undefined;
+  const cleaned: WeekdayKey[] = [];
+  for (const entry of days) {
+    if (typeof entry === "string" && VALID_WEEKDAY_SET.has(entry as WeekdayKey)) {
+      const key = entry as WeekdayKey;
+      if (!cleaned.includes(key)) cleaned.push(key);
+    }
+  }
+  return cleaned;
+}
+
 export async function getSyncedCatalog(): Promise<{
   vendors: VendorRow[];
   items: MenuItemRow[];
+  vendorSchedules: Record<string, VendorMenuMode>;
+  itemDays: Record<string, WeekdayKey[]>;
 }> {
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
 
-  let baseVendors: VendorRow[] = [...SEED_VENDORS];
-  let baseItems: MenuItemRow[] = [...SEED_MENU_ITEMS];
+  let baseVendors: VendorRow[] = [];
+  let baseItems: MenuItemRow[] = [];
 
   try {
     const reader = getSupabaseAdminClient() ?? publicSupabase;
@@ -1656,44 +2157,72 @@ export async function getSyncedCatalog(): Promise<{
       reader.from("vendors").select("*").order("id").limit(100),
       reader.from("menu_items").select("*").order("id").limit(400),
     ]);
-    if (!vendorsRes.error && vendorsRes.data && vendorsRes.data.length > 0) {
-      baseVendors = vendorsRes.data;
+    if (!vendorsRes.error && vendorsRes.data) {
+      baseVendors = vendorsRes.data.filter((v) => !v.is_demo && !DEMO_VENDOR_IDS.has(v.id));
     }
     if (!itemsRes.error && itemsRes.data) {
-      baseItems = itemsRes.data.length > 0 ? itemsRes.data : baseItems;
+      baseItems = itemsRes.data.filter((i) => !DEMO_VENDOR_IDS.has(i.vendor_id));
     }
   } catch (error) {
-    console.warn("[Chopify] Catalog DB read failed, using fallback catalog:", error);
+    console.warn("[Chopify] Catalog DB read failed:", error);
   }
 
   const vendorMap = new Map<string, VendorRow>();
+  const vendorSchedules: Record<string, VendorMenuMode> = {};
   for (const v of baseVendors) {
     const partnerStatus = db.partnerStatuses[v.id];
-    vendorMap.set(v.id, partnerStatus ? { ...v, is_open: partnerStatus === "active" } : v);
+    const modeOverride = db.vendorMenuModes[v.id];
+    const resolvedMode: VendorMenuMode =
+      modeOverride ?? (v.menu_mode === "weekly" ? "weekly" : "daily");
+    vendorSchedules[v.id] = resolvedMode;
+    vendorMap.set(
+      v.id,
+      partnerStatus
+        ? { ...v, menu_mode: resolvedMode, is_open: partnerStatus === "active" }
+        : { ...v, menu_mode: resolvedMode },
+    );
   }
   for (const acc of accounts) {
     if (acc.role !== "vendor") continue;
+    const modeOverride = db.vendorMenuModes[acc.id];
+    const resolvedMode: VendorMenuMode =
+      modeOverride ?? (acc.vendorProfile?.menuMode === "weekly" ? "weekly" : "daily");
+    vendorSchedules[acc.id] = resolvedMode;
     if (!vendorMap.has(acc.id)) {
       const partnerStatus = db.partnerStatuses[acc.id];
-      vendorMap.set(acc.id, buildVendorRowFromAccount(acc, partnerStatus));
+      const built = buildVendorRowFromAccount(acc, partnerStatus);
+      vendorMap.set(acc.id, { ...built, menu_mode: resolvedMode });
     }
   }
 
   const itemMap = new Map<string, MenuItemRow>();
+  const itemDays: Record<string, WeekdayKey[]> = {};
   for (const item of baseItems) {
     const ov = db.menuItemOverrides[item.id];
     itemMap.set(item.id, ov ? { ...item, ...ov } : item);
+    const dbRowDays = normalizeWeekdayList(
+      (item as MenuItemRow & { available_days?: unknown }).available_days,
+    );
+    const storedDays = db.menuItemDays[item.id] ?? dbRowDays;
+    if (storedDays) {
+      itemDays[item.id] = storedDays;
+    }
   }
   for (const customItem of db.customMenuItems) {
     if (!itemMap.has(customItem.id)) {
       const ov = db.menuItemOverrides[customItem.id];
       itemMap.set(customItem.id, ov ? { ...customItem, ...ov } : customItem);
     }
+    if (db.menuItemDays[customItem.id]) {
+      itemDays[customItem.id] = db.menuItemDays[customItem.id]!;
+    }
   }
 
   return {
     vendors: Array.from(vendorMap.values()),
     items: Array.from(itemMap.values()),
+    vendorSchedules,
+    itemDays,
   };
 }
 
@@ -1705,10 +2234,152 @@ function assertVendorCanManage(
   if (caller.role !== "vendor") {
     throw new Error("Sign in as a Vendor to manage menu items.");
   }
-  if (vendorId === caller.account?.id || DEMO_VENDOR_IDS.has(vendorId)) {
+  if (vendorId === caller.account?.id) {
     return;
   }
   throw new Error("You can only manage menu items for your own kitchen.");
+}
+
+export async function updateVendorMenuSchedule(
+  token: string | null | undefined,
+  input: { vendorId: string; menuMode: VendorMenuMode },
+): Promise<{ menuMode: VendorMenuMode; account: AccountProfile | null }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to update menu schedules.");
+  }
+  const vendorId = input.vendorId.trim();
+  if (!vendorId) {
+    throw new Error("Kitchen ID is required.");
+  }
+  assertVendorCanManage(caller, vendorId);
+
+  const menuMode: VendorMenuMode = input.menuMode === "weekly" ? "weekly" : "daily";
+  const db = readOpsDb();
+  db.vendorMenuModes[vendorId] = menuMode;
+  appendAudit(
+    db,
+    caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Vendor",
+    vendorId,
+    `Menu schedule set to ${menuMode}`,
+    menuMode === "weekly"
+      ? "Weekly day-by-day schedule active on customer menus."
+      : "One-time / daily menu active on customer menus.",
+  );
+  writeOpsDb(db);
+
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    await supabaseAdmin.from("vendors").update({ menu_mode: menuMode }).eq("id", vendorId);
+  }
+
+  let updatedAccount: AccountProfile | null = null;
+  if (caller.account && caller.account.id === vendorId) {
+    updatedAccount = await setVendorAccountMenuMode(vendorId, menuMode);
+  }
+
+  return { menuMode, account: updatedAccount };
+}
+
+export async function uploadVendorDishImage(
+  token: string | null | undefined,
+  input: {
+    vendorId: string;
+    fileName: string;
+    contentType: string;
+    base64Data: string;
+  },
+): Promise<{
+  imageUrl: string;
+  bucket: string;
+  storage: "supabase" | "inline";
+  path?: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to upload dish photos.");
+  }
+  const vendorId = input.vendorId.trim();
+  if (!vendorId) {
+    throw new Error("Kitchen ID is required.");
+  }
+  assertVendorCanManage(caller, vendorId);
+
+  const allowedTypes: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  const mime = input.contentType.trim().toLowerCase();
+  const ext = allowedTypes[mime];
+  if (!ext) {
+    throw new Error("Upload a JPG, PNG, WebP, or GIF food image.");
+  }
+
+  const stripped = input.base64Data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+    throw new Error("Invalid image upload payload.");
+  }
+  const buffer = Buffer.from(stripped, "base64");
+  if (buffer.byteLength === 0 || buffer.byteLength > 5 * 1024 * 1024) {
+    throw new Error("Food image must be under 5 MB.");
+  }
+
+  const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime;
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    const bucketCheck = await supabaseAdmin.storage.getBucket(MENU_IMAGES_BUCKET);
+    if (bucketCheck.error) {
+      const createdBucket = await supabaseAdmin.storage.createBucket(MENU_IMAGES_BUCKET, {
+        public: true,
+        fileSizeLimit: 5 * 1024 * 1024,
+        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+      });
+      if (
+        createdBucket.error &&
+        !createdBucket.error.message.toLowerCase().includes("already exists")
+      ) {
+        throw new Error(createdBucket.error.message || "Could not prepare Supabase image bucket.");
+      }
+    }
+
+    const safeStem =
+      input.fileName
+        .replace(/\.[^.]+$/, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 28) || "dish";
+    const objectPath = `${vendorId}/${Date.now()}-${randomUUID().slice(0, 6)}-${safeStem}.${ext}`;
+
+    const uploadRes = await supabaseAdmin.storage
+      .from(MENU_IMAGES_BUCKET)
+      .upload(objectPath, buffer, {
+        contentType: normalizedMime,
+        upsert: false,
+      });
+
+    if (uploadRes.error) {
+      throw new Error(uploadRes.error.message || "Could not upload image to Supabase bucket.");
+    }
+
+    const publicUrlRes = supabaseAdmin.storage.from(MENU_IMAGES_BUCKET).getPublicUrl(objectPath);
+
+    return {
+      imageUrl: publicUrlRes.data.publicUrl,
+      bucket: MENU_IMAGES_BUCKET,
+      storage: "supabase",
+      path: objectPath,
+    };
+  }
+
+  return {
+    imageUrl: `data:${normalizedMime};base64,${buffer.toString("base64")}`,
+    bucket: MENU_IMAGES_BUCKET,
+    storage: "inline",
+  };
 }
 
 export async function createVendorMenuItem(
@@ -1720,6 +2391,7 @@ export async function createVendorMenuItem(
     description?: string | undefined;
     category?: string | undefined;
     imageKey?: string | undefined;
+    availableDays?: WeekdayKey[] | undefined;
   },
 ): Promise<MenuItemRow> {
   const caller = await getAccountFromToken(token);
@@ -1762,7 +2434,12 @@ export async function createVendorMenuItem(
     stock_limit: null,
   };
 
+  const normalizedDays = normalizeWeekdayList(input.availableDays);
   const db = readOpsDb();
+  if (normalizedDays) {
+    db.menuItemDays[id] = normalizedDays;
+  }
+
   const supabaseAdmin = getSupabaseAdminClient();
   if (supabaseAdmin) {
     if (caller.account && vendorId === caller.account.id) {
@@ -1819,6 +2496,8 @@ export async function updateVendorMenuItem(
     available?: boolean | undefined;
     pricePesewas?: number | undefined;
     stockLimit?: number | null | undefined;
+    imageKey?: string | undefined;
+    availableDays?: WeekdayKey[] | undefined;
   },
 ): Promise<{ ok: true }> {
   const caller = await getAccountFromToken(token);
@@ -1848,8 +2527,12 @@ export async function updateVendorMenuItem(
     }
     patch.stock_limit = input.stockLimit === null ? null : Math.round(input.stockLimit);
   }
+  if (input.imageKey !== undefined && input.imageKey.trim()) {
+    patch.image_key = input.imageKey.trim();
+  }
+  const normalizedDays = normalizeWeekdayList(input.availableDays);
 
-  if (Object.keys(patch).length === 0) {
+  if (Object.keys(patch).length === 0 && normalizedDays === undefined) {
     return { ok: true };
   }
 
@@ -1867,12 +2550,17 @@ export async function updateVendorMenuItem(
     }
     if (existing) {
       assertVendorCanManage(caller, existing.vendor_id);
-      const { error: updateError } = await supabaseAdmin
-        .from("menu_items")
-        .update(patch)
-        .eq("id", itemId);
-      if (updateError) {
-        throw new Error(updateError.message || "Could not update menu item.");
+      if (Object.keys(patch).length > 0) {
+        const { error: updateError } = await supabaseAdmin
+          .from("menu_items")
+          .update(patch)
+          .eq("id", itemId);
+        if (updateError) {
+          throw new Error(updateError.message || "Could not update menu item.");
+        }
+      }
+      if (normalizedDays !== undefined) {
+        db.menuItemDays[itemId] = normalizedDays;
       }
       writeOpsDb(db);
       return { ok: true };
@@ -1880,25 +2568,603 @@ export async function updateVendorMenuItem(
   }
 
   const customItem = db.customMenuItems.find((i) => i.id === itemId);
-  const seedItem = SEED_MENU_ITEMS.find((i) => i.id === itemId);
-  const targetVendorId = customItem?.vendor_id ?? seedItem?.vendor_id;
+  const targetVendorId = customItem?.vendor_id;
   if (!targetVendorId) {
     throw new Error("Menu item not found.");
   }
   assertVendorCanManage(caller, targetVendorId);
 
+  if (normalizedDays !== undefined) {
+    db.menuItemDays[itemId] = normalizedDays;
+  }
+
   if (customItem) {
     if (patch.available !== undefined) customItem.available = patch.available;
     if (patch.price_pesewas !== undefined) customItem.price_pesewas = patch.price_pesewas;
     if (patch.stock_limit !== undefined) customItem.stock_limit = patch.stock_limit;
-  } else {
+    if (patch.image_key !== undefined) customItem.image_key = patch.image_key;
+  } else if (Object.keys(patch).length > 0) {
     db.menuItemOverrides[itemId] = {
       ...(db.menuItemOverrides[itemId] ?? {}),
       ...(patch.available !== undefined ? { available: patch.available } : {}),
       ...(patch.price_pesewas !== undefined ? { price_pesewas: patch.price_pesewas } : {}),
       ...(patch.stock_limit !== undefined ? { stock_limit: patch.stock_limit } : {}),
+      ...(patch.image_key !== undefined ? { image_key: patch.image_key } : {}),
     };
   }
   writeOpsDb(db);
   return { ok: true };
 }
+
+function escapeTicketHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export async function sendVendorA6TicketEmail(
+  token: string | null | undefined,
+  input: {
+    vendorId: string;
+    recipientType: "vendor" | "customer";
+    orderId?: string | undefined;
+    fallbackOrders?: Array<{
+      orderNumber: string;
+      customerLabel: string;
+      dropPoint: string;
+      itemsSummary: string;
+      notes: string;
+      paymentSummary: string;
+      foodTotalPesewas: number;
+    }>;
+  },
+): Promise<{
+  sent: boolean;
+  channel: "resend" | "preview";
+  to: string;
+  message: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to email tickets.");
+  }
+
+  const vendorId = input.vendorId.trim();
+  assertVendorCanManage(caller, vendorId);
+
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  const vendorAcc =
+    caller.account?.id === vendorId
+      ? caller.account
+      : accounts.find((a) => a.id === vendorId && a.role === "vendor");
+  const kitchenName =
+    vendorAcc?.vendorProfile?.shopName ||
+    getMergedVendors(db, accounts).find((v) => v.id === vendorId)?.name ||
+    "Kitchen";
+
+  const vendorOrders = db.orders.filter((o) => o.vendorId === vendorId && o.status !== "cancelled");
+  const targetOrder = input.orderId
+    ? vendorOrders.find((o) => o.id === input.orderId)
+    : vendorOrders[0];
+
+  let targetEmail = "";
+  if (input.recipientType === "vendor") {
+    targetEmail = caller.account?.email || vendorAcc?.email || "";
+    if (!targetEmail) {
+      throw new Error(
+        "Add your registered vendor email in Shop profile & location before emailing tickets.",
+      );
+    }
+  } else {
+    if (!targetOrder) {
+      throw new Error("Select a connected customer order to email the customer ticket.");
+    }
+    const customerAcc = findCustomerAccountForOrder(targetOrder, accounts);
+    targetEmail = customerAcc?.email || "";
+    if (!targetEmail) {
+      throw new Error(`No registered email address is on file for ${targetOrder.customerName}.`);
+    }
+  }
+
+  const ticketRows = input.orderId
+    ? targetOrder
+      ? [
+          {
+            orderNumber: targetOrder.orderNumber,
+            customerLabel: targetOrder.customerName,
+            dropPoint: targetOrder.dropPoint || PILOT_SITE,
+            itemsSummary: targetOrder.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+            notes: targetOrder.notes,
+            paymentSummary:
+              targetOrder.paymentMode === "momo"
+                ? targetOrder.momoConfirmed
+                  ? "MoMo Paid"
+                  : "MoMo Pending"
+                : "Cash on delivery",
+            foodTotalPesewas: targetOrder.foodTotalPesewas,
+            handoverCode: input.recipientType === "customer" ? targetOrder.handoverCode : undefined,
+          },
+        ]
+      : []
+    : vendorOrders.length > 0
+      ? vendorOrders.map((o) => ({
+          orderNumber: o.orderNumber,
+          customerLabel: o.customerName,
+          dropPoint: o.dropPoint || PILOT_SITE,
+          itemsSummary: o.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+          notes: o.notes,
+          paymentSummary: o.paymentMode === "momo" ? "MoMo" : "Cash",
+          foodTotalPesewas: o.foodTotalPesewas,
+          handoverCode: undefined,
+        }))
+      : (input.fallbackOrders ?? []).map((o) => ({ ...o, handoverCode: undefined }));
+
+  const subject =
+    ticketRows.length === 1 && ticketRows[0]
+      ? `Chopify A6 Ticket · ${ticketRows[0].orderNumber} (${kitchenName})`
+      : `Chopify A6 Batch Ticket · ${kitchenName} (${SLOT_HANDOVER_LABEL})`;
+
+  const htmlRows = ticketRows
+    .map(
+      (r) => `
+      <tr>
+        <td style="padding:8px 6px;border-bottom:1px dashed #d6cfc9;vertical-align:top;">
+          <strong>${escapeTicketHtml(r.orderNumber)}</strong><br />
+          <span style="font-size:11px;color:#5f5552;">${escapeTicketHtml(r.customerLabel)}</span>
+        </td>
+        <td style="padding:8px 6px;border-bottom:1px dashed #d6cfc9;vertical-align:top;">
+          ${escapeTicketHtml(r.itemsSummary)}
+          ${r.notes ? `<div style="font-size:11px;color:#9e2a2b;margin-top:2px;">Note: ${escapeTicketHtml(r.notes)}</div>` : ""}
+        </td>
+        <td style="padding:8px 6px;border-bottom:1px dashed #d6cfc9;vertical-align:top;">
+          ${escapeTicketHtml(r.dropPoint)}<br />
+          <span style="font-size:11px;color:#5f5552;">${escapeTicketHtml(r.paymentSummary)} · GH¢${(r.foodTotalPesewas / 100).toFixed(2)}</span>
+          ${r.handoverCode ? `<div style="font-size:12px;font-weight:700;color:#9e2a2b;margin-top:2px;">Code: ${escapeTicketHtml(r.handoverCode)}</div>` : ""}
+        </td>
+      </tr>`,
+    )
+    .join("");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <body style="margin:0;padding:16px;background:#faf7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f1614;">
+    <div style="max-width:410px;margin:0 auto;background:#ffffff;border:1px solid #d6cfc9;border-radius:10px;padding:16px;">
+      <div style="border-bottom:2px solid #9e2a2b;padding-bottom:8px;margin-bottom:10px;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#9e2a2b;text-transform:uppercase;">Chopify · A6 Lunch Ticket</div>
+        <div style="font-size:17px;font-weight:800;margin-top:2px;">${escapeTicketHtml(kitchenName)}</div>
+        <div style="font-size:11px;color:#5f5552;">Handover ${escapeTicketHtml(SLOT_HANDOVER_LABEL)} · Cut-off ${escapeTicketHtml(SLOT_CUTOFF_LABEL)}</div>
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:12px;border-collapse:collapse;">
+        <thead>
+          <tr style="text-align:left;font-size:10px;color:#6e615d;text-transform:uppercase;border-bottom:1px solid #d6cfc9;">
+            <th style="padding:4px 6px;">Order</th>
+            <th style="padding:4px 6px;">Items</th>
+            <th style="padding:4px 6px;">Drop &amp; Pay</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${htmlRows || '<tr><td colspan="3" style="padding:10px 6px;color:#6e615d;">No active orders in batch.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
+  </body>
+</html>`;
+
+  const textLines = [
+    `CHOPIFY A6 TICKET - ${kitchenName}`,
+    `Handover: ${SLOT_HANDOVER_LABEL} | Cut-off: ${SLOT_CUTOFF_LABEL}`,
+    "----------------------------------------",
+    ...ticketRows.map(
+      (r) =>
+        `${r.orderNumber} | ${r.customerLabel} | ${r.itemsSummary} | ${r.dropPoint} | ${r.paymentSummary} (GH¢${(r.foodTotalPesewas / 100).toFixed(2)})${r.notes ? ` | Note: ${r.notes}` : ""}${r.handoverCode ? ` | Handover Code: ${r.handoverCode}` : ""}`,
+    ),
+  ];
+
+  const emailRes = await sendTransactionalEmail({
+    to: targetEmail,
+    subject,
+    html,
+    text: textLines.join("\n"),
+  });
+
+  appendAudit(
+    db,
+    kitchenName,
+    targetOrder?.orderNumber || "BATCH-A6",
+    `A6 ticket emailed to ${input.recipientType}`,
+    emailRes.message,
+  );
+  writeOpsDb(db);
+
+  return emailRes;
+}
+
+export async function uploadCourierVerificationMedia(
+  token: string | null | undefined,
+  input: {
+    kind: "ghana_card" | "liveness_selfie";
+    fileName: string;
+    contentType: string;
+    base64Data: string;
+    challenge?: string;
+  },
+): Promise<{
+  imageUrl: string;
+  storage: "supabase" | "inline";
+  livenessStatus: CourierLivenessStatus;
+  account: AccountProfile | null;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin") || !caller.account) {
+    throw new Error("Sign in as a Courier to upload verification photos.");
+  }
+
+  const allowedTypes: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+  };
+  const mime = input.contentType.trim().toLowerCase();
+  const ext = allowedTypes[mime];
+  if (!ext) {
+    throw new Error("Capture or upload a JPG, PNG, or WebP verification photo.");
+  }
+
+  const stripped = input.base64Data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+    throw new Error("Invalid verification image payload.");
+  }
+  const buffer = Buffer.from(stripped, "base64");
+  if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
+    throw new Error("Verification photo must be under 4 MB.");
+  }
+
+  const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime;
+  let imageUrl = `data:${normalizedMime};base64,${buffer.toString("base64")}`;
+  let storage: "supabase" | "inline" = "inline";
+
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    try {
+      const bucketCheck = await supabaseAdmin.storage.getBucket(MENU_IMAGES_BUCKET);
+      if (bucketCheck.error) {
+        await supabaseAdmin.storage.createBucket(MENU_IMAGES_BUCKET, {
+          public: true,
+          fileSizeLimit: 5 * 1024 * 1024,
+          allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+        });
+      }
+      const objectPath = `courier-verification/${caller.account.id}/${input.kind}-${Date.now()}.${ext}`;
+      const uploadRes = await supabaseAdmin.storage
+        .from(MENU_IMAGES_BUCKET)
+        .upload(objectPath, buffer, {
+          contentType: normalizedMime,
+          upsert: true,
+        });
+      if (!uploadRes.error) {
+        imageUrl = supabaseAdmin.storage.from(MENU_IMAGES_BUCKET).getPublicUrl(objectPath).data.publicUrl;
+        storage = "supabase";
+      }
+    } catch {
+      // Keep inline data URI fallback
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const patch =
+    input.kind === "ghana_card"
+      ? { ghanaCardPhotoUrl: imageUrl }
+      : {
+          livenessSelfieUrl: imageUrl,
+          livenessChallenge:
+            input.challenge?.trim() || "Hold Ghana Card beside your face and look directly at camera",
+          livenessCapturedAt: nowIso,
+        };
+
+  const updatedAccount = await saveCourierVerificationMediaToAccount(caller.account.id, patch);
+  const db = readOpsDb();
+  const sec = getCourierSecurityRecord(db, caller.account.id, updatedAccount ?? caller.account);
+  const hasBoth = Boolean(
+    updatedAccount?.courierProfile?.ghanaCardPhotoUrl &&
+      updatedAccount?.courierProfile?.livenessSelfieUrl,
+  );
+  const nextLiveness: CourierLivenessStatus =
+    sec.livenessStatus === "verified" ? "verified" : hasBoth ? "submitted" : "not_submitted";
+  db.courierSecurity[caller.account.id] = {
+    ...sec,
+    livenessStatus: nextLiveness,
+  };
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    caller.account.id,
+    input.kind === "ghana_card" ? "Uploaded Ghana Card photo" : "Captured live liveness selfie",
+    `${input.kind === "liveness_selfie" ? `Challenge: ${patch.livenessChallenge} · ` : ""}Storage: ${storage}`,
+  );
+  writeOpsDb(db);
+
+  return {
+    imageUrl,
+    storage,
+    livenessStatus: nextLiveness,
+    account: updatedAccount,
+  };
+}
+
+export async function submitCourierBondDeposit(
+  token: string | null | undefined,
+  input: { reference: string; amountPesewas: number },
+): Promise<{
+  ok: true;
+  securityBondStatus: CourierSecurityBondStatus;
+  securityBondPesewas: number;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to submit a Security Bond deposit.");
+  }
+
+  const reference = input.reference.trim();
+  if (reference.length < 4) {
+    throw new Error("Enter a valid MoMo transaction ID or deposit reference.");
+  }
+
+  const db = readOpsDb();
+  const amountPesewas = Math.round(Number(input.amountPesewas));
+  const required = db.settings.courierRequiredBondPesewas;
+  if (!Number.isFinite(amountPesewas) || amountPesewas < required) {
+    throw new Error(
+      `Minimum refundable Security Bond deposit is GH¢${(required / 100).toFixed(2)}.`,
+    );
+  }
+
+  const sec = getCourierSecurityRecord(db, caller.account.id, caller.account);
+  db.courierSecurity[caller.account.id] = {
+    ...sec,
+    securityBondStatus: "pending_review",
+    securityBondReference: reference,
+  };
+
+  const entry: CourierBondEntry = {
+    id: `bond-${randomUUID().slice(0, 8)}`,
+    courierId: caller.account.id,
+    kind: "deposit_submitted",
+    amountPesewas,
+    balanceAfterPesewas: sec.securityBondPesewas,
+    reference,
+    note: `MoMo bond deposit submitted for Admin confirmation (GH¢${(amountPesewas / 100).toFixed(2)}).`,
+    createdAt: new Date().toISOString(),
+  };
+  db.courierBondLedger.unshift(entry);
+
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    reference,
+    "Courier Security Bond submitted",
+    `GH¢${(amountPesewas / 100).toFixed(2)} MoMo ref ${reference} awaiting Admin confirmation.`,
+  );
+
+  const adminEmail =
+    db.settings.adminNotificationEmail?.trim() ||
+    process.env["ADMIN_EMAIL"]?.trim() ||
+    "primehaven26@gmail.com";
+  if (adminEmail) {
+    try {
+      await sendTransactionalEmail({
+        to: adminEmail,
+        subject: `Chopify Bond Review: ${caller.account.fullName} submitted GH¢${(amountPesewas / 100).toFixed(2)}`,
+        html: `<p>Courier <strong>${escapeTicketHtml(caller.account.fullName)}</strong> (${escapeTicketHtml(caller.account.phone)}) submitted a refundable Security Bond MoMo deposit reference: <strong>${escapeTicketHtml(reference)}</strong> for <strong>GH¢${(amountPesewas / 100).toFixed(2)}</strong>.</p><p>Verify MoMo receipt and confirm in <strong>/admin &rarr; Approvals / Couriers</strong>.</p>`,
+        text: `Courier ${caller.account.fullName} (${caller.account.phone}) submitted Security Bond ref ${reference} for GH¢${(amountPesewas / 100).toFixed(2)}. Confirm in /admin.`,
+      });
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  const adminPhone = db.settings.adminNotificationPhone?.trim();
+  if (adminPhone) {
+    await sendNotifySmsBatch({
+      recipients: [adminPhone],
+      message: `Chopify Admin: Courier ${caller.account.fullName} submitted Security Bond MoMo Ref ${reference} (GH¢${(amountPesewas / 100).toFixed(2)}). Confirm in /admin.`,
+      senderId: db.settings.notifySenderId,
+    });
+  }
+
+  writeOpsDb(db);
+  return {
+    ok: true,
+    securityBondStatus: "pending_review",
+    securityBondPesewas: sec.securityBondPesewas,
+  };
+}
+
+export async function manageCourierSecurity(
+  token: string | null | undefined,
+  input: {
+    courierId: string;
+    action:
+      | "verify_liveness"
+      | "reject_liveness"
+      | "confirm_bond"
+      | "slash_bond"
+      | "refund_bond"
+      | "graduate_probation"
+      | "reset_probation";
+    amountPesewas?: number;
+    reference?: string;
+    note?: string;
+  },
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  const courierAcc = accounts.find((a) => a.id === input.courierId && a.role === "courier");
+  const extra = db.extraCouriers.find((c) => c.id === input.courierId);
+  if (!courierAcc && !extra) {
+    throw new Error("Courier record not found.");
+  }
+
+  const courierName = courierAcc?.fullName || extra?.fullName || input.courierId;
+  const courierPhone = courierAcc?.phone || extra?.phone || "";
+  const sec = getCourierSecurityRecord(db, input.courierId, courierAcc, extra);
+  const nextSec: CourierSecurityRecord = { ...sec };
+
+  if (input.action === "verify_liveness") {
+    nextSec.livenessStatus = "verified";
+    appendAudit(
+      db,
+      "Admin",
+      input.courierId,
+      "Liveness & Ghana Card verified",
+      `${courierName} biometric + Ghana Card inspection passed.${input.note ? ` ${input.note}` : ""}`,
+    );
+  } else if (input.action === "reject_liveness") {
+    nextSec.livenessStatus = "rejected";
+    db.partnerStatuses[input.courierId] = "pending";
+    appendAudit(
+      db,
+      "Admin",
+      input.courierId,
+      "Liveness / Ghana Card rejected",
+      input.note?.trim() || `${courierName} must recapture live selfie and Ghana Card clearly.`,
+    );
+    if (courierPhone) {
+      await sendNotifySmsBatch({
+        recipients: [courierPhone],
+        message: `Chopify Verification: Please re-upload a clear Ghana Card photo and Live Liveness selfie in Courier Portal. Reason: ${input.note?.trim() || "Face/ID unclear"}.`,
+        senderId: db.settings.notifySenderId,
+      });
+    }
+  } else if (input.action === "confirm_bond") {
+    const amount = Math.max(
+      db.settings.courierRequiredBondPesewas,
+      Math.round(Number(input.amountPesewas ?? db.settings.courierRequiredBondPesewas)),
+    );
+    nextSec.securityBondPesewas = amount;
+    nextSec.securityBondStatus = "posted";
+    if (input.reference?.trim()) {
+      nextSec.securityBondReference = input.reference.trim();
+    } else if (!nextSec.securityBondReference) {
+      nextSec.securityBondReference = `BOND-${randomUUID().slice(0, 6).toUpperCase()}`;
+    }
+    db.courierBondLedger.unshift({
+      id: `bond-${randomUUID().slice(0, 8)}`,
+      courierId: input.courierId,
+      kind: "bond_confirmed",
+      amountPesewas: amount,
+      balanceAfterPesewas: amount,
+      reference: nextSec.securityBondReference,
+      note: input.note?.trim() || `Refundable bond confirmed by Admin for ${courierName}.`,
+      createdAt: new Date().toISOString(),
+    });
+    appendAudit(
+      db,
+      "Admin",
+      nextSec.securityBondReference,
+      "Courier Security Bond confirmed",
+      `${courierName}: GH¢${(amount / 100).toFixed(2)} held.`,
+    );
+    if (courierPhone) {
+      await sendNotifySmsBatch({
+        recipients: [courierPhone],
+        message: `Chopify: Your GH¢${(amount / 100).toFixed(2)} refundable Security Bond is confirmed! You can now receive Ready-for-Delivery alerts and claim runs.`,
+        senderId: db.settings.notifySenderId,
+      });
+    }
+  } else if (input.action === "slash_bond") {
+    const slashAmt = Math.max(100, Math.round(Number(input.amountPesewas ?? sec.securityBondPesewas)));
+    const actualSlash = Math.min(sec.securityBondPesewas, slashAmt);
+    const remaining = Math.max(0, sec.securityBondPesewas - actualSlash);
+    nextSec.securityBondPesewas = remaining;
+    nextSec.securityBondStatus =
+      remaining >= db.settings.courierRequiredBondPesewas && db.settings.courierRequiredBondPesewas > 0
+        ? "posted"
+        : "slashed";
+    if (nextSec.securityBondStatus === "slashed") {
+      db.partnerStatuses[input.courierId] = "suspended";
+    }
+    db.courierBondLedger.unshift({
+      id: `bond-${randomUUID().slice(0, 8)}`,
+      courierId: input.courierId,
+      kind: "bond_slashed",
+      amountPesewas: -actualSlash,
+      balanceAfterPesewas: remaining,
+      reference: input.reference?.trim() || `SLASH-${randomUUID().slice(0, 6).toUpperCase()}`,
+      note: input.note?.trim() || `Bond deduction enforced for ${courierName}.`,
+      createdAt: new Date().toISOString(),
+    });
+    if (actualSlash > 0) {
+      db.financialAdjustments.unshift({
+        id: `adj-${randomUUID().slice(0, 6)}`,
+        kind: "penalty",
+        targetName: courierName,
+        amountPesewas: actualSlash,
+        reason: input.note?.trim() || "Security Bond slashed for unrecovered order/cash",
+        createdAt: new Date().toISOString(),
+      });
+    }
+    appendAudit(
+      db,
+      "Admin",
+      input.courierId,
+      "Courier Security Bond slashed",
+      `${courierName}: Deducted GH¢${(actualSlash / 100).toFixed(2)}, remaining GH¢${(remaining / 100).toFixed(2)}.`,
+    );
+  } else if (input.action === "refund_bond") {
+    const activeRuns = getCourierActiveRunOrders(db, input.courierId);
+    if (activeRuns.length > 0) {
+      throw new Error("Cannot refund bond while courier has active delivery runs.");
+    }
+    const refundedAmt = sec.securityBondPesewas;
+    nextSec.securityBondPesewas = 0;
+    nextSec.securityBondStatus = "refunded";
+    db.courierBondLedger.unshift({
+      id: `bond-${randomUUID().slice(0, 8)}`,
+      courierId: input.courierId,
+      kind: "bond_refunded",
+      amountPesewas: -refundedAmt,
+      balanceAfterPesewas: 0,
+      reference: input.reference?.trim() || `REFUND-${randomUUID().slice(0, 6).toUpperCase()}`,
+      note: input.note?.trim() || `Refundable bond returned in good standing to ${courierName}.`,
+      createdAt: new Date().toISOString(),
+    });
+    appendAudit(
+      db,
+      "Admin",
+      input.courierId,
+      "Courier Security Bond refunded",
+      `${courierName}: GH¢${(refundedAmt / 100).toFixed(2)} released.`,
+    );
+  } else if (input.action === "graduate_probation") {
+    nextSec.probationGraduated = true;
+    appendAudit(
+      db,
+      "Admin",
+      input.courierId,
+      "Courier graduated from probation",
+      `${courierName} manually promoted to full batch & COD capacity by Admin.`,
+    );
+  } else if (input.action === "reset_probation") {
+    nextSec.probationGraduated = false;
+    nextSec.probationCompletedDrops = 0;
+    nextSec.probationLimitDrops = db.settings.courierProbationDropsLimit;
+    appendAudit(
+      db,
+      "Admin",
+      input.courierId,
+      "Courier probation reset",
+      `${courierName} placed on ${db.settings.courierProbationDropsLimit}-drop probation.`,
+    );
+  }
+
+  db.courierSecurity[input.courierId] = nextSec;
+  writeOpsDb(db);
+  return { ok: true };
+}
+

@@ -130,10 +130,3 @@ export const getResendEmailStatusFn = createServerFn({ method: "GET" }).handler(
   const { getResendEmailStatus } = await import("./auth.server");
   return getResendEmailStatus(extractBearerToken());
 });
-
-export const reverseGeocodeFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { lat: number; lng: number }) => data)
-  .handler(async ({ data }) => {
-    const { reverseGeocodeCoordinates } = await import("./auth.server");
-    return reverseGeocodeCoordinates(data);
-  });

@@ -4,6 +4,10 @@ export const RIDER_MIN_ONLINE_PESEWAS = 2000;
 export const RIDER_MIN_TOPUP_PESEWAS = 1000;
 export const RIDER_CREDIT_CAP_PESEWAS = 30000;
 export const RIDER_CASH_CAP_PESEWAS = 30000;
+export const COURIER_REQUIRED_BOND_PESEWAS = 50000;
+export const COURIER_PROBATION_DROPS_LIMIT = 10;
+export const COURIER_PROBATION_MAX_ORDERS_PER_RUN = 2;
+export const COURIER_PROBATION_COD_CAP_PESEWAS = 15000;
 
 export function money(pesewas: number) {
   return `GH¢${(pesewas / 100).toFixed(2)}`;

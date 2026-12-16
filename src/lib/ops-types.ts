@@ -20,9 +20,15 @@ export type OpsSettings = {
   serviceChargePesewas: number;
   courierMinCreditPesewas: number;
   courierCashCapPesewas: number;
+  courierRequiredBondPesewas: number;
+  courierProbationDropsLimit: number;
+  courierProbationMaxOrdersPerRun: number;
+  courierProbationCodCapPesewas: number;
   maxOrdersPerRun: number;
   maxOrdersPerSlot: number;
   notifySenderId: string;
+  adminNotificationEmail: string;
+  adminNotificationPhone: string;
 };
 
 export type ConnectedOrderStatus =
@@ -69,6 +75,7 @@ export type ConnectedOrder = {
   assignedCourierName: string | null;
   assignedCourierPhone: string | null;
   failedHandoverAttempts: number;
+  customerEmailRegistered?: boolean;
   customerRating?: number | null;
   ratingComment?: string;
   commissionBpsSnapshot?: number;
@@ -109,6 +116,26 @@ export type OpsIncident = {
   createdAt: string;
 };
 
+export type CourierLivenessStatus = "not_submitted" | "submitted" | "verified" | "rejected";
+
+export type CourierSecurityBondStatus =
+  | "unpaid"
+  | "pending_review"
+  | "posted"
+  | "slashed"
+  | "refunded";
+
+export type CourierBondEntry = {
+  id: string;
+  courierId: string;
+  kind: "deposit_submitted" | "bond_confirmed" | "bond_slashed" | "bond_refunded";
+  amountPesewas: number;
+  balanceAfterPesewas: number;
+  reference: string;
+  note: string;
+  createdAt: string;
+};
+
 export type RegisteredDispatchCourier = {
   id: string;
   fullName: string;
@@ -117,6 +144,19 @@ export type RegisteredDispatchCourier = {
   vehicleType: string;
   plateNumber: string;
   ghanaCardId: string;
+  ghanaCardPhotoUrl?: string;
+  livenessSelfieUrl?: string;
+  livenessChallenge?: string;
+  livenessCapturedAt?: string;
+  livenessStatus: CourierLivenessStatus;
+  securityBondPesewas: number;
+  securityBondStatus: CourierSecurityBondStatus;
+  securityBondReference?: string;
+  probationCompletedDrops: number;
+  probationLimitDrops: number;
+  probationGraduated: boolean;
+  guarantorName?: string;
+  guarantorPhone?: string;
   preferredZone: string;
   status: "active" | "pending" | "suspended";
   source: "signup" | "admin";
@@ -203,6 +243,7 @@ export type AdminDashboardData = {
   incidents: OpsIncident[];
   vendors: RegisteredVendorSummary[];
   couriers: RegisteredDispatchCourier[];
+  courierBondLedger: CourierBondEntry[];
   customers: RegisteredCustomerSummary[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
   financialAdjustments: FinancialAdjustment[];
@@ -211,8 +252,29 @@ export type AdminDashboardData = {
   notifyEndpoint: string;
 };
 
+export type CourierSecuritySnapshot = {
+  livenessStatus: CourierLivenessStatus;
+  ghanaCardId: string;
+  ghanaCardPhotoUrl?: string;
+  livenessSelfieUrl?: string;
+  livenessChallenge?: string;
+  livenessCapturedAt?: string;
+  securityBondPesewas: number;
+  securityBondStatus: CourierSecurityBondStatus;
+  securityBondReference?: string;
+  probationCompletedDrops: number;
+  probationLimitDrops: number;
+  probationGraduated: boolean;
+  activeClaimedCount: number;
+  effectiveMaxActiveRuns: number;
+  effectiveCodCapPesewas: number;
+  bondLedger: CourierBondEntry[];
+};
+
 export type CourierPortalData = {
   authenticated: boolean;
+  courierStatus?: "active" | "pending" | "suspended";
+  courierSecurity?: CourierSecuritySnapshot;
   settings: OpsSettings;
   handoverPoints: HandoverPoint[];
   vendors: RegisteredVendorSummary[];

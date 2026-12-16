@@ -5,8 +5,12 @@ import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {
   catalogOptions,
-  foodImages,
+  getGhanaWeekdayKey,
+  getVendorMenuMode,
   getVendorMenuSchedule,
+  getWeekdayLabel,
+  isItemScheduledForDay,
+  resolveDishImage,
   vendorImage,
   pageHead,
   getCutOffCountdown,
@@ -52,7 +56,18 @@ function Menu() {
   const vendor = data.vendors.find((v) => v.id === vendorId);
   const { add } = useChopGate();
   if (!vendor) return null;
-  const menuSchedule = getVendorMenuSchedule(vendor.id);
+  const todayKey = getGhanaWeekdayKey();
+  const resolvedMode = getVendorMenuMode(vendor.id, data.vendorSchedules);
+  const menuSchedule = getVendorMenuSchedule(vendor.id, resolvedMode);
+  const visibleItems = data.items.filter(
+    (i) =>
+      i.vendor_id === vendorId &&
+      isItemScheduledForDay({
+        menuMode: resolvedMode,
+        itemDays: data.itemDays?.[i.id],
+        dayKey: todayKey,
+      }),
+  );
   return (
     <div className="customer-layout">
       <section className="home-content">
@@ -74,7 +89,7 @@ function Menu() {
           <div className="menu-details">
             <span>
               <Star size={16} />
-              {vendor.rating} ({vendor.review_count} sample ratings)
+              {vendor.rating} ({vendor.review_count} ratings)
             </span>
             <span>
               <Clock3 size={16} />
@@ -98,11 +113,19 @@ function Menu() {
           <span className="subtle-tag">{menuSchedule.badge}</span>
         </div>
         <div className="menu-items">
-          {data.items
-            .filter((i) => i.vendor_id === vendorId)
-            .map((item) => (
+          {visibleItems.length === 0 ? (
+            <div className="empty-results">
+              <h3>
+                {resolvedMode === "weekly"
+                  ? `No dishes scheduled for ${getWeekdayLabel(todayKey)}.`
+                  : "No dishes listed on today's menu yet."}
+              </h3>
+              <p className="small muted">Check back shortly or browse another open kitchen.</p>
+            </div>
+          ) : (
+            visibleItems.map((item) => (
               <article className="menu-item" key={item.id}>
-                <img src={foodImages[item.image_key]} alt={item.name} loading="lazy" />
+                <img src={resolveDishImage(item.image_key)} alt={item.name} loading="lazy" />
                 <div>
                   <span className="eyebrow">{item.category}</span>
                   <h3>{item.name}</h3>
@@ -125,10 +148,11 @@ function Menu() {
                   </div>
                 </div>
               </article>
-            ))}
+            ))
+          )}
         </div>
         <div className="home-preview-note">
-          Sample kitchen and prices. Preview orders do not reach a real vendor.
+          Shop-price guarantee. Orders go directly to this kitchen for today&apos;s lunch run.
         </div>
       </section>
       <Basket />

@@ -8,8 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, ExternalLink, X } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
@@ -17,9 +16,6 @@ import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { BRAND_NAME } from "@/lib/catalog";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-
-const GMP_QUOTA_DOCS_URL =
-  "https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors";
 
 function NotFoundComponent() {
   return (
@@ -132,82 +128,13 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
-function MapsQuotaBanner({ onDismiss }: { onDismiss: () => void }) {
-  return (
-    <div
-      role="alert"
-      className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 shadow-sm"
-    >
-      <div className="flex items-center gap-2">
-        <AlertTriangle size={16} className="shrink-0 text-amber-700" />
-        <span>
-          <strong>Google Maps preview quota reached.</strong> Switch to your own Cloud project API
-          key or wait for the quota window to reset.
-        </span>
-        <a
-          href={GMP_QUOTA_DOCS_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 font-semibold underline text-amber-900"
-        >
-          Quota setup guide
-          <ExternalLink size={12} />
-        </a>
-      </div>
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Dismiss Google Maps quota notice"
-        className="rounded p-1 text-amber-900 hover:bg-amber-100"
-      >
-        <X size={14} />
-      </button>
-    </div>
-  );
-}
-
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
-
-  useEffect(() => {
-    const onQuotaEvent = () => setMapsQuotaExceeded(true);
-    window.addEventListener("gmp-quota-exceeded", onQuotaEvent);
-
-    const win = window as Window & { gm_authFailure?: (() => void) | undefined };
-    const previousAuthFailure = win.gm_authFailure;
-    win.gm_authFailure = () => {
-      window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
-      previousAuthFailure?.();
-    };
-
-    const originalConsoleError = console.error;
-    console.error = (...args: unknown[]) => {
-      const joined = args.map((item) => String(item ?? "")).join(" ");
-      if (
-        /OverQuotaMapError|QuotaExceededError|OVER_QUERY_LIMIT|RESOURCE_EXHAUSTED/i.test(joined)
-      ) {
-        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
-      }
-      originalConsoleError.apply(console, args);
-    };
-
-    return () => {
-      window.removeEventListener("gmp-quota-exceeded", onQuotaEvent);
-      if (previousAuthFailure) {
-        win.gm_authFailure = previousAuthFailure;
-      } else {
-        delete win.gm_authFailure;
-      }
-      console.error = originalConsoleError;
-    };
-  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <ChopGateProvider>
-        {mapsQuotaExceeded && <MapsQuotaBanner onDismiss={() => setMapsQuotaExceeded(false)} />}
         <Shell>
           <Outlet />
         </Shell>

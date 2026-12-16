@@ -18,7 +18,11 @@ import {
 import {
   catalogOptions,
   foodImages,
+  getGhanaWeekdayKey,
+  getVendorMenuMode,
   getVendorMenuSchedule,
+  isItemScheduledForDay,
+  resolveDishImage,
   vendorImage,
   pageHead,
   getCutOffCountdown,
@@ -95,26 +99,41 @@ function Home() {
     { name: "Waakye", icon: Sun },
   ];
 
+  const todayKey = getGhanaWeekdayKey();
   const openVendors = data.vendors.filter((v) => !pausedVendorIds.has(v.id));
 
+  const getVendorTodayItems = (vendorId: string) => {
+    const mode = getVendorMenuMode(vendorId, data.vendorSchedules);
+    return data.items.filter(
+      (i) =>
+        i.vendor_id === vendorId &&
+        isItemScheduledForDay({
+          menuMode: mode,
+          itemDays: data.itemDays?.[i.id],
+          dayKey: todayKey,
+        }),
+    );
+  };
+
   const filtered = openVendors.filter((v) => {
+    const todayItems = getVendorTodayItems(v.id);
     const matches =
       !search.q ||
-      `${v.name} ${v.cuisine} ${data.items
-        .filter((i) => i.vendor_id === v.id)
-        .map((i) => i.name)
-        .join(" ")}`
+      `${v.name} ${v.cuisine} ${todayItems.map((i) => i.name).join(" ")}`
         .toLowerCase()
         .includes(search.q.toLowerCase());
     return (
       matches &&
       (!search.category ||
         search.category === "All kitchens" ||
-        data.items.some((i) => i.vendor_id === v.id && i.category === search.category))
+        todayItems.some((i) => i.category === search.category))
     );
   });
 
-  const usual = data.items.find((i) => i.id === "jollof");
+  const usual = openVendors.length
+    ? data.items.find((i) => i.available && openVendors.some((v) => v.id === i.vendor_id))
+    : undefined;
+  const usualVendor = usual ? openVendors.find((v) => v.id === usual.vendor_id) : undefined;
 
   return (
     <div className="customer-layout">
@@ -190,7 +209,12 @@ function Home() {
                 <Utensils size={19} />
               </span>
               <span>
-                Good food. Local hands.<small>Fresh from Auntie Efua’s Kitchen</small>
+                Good food. Local hands.
+                <small>
+                  {openVendors[0]?.name
+                    ? `Fresh from ${openVendors[0].name}`
+                    : "Fresh Ghanaian lunch kitchens"}
+                </small>
               </span>
             </div>
           </div>
@@ -221,19 +245,19 @@ function Home() {
           </span>
         </div>
 
-        <section className="usual-section">
-          <div className="section-heading">
-            <h2>Your usual, one tap away</h2>
-            <span className="subtle-tag">A LITTLE INSPIRATION</span>
-          </div>
-          {usual && !pausedVendorIds.has(usual.vendor_id) && (
+        {usual && usualVendor && (
+          <section className="usual-section">
+            <div className="section-heading">
+              <h2>Your usual, one tap away</h2>
+              <span className="subtle-tag">A LITTLE INSPIRATION</span>
+            </div>
             <div className="usual-card">
-              <img src={foodImages["jollof"]} alt="Jollof rice and chicken" loading="lazy" />
+              <img src={resolveDishImage(usual.image_key)} alt={usual.name} loading="lazy" />
               <div>
                 <span className="usual-label">THE LUNCH-BREAK FAVOURITE</span>
-                <h3>Jollof &amp; grilled chicken</h3>
+                <h3>{usual.name}</h3>
                 <p>
-                  Auntie Efua’s Kitchen <span>·</span> {money(usual.price_pesewas)}
+                  {usualVendor.name} <span>·</span> {money(usual.price_pesewas)}
                 </p>
               </div>
               <button className="usual-button" onClick={() => add(usual)}>
@@ -241,8 +265,8 @@ function Home() {
                 <PlusIcon />
               </button>
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
         <section id="kitchens" className="kitchens-section">
           <div className="section-heading">
@@ -293,9 +317,18 @@ function Home() {
           </div>
           <div className="vendor-grid">
             {filtered.map((v) => {
-              const items = data.items.filter((i) => i.vendor_id === v.id);
+              const vendorMode = getVendorMenuMode(v.id, data.vendorSchedules);
+              const items = getVendorTodayItems(v.id);
               const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
-              const schedule = getVendorMenuSchedule(v.id);
+              const schedule = getVendorMenuSchedule(v.id, vendorMode);
+              const customHeroItem = items.find(
+                (i) =>
+                  i.image_key &&
+                  (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
+              );
+              const cardImg = customHeroItem
+                ? resolveDishImage(customHeroItem.image_key)
+                : vendorImage(v.id);
               return (
                 <Link
                   to="/vendors/$vendorId"
@@ -304,21 +337,11 @@ function Home() {
                   className="vendor-card"
                 >
                   <div className="vendor-photo">
-                    <img
-                      src={vendorImage(v.id)}
-                      alt={`Fresh lunch from ${v.name}`}
-                      loading="lazy"
-                    />
+                    <img src={cardImg} alt={`Fresh lunch from ${v.name}`} loading="lazy" />
                     <span className="vendor-open">
                       <span />
                       Open for lunch
                     </span>
-                    {v.id === "efua" && (
-                      <span className="popular-badge">
-                        <Flame size={12} />
-                        LOCAL FAVOURITE
-                      </span>
-                    )}
                   </div>
                   <div className="vendor-info">
                     <div className="vendor-name">
@@ -329,7 +352,7 @@ function Home() {
                       </span>
                     </div>
                     <p>
-                      {v.cuisine} · {schedule.mode === "daily" ? "Today's menu" : "Weekly menu"}
+                      {v.cuisine} · {schedule.mode === "daily" ? "Today's menu" : schedule.badge}
                     </p>
                     <div className="vendor-meta">
                       <span>
@@ -349,10 +372,21 @@ function Home() {
           {filtered.length === 0 && (
             <div className="empty-results">
               <Search size={26} />
-              <h3>No kitchens match that craving.</h3>
-              <button className="text-button" onClick={() => navigate({ to: ".", search: {} })}>
-                Show all kitchens
-              </button>
+              <h3>
+                {openVendors.length === 0
+                  ? "No kitchens are open yet."
+                  : "No kitchens match that craving."}
+              </h3>
+              {openVendors.length === 0 ? (
+                <p className="small muted">
+                  Approved kitchens and their live daily or weekly menus appear here as soon as
+                  vendors register and add dishes.
+                </p>
+              ) : (
+                <button className="text-button" onClick={() => navigate({ to: ".", search: {} })}>
+                  Show all kitchens
+                </button>
+              )}
             </div>
           )}
         </section>

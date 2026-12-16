@@ -21,9 +21,10 @@ ALTER TABLE public.vendors
   ADD COLUMN IF NOT EXISTS hygiene_cert_expiry date,
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
--- 2. Extend public.menu_items with daily slot capacity (stock_limit)
+-- 2. Extend public.menu_items with daily slot capacity (stock_limit) and weekly day schedule
 ALTER TABLE public.menu_items
   ADD COLUMN IF NOT EXISTS stock_limit integer,
+  ADD COLUMN IF NOT EXISTS available_days jsonb,
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
 -- 3. Handover points configured by Admin
@@ -399,3 +400,83 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.place_connected_order(jsonb, text, text, text, text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.place_connected_order(jsonb, text, text, text, text, text, text) TO authenticated;
+
+-- 11. Supabase Storage bucket for vendor dish photos (menu-images)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'menu-images',
+  'menu-images',
+  true,
+  5242880,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+)
+ON CONFLICT (id) DO UPDATE
+SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Public read menu-images'
+  ) THEN
+    CREATE POLICY "Public read menu-images" ON storage.objects
+      FOR SELECT TO anon, authenticated USING (bucket_id = 'menu-images');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Service role manage menu-images'
+  ) THEN
+    CREATE POLICY "Service role manage menu-images" ON storage.objects
+      FOR ALL TO service_role USING (bucket_id = 'menu-images') WITH CHECK (bucket_id = 'menu-images');
+  END IF;
+END $$;
+
+-- 12. Admin notification contacts & pending courier approval default
+ALTER TABLE public.platform_settings
+  ADD COLUMN IF NOT EXISTS admin_notification_email text NOT NULL DEFAULT 'primehaven26@gmail.com',
+  ADD COLUMN IF NOT EXISTS admin_notification_phone text NOT NULL DEFAULT '';
+
+ALTER TABLE public.couriers
+  ALTER COLUMN status SET DEFAULT 'pending';
+
+-- 13. Wipe seeded/demo vendors, menu items, and preview demo orders cleanly
+DELETE FROM public.menu_items WHERE vendor_id IN ('efua', 'waakye', 'mama', 'grill');
+DELETE FROM public.preview_orders WHERE vendor_id IN ('efua', 'waakye', 'mama', 'grill');
+DELETE FROM public.vendors WHERE is_demo = true OR id IN ('efua', 'waakye', 'mama', 'grill');
+
+-- 14. Courier Live Liveness + Ghana Card verification, Refundable Security Bond, and Probation Cap
+ALTER TABLE public.platform_settings
+  ADD COLUMN IF NOT EXISTS courier_required_bond_pesewas integer NOT NULL DEFAULT 50000 CHECK (courier_required_bond_pesewas >= 0),
+  ADD COLUMN IF NOT EXISTS courier_probation_drops_limit integer NOT NULL DEFAULT 10 CHECK (courier_probation_drops_limit >= 1),
+  ADD COLUMN IF NOT EXISTS courier_probation_max_orders_per_run integer NOT NULL DEFAULT 2 CHECK (courier_probation_max_orders_per_run >= 1),
+  ADD COLUMN IF NOT EXISTS courier_probation_cod_cap_pesewas integer NOT NULL DEFAULT 15000 CHECK (courier_probation_cod_cap_pesewas >= 0);
+
+ALTER TABLE public.couriers
+  ADD COLUMN IF NOT EXISTS ghana_card_photo_url text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS liveness_selfie_url text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS liveness_challenge text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS liveness_captured_at timestamptz,
+  ADD COLUMN IF NOT EXISTS liveness_status text NOT NULL DEFAULT 'not_submitted' CHECK (liveness_status IN ('not_submitted', 'submitted', 'verified', 'rejected')),
+  ADD COLUMN IF NOT EXISTS security_bond_pesewas integer NOT NULL DEFAULT 0 CHECK (security_bond_pesewas >= 0),
+  ADD COLUMN IF NOT EXISTS security_bond_status text NOT NULL DEFAULT 'unpaid' CHECK (security_bond_status IN ('unpaid', 'pending_review', 'posted', 'slashed', 'refunded')),
+  ADD COLUMN IF NOT EXISTS security_bond_reference text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS probation_completed_drops integer NOT NULL DEFAULT 0 CHECK (probation_completed_drops >= 0),
+  ADD COLUMN IF NOT EXISTS probation_limit_drops integer NOT NULL DEFAULT 10 CHECK (probation_limit_drops >= 1),
+  ADD COLUMN IF NOT EXISTS probation_graduated boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS public.courier_bond_ledger (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  courier_id uuid NOT NULL REFERENCES public.couriers(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('deposit_submitted', 'bond_confirmed', 'bond_slashed', 'bond_refunded')),
+  amount_pesewas integer NOT NULL,
+  balance_after_pesewas integer NOT NULL CHECK (balance_after_pesewas >= 0),
+  reference text NOT NULL DEFAULT '',
+  note text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.courier_bond_ledger ENABLE ROW LEVEL SECURITY;
+GRANT ALL ON public.courier_bond_ledger TO service_role;
+GRANT SELECT ON public.courier_bond_ledger TO authenticated;
+

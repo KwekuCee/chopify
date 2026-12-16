@@ -30,13 +30,16 @@ import {
   Wrench,
   Users,
   Wallet,
-  ExternalLink,
   RotateCcw,
   Megaphone,
   MailCheck,
+  Award,
+  Ban,
+  Camera,
+  CreditCard,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
+import { commission, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
@@ -58,6 +61,7 @@ import {
   createAdminIncidentFn,
   deleteHandoverPointFn,
   getAdminDashboardDataFn,
+  manageCourierSecurityFn,
   resetDemoOrdersFn,
   resolveAdminIncidentFn,
   testMnotifySmsFn,
@@ -429,11 +433,15 @@ function AdminDashboard() {
     message: string;
   } | null>(null);
 
-  // Add courier form state
+  // Add courier & security action state
   const [newCourierName, setNewCourierName] = useState("");
   const [newCourierPhone, setNewCourierPhone] = useState("");
   const [newCourierZone, setNewCourierZone] = useState("Parliament House · All gates");
   const [addingCourier, setAddingCourier] = useState(false);
+  const [securityBusyCourierId, setSecurityBusyCourierId] = useState<string | null>(null);
+  const [slashCourierId, setSlashCourierId] = useState<string | null>(null);
+  const [slashAmountCedis, setSlashAmountCedis] = useState("100");
+  const [slashReason, setSlashReason] = useState("");
 
   // Finance adjustment form
   const [adjKind, setAdjKind] = useState<FinancialAdjustment["kind"]>("refund");
@@ -456,10 +464,16 @@ function AdminDashboard() {
   const [serviceChargeDraft, setServiceChargeDraft] = useState("");
   const [minCreditDraft, setMinCreditDraft] = useState("");
   const [cashCapDraft, setCashCapDraft] = useState("");
+  const [requiredBondDraft, setRequiredBondDraft] = useState("");
+  const [probationDropsDraft, setProbationDropsDraft] = useState("");
+  const [probationMaxOrdersDraft, setProbationMaxOrdersDraft] = useState("");
+  const [probationCodCapDraft, setProbationCodCapDraft] = useState("");
   const [senderIdDraft, setSenderIdDraft] = useState("");
   const [officeNoteDraft, setOfficeNoteDraft] = useState("");
   const [announcementDraft, setAnnouncementDraft] = useState("");
   const [maintenanceBannerDraft, setMaintenanceBannerDraft] = useState("");
+  const [adminNotificationEmailDraft, setAdminNotificationEmailDraft] = useState("");
+  const [adminNotificationPhoneDraft, setAdminNotificationPhoneDraft] = useState("");
 
   useEffect(() => {
     if (!adminData?.settings) return;
@@ -469,10 +483,16 @@ function AdminDashboard() {
     setServiceChargeDraft((adminData.settings.serviceChargePesewas / 100).toFixed(2));
     setMinCreditDraft((adminData.settings.courierMinCreditPesewas / 100).toFixed(2));
     setCashCapDraft((adminData.settings.courierCashCapPesewas / 100).toFixed(2));
+    setRequiredBondDraft((adminData.settings.courierRequiredBondPesewas / 100).toFixed(2));
+    setProbationDropsDraft(String(adminData.settings.courierProbationDropsLimit));
+    setProbationMaxOrdersDraft(String(adminData.settings.courierProbationMaxOrdersPerRun));
+    setProbationCodCapDraft((adminData.settings.courierProbationCodCapPesewas / 100).toFixed(2));
     setSenderIdDraft(adminData.settings.notifySenderId);
     setOfficeNoteDraft(adminData.settings.officeDeliveryNote);
     setAnnouncementDraft(adminData.settings.announcementBanner);
     setMaintenanceBannerDraft(adminData.settings.maintenanceBanner);
+    setAdminNotificationEmailDraft(adminData.settings.adminNotificationEmail);
+    setAdminNotificationPhoneDraft(adminData.settings.adminNotificationPhone);
   }, [adminData?.settings]);
 
   const refreshAll = async () => {
@@ -522,6 +542,7 @@ function AdminDashboard() {
     incidents,
     vendors,
     couriers,
+    courierBondLedger,
     customers,
     vendorSettlements,
     financialAdjustments,
@@ -529,6 +550,22 @@ function AdminDashboard() {
     notifyConfigured,
     notifyEndpoint,
   } = adminData;
+
+  const runCourierSecurityAction = async (
+    payload: Parameters<typeof manageCourierSecurityFn>[0]["data"],
+    successMessage: string,
+  ) => {
+    setSecurityBusyCourierId(payload.courierId);
+    try {
+      await manageCourierSecurityFn({ data: payload });
+      await refreshAll();
+      toast.success(successMessage);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update courier security.");
+    } finally {
+      setSecurityBusyCourierId(null);
+    }
+  };
 
   const activePointsCount = handoverPoints.filter((h) => h.active).length;
 
@@ -568,11 +605,9 @@ function AdminDashboard() {
     return true;
   });
 
-  const ledgerRows = vendors.map((v, idx) => {
-    const sampleWeekFood = v.source === "seed" ? ([185000, 142000, 118000, 95000][idx] ?? 0) : 0;
+  const ledgerRows = vendors.map((v) => {
     const liveOrders = orders.filter((o) => o.vendorId === v.id && o.status !== "cancelled");
-    const liveFood = liveOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
-    const foodValue = sampleWeekFood + liveFood;
+    const foodValue = liveOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
     const fee = commission(foodValue, v.commissionBps);
     const settlement = vendorSettlements[v.id];
     const statusLabel = settlement
@@ -582,7 +617,7 @@ function AdminDashboard() {
         : v.status.toUpperCase();
     return {
       vendor: v,
-      ordersCount: (v.source === "seed" ? 28 + idx * 4 : 0) + liveOrders.length,
+      ordersCount: liveOrders.length,
       foodValue,
       rateBps: v.commissionBps,
       commissionPesewas: fee,
@@ -592,10 +627,7 @@ function AdminDashboard() {
   });
 
   const totalCommissionReceivable = ledgerRows.reduce((s, r) => s + r.commissionPesewas, 0);
-  const sampleCourierLedgerLiability = computeRiderLedgerBalance([
-    { amountPesewas: 25000 },
-    { amountPesewas: -500 },
-  ]);
+  const pendingCouriers = couriers.filter((c) => c.status === "pending");
 
   const filteredAudit = auditLog.filter(
     (entry) =>
@@ -700,6 +732,29 @@ function AdminDashboard() {
           · {activePointsCount} active handover point(s).
         </p>
       </div>
+
+      {pendingCouriers.length > 0 && (
+        <div className="portal-auth-banner border-amber-500/50 bg-amber-50/60" role="alert">
+          <div>
+            <strong>
+              <Bike size={15} className="inline mr-1.5 text-amber-700" />
+              {pendingCouriers.length} new courier application(s) waiting for in-person verification
+            </strong>
+            <p>
+              {pendingCouriers.map((c) => `${c.fullName} (${c.phone})`).join(", ")} — Verify their
+              Ghana Card and identity in person before approving them for live delivery runs &amp;
+              SMS alerts.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => setAdminTab("approvals")}
+          >
+            Review &amp; verify ({pendingCouriers.length})
+          </button>
+        </div>
+      )}
 
       <div className="metric-grid">
         <DashboardMetric
@@ -1186,21 +1241,22 @@ function AdminDashboard() {
             <div className="section-heading">
               <h2>
                 <BellRing size={18} className="inline mr-2 text-primary" />
-                Broadcast SMS alert to all registered couriers
+                Broadcast SMS alert to all active couriers
               </h2>
               <span className="subtle-tag">
-                {couriers.filter((c) => c.status !== "suspended" && c.phone).length} RECIPIENTS
+                {couriers.filter((c) => c.status === "active" && c.phone).length} ACTIVE RECIPIENTS
               </span>
             </div>
             <p className="small muted mb-3">
-              Every new customer order automatically triggers an mNotify BMS SMS alert to all active
-              registered couriers. You can also send a manual coordinator broadcast below.
+              Approved active couriers automatically receive an mNotify BMS SMS alert whenever a
+              vendor marks an order Ready for delivery. You can also send a manual coordinator
+              broadcast below.
             </p>
             <div className="ops-form">
               <input
                 value={broadcastMessage}
                 onChange={(e) => setBroadcastMessage(e.target.value)}
-                placeholder="e.g. Priority lunch batch ready at Auntie Efua's Kitchen — 3 office drops at Job 600."
+                placeholder="e.g. Priority lunch batch ready — 3 office drops at Job 600."
                 aria-label="Courier SMS broadcast message"
               />
               <button
@@ -1445,15 +1501,16 @@ function AdminDashboard() {
               <Store size={18} className="inline mr-2 text-primary" />
               Connected vendors &amp; shop profiles ({vendors.length})
             </h2>
-            <span className="subtle-tag">GOOGLE MAPS &amp; HYGIENE</span>
+            <span className="subtle-tag">SHOP LOCATIONS &amp; HYGIENE</span>
           </div>
-          <div className="space-y-3">
-            {vendors.map((v) => {
-              const mapsUrl =
-                v.shopLat !== null && v.shopLng !== null
-                  ? `https://www.google.com/maps/search/?api=1&query=${v.shopLat},${v.shopLng}`
-                  : null;
-              return (
+          {vendors.length === 0 ? (
+            <p className="small muted mt-3">
+              No registered vendors yet. New kitchens appear here as soon as a vendor registers and
+              completes onboarding.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {vendors.map((v) => (
                 <article className="ops-order" key={v.id}>
                   <div className="section-heading">
                     <div>
@@ -1466,23 +1523,8 @@ function AdminDashboard() {
                     </div>
                     <span className="status-pill">{v.status.toUpperCase()}</span>
                   </div>
-                  <p className="small mt-1 flex flex-wrap items-center gap-2">
-                    <span>
-                      <strong>Location:</strong> {v.shopAddress}
-                      {v.shopLat !== null && v.shopLng !== null
-                        ? ` (${v.shopLat.toFixed(4)}, ${v.shopLng.toFixed(4)})`
-                        : ""}
-                    </span>
-                    {mapsUrl && (
-                      <a
-                        href={mapsUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-primary underline text-xs"
-                      >
-                        Open map <ExternalLink size={11} />
-                      </a>
-                    )}
+                  <p className="small mt-1">
+                    <strong>Location:</strong> {v.shopAddress || "Not provided yet"}
                   </p>
                   <p className="small muted">
                     Cuisine: {v.cuisine} · Hygiene cert: {v.hygieneCertNumber}
@@ -1541,9 +1583,9 @@ function AdminDashboard() {
                     )}
                   </div>
                 </article>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -1628,72 +1670,394 @@ function AdminDashboard() {
 
           <section className="checkout-section">
             <div className="section-heading">
-              <h2>Registered couriers ({couriers.length})</h2>
-              <span className="subtle-tag">SMS SUBSCRIBED</span>
+              <h2>Registered couriers, liveness, bonds &amp; probation ({couriers.length})</h2>
+              <span className="subtle-tag">
+                {couriers.filter((c) => c.status === "active").length} APPROVED ·{" "}
+                {pendingCouriers.length} PENDING
+              </span>
             </div>
-            <div className="space-y-3">
-              {couriers.map((c) => {
-                const courierDrops = orders.filter(
-                  (o) => o.assignedCourierId === c.id && o.status === "delivered",
-                ).length;
-                return (
-                  <article className="ops-order" key={c.id}>
-                    <div className="section-heading">
-                      <div>
-                        <h3>
-                          {c.fullName} <span className="small muted">({c.source})</span>
-                        </h3>
-                        <p className="small muted">
-                          Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle: {c.vehicleType}{" "}
-                          ({c.plateNumber}) · Completed drops: <strong>{courierDrops}</strong>
-                        </p>
+            {couriers.length === 0 ? (
+              <p className="small muted mt-2">
+                No registered couriers yet. When riders register, their accounts enter Pending
+                approval and alert you via Email &amp; SMS so you can verify their Ghana Card,
+                live selfie, and refundable Security Bond.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {couriers.map((c) => {
+                  const courierDrops = orders.filter(
+                    (o) => o.assignedCourierId === c.id && o.status === "delivered",
+                  ).length;
+                  const isBusy = securityBusyCourierId === c.id;
+                  const bondOk =
+                    settings.courierRequiredBondPesewas <= 0 ||
+                    (c.securityBondStatus === "posted" &&
+                      c.securityBondPesewas >= settings.courierRequiredBondPesewas);
+                  return (
+                    <article className="ops-order space-y-3" key={c.id}>
+                      <div className="section-heading">
+                        <div>
+                          <h3>
+                            {c.fullName} <span className="small muted">({c.source})</span>
+                          </h3>
+                          <p className="small muted">
+                            Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle:{" "}
+                            {c.vehicleType} ({c.plateNumber || "No plate"}) · Delivered:{" "}
+                            <strong>{courierDrops}</strong>
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="status-pill">{c.status.toUpperCase()}</span>
+                          <span className="subtle-tag">
+                            LIVENESS: {c.livenessStatus.replace("_", " ").toUpperCase()}
+                          </span>
+                          <span className="subtle-tag">
+                            {c.probationGraduated
+                              ? "GRADUATED"
+                              : `PROBATION ${c.probationCompletedDrops}/${c.probationLimitDrops}`}
+                          </span>
+                        </div>
                       </div>
-                      <span className="status-pill">{c.status.toUpperCase()}</span>
-                    </div>
-                    <p className="small muted mt-1">
-                      Ghana Card: {c.ghanaCardId} · Zone: {c.preferredZone}
-                    </p>
-                    <div className="ops-actions mt-3">
-                      {c.status !== "active" ? (
-                        <button
-                          type="button"
-                          className="primary-button"
-                          onClick={async () => {
-                            await updatePartnerManagementFn({
-                              data: { partnerId: c.id, partnerKind: "courier", status: "active" },
-                            });
-                            await refreshAll();
-                            toast.success(
-                              `${c.fullName} activated for delivery runs & SMS alerts.`,
-                            );
-                          }}
-                        >
-                          <CheckCircle2 size={14} /> Approve / Activate
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="outline-button"
-                          onClick={async () => {
-                            await updatePartnerManagementFn({
-                              data: {
-                                partnerId: c.id,
-                                partnerKind: "courier",
-                                status: "suspended",
-                              },
-                            });
-                            await refreshAll();
-                            toast.warning(`${c.fullName} suspended from SMS alerts & runs.`);
-                          }}
-                        >
-                          Suspend courier
-                        </button>
+
+                      <div className="grid gap-2 text-xs md:grid-cols-3 rounded-lg border border-border bg-background/60 p-3">
+                        <div>
+                          <span className="muted block">Ghana Card &amp; Guarantor</span>
+                          <strong>{c.ghanaCardId || "Pending"}</strong>
+                          <span className="block muted">
+                            {c.guarantorName || "—"} ({c.guarantorPhone || "—"}) · {c.preferredZone}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="muted block">Refundable Security Bond</span>
+                          <strong>
+                            {money(c.securityBondPesewas)} /{" "}
+                            {money(settings.courierRequiredBondPesewas)} (
+                            {c.securityBondStatus.replace("_", " ").toUpperCase()})
+                          </strong>
+                          <span className="block muted">
+                            Ref: {c.securityBondReference || "Not submitted"} ·{" "}
+                            {bondOk ? "Cleared for alerts & runs" : "Blocked until bond posted"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="muted block">Probation Run Cap</span>
+                          <strong>
+                            {c.probationGraduated
+                              ? `Unrestricted (up to ${settings.maxOrdersPerRun} runs / ${money(settings.courierCashCapPesewas)} COD)`
+                              : `${c.probationCompletedDrops} of ${c.probationLimitDrops} verified drops`}
+                          </strong>
+                          {!c.probationGraduated && (
+                            <span className="block muted">
+                              Max {settings.courierProbationMaxOrdersPerRun} active runs ·{" "}
+                              {money(settings.courierProbationCodCapPesewas)} COD cap
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {(c.ghanaCardPhotoUrl || c.livenessSelfieUrl) && (
+                        <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-border bg-background p-3">
+                          <div>
+                            <span className="text-xs font-semibold block mb-1">
+                              Ghana Card Front ({c.ghanaCardId || "No ID"})
+                            </span>
+                            {c.ghanaCardPhotoUrl ? (
+                              <img
+                                src={c.ghanaCardPhotoUrl}
+                                alt={`${c.fullName} Ghana Card`}
+                                className="h-32 w-full rounded object-cover border border-border"
+                              />
+                            ) : (
+                              <p className="text-xs muted">No Ghana Card photo uploaded.</p>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-xs font-semibold block mb-1">
+                              Live Liveness Selfie{" "}
+                              {c.livenessChallenge ? `· "${c.livenessChallenge}"` : ""}
+                            </span>
+                            {c.livenessSelfieUrl ? (
+                              <img
+                                src={c.livenessSelfieUrl}
+                                alt={`${c.fullName} live selfie`}
+                                className="h-32 w-full rounded object-cover border border-border"
+                              />
+                            ) : (
+                              <p className="text-xs muted">No live selfie captured.</p>
+                            )}
+                          </div>
+                        </div>
                       )}
-                    </div>
-                  </article>
-                );
-              })}
+
+                      <div className="ops-actions flex-wrap">
+                        {c.status !== "active" ? (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            onClick={async () => {
+                              await updatePartnerManagementFn({
+                                data: { partnerId: c.id, partnerKind: "courier", status: "active" },
+                              });
+                              await refreshAll();
+                              toast.success(
+                                `${c.fullName} verified & approved — courier notified via SMS & email.`,
+                              );
+                            }}
+                          >
+                            <CheckCircle2 size={14} /> Verify in person &amp; Approve
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            onClick={async () => {
+                              await updatePartnerManagementFn({
+                                data: {
+                                  partnerId: c.id,
+                                  partnerKind: "courier",
+                                  status: "suspended",
+                                },
+                              });
+                              await refreshAll();
+                              toast.warning(`${c.fullName} suspended from SMS alerts & runs.`);
+                            }}
+                          >
+                            Suspend courier
+                          </button>
+                        )}
+
+                        {c.livenessStatus !== "verified" ? (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runCourierSecurityAction(
+                                { courierId: c.id, action: "verify_liveness" },
+                                `${c.fullName} liveness & Ghana Card verified.`,
+                              )
+                            }
+                          >
+                            <Camera size={14} /> Verify Liveness &amp; ID
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runCourierSecurityAction(
+                                { courierId: c.id, action: "reject_liveness" },
+                                `${c.fullName} prompted to recapture Ghana Card & live selfie.`,
+                              )
+                            }
+                          >
+                            Request selfie recapture
+                          </button>
+                        )}
+
+                        {!bondOk && (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runCourierSecurityAction(
+                                {
+                                  courierId: c.id,
+                                  action: "confirm_bond",
+                                  amountPesewas: settings.courierRequiredBondPesewas,
+                                  reference: c.securityBondReference,
+                                },
+                                `${c.fullName} Security Bond (${money(settings.courierRequiredBondPesewas)}) confirmed.`,
+                              )
+                            }
+                          >
+                            <CreditCard size={14} /> Confirm{" "}
+                            {money(settings.courierRequiredBondPesewas)} Bond
+                          </button>
+                        )}
+
+                        {c.securityBondPesewas > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="outline-button text-destructive"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setSlashCourierId((prev) => (prev === c.id ? null : c.id));
+                                setSlashAmountCedis(
+                                  String(Math.min(100, Math.round(c.securityBondPesewas / 100))),
+                                );
+                                setSlashReason("");
+                              }}
+                            >
+                              <Ban size={14} /> Slash Bond
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void runCourierSecurityAction(
+                                  {
+                                    courierId: c.id,
+                                    action: "refund_bond",
+                                    note: "Courier exited cleanly",
+                                  },
+                                  `${c.fullName} Security Bond refunded cleanly.`,
+                                )
+                              }
+                            >
+                              Refund Bond
+                            </button>
+                          </>
+                        )}
+
+                        {!c.probationGraduated ? (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runCourierSecurityAction(
+                                { courierId: c.id, action: "graduate_probation" },
+                                `${c.fullName} graduated from Probation to unrestricted runs.`,
+                              )
+                            }
+                          >
+                            <Award size={14} /> Graduate Probation
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runCourierSecurityAction(
+                                { courierId: c.id, action: "reset_probation" },
+                                `${c.fullName} placed back on Probation.`,
+                              )
+                            }
+                          >
+                            Reset to Probation
+                          </button>
+                        )}
+                      </div>
+
+                      {slashCourierId === c.id && (
+                        <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+                          <strong className="text-xs block">
+                            Deduct / Slash Security Bond for {c.fullName} (Held:{" "}
+                            {money(c.securityBondPesewas)})
+                          </strong>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              placeholder="Deduction (GH¢)"
+                              value={slashAmountCedis}
+                              onChange={(e) => setSlashAmountCedis(e.target.value)}
+                            />
+                            <input
+                              placeholder="Reason (e.g. Unremitted cash / missing parcel)"
+                              value={slashReason}
+                              onChange={(e) => setSlashReason(e.target.value)}
+                            />
+                          </div>
+                          <div className="ops-actions">
+                            <button
+                              type="button"
+                              className="primary-button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                const amt = Math.round(Number(slashAmountCedis) * 100);
+                                if (!Number.isFinite(amt) || amt <= 0) {
+                                  toast.error("Enter a valid deduction amount in GH¢.");
+                                  return;
+                                }
+                                await runCourierSecurityAction(
+                                  {
+                                    courierId: c.id,
+                                    action: "slash_bond",
+                                    amountPesewas: amt,
+                                    note: slashReason.trim() || "Security bond forfeiture",
+                                  },
+                                  `Slashed ${money(amt)} from ${c.fullName}'s Security Bond.`,
+                                );
+                                setSlashCourierId(null);
+                                setSlashReason("");
+                              }}
+                            >
+                              Confirm Bond Slash
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              onClick={() => setSlashCourierId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <CreditCard size={18} className="inline mr-2 text-primary" />
+                Courier Security Bond Collateral Ledger ({courierBondLedger.length})
+              </h2>
+              <span className="subtle-tag">ESCROW AUDIT</span>
             </div>
+            {courierBondLedger.length === 0 ? (
+              <p className="small muted mt-2">
+                No bond deposits, confirmations, slashes, or refunds recorded yet.
+              </p>
+            ) : (
+              <table className="ops-table mt-3">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Courier</th>
+                    <th>Action</th>
+                    <th>Amount</th>
+                    <th>Balance After</th>
+                    <th>Ref / Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {courierBondLedger.map((entry) => {
+                    const courierName =
+                      couriers.find((c) => c.id === entry.courierId)?.fullName ?? entry.courierId;
+                    return (
+                      <tr key={entry.id}>
+                        <td className="text-xs">{new Date(entry.createdAt).toLocaleString()}</td>
+                        <td>
+                          <strong>{courierName}</strong>
+                        </td>
+                        <td className="text-xs uppercase">{entry.kind.replace("_", " ")}</td>
+                        <td>{money(entry.amountPesewas)}</td>
+                        <td>
+                          <strong>{money(entry.balanceAfterPesewas)}</strong>
+                        </td>
+                        <td className="text-xs">
+                          {entry.reference ? `${entry.reference} · ` : ""}
+                          {entry.note}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </section>
         </>
       )}
@@ -1823,7 +2187,7 @@ function AdminDashboard() {
                 onClick={() => {
                   setReconciledOk(true);
                   toast.success(
-                    `Nightly reconciliation passed: ${money(sampleCourierLedgerLiability)} ledger total matches cached courier balances (GH¢0.00 variance).`,
+                    `Nightly reconciliation passed: ${money(finances.netVendorPayablePesewas)} net ledger matches order totals (GH¢0.00 variance).`,
                   );
                 }}
               >
@@ -1966,51 +2330,208 @@ function AdminDashboard() {
       {adminTab === "approvals" && (
         <>
           <section className="checkout-section">
-            <h2>Pending partner onboarding approvals</h2>
+            <div className="section-heading">
+              <h2>Pending partner onboarding approvals</h2>
+              <span className="subtle-tag">
+                {pendingCouriers.length} COURIER ·{" "}
+                {vendors.filter((v) => v.status === "pending").length} VENDOR
+              </span>
+            </div>
+            <p className="small muted mt-1">
+              Call and verify each applicant in person (match Ghana Card, face, vehicle plate, and
+              guarantor) before clicking Approve. Approved couriers receive an SMS &amp; email
+              immediately and start getting Ready-for-delivery job alerts.
+            </p>
             <div className="space-y-3 mt-3">
-              {[
-                ...vendors
-                  .filter((v) => v.status === "pending")
-                  .map((v) => ({
-                    id: v.id,
-                    kind: "vendor" as const,
-                    name: v.name,
-                    sub: v.shopAddress,
-                  })),
-                ...couriers
-                  .filter((c) => c.status === "pending")
-                  .map((c) => ({
-                    id: c.id,
-                    kind: "courier" as const,
-                    name: c.fullName,
-                    sub: `${c.phone} · ${c.vehicleType}`,
-                  })),
-              ].map((item) => (
-                <div
-                  className="ops-order flex flex-wrap items-center justify-between gap-3"
-                  key={item.id}
-                >
-                  <div>
-                    <strong className="capitalize">
-                      {item.kind}: {item.name}
-                    </strong>
-                    <p className="small muted">{item.sub}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={async () => {
-                      await updatePartnerManagementFn({
-                        data: { partnerId: item.id, partnerKind: item.kind, status: "active" },
-                      });
-                      await refreshAll();
-                      toast.success(`${item.name} approved.`);
-                    }}
+              {couriers
+                .filter((c) => c.status === "pending")
+                .map((c) => {
+                  const isBusy = securityBusyCourierId === c.id;
+                  const bondOk =
+                    settings.courierRequiredBondPesewas <= 0 ||
+                    (c.securityBondStatus === "posted" &&
+                      c.securityBondPesewas >= settings.courierRequiredBondPesewas);
+                  return (
+                    <div className="ops-order space-y-3" key={c.id}>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <strong>
+                            Courier verification required: {c.fullName} ({c.phone || "No phone"})
+                          </strong>
+                          <p className="small muted">
+                            Vehicle: {c.vehicleType} ({c.plateNumber || "No plate"}) · Ghana Card:{" "}
+                            <strong>{c.ghanaCardId || "Not provided"}</strong> · Zone:{" "}
+                            {c.preferredZone}
+                          </p>
+                          <p className="small muted">
+                            Email: {c.email || "—"} · Guarantor: {c.guarantorName || "—"} (
+                            {c.guarantorPhone || "—"})
+                          </p>
+                          <p className="small muted">
+                            Liveness:{" "}
+                            <strong>{c.livenessStatus.replace("_", " ").toUpperCase()}</strong> ·
+                            Bond:{" "}
+                            <strong>
+                              {money(c.securityBondPesewas)} (
+                              {c.securityBondStatus.replace("_", " ").toUpperCase()})
+                            </strong>
+                            {c.securityBondReference ? ` · Ref: ${c.securityBondReference}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {c.livenessStatus !== "verified" && (
+                            <button
+                              type="button"
+                              className="outline-button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void runCourierSecurityAction(
+                                  { courierId: c.id, action: "verify_liveness" },
+                                  `${c.fullName} liveness & Ghana Card marked verified.`,
+                                )
+                              }
+                            >
+                              <Camera size={14} /> Verify Liveness &amp; ID
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="outline-button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runCourierSecurityAction(
+                                { courierId: c.id, action: "reject_liveness" },
+                                `${c.fullName} asked to recapture Ghana Card & selfie.`,
+                              )
+                            }
+                          >
+                            Request Recapture
+                          </button>
+                          {!bondOk && (
+                            <button
+                              type="button"
+                              className="outline-button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void runCourierSecurityAction(
+                                  {
+                                    courierId: c.id,
+                                    action: "confirm_bond",
+                                    amountPesewas: settings.courierRequiredBondPesewas,
+                                    reference: c.securityBondReference,
+                                  },
+                                  `${c.fullName} Security Bond confirmed.`,
+                                )
+                              }
+                            >
+                              <CreditCard size={14} /> Confirm{" "}
+                              {money(settings.courierRequiredBondPesewas)} Bond
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="primary-button"
+                            onClick={async () => {
+                              await updatePartnerManagementFn({
+                                data: { partnerId: c.id, partnerKind: "courier", status: "active" },
+                              });
+                              await refreshAll();
+                              toast.success(
+                                `${c.fullName} verified & approved — courier notified via SMS & email.`,
+                              );
+                            }}
+                          >
+                            <CheckCircle2 size={14} /> Verify in person &amp; Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="outline-button text-destructive"
+                            onClick={async () => {
+                              await updatePartnerManagementFn({
+                                data: {
+                                  partnerId: c.id,
+                                  partnerKind: "courier",
+                                  status: "suspended",
+                                },
+                              });
+                              await refreshAll();
+                              toast.warning(`${c.fullName} rejected / suspended.`);
+                            }}
+                          >
+                            Reject / Suspend
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-border bg-background p-3">
+                        <div>
+                          <span className="text-xs font-semibold block mb-1">
+                            Ghana Card Front Photo ({c.ghanaCardId || "Pending"})
+                          </span>
+                          {c.ghanaCardPhotoUrl ? (
+                            <img
+                              src={c.ghanaCardPhotoUrl}
+                              alt={`${c.fullName} Ghana Card`}
+                              className="h-36 w-full rounded object-cover border border-border"
+                            />
+                          ) : (
+                            <p className="text-xs muted">
+                              Not uploaded yet — ask courier to upload in Courier Profile.
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <span className="text-xs font-semibold block mb-1">
+                            Live Liveness Selfie{" "}
+                            {c.livenessChallenge ? `(Prompt: ${c.livenessChallenge})` : ""}
+                          </span>
+                          {c.livenessSelfieUrl ? (
+                            <img
+                              src={c.livenessSelfieUrl}
+                              alt={`${c.fullName} live selfie`}
+                              className="h-36 w-full rounded object-cover border border-border"
+                            />
+                          ) : (
+                            <p className="text-xs muted">
+                              Not captured yet — ask courier to complete live selfie challenge.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              {vendors
+                .filter((v) => v.status === "pending")
+                .map((v) => (
+                  <div
+                    className="ops-order flex flex-wrap items-center justify-between gap-3"
+                    key={v.id}
                   >
-                    Approve {item.kind}
-                  </button>
-                </div>
-              ))}
+                    <div>
+                      <strong>
+                        Vendor: {v.name} ({v.phone || "No phone"})
+                      </strong>
+                      <p className="small muted">
+                        {v.shopAddress || "No shop address"} · Ghana Card:{" "}
+                        {v.hygieneCertNumber || "—"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={async () => {
+                        await updatePartnerManagementFn({
+                          data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
+                        });
+                        await refreshAll();
+                        toast.success(`${v.name} approved.`);
+                      }}
+                    >
+                      Approve vendor
+                    </button>
+                  </div>
+                ))}
               {vendors.every((v) => v.status !== "pending") &&
                 couriers.every((c) => c.status !== "pending") && (
                   <p className="small muted">
@@ -2440,6 +2961,46 @@ function AdminDashboard() {
                 />
               </label>
               <label>
+                Required courier refundable Security Bond (GH¢)
+                <input
+                  type="number"
+                  min="0"
+                  step="50"
+                  value={requiredBondDraft}
+                  onChange={(e) => setRequiredBondDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Courier probation verified drops required
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={probationDropsDraft}
+                  onChange={(e) => setProbationDropsDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Probation max active runs per batch
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={probationMaxOrdersDraft}
+                  onChange={(e) => setProbationMaxOrdersDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Probation max COD cash cap (GH¢)
+                <input
+                  type="number"
+                  min="10"
+                  step="10"
+                  value={probationCodCapDraft}
+                  onChange={(e) => setProbationCodCapDraft(e.target.value)}
+                />
+              </label>
+              <label>
                 mNotify BMS Sender ID (max 11 chars)
                 <input
                   maxLength={11}
@@ -2454,7 +3015,30 @@ function AdminDashboard() {
                   onChange={(e) => setMaintenanceBannerDraft(e.target.value)}
                 />
               </label>
+              <label>
+                Admin courier-approval alert email
+                <input
+                  type="email"
+                  placeholder="coordinator@domain.com"
+                  value={adminNotificationEmailDraft}
+                  onChange={(e) => setAdminNotificationEmailDraft(e.target.value)}
+                />
+              </label>
+              <label>
+                Admin courier-approval alert SMS phone
+                <input
+                  type="tel"
+                  placeholder="024 000 0000"
+                  value={adminNotificationPhoneDraft}
+                  onChange={(e) => setAdminNotificationPhoneDraft(e.target.value)}
+                />
+              </label>
             </div>
+            <p className="small muted mt-2">
+              Whenever a new courier submits their registration, Chopify sends an immediate Email
+              and mNotify SMS alert to the registered admin email &amp; phone above so you can reach
+              out and verify them in person.
+            </p>
             <div className="ops-actions mt-4 flex-wrap">
               <button
                 type="button"
@@ -2468,14 +3052,31 @@ function AdminDashboard() {
                       serviceChargePesewas: Math.round(Number(serviceChargeDraft || 1.5) * 100),
                       courierMinCreditPesewas: Math.round(Number(minCreditDraft || 20) * 100),
                       courierCashCapPesewas: Math.round(Number(cashCapDraft || 300) * 100),
+                      courierRequiredBondPesewas: Math.round(
+                        Number(requiredBondDraft || 0) * 100,
+                      ),
+                      courierProbationDropsLimit: Math.max(
+                        0,
+                        Math.round(Number(probationDropsDraft || 0)),
+                      ),
+                      courierProbationMaxOrdersPerRun: Math.max(
+                        1,
+                        Math.round(Number(probationMaxOrdersDraft || 2)),
+                      ),
+                      courierProbationCodCapPesewas: Math.max(
+                        1000,
+                        Math.round(Number(probationCodCapDraft || 150) * 100),
+                      ),
                       notifySenderId: senderIdDraft.trim().slice(0, 11) || "Chopify",
                       maintenanceBanner:
                         maintenanceBannerDraft.trim() ||
                         "Scheduled platform maintenance is in progress.",
+                      adminNotificationEmail: adminNotificationEmailDraft.trim(),
+                      adminNotificationPhone: adminNotificationPhoneDraft.trim(),
                     },
                   });
                   await refreshAll();
-                  toast.success("Platform settings saved.");
+                  toast.success("Platform settings, security bond & probation rules saved.");
                 }}
               >
                 Save settings

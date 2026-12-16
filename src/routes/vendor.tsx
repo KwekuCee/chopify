@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useSuspenseQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Clock3,
   CheckCircle2,
@@ -18,19 +18,34 @@ import {
   PauseCircle,
   PlayCircle,
   Search,
+  Mail,
+  Upload,
+  CalendarDays,
+  X,
+  BellRing,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import {
+  ALL_WEEKDAYS,
   BRAND_NAME,
   catalogOptions,
   getCutOffCountdown,
+  getGhanaWeekdayKey,
   getVendorMenuMode,
   getVendorMomoNumber,
+  getWeekdayLabel,
+  isItemScheduledForDay,
   pageHead,
   PILOT_SITE,
+  resolveDishImage,
   setVendorMenuMode,
   SLOT_CUTOFF_LABEL,
   SLOT_HANDOVER_LABEL,
+  WEEKDAYS,
+  WORKING_WEEKDAYS,
   type VendorMenuMode,
+  type WeekdayKey,
 } from "@/lib/catalog";
 import { commission, isPriceParityWarning, money } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
@@ -44,9 +59,12 @@ import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   createVendorMenuItemFn,
   getVendorPortalDataFn,
+  sendVendorA6TicketEmailFn,
   toggleVendorOwnOpenStatusFn,
   updateVendorConnectedOrderFn,
   updateVendorMenuItemFn,
+  updateVendorMenuScheduleFn,
+  uploadVendorDishImageFn,
 } from "@/lib/ops.functions";
 import type { ConnectedOrderStatus } from "@/lib/ops-types";
 import { toast } from "sonner";
@@ -60,6 +78,7 @@ type BatchOrder = {
   orderNumber: string;
   vendorId: string;
   customerLabel: string;
+  customerEmailRegistered?: boolean | undefined;
   dropPoint?: string;
   assignedCourierName?: string | null;
   assignedCourierPhone?: string | null;
@@ -70,99 +89,99 @@ type BatchOrder = {
   vendorCashSettled?: boolean;
   notes: string;
   status: VendorOrderStatus;
-  source: "connected" | "live_preview" | "sample";
+  source: "connected" | "live_preview";
 };
 
-const INITIAL_SAMPLE_ORDERS: BatchOrder[] = [
-  {
-    id: "sample-1042",
-    orderNumber: "CH-1042",
-    vendorId: "efua",
-    customerLabel: "Ama · Committee Clerk",
-    dropPoint: PILOT_SITE,
-    items: [
-      { id: "jollof", name: "Jollof & grilled chicken", quantity: 2, price_pesewas: 4000 },
-      { id: "plantain", name: "Jollof & plantain", quantity: 1, price_pesewas: 3000 },
-    ],
-    foodTotalPesewas: 11000,
-    paymentMode: "momo",
-    momoConfirmed: false,
-    vendorCashSettled: true,
-    notes: "Less pepper on one jollof please.",
-    status: "awaiting_payment",
-    source: "sample",
-  },
-  {
-    id: "sample-1043",
-    orderNumber: "CH-1043",
-    vendorId: "efua",
-    customerLabel: "Kofi · MP Aide",
-    dropPoint: PILOT_SITE,
-    items: [{ id: "jollof", name: "Jollof & grilled chicken", quantity: 1, price_pesewas: 4000 }],
-    foodTotalPesewas: 4000,
-    paymentMode: "momo",
-    momoConfirmed: true,
-    vendorCashSettled: true,
-    notes: "",
-    status: "accepted",
-    source: "sample",
-  },
-  {
-    id: "sample-1044",
-    orderNumber: "CH-1044",
-    vendorId: "waakye",
-    customerLabel: "Esi · Hansard",
-    dropPoint: "Office · Job 600, 4th Floor, Room 412",
-    items: [
-      { id: "waakye-special", name: "Waakye special", quantity: 2, price_pesewas: 3500 },
-      { id: "waakye-egg", name: "Waakye & egg", quantity: 1, price_pesewas: 2500 },
-    ],
-    foodTotalPesewas: 9500,
-    paymentMode: "cash",
-    momoConfirmed: true,
-    vendorCashSettled: false,
-    notes: "Extra shito on the side.",
-    status: "preparing",
-    source: "sample",
-  },
-  {
-    id: "sample-1045",
-    orderNumber: "CH-1045",
-    vendorId: "mama",
-    customerLabel: "Kwame · Research",
-    dropPoint: PILOT_SITE,
-    items: [{ id: "fufu", name: "Fufu & light soup", quantity: 2, price_pesewas: 4500 }],
-    foodTotalPesewas: 9000,
-    paymentMode: "momo",
-    momoConfirmed: true,
-    vendorCashSettled: true,
-    notes: "",
-    status: "ready",
-    source: "sample",
-  },
-  {
-    id: "sample-1046",
-    orderNumber: "CH-1046",
-    vendorId: "grill",
-    customerLabel: "Abena · Legal",
-    dropPoint: PILOT_SITE,
-    items: [{ id: "banku", name: "Banku & grilled tilapia", quantity: 1, price_pesewas: 5500 }],
-    foodTotalPesewas: 5500,
-    paymentMode: "cash",
-    momoConfirmed: true,
-    vendorCashSettled: false,
-    notes: "Extra green pepper.",
-    status: "placed",
-    source: "sample",
-  },
-];
+function getWebAudioConstructor(): typeof AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  return w.AudioContext ?? w.webkitAudioContext ?? null;
+}
+
+async function playLoudOrderAlertChime(existingCtx?: AudioContext | null): Promise<{
+  played: boolean;
+  ctx: AudioContext | null;
+}> {
+  const Ctx = getWebAudioConstructor();
+  if (!Ctx) return { played: false, ctx: null };
+  try {
+    const ctx = existingCtx ?? new Ctx();
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+    if (ctx.state !== "running") {
+      return { played: false, ctx };
+    }
+
+    const now = ctx.currentTime;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-12, now);
+    compressor.knee.setValueAtTime(10, now);
+    compressor.ratio.setValueAtTime(8, now);
+    compressor.connect(ctx.destination);
+
+    // Distinct loud kitchen chime: rising triad + sharp attention double-bell
+    const notes = [
+      { freq: 880, start: 0.0, dur: 0.16, gain: 0.55 },
+      { freq: 1174.66, start: 0.16, dur: 0.16, gain: 0.6 },
+      { freq: 1567.98, start: 0.32, dur: 0.28, gain: 0.7 },
+      { freq: 1567.98, start: 0.68, dur: 0.34, gain: 0.75 },
+    ];
+
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const subOsc = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(n.freq, now + n.start);
+      subOsc.type = "sine";
+      subOsc.frequency.setValueAtTime(n.freq * 2, now + n.start);
+
+      gainNode.gain.setValueAtTime(0.001, now + n.start);
+      gainNode.gain.exponentialRampToValueAtTime(n.gain, now + n.start + 0.015);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
+
+      osc.connect(gainNode);
+      subOsc.connect(gainNode);
+      gainNode.connect(compressor);
+
+      osc.start(now + n.start);
+      subOsc.start(now + n.start);
+      osc.stop(now + n.start + n.dur + 0.02);
+      subOsc.stop(now + n.start + n.dur + 0.02);
+    }
+
+    return { played: true, ctx };
+  } catch {
+    return { played: false, ctx: existingCtx ?? null };
+  }
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Could not read selected image."));
+      }
+    };
+    reader.onerror = () => reject(new Error("Could not read selected image."));
+    reader.readAsDataURL(file);
+  });
+}
 
 export const Route = createFileRoute("/vendor")({
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
     pageHead(
       "Vendor kitchen portal",
-      "Manage incoming lunch batch orders, shop profile & Google Maps pin, prep counts, and weekly commission statements.",
+      "Manage incoming lunch batch orders, shop profile & location autocomplete, weekly/daily menus, A6 tickets, and weekly commission statements.",
     ),
   component: VendorPortal,
 });
@@ -170,20 +189,38 @@ export const Route = createFileRoute("/vendor")({
 function VendorPortal() {
   const { data: catalog } = useSuspenseQuery(catalogOptions);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const {
     user,
     account,
     openAuthForRole,
     updateAccountProfile,
+    signOutSession,
     vendorTab: tab,
     setVendorTab: setTab,
   } = useChopGate();
-  const [selectedVendorId, setSelectedVendorId] = useState(() =>
-    account?.role === "vendor" ? account.id : (catalog.vendors[0]?.id ?? "efua"),
-  );
-  const [vendorManuallyChosen, setVendorManuallyChosen] = useState(false);
-  const isIncompleteVendor = account?.role === "vendor" && !account.profileCompleted;
+
+  const isSignedInVendor = account?.role === "vendor";
+  const wasSignedInVendorRef = useRef(isSignedInVendor);
+
+  useEffect(() => {
+    if (isSignedInVendor) {
+      wasSignedInVendorRef.current = true;
+    } else if (wasSignedInVendorRef.current) {
+      wasSignedInVendorRef.current = false;
+      void navigate({ to: "/" });
+    }
+  }, [isSignedInVendor, navigate]);
+
+  const vendorId = isSignedInVendor ? account.id : "";
+  const isIncompleteVendor = isSignedInVendor && !account.profileCompleted;
+
   const [showTicket, setShowTicket] = useState(false);
+  const [ticketOrderId, setTicketOrderId] = useState<string | null>(null);
+  const [customerEmailOrderId, setCustomerEmailOrderId] = useState<string>("");
+  const [emailingTicketTo, setEmailingTicketTo] = useState<"vendor" | "customer" | null>(null);
+  const pendingPrintRef = useRef(false);
+
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
   const [statusOverrides, setStatusOverrides] = useState<Record<string, VendorOrderStatus>>({});
   const [confirmedMomoIds, setConfirmedMomoIds] = useState<Record<string, boolean>>({});
@@ -191,13 +228,35 @@ function VendorPortal() {
   const [orderFilter, setOrderFilter] = useState<"all" | "action" | "cooking" | "ready">("all");
   const [orderQuery, setOrderQuery] = useState("");
   const [statementPaid, setStatementPaid] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [audioBlockedNotice, setAudioBlockedNotice] = useState(false);
+  const [unacknowledgedOrderAlert, setUnacknowledgedOrderAlert] = useState<string | null>(null);
+  const seenIncomingOrderIdsRef = useRef<Set<string> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [menuMode, setMenuMode] = useState<VendorMenuMode>(() =>
-    getVendorMenuMode(selectedVendorId),
+    vendorId
+      ? (account?.vendorProfile?.menuMode ?? getVendorMenuMode(vendorId, catalog.vendorSchedules))
+      : "daily",
   );
+  const [savingMenuMode, setSavingMenuMode] = useState(false);
+
+  // Add dish state
   const [newItemName, setNewItemName] = useState("");
   const [newItemPrice, setNewItemPrice] = useState("");
+  const [newItemCategory, setNewItemCategory] = useState("Local dishes");
+  const [newItemDescription, setNewItemDescription] = useState("");
+  const [newItemDays, setNewItemDays] = useState<WeekdayKey[]>(WORKING_WEEKDAYS);
+  const [newItemImageUrl, setNewItemImageUrl] = useState("");
+  const [newItemImageName, setNewItemImageName] = useState("");
+  const [uploadingNewImage, setUploadingNewImage] = useState(false);
+  const [creatingDish, setCreatingDish] = useState(false);
+
+  // Per-dish edits
   const [slotCapacity, setSlotCapacity] = useState<Record<string, number>>({});
+  const [itemDayDrafts, setItemDayDrafts] = useState<Record<string, WeekdayKey[]>>({});
+  const [savingItemDaysId, setSavingItemDaysId] = useState<string | null>(null);
+  const [uploadingDishImageId, setUploadingDishImageId] = useState<string | null>(null);
 
   // Vendor onboarding & shop location state
   const [fullName, setFullName] = useState(account?.fullName ?? "");
@@ -254,6 +313,9 @@ function VendorPortal() {
       setMomoNumber(account.vendorProfile.momoNumber);
       setMomoAccountName(account.vendorProfile.momoAccountName);
       setShopMenuMode(account.vendorProfile.menuMode);
+      setMenuMode(
+        catalog.vendorSchedules?.[account.id] ?? account.vendorProfile.menuMode ?? "daily",
+      );
       setDailyCapacity(account.vendorProfile.dailyCapacity);
       setOpeningHours(account.vendorProfile.openingHours);
       setGhanaCardId(account.vendorProfile.ghanaCardId);
@@ -267,25 +329,37 @@ function VendorPortal() {
         lng: account.vendorProfile.shopLng,
       });
     }
-  }, [account, setTab]);
+  }, [account, catalog.vendorSchedules, setTab]);
 
   useEffect(() => {
-    if (
-      account?.role === "vendor" &&
-      !vendorManuallyChosen &&
-      catalog.vendors.some((v) => v.id === account.id)
-    ) {
-      setSelectedVendorId(account.id);
+    if (vendorId) {
+      setMenuMode(
+        catalog.vendorSchedules?.[vendorId] ??
+          account?.vendorProfile?.menuMode ??
+          getVendorMenuMode(vendorId, catalog.vendorSchedules),
+      );
     }
-  }, [account, catalog.vendors, vendorManuallyChosen]);
+  }, [vendorId, catalog.vendorSchedules, account?.vendorProfile?.menuMode]);
 
   useEffect(() => {
-    setMenuMode(getVendorMenuMode(selectedVendorId));
-  }, [selectedVendorId]);
+    const timer = setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!showTicket || !pendingPrintRef.current) return;
+    pendingPrintRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [showTicket, ticketOrderId]);
 
   const { data: userOrders } = useQuery({
     queryKey: ["orders", user?.id],
-    enabled: !!user,
+    enabled: !!user && isSignedInVendor,
     queryFn: async () => {
       const result = await supabase
         .from("preview_orders")
@@ -298,31 +372,132 @@ function VendorPortal() {
   });
 
   const { data: vendorPortalData } = useQuery({
-    queryKey: ["vendor-portal-data", account?.id ?? "guest"],
-    enabled: account?.role === "vendor",
+    queryKey: ["vendor-portal-data", vendorId || "guest"],
+    enabled: isSignedInVendor,
     queryFn: () => getVendorPortalDataFn(),
-    refetchInterval: 10_000,
+    refetchInterval: 5_000,
   });
 
-  useEffect(() => {
-    const timer = setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+  const triggerVendorChime = async () => {
+    const res = await playLoudOrderAlertChime(audioCtxRef.current);
+    if (res.ctx) {
+      audioCtxRef.current = res.ctx;
+    }
+    setAudioBlockedNotice(!res.played);
+    return res.played;
+  };
 
-  const vendor = catalog.vendors.find((v) => v.id === selectedVendorId) ?? catalog.vendors[0];
-  const mergedVendorRecord = vendorPortalData?.vendors.find((v) => v.id === selectedVendorId);
+  useEffect(() => {
+    if (!isSignedInVendor || !vendorId || !vendorPortalData) return;
+    const incoming = (vendorPortalData.orders ?? []).filter(
+      (o) => o.vendorId === vendorId && (o.status === "placed" || o.status === "awaiting_payment"),
+    );
+
+    if (seenIncomingOrderIdsRef.current === null) {
+      seenIncomingOrderIdsRef.current = new Set(incoming.map((o) => o.id));
+      return;
+    }
+
+    const newlyArrived = incoming.filter((o) => !seenIncomingOrderIdsRef.current!.has(o.id));
+    if (newlyArrived.length > 0) {
+      for (const o of newlyArrived) {
+        seenIncomingOrderIdsRef.current.add(o.id);
+      }
+      const latest = newlyArrived[0]!;
+      setUnacknowledgedOrderAlert(
+        `${latest.orderNumber} from ${latest.customerName} (${money(latest.foodTotalPesewas)})`,
+      );
+      toast.info(`New order received: ${latest.orderNumber} · ${latest.customerName}`, {
+        duration: 8000,
+      });
+      if (soundEnabled) {
+        void triggerVendorChime();
+      }
+    }
+  }, [isSignedInVendor, vendorId, vendorPortalData, soundEnabled]);
+
+  // Strict Vendor Auth Gate — never expose vendor menu/orders/controls when logged out
+  if (!isSignedInVendor) {
+    return (
+      <div className="simple-page dashboard-page dashboard-vendor">
+        <DashboardHero
+          tone="vendor"
+          icon={Store}
+          eyebrow="VENDOR PORTAL · SIGN IN REQUIRED"
+          title="Vendor Kitchen Portal"
+          description="Sign in with your vendor account to manage your kitchen menu, daily or weekly schedule, incoming orders, A6 bag tickets, and shop location."
+        />
+
+        <section className="checkout-section mt-6">
+          <div className="section-heading">
+            <h2>
+              <Store size={18} className="inline mr-2 text-primary" />
+              {account ? `Signed in as ${account.role}` : "Sign in to manage your kitchen"}
+            </h2>
+            <span className="subtle-tag">PRIVATE KITCHEN WORKSPACE</span>
+          </div>
+          <p className="small muted mb-4">
+            {account
+              ? `You are currently signed in as a ${account.role}. Sign out or switch to a Vendor account to access kitchen controls.`
+              : "Vendor menus, orders, and payouts are only accessible after signing in to your kitchen account."}
+          </p>
+          <div className="ops-actions">
+            {account ? (
+              <button
+                type="button"
+                className="outline-button"
+                onClick={async () => {
+                  await signOutSession();
+                  openAuthForRole("vendor", "signin");
+                }}
+              >
+                Switch to Vendor account
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => openAuthForRole("vendor", "signin")}
+                >
+                  Sign in as Vendor
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => openAuthForRole("vendor", "register")}
+                >
+                  Register kitchen
+                </button>
+              </>
+            )}
+            <Link to="/" className="outline-button">
+              Back to home
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const vendor = catalog.vendors.find((v) => v.id === vendorId);
+  const mergedVendorRecord = vendorPortalData?.vendors.find((v) => v.id === vendorId);
   const vendorIsActive = mergedVendorRecord ? mergedVendorRecord.status === "active" : true;
-  const vendorSettlement = vendorPortalData?.vendorSettlements[selectedVendorId];
-  const vendorItems = catalog.items.filter((item) => item.vendor_id === selectedVendorId);
-  const vendorMomo = getVendorMomoNumber(selectedVendorId);
+  const vendorSettlement = vendorPortalData?.vendorSettlements[vendorId];
+  const vendorItems = catalog.items.filter((item) => item.vendor_id === vendorId);
+  const vendorMomo = account.vendorProfile?.momoNumber || getVendorMomoNumber(vendorId);
+  const kitchenTitle =
+    account.vendorProfile?.shopName || vendor?.name || account.fullName || "Kitchen portal";
+  const todayKey = getGhanaWeekdayKey();
 
   const connectedVendorOrders: BatchOrder[] = (vendorPortalData?.orders ?? [])
-    .filter((o) => o.vendorId === selectedVendorId)
+    .filter((o) => o.vendorId === vendorId)
     .map((o) => ({
       id: o.id,
       orderNumber: o.orderNumber,
       vendorId: o.vendorId,
       customerLabel: `${o.customerName}${o.deliveryContactPhone ? ` · ${o.deliveryContactPhone}` : ""}`,
+      customerEmailRegistered: Boolean(o.customerEmailRegistered),
       dropPoint: o.dropPoint,
       assignedCourierName: o.assignedCourierName,
       assignedCourierPhone: o.assignedCourierPhone,
@@ -349,7 +524,7 @@ function VendorPortal() {
   const liveOrders: BatchOrder[] = (userOrders ?? [])
     .filter(
       (o) =>
-        o.vendor_id === selectedVendorId &&
+        o.vendor_id === vendorId &&
         !connectedVendorOrders.some((co) => co.orderNumber === o.order_number),
     )
     .map((o) => ({
@@ -367,17 +542,11 @@ function VendorPortal() {
       source: "live_preview",
     }));
 
-  const sampleOrders = INITIAL_SAMPLE_ORDERS.filter((o) => o.vendorId === selectedVendorId).map(
-    (o) => ({
-      ...o,
-      momoConfirmed: o.momoConfirmed || Boolean(confirmedMomoIds[o.id]),
-      vendorCashSettled: o.vendorCashSettled || Boolean(settledCashIds[o.id]),
-      status: statusOverrides[o.id] ?? o.status,
-    }),
-  );
-
-  const batchOrders = [...connectedVendorOrders, ...liveOrders, ...sampleOrders];
+  const batchOrders = [...connectedVendorOrders, ...liveOrders];
   const activeBatchOrders = batchOrders.filter((o) => o.status !== "rejected");
+  const ticketOrders = ticketOrderId
+    ? activeBatchOrders.filter((o) => o.id === ticketOrderId)
+    : activeBatchOrders;
 
   const filteredBatchOrders = batchOrders.filter((o) => {
     const matchesSearch =
@@ -414,12 +583,149 @@ function VendorPortal() {
   }
 
   const rateBps = mergedVendorRecord?.commissionBps ?? vendor?.commission_bps ?? 1000;
-  const weeklyOrdersCount = activeBatchOrders.length + 12;
+  const weeklyOrdersCount = activeBatchOrders.length;
   const batchFoodPesewas = activeBatchOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
-  const priorWeekSampleFoodPesewas = 48000;
-  const weeklyFoodPesewas = batchFoodPesewas + priorWeekSampleFoodPesewas;
+  const weeklyFoodPesewas = batchFoodPesewas;
   const weeklyCommissionPesewas = commission(weeklyFoodPesewas, rateBps);
   const isPaidStatement = statementPaid || vendorSettlement?.status === "paid";
+
+  const openAndPrintA6Ticket = (singleOrderId: string | null) => {
+    pendingPrintRef.current = true;
+    setTicketOrderId(singleOrderId);
+    if (singleOrderId) {
+      setCustomerEmailOrderId(singleOrderId);
+    }
+    setShowTicket(true);
+  };
+
+  const handleEmailA6Ticket = async (recipientType: "vendor" | "customer") => {
+    const targetCustomerOrder =
+      ticketOrders.length === 1
+        ? ticketOrders[0]
+        : (ticketOrders.find((o) => o.id === customerEmailOrderId) ??
+          ticketOrders.find((o) => o.source === "connected" && o.customerEmailRegistered) ??
+          ticketOrders.find((o) => o.source === "connected"));
+
+    if (recipientType === "customer" && !targetCustomerOrder) {
+      toast.error("Select a customer order to email its A6 ticket.");
+      return;
+    }
+
+    const targetOrderId =
+      recipientType === "customer" ? targetCustomerOrder?.id : (ticketOrderId ?? undefined);
+
+    setEmailingTicketTo(recipientType);
+    try {
+      const res = await sendVendorA6TicketEmailFn({
+        data: {
+          vendorId,
+          recipientType,
+          ...(targetOrderId ? { orderId: targetOrderId } : {}),
+          fallbackOrders: ticketOrders.map((o) => ({
+            orderNumber: o.orderNumber,
+            customerLabel: o.customerLabel,
+            dropPoint: o.dropPoint || PILOT_SITE,
+            itemsSummary: o.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+            notes: o.notes,
+            paymentSummary:
+              o.paymentMode === "momo"
+                ? o.momoConfirmed
+                  ? "MoMo Paid"
+                  : "MoMo Pending"
+                : "Cash on delivery",
+            foodTotalPesewas: o.foodTotalPesewas,
+          })),
+        },
+      });
+      if (res.sent) {
+        toast.success(`A6 ticket emailed to ${res.to}.`);
+      } else {
+        toast.info(res.message);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not email A6 ticket.");
+    } finally {
+      setEmailingTicketTo(null);
+    }
+  };
+
+  const handleMenuModeSwitch = async (nextMode: VendorMenuMode) => {
+    setSavingMenuMode(true);
+    setMenuMode(nextMode);
+    setShopMenuMode(nextMode);
+    setVendorMenuMode(vendorId, nextMode);
+    try {
+      const res = await updateVendorMenuScheduleFn({
+        data: { vendorId, menuMode: nextMode },
+      });
+      if (res.account) {
+        updateAccountProfile(res.account);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+      ]);
+      toast.success(
+        nextMode === "daily"
+          ? "One-time / Daily menu active — customers see Today's menu."
+          : `Weekly menu active — customers only see dishes scheduled for ${getWeekdayLabel(todayKey)}.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update menu schedule.");
+    } finally {
+      setSavingMenuMode(false);
+    }
+  };
+
+  const handleUploadNewDishPhoto = async (file: File) => {
+    setUploadingNewImage(true);
+    try {
+      const base64Data = await readFileAsBase64(file);
+      const res = await uploadVendorDishImageFn({
+        data: {
+          vendorId,
+          fileName: file.name,
+          contentType: file.type || "image/jpeg",
+          base64Data,
+        },
+      });
+      setNewItemImageUrl(res.imageUrl);
+      setNewItemImageName(file.name);
+      toast.success(
+        res.storage === "supabase"
+          ? "Dish photo uploaded to Supabase bucket."
+          : "Dish photo attached.",
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not upload dish photo.");
+    } finally {
+      setUploadingNewImage(false);
+    }
+  };
+
+  const handleReplaceDishPhoto = async (itemId: string, itemName: string, file: File) => {
+    setUploadingDishImageId(itemId);
+    try {
+      const base64Data = await readFileAsBase64(file);
+      const uploaded = await uploadVendorDishImageFn({
+        data: {
+          vendorId,
+          fileName: file.name,
+          contentType: file.type || "image/jpeg",
+          base64Data,
+        },
+      });
+      await updateVendorMenuItemFn({
+        data: { itemId, imageKey: uploaded.imageUrl },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      toast.success(`Updated photo for ${itemName}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update dish photo.");
+    } finally {
+      setUploadingDishImageId(null);
+    }
+  };
 
   const updateOrderStatus = async (order: BatchOrder, next: VendorOrderStatus, label: string) => {
     setStatusOverrides((prev) => ({ ...prev, [order.id]: next }));
@@ -482,11 +788,6 @@ function VendorPortal() {
   };
 
   const toggleItemAvailability = async (itemId: string, nextAvailable: boolean, name: string) => {
-    if (!account) {
-      toast.error("Sign in as a Vendor to update menu items.");
-      openAuthForRole("vendor", "signin");
-      return;
-    }
     try {
       await updateVendorMenuItemFn({
         data: { itemId, available: nextAvailable },
@@ -499,11 +800,6 @@ function VendorPortal() {
   };
 
   const updateItemPrice = async (itemId: string, oldPricePesewas: number, name: string) => {
-    if (!account) {
-      toast.error("Sign in as a Vendor to update menu prices.");
-      openAuthForRole("vendor", "signin");
-      return;
-    }
     const raw = (priceDrafts[itemId] ?? "").trim();
     const parsedCedis = Number(raw);
     if (!Number.isFinite(parsedCedis) || parsedCedis <= 0) {
@@ -529,10 +825,6 @@ function VendorPortal() {
   };
 
   const handleSaveVendorShop = async () => {
-    if (!account) {
-      openAuthForRole("vendor", "signin");
-      return;
-    }
     if (!email.trim()) {
       toast.error("Enter your email address to activate permanent access and confirmation email.");
       return;
@@ -549,8 +841,8 @@ function VendorPortal() {
       toast.error("Enter your shop or kitchen name.");
       return;
     }
-    if (shopLocation.lat === null || shopLocation.lng === null) {
-      toast.error("Pin your shop location on Google Maps.");
+    if (!shopLocation.address.trim()) {
+      toast.error("Select or enter your shop location.");
       return;
     }
 
@@ -584,8 +876,9 @@ function VendorPortal() {
       });
       if (res.account) {
         updateAccountProfile(res.account);
-        setSelectedVendorId(res.account.id);
       }
+      setMenuMode(shopMenuMode);
+      setVendorMenuMode(vendorId, shopMenuMode);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["catalog"] }),
         queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
@@ -597,7 +890,7 @@ function VendorPortal() {
       } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
         toast.warning(res.welcomeEmail.message);
       } else {
-        toast.success("Vendor shop profile, email, password, and map location saved.");
+        toast.success("Vendor shop profile, email, password, and shop location saved.");
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save vendor profile.");
@@ -612,91 +905,111 @@ function VendorPortal() {
         tone="vendor"
         icon={Store}
         eyebrow="VENDOR WORKSPACE · TODAY'S LUNCH BATCH"
-        title={account?.vendorProfile?.shopName || vendor?.name || "Kitchen portal"}
+        title={kitchenTitle}
         description="Your prep counts, drop-bag labels, kitchen status and weekly commission in one clear workspace."
       >
         <div className="ops-controls">
-          <label className="small muted" htmlFor="vendor-select">
-            Kitchen
-          </label>
-          <select
-            id="vendor-select"
-            value={selectedVendorId}
-            onChange={(e) => {
-              setVendorManuallyChosen(true);
-              setSelectedVendorId(e.target.value);
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              if (next) {
+                void triggerVendorChime().then((ok) => {
+                  if (ok) toast.success("Loud order alert chime enabled.");
+                });
+              } else {
+                toast.info("Vendor order alert chime muted.");
+              }
             }}
-            className="rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground"
           >
-            {catalog.vendors.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Menu schedule"
-            value={menuMode}
-            onChange={(e) => {
-              const next = e.target.value === "daily" ? "daily" : "weekly";
-              setVendorMenuMode(selectedVendorId, next);
-              setMenuMode(next);
-              toast.success(
-                next === "daily"
-                  ? "Customer page now shows “Today's menu” (updated daily)."
-                  : "Customer page now shows “On the menu” (weekly menu).",
-              );
-            }}
-            className="rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground"
-          >
-            <option value="daily">Daily menu (“Today's menu”)</option>
-            <option value="weekly">Weekly menu (“On the menu”)</option>
-          </select>
-          {account?.role === "vendor" && (
-            <button
-              type="button"
-              className={vendorIsActive ? "outline-button" : "primary-button"}
-              onClick={async () => {
-                try {
-                  const res = await toggleVendorOwnOpenStatusFn({
-                    data: { vendorId: selectedVendorId, active: !vendorIsActive },
-                  });
-                  await Promise.all([
-                    queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                    queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                  ]);
-                  toast.success(
-                    res.status === "active"
-                      ? "Kitchen is now OPEN to customers."
-                      : "Kitchen paused for today's slot.",
-                  );
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
+            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            {soundEnabled ? "Order chime: ON" : "Order chime: Muted"}
+          </button>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => {
+              void triggerVendorChime().then((ok) => {
+                if (ok) {
+                  toast.success("Test chime played — your kitchen speaker is ready.");
+                } else {
+                  toast.error("Browser blocked audio playback. Check device volume/permissions.");
                 }
-              }}
-            >
-              {vendorIsActive ? <PauseCircle size={15} /> : <PlayCircle size={15} />}
-              {vendorIsActive ? "Pause kitchen" : "Open kitchen"}
-            </button>
-          )}
+              });
+            }}
+          >
+            <BellRing size={15} />
+            Test alert beep
+          </button>
+          <button
+            type="button"
+            className={vendorIsActive ? "outline-button" : "primary-button"}
+            onClick={async () => {
+              try {
+                const res = await toggleVendorOwnOpenStatusFn({
+                  data: { vendorId, active: !vendorIsActive },
+                });
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                  queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                ]);
+                toast.success(
+                  res.status === "active"
+                    ? "Kitchen is now OPEN to customers."
+                    : "Kitchen paused for today's slot.",
+                );
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
+              }
+            }}
+          >
+            {vendorIsActive ? <PauseCircle size={15} /> : <PlayCircle size={15} />}
+            {vendorIsActive ? "Pause kitchen" : "Open kitchen"}
+          </button>
         </div>
       </DashboardHero>
 
-      {!user && !account && (
-        <div className="portal-auth-banner">
+      {audioBlockedNotice && soundEnabled && (
+        <div className="preview-alert flex flex-wrap items-center justify-between gap-3">
           <div>
-            <strong>Vendor sign-in required for live orders &amp; shop setup</strong>
-            <p>
-              Sign in with your full name and phone number to register your kitchen, pin your shop
-              on Google Maps, and confirm MoMo payments.
+            <strong>Enable kitchen order alert sound</strong>
+            <p className="small">
+              Click “Enable sound” once so this browser plays a loud chime whenever a new order
+              arrives.
             </p>
           </div>
           <button
             type="button"
             className="primary-button shrink-0"
-            onClick={() => openAuthForRole("vendor")}
+            onClick={() => void triggerVendorChime()}
           >
-            Sign in as Vendor
+            <Volume2 size={15} /> Enable sound
+          </button>
+        </div>
+      )}
+
+      {unacknowledgedOrderAlert && (
+        <div
+          className="portal-auth-banner border-2 border-primary bg-primary/10 animate-pulse"
+          role="alert"
+        >
+          <div>
+            <strong className="flex items-center gap-2 text-primary">
+              <BellRing size={16} /> NEW LUNCH ORDER RECEIVED
+            </strong>
+            <p>
+              {unacknowledgedOrderAlert} — Accept and prepare this order, then mark{" "}
+              <strong>Ready for delivery</strong> to alert approved couriers via SMS.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => setUnacknowledgedOrderAlert(null)}
+          >
+            Acknowledge order
           </button>
         </div>
       )}
@@ -705,8 +1018,8 @@ function VendorPortal() {
         <div className="preview-alert">
           <strong>Temporary vendor access — finish your shop &amp; location setup</strong>
           <p>
-            Complete your password, kitchen details, and pin your shop location on Google Maps in
-            the Shop profile &amp; location tab.
+            Complete your password, kitchen details, and pick your shop location in the Shop profile
+            &amp; location tab.
           </p>
         </div>
       )}
@@ -722,10 +1035,7 @@ function VendorPortal() {
               {isPaidStatement ? "Paid" : vendorSettlement?.status?.toUpperCase() || "Active"} ·{" "}
               {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} handover
             </strong>
-            <small>
-              Kitchen MoMo {account?.vendorProfile?.momoNumber || vendorMomo} · Billing closes
-              Friday 17:30 (grace Mon 10:30)
-            </small>
+            <small>Kitchen MoMo {vendorMomo} · Billing closes Friday 17:30 (grace Mon 10:30)</small>
           </span>
         </div>
         <span className="cutoff-pill">
@@ -735,50 +1045,130 @@ function VendorPortal() {
       </div>
 
       <div className="ops-actions justify-end mb-4">
-        <button type="button" className="outline-button" onClick={() => setShowTicket(!showTicket)}>
+        <button
+          type="button"
+          className="outline-button"
+          onClick={() => {
+            if (showTicket && ticketOrderId === null) {
+              setShowTicket(false);
+            } else {
+              openAndPrintA6Ticket(null);
+            }
+          }}
+        >
           <Printer size={15} />
-          {showTicket ? "Hide batch ticket" : "Batch ticket (A4 / 58mm)"}
+          {showTicket && ticketOrderId === null ? "Hide A6 ticket" : "Generate & print A6 ticket"}
         </button>
-        {showTicket && (
-          <button type="button" className="primary-button" onClick={() => window.print()}>
-            <Printer size={15} />
-            Print now
-          </button>
-        )}
       </div>
 
       {showTicket && (
-        <div className="checkout-section">
-          <div className="section-heading">
-            <h2>Printable Batch Ticket · {SLOT_HANDOVER_LABEL}</h2>
-            <span className="subtle-tag">A4 &amp; 58MM THERMAL READY</span>
+        <section id="printable-a6-ticket" className="a6-ticket-card">
+          <div className="a6-ticket-header">
+            <div>
+              <span className="eyebrow mb-1">
+                {BRAND_NAME} · A6 {ticketOrderId ? "ORDER TICKET" : "BATCH TICKET"}
+              </span>
+              <h2 className="text-sm font-bold leading-tight">{kitchenTitle}</h2>
+              <p className="text-[10px] muted">
+                Handover {SLOT_HANDOVER_LABEL} · Cut-off {SLOT_CUTOFF_LABEL}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="no-print rounded p-1 text-muted-foreground hover:bg-muted"
+              aria-label="Close A6 ticket"
+              onClick={() => setShowTicket(false)}
+            >
+              <X size={14} />
+            </button>
           </div>
-          <p className="small muted">Cut-off: {SLOT_CUTOFF_LABEL}</p>
-          <table className="ops-table mt-4">
-            <thead>
-              <tr>
-                <th>Order</th>
-                <th>Dishes</th>
-                <th>Destination</th>
-                <th>Notes</th>
-                <th>Payment</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activeBatchOrders.map((o) => (
-                <tr key={o.id}>
-                  <td>
-                    <strong>{o.orderNumber}</strong>
-                  </td>
-                  <td>{o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}</td>
-                  <td>{o.dropPoint || PILOT_SITE}</td>
-                  <td>{o.notes || "—"}</td>
-                  <td>{o.paymentMode === "momo" ? "MoMo to vendor" : "Cash via courier"}</td>
-                </tr>
+
+          {ticketOrders.length === 0 ? (
+            <p className="text-xs muted py-2">No active orders in this batch yet.</p>
+          ) : (
+            <div>
+              {ticketOrders.map((o) => (
+                <div className="a6-ticket-row" key={o.id}>
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <span>
+                      {o.orderNumber} · {o.customerLabel}
+                    </span>
+                    <span>{money(o.foodTotalPesewas)}</span>
+                  </div>
+                  <div className="mt-1">
+                    {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                  </div>
+                  <div className="mt-1 text-[10px] muted flex flex-wrap justify-between gap-2">
+                    <span>Drop: {o.dropPoint || PILOT_SITE}</span>
+                    <span>
+                      {o.paymentMode === "momo"
+                        ? o.momoConfirmed
+                          ? "MoMo Paid"
+                          : "MoMo Pending"
+                        : o.vendorCashSettled
+                          ? "Cash Settled"
+                          : "Cash on delivery"}
+                    </span>
+                  </div>
+                  {o.notes && (
+                    <div className="mt-1 text-[10px] font-medium text-primary">Note: {o.notes}</div>
+                  )}
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          )}
+
+          <div className="no-print mt-3 pt-3 border-t border-border space-y-2">
+            {ticketOrders.length > 1 && (
+              <div className="flex items-center gap-2">
+                <label className="text-[10px] muted shrink-0" htmlFor="ticket-customer-select">
+                  Customer order:
+                </label>
+                <select
+                  id="ticket-customer-select"
+                  className="flex-1 rounded border border-border bg-card px-2 py-1 text-[11px]"
+                  value={customerEmailOrderId}
+                  onChange={(e) => setCustomerEmailOrderId(e.target.value)}
+                >
+                  <option value="">Select order for customer email...</option>
+                  {ticketOrders.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.orderNumber} · {o.customerLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="primary-button h-8 px-3 text-xs"
+                onClick={() => window.print()}
+              >
+                <Printer size={13} />
+                Print A6
+              </button>
+              <button
+                type="button"
+                className="outline-button h-8 px-3 text-xs"
+                disabled={emailingTicketTo !== null}
+                onClick={() => void handleEmailA6Ticket("vendor")}
+              >
+                <Mail size={13} />
+                {emailingTicketTo === "vendor" ? "Sending..." : "Email to vendor"}
+              </button>
+              <button
+                type="button"
+                className="outline-button h-8 px-3 text-xs"
+                disabled={emailingTicketTo !== null || ticketOrders.length === 0}
+                onClick={() => void handleEmailA6Ticket("customer")}
+              >
+                <Mail size={13} />
+                {emailingTicketTo === "customer" ? "Sending..." : "Email to customer"}
+              </button>
+            </div>
+          </div>
+        </section>
       )}
 
       {tab === "profile" ? (
@@ -786,221 +1176,202 @@ function VendorPortal() {
           <div className="section-heading">
             <h2>
               <Store size={18} className="inline mr-2 text-primary" />
-              Vendor onboarding, shop details &amp; Google Maps pin
+              Vendor onboarding, shop details &amp; pickup location
             </h2>
             <span className="subtle-tag">
-              {account?.profileCompleted ? "ACTIVE KITCHEN" : "ONBOARDING SETUP"}
+              {account.profileCompleted ? "ACTIVE KITCHEN" : "ONBOARDING SETUP"}
             </span>
           </div>
-          {!account ? (
-            <div className="portal-auth-banner mb-0">
+          <div className="space-y-6">
+            <IdentityFields
+              fullName={fullName}
+              onFullNameChange={setFullName}
+              fullNameLocked={account.fullNameLocked}
+              phone={phone}
+              onPhoneChange={setPhone}
+              email={email}
+              onEmailChange={setEmail}
+              password={password}
+              onPasswordChange={setPassword}
+              confirmPassword={confirmPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              passwordAlreadySet={account.passwordSet}
+            />
+
+            <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <strong>Sign in as a Vendor to save your shop profile</strong>
-                <p>
-                  Verify your full name and phone number via SMS or Google to configure your shop
-                  details and location pin.
-                </p>
+                <label className="auth-phone-label" htmlFor="vendor-shop-name">
+                  Shop / Kitchen name
+                </label>
+                <input
+                  id="vendor-shop-name"
+                  className="auth-text-input mt-1.5"
+                  placeholder="e.g. Auntie Efua’s Kitchen"
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                />
               </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="vendor-cuisine">
+                  Cuisine &amp; specialty
+                </label>
+                <input
+                  id="vendor-cuisine"
+                  className="auth-text-input mt-1.5"
+                  placeholder="e.g. Jollof, Waakye, Banku & Tilapia"
+                  value={cuisine}
+                  onChange={(e) => setCuisine(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="auth-phone-label" htmlFor="vendor-description">
+                  Kitchen description
+                </label>
+                <textarea
+                  id="vendor-description"
+                  className="mt-1.5"
+                  placeholder="Short description shown to customers before lunch..."
+                  value={shopDescription}
+                  onChange={(e) => setShopDescription(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="vendor-momo">
+                  Vendor MoMo number
+                </label>
+                <input
+                  id="vendor-momo"
+                  className="auth-text-input mt-1.5"
+                  placeholder="024 000 0000"
+                  value={momoNumber}
+                  onChange={(e) => setMomoNumber(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="vendor-momo-name">
+                  MoMo registered account name
+                </label>
+                <input
+                  id="vendor-momo-name"
+                  className="auth-text-input mt-1.5"
+                  placeholder="Exact name shown on MoMo prompt"
+                  value={momoAccountName}
+                  onChange={(e) => setMomoAccountName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="vendor-menu-mode">
+                  Menu mode
+                </label>
+                <select
+                  id="vendor-menu-mode"
+                  value={shopMenuMode}
+                  onChange={(e) =>
+                    setShopMenuMode(e.target.value === "weekly" ? "weekly" : "daily")
+                  }
+                >
+                  <option value="daily">One-time / Daily menu (“Today's menu”)</option>
+                  <option value="weekly">Weekly menu (“On the menu”)</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-capacity">
+                    Daily plate capacity
+                  </label>
+                  <input
+                    id="vendor-capacity"
+                    className="auth-text-input mt-1.5"
+                    type="number"
+                    min={5}
+                    value={dailyCapacity}
+                    onChange={(e) => setDailyCapacity(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-hours">
+                    Kitchen hours
+                  </label>
+                  <input
+                    id="vendor-hours"
+                    className="auth-text-input mt-1.5"
+                    placeholder="08:00 – 15:00"
+                    value={openingHours}
+                    onChange={(e) => setOpeningHours(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="vendor-ghana-card">
+                  Owner Ghana Card / National ID
+                </label>
+                <input
+                  id="vendor-ghana-card"
+                  className="auth-text-input mt-1.5"
+                  placeholder="GHA-XXXXXXXXX-X"
+                  value={ghanaCardId}
+                  onChange={(e) => setGhanaCardId(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-hygiene-no">
+                    Hygiene / FDA cert #
+                  </label>
+                  <input
+                    id="vendor-hygiene-no"
+                    className="auth-text-input mt-1.5"
+                    placeholder="Certificate number"
+                    value={hygieneCertNumber}
+                    onChange={(e) => setHygieneCertNumber(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="vendor-hygiene-exp">
+                    Hygiene cert expiry
+                  </label>
+                  <input
+                    id="vendor-hygiene-exp"
+                    className="auth-text-input mt-1.5"
+                    type="date"
+                    value={hygieneCertExpiry}
+                    onChange={(e) => setHygieneCertExpiry(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="auth-phone-label block">
+                Shop pickup location (Google location autocomplete)
+              </span>
+              <p className="small muted">
+                Type your kitchen street, landmark, or area and select your exact address from the
+                Google dropdown so couriers know where to pick up lunch batches.
+              </p>
+              <VendorLocationPicker value={shopLocation} onChange={setShopLocation} />
+            </div>
+
+            <label className="consent-line">
+              <input
+                type="checkbox"
+                checked={priceParityDeclared}
+                onChange={(e) => setPriceParityDeclared(e.target.checked)}
+              />
+              I declare Chopify prices match my walk-in shop and public menu.
+            </label>
+
+            <div className="ops-actions">
               <button
                 type="button"
-                className="primary-button shrink-0"
-                onClick={() => openAuthForRole("vendor")}
+                className="primary-button"
+                disabled={savingShop}
+                onClick={handleSaveVendorShop}
               >
-                Sign in as Vendor
+                {savingShop ? "Saving shop profile..." : "Save shop profile & location"}
               </button>
             </div>
-          ) : (
-            <div className="space-y-6">
-              <IdentityFields
-                fullName={fullName}
-                onFullNameChange={setFullName}
-                fullNameLocked={account.fullNameLocked}
-                phone={phone}
-                onPhoneChange={setPhone}
-                email={email}
-                onEmailChange={setEmail}
-                password={password}
-                onPasswordChange={setPassword}
-                confirmPassword={confirmPassword}
-                onConfirmPasswordChange={setConfirmPassword}
-                passwordAlreadySet={account.passwordSet}
-              />
-
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-shop-name">
-                    Shop / Kitchen name
-                  </label>
-                  <input
-                    id="vendor-shop-name"
-                    className="auth-text-input mt-1.5"
-                    placeholder="e.g. Auntie Efua’s Kitchen"
-                    value={shopName}
-                    onChange={(e) => setShopName(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-cuisine">
-                    Cuisine &amp; specialty
-                  </label>
-                  <input
-                    id="vendor-cuisine"
-                    className="auth-text-input mt-1.5"
-                    placeholder="e.g. Jollof, Waakye, Banku & Tilapia"
-                    value={cuisine}
-                    onChange={(e) => setCuisine(e.target.value)}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="auth-phone-label" htmlFor="vendor-description">
-                    Kitchen description
-                  </label>
-                  <textarea
-                    id="vendor-description"
-                    className="mt-1.5"
-                    placeholder="Short description shown to customers before lunch..."
-                    value={shopDescription}
-                    onChange={(e) => setShopDescription(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-momo">
-                    Vendor MoMo number
-                  </label>
-                  <input
-                    id="vendor-momo"
-                    className="auth-text-input mt-1.5"
-                    placeholder="024 000 0000"
-                    value={momoNumber}
-                    onChange={(e) => setMomoNumber(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-momo-name">
-                    MoMo registered account name
-                  </label>
-                  <input
-                    id="vendor-momo-name"
-                    className="auth-text-input mt-1.5"
-                    placeholder="Exact name shown on MoMo prompt"
-                    value={momoAccountName}
-                    onChange={(e) => setMomoAccountName(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-menu-mode">
-                    Menu mode
-                  </label>
-                  <select
-                    id="vendor-menu-mode"
-                    value={shopMenuMode}
-                    onChange={(e) =>
-                      setShopMenuMode(e.target.value === "weekly" ? "weekly" : "daily")
-                    }
-                  >
-                    <option value="daily">Daily menu (“Today's menu”)</option>
-                    <option value="weekly">Weekly menu (“On the menu”)</option>
-                  </select>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="auth-phone-label" htmlFor="vendor-capacity">
-                      Daily plate capacity
-                    </label>
-                    <input
-                      id="vendor-capacity"
-                      className="auth-text-input mt-1.5"
-                      type="number"
-                      min={5}
-                      value={dailyCapacity}
-                      onChange={(e) => setDailyCapacity(Number(e.target.value))}
-                    />
-                  </div>
-                  <div>
-                    <label className="auth-phone-label" htmlFor="vendor-hours">
-                      Kitchen hours
-                    </label>
-                    <input
-                      id="vendor-hours"
-                      className="auth-text-input mt-1.5"
-                      placeholder="08:00 – 15:00"
-                      value={openingHours}
-                      onChange={(e) => setOpeningHours(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-ghana-card">
-                    Owner Ghana Card / National ID
-                  </label>
-                  <input
-                    id="vendor-ghana-card"
-                    className="auth-text-input mt-1.5"
-                    placeholder="GHA-XXXXXXXXX-X"
-                    value={ghanaCardId}
-                    onChange={(e) => setGhanaCardId(e.target.value)}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="auth-phone-label" htmlFor="vendor-hygiene-no">
-                      Hygiene / FDA cert #
-                    </label>
-                    <input
-                      id="vendor-hygiene-no"
-                      className="auth-text-input mt-1.5"
-                      placeholder="Certificate number"
-                      value={hygieneCertNumber}
-                      onChange={(e) => setHygieneCertNumber(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="auth-phone-label" htmlFor="vendor-hygiene-exp">
-                      Hygiene cert expiry
-                    </label>
-                    <input
-                      id="vendor-hygiene-exp"
-                      className="auth-text-input mt-1.5"
-                      type="date"
-                      value={hygieneCertExpiry}
-                      onChange={(e) => setHygieneCertExpiry(e.target.value)}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <span className="auth-phone-label block">
-                  Pin your shop pickup location on Google Maps
-                </span>
-                <p className="small muted">
-                  Search for your kitchen street/landmark, drag the pin, or click the map so
-                  couriers know exactly where to pick up lunch batches.
-                </p>
-                <VendorLocationPicker value={shopLocation} onChange={setShopLocation} />
-              </div>
-
-              <label className="consent-line">
-                <input
-                  type="checkbox"
-                  checked={priceParityDeclared}
-                  onChange={(e) => setPriceParityDeclared(e.target.checked)}
-                />
-                I declare Chopify prices match my walk-in shop and public menu.
-              </label>
-
-              <div className="ops-actions">
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={savingShop}
-                  onClick={handleSaveVendorShop}
-                >
-                  {savingShop ? "Saving shop profile..." : "Save shop profile & location"}
-                </button>
-              </div>
-            </div>
-          )}
+          </div>
         </section>
       ) : tab === "orders" ? (
         <>
@@ -1132,237 +1503,560 @@ function VendorPortal() {
             ))}
           </div>
 
-          {filteredBatchOrders.map((order) => (
-            <article className="ops-order" key={order.id}>
-              <div className="section-heading">
-                <div>
-                  <h3>
-                    {order.orderNumber} · {order.customerLabel}
-                  </h3>
-                  <p>
-                    {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · Food{" "}
-                    <strong>{money(order.foodTotalPesewas)}</strong>
-                  </p>
-                </div>
-                <span className="status-pill">
-                  {order.status === "awaiting_payment" && <AlertCircle size={13} />}
-                  {order.status === "ready" && <CheckCircle2 size={13} />}
-                  {order.status.replace("_", " ").toUpperCase()}
-                </span>
-              </div>
-
-              {order.dropPoint && (
-                <p className="small muted">Delivery destination: {order.dropPoint}</p>
-              )}
-
-              {order.assignedCourierName && (
-                <p className="small mt-1 flex items-center gap-2">
-                  <Bike size={14} className="text-primary" />
-                  <span>
-                    Courier: <strong>{order.assignedCourierName}</strong>
-                    {order.assignedCourierPhone && (
-                      <>
-                        {" · "}
-                        <a
-                          href={`tel:${order.assignedCourierPhone}`}
-                          className="inline-flex items-center gap-1 underline"
-                        >
-                          <Phone size={12} /> {order.assignedCourierPhone}
-                        </a>
-                      </>
-                    )}
+          {filteredBatchOrders.length === 0 ? (
+            <div className="checkout-section">
+              <p className="small muted">No incoming orders in this view yet.</p>
+            </div>
+          ) : (
+            filteredBatchOrders.map((order) => (
+              <article className="ops-order" key={order.id}>
+                <div className="section-heading">
+                  <div>
+                    <h3>
+                      {order.orderNumber} · {order.customerLabel}
+                    </h3>
+                    <p>
+                      {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · Food{" "}
+                      <strong>{money(order.foodTotalPesewas)}</strong>
+                    </p>
+                  </div>
+                  <span className="status-pill">
+                    {order.status === "awaiting_payment" && <AlertCircle size={13} />}
+                    {order.status === "ready" && <CheckCircle2 size={13} />}
+                    {order.status.replace("_", " ").toUpperCase()}
                   </span>
-                </p>
-              )}
+                </div>
 
-              {order.notes && <p>Kitchen note: “{order.notes}”</p>}
-
-              <p className="small">
-                {order.paymentMode === "momo" ? (
-                  <>
-                    <Smartphone size={14} className="inline mr-1" />
-                    Direct MoMo to vendor (reference: <strong>{order.orderNumber}</strong>){" "}
-                    {order.momoConfirmed ? "· Payment confirmed" : "· Awaiting confirmation"}
-                  </>
-                ) : (
-                  <>
-                    <Banknote size={14} className="inline mr-1" />
-                    Cash on delivery · Courier collects {money(order.foodTotalPesewas)} food +
-                    delivery fee
-                    {order.vendorCashSettled
-                      ? " · Settled with kitchen"
-                      : " · Pending courier cash return"}
-                  </>
+                {order.dropPoint && (
+                  <p className="small muted">Delivery destination: {order.dropPoint}</p>
                 )}
-              </p>
 
-              <div className="ops-actions">
-                {order.paymentMode === "momo" &&
-                  !order.momoConfirmed &&
-                  order.status !== "rejected" && (
-                    <button className="primary-button" onClick={() => confirmMomo(order)}>
-                      Confirm MoMo received
-                    </button>
+                {order.assignedCourierName && (
+                  <p className="small mt-1 flex items-center gap-2">
+                    <Bike size={14} className="text-primary" />
+                    <span>
+                      Courier: <strong>{order.assignedCourierName}</strong>
+                      {order.assignedCourierPhone && (
+                        <>
+                          {" · "}
+                          <a
+                            href={`tel:${order.assignedCourierPhone}`}
+                            className="inline-flex items-center gap-1 underline"
+                          >
+                            <Phone size={12} /> {order.assignedCourierPhone}
+                          </a>
+                        </>
+                      )}
+                    </span>
+                  </p>
+                )}
+
+                {order.notes && <p>Kitchen note: “{order.notes}”</p>}
+
+                <p className="small">
+                  {order.paymentMode === "momo" ? (
+                    <>
+                      <Smartphone size={14} className="inline mr-1" />
+                      Direct MoMo to vendor (reference: <strong>{order.orderNumber}</strong>){" "}
+                      {order.momoConfirmed ? "· Payment confirmed" : "· Awaiting confirmation"}
+                    </>
+                  ) : (
+                    <>
+                      <Banknote size={14} className="inline mr-1" />
+                      Cash on delivery · Courier collects {money(order.foodTotalPesewas)} food +
+                      delivery fee
+                      {order.vendorCashSettled
+                        ? " · Settled with kitchen"
+                        : " · Pending courier cash return"}
+                    </>
                   )}
-                {(order.status === "placed" || order.status === "awaiting_payment") && (
-                  <>
-                    <button
-                      className="primary-button"
-                      onClick={() =>
-                        void updateOrderStatus(order, "accepted", `${order.orderNumber} accepted`)
-                      }
-                    >
-                      Accept order
-                    </button>
-                    <button
-                      className="outline-button"
-                      onClick={() =>
-                        void updateOrderStatus(order, "rejected", `${order.orderNumber} rejected`)
-                      }
-                    >
-                      Reject
-                    </button>
-                  </>
-                )}
-                {order.status === "accepted" && (
-                  <button
-                    className="primary-button"
-                    onClick={() =>
-                      void updateOrderStatus(order, "preparing", `${order.orderNumber} cooking`)
-                    }
-                  >
-                    Mark preparing
-                  </button>
-                )}
-                {order.status === "preparing" && (
-                  <button
-                    className="primary-button"
-                    onClick={() =>
-                      void updateOrderStatus(
-                        order,
-                        "ready",
-                        `${order.orderNumber} ready for courier`,
-                      )
-                    }
-                  >
-                    Mark ready for pickup
-                  </button>
-                )}
-                {order.paymentMode === "cash" &&
-                  !order.vendorCashSettled &&
-                  order.status !== "rejected" && (
+                </p>
+
+                <div className="ops-actions">
+                  {order.status !== "rejected" && (
                     <button
                       type="button"
                       className="outline-button"
-                      onClick={() => void confirmCourierCashSettled(order)}
+                      onClick={() => openAndPrintA6Ticket(order.id)}
                     >
-                      <Banknote size={14} /> Confirm courier settled cash
+                      <Printer size={14} />
+                      A6 Ticket
                     </button>
                   )}
-                {order.status === "ready" && (
-                  <span className="small muted">Ready for courier pickup</span>
-                )}
-              </div>
-            </article>
-          ))}
+                  {order.paymentMode === "momo" &&
+                    !order.momoConfirmed &&
+                    order.status !== "rejected" && (
+                      <button className="primary-button" onClick={() => confirmMomo(order)}>
+                        Confirm MoMo received
+                      </button>
+                    )}
+                  {(order.status === "placed" || order.status === "awaiting_payment") && (
+                    <>
+                      <button
+                        className="primary-button"
+                        onClick={() =>
+                          void updateOrderStatus(order, "accepted", `${order.orderNumber} accepted`)
+                        }
+                      >
+                        Accept order
+                      </button>
+                      <button
+                        className="outline-button"
+                        onClick={() =>
+                          void updateOrderStatus(order, "rejected", `${order.orderNumber} rejected`)
+                        }
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  {order.status === "accepted" && (
+                    <button
+                      className="outline-button"
+                      onClick={() =>
+                        void updateOrderStatus(order, "preparing", `${order.orderNumber} cooking`)
+                      }
+                    >
+                      Mark preparing
+                    </button>
+                  )}
+                  {(order.status === "accepted" || order.status === "preparing") && (
+                    <button
+                      className="primary-button"
+                      onClick={() =>
+                        void updateOrderStatus(
+                          order,
+                          "ready",
+                          `${order.orderNumber} marked ready for delivery — approved couriers alerted via SMS!`,
+                        )
+                      }
+                    >
+                      <BellRing size={14} />
+                      Mark ready for delivery &amp; alert couriers
+                    </button>
+                  )}
+                  {order.paymentMode === "cash" &&
+                    !order.vendorCashSettled &&
+                    order.status !== "rejected" && (
+                      <button
+                        type="button"
+                        className="outline-button"
+                        onClick={() => void confirmCourierCashSettled(order)}
+                      >
+                        <Banknote size={14} /> Confirm courier settled cash
+                      </button>
+                    )}
+                  {order.status === "ready" && (
+                    <span className="small muted">Ready for delivery · Couriers alerted</span>
+                  )}
+                </div>
+              </article>
+            ))
+          )}
         </>
       ) : tab === "menu" ? (
         <section className="checkout-section">
           <div className="section-heading">
             <h2>
               <UtensilsCrossed size={18} className="inline mr-2 text-primary" />
-              Live menu availability &amp; shop price parity
+              Menu schedule, food photos &amp; price parity
             </h2>
             <span className="subtle-tag">
-              {menuMode === "daily" ? "DAILY MENU · TODAY'S MENU" : "WEEKLY MENU · ON THE MENU"}
+              {menuMode === "daily"
+                ? "ONE-TIME / DAILY MENU"
+                : `WEEKLY MENU · ${getWeekdayLabel(todayKey).toUpperCase()}`}
             </span>
           </div>
+
+          {/* Menu Schedule Mode configuration moved here from Hero */}
+          <div className="checkout-section mt-0 mb-5">
+            <div className="section-heading mb-3">
+              <div>
+                <h3 className="flex items-center gap-2">
+                  <CalendarDays size={16} className="text-primary" />
+                  Menu schedule mode
+                </h3>
+                <p className="small muted mt-1">
+                  Choose whether your kitchen runs a one-time daily menu or a day-by-day weekly
+                  menu. On weekly mode, customers only see dishes scheduled for today (
+                  <strong>{getWeekdayLabel(todayKey)}</strong>).
+                </p>
+              </div>
+              <span className="subtle-tag">
+                {savingMenuMode ? "SAVING..." : menuMode === "weekly" ? "WEEKLY" : "DAILY"}
+              </span>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <button
+                type="button"
+                disabled={savingMenuMode}
+                className={`payment-choice mt-0 ${menuMode === "daily" ? "selected" : ""}`}
+                onClick={() => void handleMenuModeSwitch("daily")}
+              >
+                <UtensilsCrossed size={18} />
+                <span>
+                  <strong>One-time / Daily menu</strong>
+                  <small>
+                    Every available dish appears on “Today's menu” until you pause or mark it sold
+                    out.
+                  </small>
+                </span>
+                <span className="radio-dot" />
+              </button>
+              <button
+                type="button"
+                disabled={savingMenuMode}
+                className={`payment-choice mt-0 ${menuMode === "weekly" ? "selected" : ""}`}
+                onClick={() => void handleMenuModeSwitch("weekly")}
+              >
+                <CalendarDays size={18} />
+                <span>
+                  <strong>Weekly menu (Day-by-day)</strong>
+                  <small>
+                    Assign dishes to Mon–Sun. Customers automatically see only today’s dishes.
+                  </small>
+                </span>
+                <span className="radio-dot" />
+              </button>
+            </div>
+          </div>
+
           <p className="small muted mb-4">
             Toggle items sold out to remove them from customer ordering right away. Price increases
             above 10% in a week raise a coordinator parity warning.
           </p>
+
           <div className="checkout-section">
             <h3>Add a dish</h3>
-            <div className="ops-form">
+            <div className="grid gap-3 md:grid-cols-2 mt-3">
               <input
+                className="auth-text-input"
                 value={newItemName}
                 onChange={(event) => setNewItemName(event.target.value)}
-                placeholder="Dish name"
+                placeholder="Dish name (e.g. Waakye & Grilled Chicken)"
                 aria-label="New dish name"
               />
               <input
+                className="auth-text-input"
                 value={newItemPrice}
                 onChange={(event) => setNewItemPrice(event.target.value)}
-                placeholder="Price in GH¢"
+                placeholder="Price in GH¢ (e.g. 35)"
                 inputMode="decimal"
                 aria-label="New dish price"
               />
-              <input type="file" accept="image/*" aria-label="Dish photo" />
+              <select
+                value={newItemCategory}
+                onChange={(e) => setNewItemCategory(e.target.value)}
+                aria-label="Dish category"
+              >
+                <option value="Local dishes">Local dishes</option>
+                <option value="Rice dishes">Rice dishes</option>
+                <option value="Grills">Grills</option>
+                <option value="Waakye">Waakye</option>
+              </select>
+              <input
+                className="auth-text-input"
+                value={newItemDescription}
+                onChange={(event) => setNewItemDescription(event.target.value)}
+                placeholder="Short dish description (optional)"
+                aria-label="New dish description"
+              />
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <label className="outline-button h-10 cursor-pointer mt-0">
+                <Upload size={14} />
+                {uploadingNewImage
+                  ? "Uploading to bucket..."
+                  : newItemImageName
+                    ? `Photo: ${newItemImageName}`
+                    : "Upload dish photo"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  aria-label="Dish photo"
+                  disabled={uploadingNewImage}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      void handleUploadNewDishPhoto(file);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {newItemImageUrl && (
+                <div className="flex items-center gap-2">
+                  <img
+                    src={newItemImageUrl}
+                    alt="Uploaded dish preview"
+                    className="h-10 w-10 rounded-md object-cover border border-border"
+                  />
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground underline"
+                    onClick={() => {
+                      setNewItemImageUrl("");
+                      setNewItemImageName("");
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {menuMode === "weekly" && (
+              <div className="mt-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">Days served on weekly menu:</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="text-xs underline text-primary"
+                      onClick={() => setNewItemDays([...WORKING_WEEKDAYS])}
+                    >
+                      Mon–Fri
+                    </button>
+                    <button
+                      type="button"
+                      className="text-xs underline text-primary"
+                      onClick={() => setNewItemDays([...ALL_WEEKDAYS])}
+                    >
+                      All days
+                    </button>
+                  </div>
+                </div>
+                <div className="weekday-chip-row">
+                  {WEEKDAYS.map((day) => {
+                    const selected = newItemDays.includes(day.key);
+                    return (
+                      <button
+                        key={day.key}
+                        type="button"
+                        className={`weekday-chip ${selected ? "selected" : ""}`}
+                        onClick={() =>
+                          setNewItemDays((prev) =>
+                            prev.includes(day.key)
+                              ? prev.filter((d) => d !== day.key)
+                              : [...prev, day.key],
+                          )
+                        }
+                      >
+                        {day.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="ops-actions mt-4">
               <button
                 type="button"
                 className="primary-button"
+                disabled={creatingDish || uploadingNewImage}
                 onClick={async () => {
-                  if (!account) {
-                    toast.error("Sign in as a Vendor to add menu items.");
-                    openAuthForRole("vendor", "signin");
-                    return;
-                  }
                   const price = Math.round(Number(newItemPrice) * 100);
                   if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
                     toast.error("Enter a dish name and valid price.");
                     return;
                   }
+                  if (menuMode === "weekly" && newItemDays.length === 0) {
+                    toast.error("Select at least one weekday for a weekly menu dish.");
+                    return;
+                  }
+                  setCreatingDish(true);
                   try {
                     await createVendorMenuItemFn({
                       data: {
-                        vendorId: selectedVendorId,
+                        vendorId,
                         name: newItemName.trim(),
                         pricePesewas: price,
-                        description: "Vendor-created dish",
-                        category: "Local dishes",
-                        imageKey: "jollof",
+                        description: newItemDescription.trim() || "Freshly prepared kitchen dish",
+                        category: newItemCategory,
+                        imageKey: newItemImageUrl || "jollof",
+                        ...(menuMode === "weekly" ? { availableDays: newItemDays } : {}),
                       },
                     });
                     setNewItemName("");
                     setNewItemPrice("");
+                    setNewItemDescription("");
+                    setNewItemImageUrl("");
+                    setNewItemImageName("");
+                    setNewItemDays(WORKING_WEEKDAYS);
                     await queryClient.invalidateQueries({ queryKey: ["catalog"] });
                     toast.success("Dish added to the menu.");
                   } catch (error) {
                     toast.error(
                       error instanceof Error ? error.message : "Could not add dish to the menu.",
                     );
+                  } finally {
+                    setCreatingDish(false);
                   }
                 }}
               >
-                Add item
+                {creatingDish ? "Adding dish..." : "Add item"}
               </button>
             </div>
           </div>
+
           {vendorItems.map((item) => {
             const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
             const draftPesewas = Math.round(Number(draftValue || 0) * 100);
             const willWarnParity =
               Number.isFinite(draftPesewas) &&
               isPriceParityWarning(item.price_pesewas, draftPesewas);
+            const currentDays =
+              itemDayDrafts[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
+            const visibleToday = isItemScheduledForDay({
+              menuMode,
+              itemDays: currentDays,
+              dayKey: todayKey,
+            });
 
             return (
               <article className="ops-order" key={item.id}>
                 <div className="section-heading">
-                  <div>
-                    <h3>{item.name}</h3>
-                    <p>
-                      Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
-                      {item.available ? "Visible to customers" : "Hidden (Sold out)"}
-                    </p>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={resolveDishImage(item.image_key)}
+                      alt={item.name}
+                      className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <h3>{item.name}</h3>
+                      <p>
+                        Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
+                        {item.available ? "Available" : "Hidden (Sold out)"}
+                        {menuMode === "weekly" && (
+                          <span>
+                            {" "}
+                            ·{" "}
+                            {visibleToday
+                              ? `Showing today (${getWeekdayLabel(todayKey)})`
+                              : `Off today (${getWeekdayLabel(todayKey)})`}
+                          </span>
+                        )}
+                      </p>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className={item.available ? "outline-button" : "primary-button"}
-                    onClick={() => toggleItemAvailability(item.id, !item.available, item.name)}
-                  >
-                    {item.available ? "Mark Sold out" : "Mark Available"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="outline-button h-10 cursor-pointer mt-0">
+                      <Upload size={14} />
+                      {uploadingDishImageId === item.id ? "Uploading..." : "Change photo"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="hidden"
+                        disabled={uploadingDishImageId === item.id}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void handleReplaceDishPhoto(item.id, item.name, file);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className={item.available ? "outline-button" : "primary-button"}
+                      onClick={() => toggleItemAvailability(item.id, !item.available, item.name)}
+                    >
+                      {item.available ? "Mark Sold out" : "Mark Available"}
+                    </button>
+                  </div>
                 </div>
+
+                {menuMode === "weekly" && (
+                  <div className="mt-3 pt-3 border-t border-border space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium muted">
+                        Weekly schedule days for {item.name}:
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          className="text-xs underline text-primary"
+                          onClick={() =>
+                            setItemDayDrafts((prev) => ({
+                              ...prev,
+                              [item.id]: [...WORKING_WEEKDAYS],
+                            }))
+                          }
+                        >
+                          Mon–Fri
+                        </button>
+                        <button
+                          type="button"
+                          className="text-xs underline text-primary"
+                          onClick={() =>
+                            setItemDayDrafts((prev) => ({
+                              ...prev,
+                              [item.id]: [...ALL_WEEKDAYS],
+                            }))
+                          }
+                        >
+                          All days
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="weekday-chip-row">
+                        {WEEKDAYS.map((day) => {
+                          const selected = currentDays.includes(day.key);
+                          return (
+                            <button
+                              key={day.key}
+                              type="button"
+                              className={`weekday-chip ${selected ? "selected" : ""}`}
+                              onClick={() =>
+                                setItemDayDrafts((prev) => {
+                                  const existing =
+                                    prev[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
+                                  const next = existing.includes(day.key)
+                                    ? existing.filter((d) => d !== day.key)
+                                    : [...existing, day.key];
+                                  return { ...prev, [item.id]: next };
+                                })
+                              }
+                            >
+                              {day.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className="outline-button h-9 px-3 text-xs shrink-0"
+                        disabled={savingItemDaysId === item.id}
+                        onClick={async () => {
+                          setSavingItemDaysId(item.id);
+                          try {
+                            await updateVendorMenuItemFn({
+                              data: { itemId: item.id, availableDays: currentDays },
+                            });
+                            await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                            toast.success(`Weekly schedule saved for ${item.name}.`);
+                          } catch (error) {
+                            toast.error(
+                              error instanceof Error
+                                ? error.message
+                                : "Could not save weekly schedule days.",
+                            );
+                          } finally {
+                            setSavingItemDaysId(null);
+                          }
+                        }}
+                      >
+                        {savingItemDaysId === item.id ? "Saving..." : "Save schedule days"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="ops-form">
                   <input
                     type="number"
@@ -1399,11 +2093,6 @@ function VendorPortal() {
                     type="button"
                     className="outline-button"
                     onClick={async () => {
-                      if (!account) {
-                        toast.error("Sign in as a Vendor to update daily slot capacity.");
-                        openAuthForRole("vendor", "signin");
-                        return;
-                      }
                       const stockLimit = slotCapacity[item.id];
                       if (stockLimit === undefined) return;
                       try {
@@ -1490,14 +2179,6 @@ function VendorPortal() {
                       ? "Paid"
                       : vendorSettlement?.status?.toUpperCase() || "Accruing (closes Fri 17:30)"}
                   </td>
-                </tr>
-                <tr>
-                  <td>Prior week</td>
-                  <td>18</td>
-                  <td>{money(64000)}</td>
-                  <td>{rateBps / 100}%</td>
-                  <td>{money(commission(64000, rateBps))}</td>
-                  <td>Paid</td>
                 </tr>
               </tbody>
             </table>

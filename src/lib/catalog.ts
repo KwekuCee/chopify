@@ -19,6 +19,41 @@ export type MenuItem = Database["public"]["Tables"]["menu_items"]["Row"];
 export type Vendor = Database["public"]["Tables"]["vendors"]["Row"];
 export type PreviewOrder = Database["public"]["Tables"]["preview_orders"]["Row"];
 export type VendorMenuMode = "daily" | "weekly";
+export type WeekdayKey = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+export const WEEKDAYS: Array<{ key: WeekdayKey; short: string; label: string }> = [
+  { key: "mon", short: "Mon", label: "Monday" },
+  { key: "tue", short: "Tue", label: "Tuesday" },
+  { key: "wed", short: "Wed", label: "Wednesday" },
+  { key: "thu", short: "Thu", label: "Thursday" },
+  { key: "fri", short: "Fri", label: "Friday" },
+  { key: "sat", short: "Sat", label: "Saturday" },
+  { key: "sun", short: "Sun", label: "Sunday" },
+];
+
+export const WORKING_WEEKDAYS: WeekdayKey[] = ["mon", "tue", "wed", "thu", "fri"];
+export const ALL_WEEKDAYS: WeekdayKey[] = WEEKDAYS.map((d) => d.key);
+
+const UTC_DAY_TO_KEY: WeekdayKey[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+export function getGhanaWeekdayKey(now = new Date()): WeekdayKey {
+  return UTC_DAY_TO_KEY[now.getUTCDay()] ?? "mon";
+}
+
+export function getWeekdayLabel(key: WeekdayKey): string {
+  return WEEKDAYS.find((d) => d.key === key)?.label ?? "Today";
+}
+
+export function isItemScheduledForDay(params: {
+  menuMode: VendorMenuMode;
+  itemDays?: WeekdayKey[] | undefined;
+  dayKey?: WeekdayKey;
+}): boolean {
+  if (params.menuMode !== "weekly") return true;
+  if (!params.itemDays) return true;
+  const targetDay = params.dayKey ?? getGhanaWeekdayKey();
+  return params.itemDays.includes(targetDay);
+}
 
 const VENDOR_MENU_MODE_KEY = "chopify_vendor_menu_modes";
 const LUNCH_SLOT_OPEN_KEY = "chopify_lunch_slot_open";
@@ -64,7 +99,12 @@ export function setLunchSlotOpen(open: boolean): void {
   }
 }
 
-export function getVendorMenuMode(vendorId: string): VendorMenuMode {
+export function getVendorMenuMode(
+  vendorId: string,
+  serverSchedules?: Record<string, VendorMenuMode>,
+): VendorMenuMode {
+  const serverMode = serverSchedules?.[vendorId];
+  if (serverMode === "daily" || serverMode === "weekly") return serverMode;
   try {
     if (typeof window !== "undefined") {
       const raw = window.localStorage.getItem(VENDOR_MENU_MODE_KEY);
@@ -77,7 +117,7 @@ export function getVendorMenuMode(vendorId: string): VendorMenuMode {
   } catch {
     // Ignore storage read errors
   }
-  return DEFAULT_VENDOR_MENU_MODES[vendorId] ?? "weekly";
+  return DEFAULT_VENDOR_MENU_MODES[vendorId] ?? "daily";
 }
 
 export function setVendorMenuMode(vendorId: string, mode: VendorMenuMode): void {
@@ -93,26 +133,31 @@ export function setVendorMenuMode(vendorId: string, mode: VendorMenuMode): void 
   }
 }
 
-export function getVendorMenuSchedule(vendorId: string): {
+export function getVendorMenuSchedule(
+  vendorId: string,
+  overrideMode?: VendorMenuMode,
+  now = new Date(),
+): {
   mode: VendorMenuMode;
   heading: string;
   subtitle: string;
   badge: string;
 } {
-  const mode = getVendorMenuMode(vendorId);
+  const mode = overrideMode ?? getVendorMenuMode(vendorId);
   if (mode === "daily") {
     return {
       mode,
       heading: "Today's menu",
-      subtitle: "Updated daily for today's lunch",
-      badge: "DAILY MENU",
+      subtitle: "One-time daily menu · Updated fresh for today's lunch",
+      badge: "ONE-TIME / DAILY MENU",
     };
   }
+  const dayLabel = getWeekdayLabel(getGhanaWeekdayKey(now));
   return {
     mode,
     heading: "On the menu",
-    subtitle: "Same weekly menu · Made fresh for lunch",
-    badge: "WEEKLY MENU",
+    subtitle: `${dayLabel} dishes from this kitchen's weekly schedule`,
+    badge: `WEEKLY MENU · ${dayLabel.toUpperCase()}`,
   };
 }
 
@@ -122,6 +167,19 @@ export const foodImages: Record<string, string> = {
   fufu: fufu.url,
   banku: banku.url,
 };
+
+export function resolveDishImage(imageKey?: string | null): string {
+  const clean = imageKey?.trim() ?? "";
+  if (
+    clean.startsWith("https://") ||
+    clean.startsWith("http://") ||
+    clean.startsWith("/") ||
+    clean.startsWith("data:image/")
+  ) {
+    return clean;
+  }
+  return foodImages[clean] ?? foodImages["jollof"]!;
+}
 
 export const catalogOptions = queryOptions({
   queryKey: ["catalog"],

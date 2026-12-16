@@ -45,7 +45,7 @@ const ROLE_OPTIONS: Array<{
     signInDescription:
       "Sign in with your registered phone number or email and password to manage orders and menu parity.",
     registerDescription:
-      "Enter your full name and phone number to verify via SMS, then add your email, password, and kitchen pin.",
+      "Enter your full name and phone number to verify via SMS, then add your email, password, and kitchen location.",
     note: "You will receive temporary access to complete your shop profile, email, and password.",
     icon: Store,
   },
@@ -57,8 +57,8 @@ const ROLE_OPTIONS: Array<{
     signInDescription:
       "Sign in with your registered phone number or email and password to view live dispatch runs.",
     registerDescription:
-      "Enter your full name and phone number to verify via SMS and complete your courier onboarding.",
-    note: "Approved couriers require at least GH¢20.00 available Courier Credit to go online.",
+      "Enter your full name and phone number to verify via SMS and submit your courier verification details.",
+    note: "New courier accounts require in-person verification and Admin approval before receiving orders.",
     icon: Bike,
   },
 ];

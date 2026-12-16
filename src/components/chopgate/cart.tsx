@@ -11,7 +11,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useChopGate } from "./provider";
 import { money, foodSubtotal } from "@/lib/money";
-import { foodImages } from "@/lib/catalog";
+import { resolveDishImage } from "@/lib/catalog";
 export function Basket({ checkout = false }: { checkout?: boolean }) {
   const { cart, change, clear } = useChopGate();
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
@@ -40,7 +40,7 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
           <div className="cart-lines">
             {cart.map((line) => (
               <div className="cart-line" key={line.id}>
-                <img src={foodImages[line.image_key]} alt="" />
+                <img src={resolveDishImage(line.image_key)} alt="" />
                 <div>
                   <strong>{line.name}</strong>
                   <small>{money(line.price_pesewas)}</small>

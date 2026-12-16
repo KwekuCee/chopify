@@ -422,9 +422,14 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
     const cp = account.courierProfile;
     const { data: existingCourier } = await supabase
       .from("couriers")
-      .select("id")
+      .select("id, status")
       .eq("account_id", account.id)
       .maybeSingle();
+
+    const preservedStatus =
+      existingCourier?.status === "active" || existingCourier?.status === "suspended"
+        ? existingCourier.status
+        : "pending";
 
     const payload: Omit<Database["public"]["Tables"]["couriers"]["Insert"], "id"> = {
       account_id: account.id,
@@ -439,7 +444,7 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
       guarantor_name: cp?.guarantorName ?? "",
       guarantor_phone: cp?.guarantorPhone ?? "",
       preferred_zone: cp?.preferredZone ?? "Parliament House",
-      status: account.profileCompleted ? "active" : "pending",
+      status: preservedStatus,
       updated_at: account.updatedAt,
     };
 
@@ -1631,9 +1636,9 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
 
   const nextNote =
     account.role === "vendor"
-      ? "Your kitchen portal is ready for daily or weekly menu management, Google Maps pickup coordinates, and lunch batch prep."
+      ? "Your kitchen portal is ready for daily or weekly menu management, pickup street address setup, and lunch batch prep."
       : account.role === "courier"
-        ? "Your courier dispatch profile is active. Ensure at least GH¢20.00 Courier Credit to go online and claim Parliament House runs."
+        ? "Your courier application has been submitted and is currently pending Admin verification. The operations coordinator has been notified via email and SMS to verify you in person before dispatch runs are unlocked."
         : "You can now sign in anytime using your Ghana phone number or email address and password, and place lunch orders before the 11:30 AM cut-off.";
 
   const subject = `Welcome to Chopify — Your ${roleLabel} account is confirmed`;
@@ -1827,6 +1832,148 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
   }
 }
 
+export async function sendTransactionalEmail(input: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{
+  sent: boolean;
+  channel: "resend" | "preview";
+  to: string;
+  emailId?: string;
+  message: string;
+}> {
+  const recipient = input.to.trim().toLowerCase();
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    throw new Error("No valid registered email address is on file for this recipient.");
+  }
+
+  const resend = resolveResendConfig();
+  if (!resend.apiKey) {
+    return {
+      sent: false,
+      channel: "preview",
+      to: recipient,
+      message: `RESEND_API_KEY is not configured yet. Ticket prepared for ${recipient} — add RESEND_API_KEY in Secrets to deliver live emails.`,
+    };
+  }
+
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${resend.apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: resend.fromEmail,
+      to: [recipient],
+      subject: input.subject,
+      html: input.html,
+      text: input.text,
+    }),
+  });
+
+  const rawText = await response.text();
+  let payload: { id?: string; message?: string; error?: string } | null = null;
+  try {
+    payload = JSON.parse(rawText) as { id?: string; message?: string; error?: string };
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const detail =
+      payload?.message?.trim() ||
+      payload?.error?.trim() ||
+      rawText
+        .replace(/<[^>]+>/g, " ")
+        .trim()
+        .slice(0, 160) ||
+      "Resend API rejected the request.";
+    throw new Error(`Email could not be sent (${response.status}): ${detail}`);
+  }
+
+  return {
+    sent: true,
+    channel: "resend",
+    to: recipient,
+    ...(payload?.id ? { emailId: payload.id } : {}),
+    message: `Ticket sent to ${recipient} via Resend.`,
+  };
+}
+
+export async function setVendorAccountMenuMode(
+  accountId: string,
+  menuMode: "daily" | "weekly",
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "vendor") return null;
+
+  const currentProfile: VendorProfileData = existing.vendorProfile ?? {
+    shopName: existing.fullName || "Partner Kitchen",
+    shopDescription: "",
+    cuisine: "Ghanaian local",
+    momoNumber: existing.phone,
+    momoAccountName: existing.fullName || "",
+    menuMode,
+    dailyCapacity: 40,
+    openingHours: "08:00 – 15:00",
+    ghanaCardId: "",
+    hygieneCertNumber: "",
+    hygieneCertExpiry: "",
+    shopAddress: "",
+    shopPlaceId: "",
+    shopLat: null,
+    shopLng: null,
+    priceParityDeclared: false,
+  };
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    vendorProfile: {
+      ...currentProfile,
+      menuMode,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
+export async function saveCourierVerificationMediaToAccount(
+  accountId: string,
+  patch: Partial<
+    Pick<
+      CourierProfileData,
+      "ghanaCardPhotoUrl" | "livenessSelfieUrl" | "livenessChallenge" | "livenessCapturedAt"
+    >
+  >,
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "courier") return null;
+
+  const currentProfile: CourierProfileData = existing.courierProfile ?? {
+    vehicleType: "motorbike",
+    plateNumber: "",
+    ghanaCardId: "",
+    momoNumber: existing.phone,
+    guarantorName: "",
+    guarantorPhone: "",
+    preferredZone: "Parliament House",
+    orientationAccepted: false,
+  };
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    courierProfile: {
+      ...currentProfile,
+      ...patch,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {
@@ -1918,18 +2065,23 @@ export async function saveAccountOnboarding(
     if (!input.vendorProfile.shopName.trim()) {
       throw new Error("Enter your shop or kitchen name.");
     }
-    if (input.vendorProfile.shopLat === null || input.vendorProfile.shopLng === null) {
-      throw new Error("Pick your shop location on Google Maps.");
+    if (!input.vendorProfile.shopAddress.trim()) {
+      throw new Error("Select or enter your shop location.");
     }
     nextVendorProfile = input.vendorProfile;
   }
 
   let nextCourierProfile = account.courierProfile;
   if (account.role === "courier" && input.courierProfile) {
-    if (!input.courierProfile.ghanaCardId.trim()) {
-      throw new Error("Enter your Ghana Card / national ID.");
+    const cleanedCard = input.courierProfile.ghanaCardId.trim().toUpperCase();
+    if (!/^GHA-\d{9}-\d$/.test(cleanedCard)) {
+      throw new Error("Enter a valid Ghana Card ID in format GHA-XXXXXXXXX-X.");
     }
-    nextCourierProfile = input.courierProfile;
+    nextCourierProfile = {
+      ...account.courierProfile,
+      ...input.courierProfile,
+      ghanaCardId: cleanedCard,
+    };
   }
 
   const nextCustomerPreferences = input.customerPreferences
@@ -1978,6 +2130,15 @@ export async function saveAccountOnboarding(
         ...updatedAccount,
         welcomeEmailSentAt: new Date().toISOString(),
       });
+    }
+  }
+
+  if (updatedAccount.role === "courier") {
+    try {
+      const { notifyAdminOfPendingCourier } = await import("./ops.server");
+      await notifyAdminOfPendingCourier(toPublicAccount(updatedAccount));
+    } catch (error) {
+      console.warn("[Chopify] Could not dispatch pending courier admin notification:", error);
     }
   }
 
@@ -2259,51 +2420,4 @@ export async function setAdminRecoveryPasscode(
     recoveryPasscodeHash: hashSecret(clean),
   });
   return { ok: true };
-}
-
-export async function reverseGeocodeCoordinates(input: { lat: number; lng: number }): Promise<{
-  formattedAddress: string;
-  placeId: string;
-  quotaExceeded: boolean;
-}> {
-  const apiKey =
-    process.env["GOOGLE_MAPS_API_KEY"]?.trim() || process.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim();
-  const fallbackLabel = `Accra (${input.lat.toFixed(5)}, ${input.lng.toFixed(5)})`;
-
-  if (!apiKey) {
-    return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: false };
-  }
-
-  try {
-    const url = new URL("https://maps.googleapis.com/maps/api/geocode/json");
-    url.searchParams.set("latlng", `${input.lat},${input.lng}`);
-    url.searchParams.set("key", apiKey);
-
-    const res = await fetch(url.toString());
-    if (res.status === 429) {
-      return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: true };
-    }
-
-    const payload = (await res.json()) as {
-      status?: string;
-      results?: Array<{ formatted_address?: string; place_id?: string }>;
-    };
-
-    if (payload.status === "OVER_QUERY_LIMIT" || payload.status === "RESOURCE_EXHAUSTED") {
-      return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: true };
-    }
-
-    const first = payload.results?.[0];
-    if (payload.status === "OK" && first?.formatted_address) {
-      return {
-        formattedAddress: first.formatted_address,
-        placeId: first.place_id ?? "",
-        quotaExceeded: false,
-      };
-    }
-  } catch {
-    // Fall back to coordinate label when reverse geocoding service is unreachable
-  }
-
-  return { formattedAddress: fallbackLabel, placeId: "", quotaExceeded: false };
 }
