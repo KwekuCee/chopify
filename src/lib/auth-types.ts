@@ -29,6 +29,7 @@ export type CourierProfileData = {
   guarantorPhone: string;
   preferredZone: string;
   orientationAccepted: boolean;
+  profilePhotoUrl?: string;
 };
 
 export type CustomerPreferences = {

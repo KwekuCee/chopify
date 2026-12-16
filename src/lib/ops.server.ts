@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { supabase as publicSupabase } from "@/lib/supabase-client";
 import type { Database } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
@@ -9,8 +10,10 @@ import {
   getNotifyConfigStatus,
   listRegisteredAccountsInternal,
   normalizeGhanaPhone,
+  sanitizeCourierPhotoUrl,
   sendNotifySmsBatch,
   sendTransactionalEmail,
+  setCourierAccountProfilePhoto,
   setVendorAccountMenuMode,
   verifySessionToken,
 } from "./auth.server";
@@ -62,6 +65,7 @@ type MenuItemOverride = {
 
 const DEMO_VENDOR_IDS = new Set(["efua", "waakye", "mama", "grill"]);
 const MENU_IMAGES_BUCKET = "menu-images";
+const COURIER_AVATARS_BUCKET = "courier-avatars";
 const VALID_WEEKDAY_SET = new Set<WeekdayKey>(ALL_WEEKDAYS);
 
 type CourierSecurityRecord = {
@@ -422,6 +426,7 @@ function getMergedCouriers(
           ? { guarantorPhone: a.courierProfile.guarantorPhone }
           : {}),
         preferredZone: a.courierProfile?.preferredZone ?? "Parliament House",
+        profilePhotoUrl: sanitizeCourierPhotoUrl(a.courierProfile?.profilePhotoUrl) ?? null,
         status: toCourierStatus(db.partnerStatuses[a.id], "pending"),
         source: "signup",
         updatedAt: a.updatedAt,
@@ -811,6 +816,7 @@ export async function placeConnectedOrderAndNotify(
     assignedCourierId: null,
     assignedCourierName: null,
     assignedCourierPhone: null,
+    assignedCourierPhotoUrl: null,
     failedHandoverAttempts: 0,
     customerRating: null,
     ratingComment: "",
@@ -866,18 +872,47 @@ export async function placeConnectedOrderAndNotify(
   return { order, smsAlert };
 }
 
+function getCourierPhotoUrlForId(
+  accounts: AccountProfile[],
+  courierId: string | null | undefined,
+): string | null {
+  if (!courierId) return null;
+  const acc = accounts.find((a) => a.id === courierId && a.role === "courier");
+  return sanitizeCourierPhotoUrl(acc?.courierProfile?.profilePhotoUrl) ?? null;
+}
+
+function attachCourierPhotos(
+  orders: ConnectedOrder[],
+  accounts: AccountProfile[],
+): ConnectedOrder[] {
+  return orders.map((order) => {
+    const resolved =
+      getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
+      sanitizeCourierPhotoUrl(order.assignedCourierPhotoUrl) ??
+      null;
+    return {
+      ...order,
+      assignedCourierPhotoUrl: resolved,
+    };
+  });
+}
+
 export async function getMyConnectedOrders(
   token: string | null | undefined,
 ): Promise<ConnectedOrder[]> {
   const caller = await getAccountFromToken(token);
   if (!caller) return [];
   const db = readOpsDb();
-  if (caller.role === "admin") return db.orders;
-  const phone = caller.account?.phone;
-  const name = caller.account?.fullName;
-  return db.orders.filter(
-    (o) => (phone && o.customerPhone === phone) || (name && o.customerName === name),
-  );
+  const accounts = await listRegisteredAccountsInternal();
+  const matching =
+    caller.role === "admin"
+      ? db.orders
+      : db.orders.filter(
+          (o) =>
+            (caller.account?.phone && o.customerPhone === caller.account.phone) ||
+            (caller.account?.fullName && o.customerName === caller.account.fullName),
+        );
+  return attachCourierPhotos(matching, accounts);
 }
 
 export async function cancelCustomerConnectedOrder(
@@ -1207,7 +1242,7 @@ export async function getCourierPortalData(
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors,
-    orders: db.orders,
+    orders: attachCourierPhotos(db.orders, accounts),
     smsAlerts: db.smsAlerts,
   };
 }
@@ -1276,9 +1311,8 @@ export async function claimCourierOrder(
   order.assignedCourierId = caller.account?.id ?? "admin";
   order.assignedCourierName = caller.account?.fullName || "Verified Courier";
   order.assignedCourierPhone = caller.account?.phone || "";
-  if (order.status === "ready") {
-    order.status = "picked_up";
-  }
+  order.assignedCourierPhotoUrl =
+    sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ?? null;
   order.updatedAt = new Date().toISOString();
 
   appendAudit(
@@ -1306,6 +1340,16 @@ export async function advanceCourierOrderStatus(
 
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
+  if (
+    caller.role === "courier" &&
+    order.assignedCourierId &&
+    order.assignedCourierId !== caller.account?.id
+  ) {
+    throw new Error("This delivery run is assigned to another courier.");
+  }
+  if (["cancelled", "delivered", "locked"].includes(order.status)) {
+    throw new Error("This order is already completed or closed.");
+  }
 
   order.status = input.status;
   order.updatedAt = new Date().toISOString();
@@ -1314,6 +1358,11 @@ export async function advanceCourierOrderStatus(
     order.assignedCourierName = caller.account?.fullName || "Verified Courier";
     order.assignedCourierPhone = caller.account?.phone || "";
   }
+  order.assignedCourierPhotoUrl =
+    getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
+    sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ??
+    order.assignedCourierPhotoUrl ??
+    null;
 
   let customerSmsSent = false;
   if (input.status === "at_gate") {
@@ -1349,6 +1398,111 @@ export async function advanceCourierOrderStatus(
   return { order, customerSmsSent };
 }
 
+async function completeDeliveredOrderForCourier(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  order: ConnectedOrder,
+  caller: NonNullable<Awaited<ReturnType<typeof getAccountFromToken>>>,
+  auditTitle: string,
+  auditDetail: string,
+): Promise<void> {
+  const wasDelivered = order.status === "delivered";
+  order.status = "delivered";
+  order.updatedAt = new Date().toISOString();
+  if (!order.assignedCourierId) {
+    order.assignedCourierId = caller.account?.id ?? "admin";
+    order.assignedCourierName = caller.account?.fullName || "Verified Courier";
+    order.assignedCourierPhone = caller.account?.phone || "";
+  }
+  order.assignedCourierPhotoUrl =
+    getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
+    sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ??
+    order.assignedCourierPhotoUrl ??
+    null;
+
+  const courierId = order.assignedCourierId || caller.account?.id;
+  if (!wasDelivered && courierId && courierId !== "admin") {
+    const courierAcc = accounts.find((a) => a.id === courierId);
+    const sec = getCourierSecurityRecord(db, courierId);
+    const nextDrops = sec.probationCompletedDrops;
+    const graduatedNow = !sec.probationGraduated && nextDrops >= sec.probationLimitDrops;
+    db.courierSecurity[courierId] = {
+      ...sec,
+      probationCompletedDrops: nextDrops,
+      probationGraduated: sec.probationGraduated || graduatedNow,
+    };
+    if (graduatedNow) {
+      appendAudit(
+        db,
+        "System (Probation)",
+        order.orderNumber,
+        "Courier graduated from probation",
+        `${courierAcc?.fullName || order.assignedCourierName || courierId} completed ${sec.probationLimitDrops} verified handovers. Full run & COD caps unlocked.`,
+      );
+      if (courierAcc?.phone) {
+        await sendNotifySmsBatch({
+          recipients: [courierAcc.phone],
+          message: `Chopify: Congrats ${courierAcc.fullName}! You completed ${sec.probationLimitDrops} verified drops and graduated from probation. Full batch & COD limits are now unlocked.`,
+          senderId: db.settings.notifySenderId,
+        });
+      }
+    }
+  }
+
+  appendAudit(
+    db,
+    caller.account?.fullName || "Courier",
+    order.orderNumber,
+    auditTitle,
+    auditDetail,
+  );
+  writeOpsDb(db);
+}
+
+export async function markCourierOrderDelivered(
+  token: string | null | undefined,
+  input: { orderId: string },
+): Promise<{ order: ConnectedOrder }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Courier to mark orders delivered.");
+  }
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  assertCourierApproved(db, accounts, caller);
+
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (
+    caller.role === "courier" &&
+    order.assignedCourierId &&
+    order.assignedCourierId !== caller.account?.id
+  ) {
+    throw new Error("This delivery run is assigned to another courier.");
+  }
+  if (order.status === "cancelled" || order.status === "locked") {
+    throw new Error("Cancelled or locked orders cannot be marked delivered.");
+  }
+  if (
+    caller.role === "courier" &&
+    order.status !== "picked_up" &&
+    order.status !== "at_gate" &&
+    order.status !== "delivered"
+  ) {
+    throw new Error("Tap Package picked up first before marking this order delivered.");
+  }
+
+  await completeDeliveredOrderForCourier(
+    db,
+    accounts,
+    order,
+    caller,
+    "Order marked delivered by courier",
+    `Delivered at ${order.dropPoint}.`,
+  );
+  return { order };
+}
+
 export async function verifyCourierHandover(
   token: string | null | undefined,
   input: { orderId: string; code: string },
@@ -1363,53 +1517,27 @@ export async function verifyCourierHandover(
 
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
+  if (
+    caller.role === "courier" &&
+    order.assignedCourierId &&
+    order.assignedCourierId !== caller.account?.id
+  ) {
+    throw new Error("This delivery run is assigned to another courier.");
+  }
   if (order.status === "locked") {
     return { ok: false, locked: true, attemptsLeft: 0, order };
   }
 
   const cleanCode = input.code.replace(/\D/g, "");
   if (cleanCode === order.handoverCode) {
-    const wasDelivered = order.status === "delivered";
-    order.status = "delivered";
-    order.updatedAt = new Date().toISOString();
-
-    const courierId = order.assignedCourierId || caller.account?.id;
-    if (!wasDelivered && courierId && courierId !== "admin") {
-      const courierAcc = accounts.find((a) => a.id === courierId);
-      const sec = getCourierSecurityRecord(db, courierId);
-      const nextDrops = sec.probationCompletedDrops;
-      const graduatedNow = !sec.probationGraduated && nextDrops >= sec.probationLimitDrops;
-      db.courierSecurity[courierId] = {
-        ...sec,
-        probationCompletedDrops: nextDrops,
-        probationGraduated: sec.probationGraduated || graduatedNow,
-      };
-      if (graduatedNow) {
-        appendAudit(
-          db,
-          "System (Probation)",
-          order.orderNumber,
-          "Courier graduated from probation",
-          `${courierAcc?.fullName || order.assignedCourierName || courierId} completed ${sec.probationLimitDrops} verified handovers. Full run & COD caps unlocked.`,
-        );
-        if (courierAcc?.phone) {
-          await sendNotifySmsBatch({
-            recipients: [courierAcc.phone],
-            message: `Chopify: Congrats ${courierAcc.fullName}! You completed ${sec.probationLimitDrops} verified drops and graduated from probation. Full batch & COD limits are now unlocked.`,
-            senderId: db.settings.notifySenderId,
-          });
-        }
-      }
-    }
-
-    appendAudit(
+    await completeDeliveredOrderForCourier(
       db,
-      caller.account?.fullName || "Courier",
-      order.orderNumber,
+      accounts,
+      order,
+      caller,
       "Handover verified & delivered",
       `4-digit code verified at ${order.dropPoint}.`,
     );
-    writeOpsDb(db);
     return { ok: true, locked: false, attemptsLeft: 3, order };
   }
 
@@ -1455,7 +1583,7 @@ export async function getVendorPortalData(
   const accounts = await listRegisteredAccountsInternal();
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
   const orders = isVendorOrAdmin
-    ? db.orders.map((o) => ({
+    ? attachCourierPhotos(db.orders, accounts).map((o) => ({
         ...o,
         customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
       }))
@@ -1556,7 +1684,7 @@ export async function getAdminDashboardData(
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints,
-    orders: db.orders,
+    orders: attachCourierPhotos(db.orders, accounts),
     smsAlerts: db.smsAlerts,
     auditLog: db.auditLog,
     incidents: db.incidents,
@@ -1742,12 +1870,14 @@ export async function updateAdminOrder(
       order.assignedCourierId = null;
       order.assignedCourierName = null;
       order.assignedCourierPhone = null;
+      order.assignedCourierPhotoUrl = null;
     } else {
       const courier = getMergedCouriers(db, accounts).find((c) => c.id === input.assignedCourierId);
       if (courier) {
         order.assignedCourierId = courier.id;
         order.assignedCourierName = courier.fullName;
         order.assignedCourierPhone = courier.phone;
+        order.assignedCourierPhotoUrl = courier.profilePhotoUrl ?? null;
       }
     }
   }
@@ -2338,6 +2468,66 @@ export async function updateVendorMenuSchedule(
   return { menuMode, account: updatedAccount };
 }
 
+function matchesImageMagicBytes(buffer: Buffer, mime: string): boolean {
+  if (buffer.byteLength < 12) return false;
+  if (mime === "image/jpeg" || mime === "image/jpg") {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mime === "image/png") {
+    return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  }
+  if (mime === "image/webp") {
+    return (
+      buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buffer.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  if (mime === "image/gif") {
+    const header = buffer.subarray(0, 6).toString("ascii");
+    return header === "GIF87a" || header === "GIF89a";
+  }
+  return false;
+}
+
+async function convertImageBufferToLowDataWebp(
+  buffer: Buffer,
+  mime: string,
+  options: { maxDimension: number; quality: number; label: string },
+): Promise<Buffer> {
+  if (buffer.byteLength === 0 || buffer.byteLength > 10 * 1024 * 1024) {
+    throw new Error(`${options.label} must be under 10 MB.`);
+  }
+  if (!matchesImageMagicBytes(buffer, mime)) {
+    throw new Error(`Uploaded file is not a valid JPG, PNG, WebP, or GIF image.`);
+  }
+
+  let webpBuffer: Buffer;
+  try {
+    webpBuffer = await sharp(buffer, { limitInputPixels: 40_000_000 })
+      .rotate()
+      .resize({
+        width: options.maxDimension,
+        height: options.maxDimension,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality: options.quality, effort: 4 })
+      .toBuffer();
+  } catch {
+    throw new Error("Could not decode image file. Upload a valid JPG, PNG, WebP, or GIF photo.");
+  }
+
+  if (
+    webpBuffer.byteLength === 0 ||
+    webpBuffer.byteLength > 2 * 1024 * 1024 ||
+    !matchesImageMagicBytes(webpBuffer, "image/webp")
+  ) {
+    throw new Error("Converted WebP image exceeded the 2 MB low-data limit.");
+  }
+
+  return webpBuffer;
+}
+
 export async function uploadVendorDishImage(
   token: string | null | undefined,
   input: {
@@ -2351,6 +2541,8 @@ export async function uploadVendorDishImage(
   bucket: string;
   storage: "supabase" | "inline";
   path?: string;
+  contentType: "image/webp";
+  byteLength: number;
 }> {
   const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
@@ -2362,16 +2554,9 @@ export async function uploadVendorDishImage(
   }
   assertVendorCanManage(caller, vendorId);
 
-  const allowedTypes: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/jpg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/gif": "gif",
-  };
+  const allowedTypes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]);
   const mime = input.contentType.trim().toLowerCase();
-  const ext = allowedTypes[mime];
-  if (!ext) {
+  if (!allowedTypes.has(mime)) {
     throw new Error("Upload a JPG, PNG, WebP, or GIF food image.");
   }
 
@@ -2379,12 +2564,13 @@ export async function uploadVendorDishImage(
   if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
     throw new Error("Invalid image upload payload.");
   }
-  const buffer = Buffer.from(stripped, "base64");
-  if (buffer.byteLength === 0 || buffer.byteLength > 5 * 1024 * 1024) {
-    throw new Error("Food image must be under 5 MB.");
-  }
+  const rawBuffer = Buffer.from(stripped, "base64");
+  const webpBuffer = await convertImageBufferToLowDataWebp(rawBuffer, mime, {
+    maxDimension: 960,
+    quality: 78,
+    label: "Food image",
+  });
 
-  const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime;
   const supabaseAdmin = getSupabaseAdminClient();
   if (supabaseAdmin) {
     const bucketCheck = await supabaseAdmin.storage.getBucket(MENU_IMAGES_BUCKET);
@@ -2392,7 +2578,7 @@ export async function uploadVendorDishImage(
       const createdBucket = await supabaseAdmin.storage.createBucket(MENU_IMAGES_BUCKET, {
         public: true,
         fileSizeLimit: 5 * 1024 * 1024,
-        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+        allowedMimeTypes: ["image/webp", "image/jpeg", "image/png", "image/gif"],
       });
       if (
         createdBucket.error &&
@@ -2409,12 +2595,13 @@ export async function uploadVendorDishImage(
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "")
         .slice(0, 28) || "dish";
-    const objectPath = `${vendorId}/${Date.now()}-${randomUUID().slice(0, 6)}-${safeStem}.${ext}`;
+    const objectPath = `${vendorId}/${Date.now()}-${randomUUID().slice(0, 6)}-${safeStem}.webp`;
 
     const uploadRes = await supabaseAdmin.storage
       .from(MENU_IMAGES_BUCKET)
-      .upload(objectPath, buffer, {
-        contentType: normalizedMime,
+      .upload(objectPath, webpBuffer, {
+        contentType: "image/webp",
+        cacheControl: "31536000",
         upsert: false,
       });
 
@@ -2429,13 +2616,128 @@ export async function uploadVendorDishImage(
       bucket: MENU_IMAGES_BUCKET,
       storage: "supabase",
       path: objectPath,
+      contentType: "image/webp",
+      byteLength: webpBuffer.byteLength,
     };
   }
 
   return {
-    imageUrl: `data:${normalizedMime};base64,${buffer.toString("base64")}`,
+    imageUrl: `data:image/webp;base64,${webpBuffer.toString("base64")}`,
     bucket: MENU_IMAGES_BUCKET,
     storage: "inline",
+    contentType: "image/webp",
+    byteLength: webpBuffer.byteLength,
+  };
+}
+
+export async function uploadCourierProfilePhoto(
+  token: string | null | undefined,
+  input: {
+    fileName: string;
+    contentType: string;
+    base64Data: string;
+  },
+): Promise<{
+  photoUrl: string;
+  bucket: string;
+  storage: "supabase" | "inline";
+  contentType: "image/webp";
+  byteLength: number;
+  account: AccountProfile | null;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to upload your profile photo.");
+  }
+
+  const allowedTypes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]);
+  const mime = input.contentType.trim().toLowerCase();
+  if (!allowedTypes.has(mime)) {
+    throw new Error("Upload a JPG, PNG, WebP, or GIF portrait photo.");
+  }
+
+  const stripped = input.base64Data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+    throw new Error("Invalid image upload payload.");
+  }
+  const rawBuffer = Buffer.from(stripped, "base64");
+  const webpBuffer = await convertImageBufferToLowDataWebp(rawBuffer, mime, {
+    maxDimension: 480,
+    quality: 78,
+    label: "Profile photo",
+  });
+
+  let photoUrl = `data:image/webp;base64,${webpBuffer.toString("base64")}`;
+  let storage: "supabase" | "inline" = "inline";
+
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    const bucketCheck = await supabaseAdmin.storage.getBucket(COURIER_AVATARS_BUCKET);
+    if (bucketCheck.error) {
+      const createdBucket = await supabaseAdmin.storage.createBucket(COURIER_AVATARS_BUCKET, {
+        public: true,
+        fileSizeLimit: 2 * 1024 * 1024,
+        allowedMimeTypes: ["image/webp", "image/jpeg", "image/png"],
+      });
+      if (
+        createdBucket.error &&
+        !createdBucket.error.message.toLowerCase().includes("already exists")
+      ) {
+        throw new Error(createdBucket.error.message || "Could not prepare courier photo bucket.");
+      }
+    }
+
+    const safeStem =
+      input.fileName
+        .replace(/\.[^.]+$/, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 24) || "courier";
+    const objectPath = `${caller.account.id}/${Date.now()}-${randomUUID().slice(0, 6)}-${safeStem}.webp`;
+
+    const uploadRes = await supabaseAdmin.storage
+      .from(COURIER_AVATARS_BUCKET)
+      .upload(objectPath, webpBuffer, {
+        contentType: "image/webp",
+        cacheControl: "31536000",
+        upsert: false,
+      });
+
+    if (uploadRes.error) {
+      throw new Error(uploadRes.error.message || "Could not upload courier profile photo.");
+    }
+
+    const publicUrlRes = supabaseAdmin.storage
+      .from(COURIER_AVATARS_BUCKET)
+      .getPublicUrl(objectPath);
+    photoUrl = publicUrlRes.data.publicUrl;
+    storage = "supabase";
+  }
+
+  const updatedAccount = await setCourierAccountProfilePhoto(caller.account.id, photoUrl);
+  const db = readOpsDb();
+  for (const order of db.orders) {
+    if (order.assignedCourierId === caller.account.id) {
+      order.assignedCourierPhotoUrl = photoUrl;
+    }
+  }
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    caller.account.id,
+    "Courier profile photo updated",
+    `Uploaded ${storage === "supabase" ? "to Supabase Storage" : "inline portrait"} for customer identification.`,
+  );
+  writeOpsDb(db);
+
+  return {
+    photoUrl,
+    bucket: COURIER_AVATARS_BUCKET,
+    storage,
+    contentType: "image/webp",
+    byteLength: webpBuffer.byteLength,
+    account: updatedAccount,
   };
 }
 

@@ -90,6 +90,20 @@ export const verifyCourierHandoverFn = createServerFn({ method: "POST" })
     return verifyCourierHandover(extractBearerToken(), data);
   });
 
+export const markCourierOrderDeliveredFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string }) => data)
+  .handler(async ({ data }) => {
+    const { markCourierOrderDelivered } = await import("./ops.server");
+    return markCourierOrderDelivered(extractBearerToken(), data);
+  });
+
+export const uploadCourierProfilePhotoFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { fileName: string; contentType: string; base64Data: string }) => data)
+  .handler(async ({ data }) => {
+    const { uploadCourierProfilePhoto } = await import("./ops.server");
+    return uploadCourierProfilePhoto(extractBearerToken(), data);
+  });
+
 export const submitCourierIdentityVerificationFn = createServerFn({ method: "POST" })
   .validator((data: Record<string, never>) => data)
   .handler(async () => {

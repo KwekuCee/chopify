@@ -311,22 +311,32 @@ function Orders() {
                   </div>
 
                   {connected?.assignedCourierName && (
-                    <div className="checkout-info my-2">
-                      <Bike size={16} />
-                      <span>
-                        Assigned courier: <strong>{connected.assignedCourierName}</strong>
+                    <div className="checkout-info my-2 items-center">
+                      {connected.assignedCourierPhotoUrl ? (
+                        <img
+                          src={connected.assignedCourierPhotoUrl}
+                          alt={connected.assignedCourierName}
+                          className="h-12 w-12 shrink-0 rounded-full object-cover border-2 border-primary/25 shadow-sm"
+                        />
+                      ) : (
+                        <div className="h-12 w-12 shrink-0 rounded-full bg-secondary flex items-center justify-center text-primary">
+                          <Bike size={20} />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <span className="block text-[11px] uppercase tracking-wider muted font-semibold">
+                          Your delivery courier
+                        </span>
+                        <strong className="block text-sm">{connected.assignedCourierName}</strong>
                         {connected.assignedCourierPhone && (
-                          <>
-                            {" · "}
-                            <a
-                              href={`tel:${connected.assignedCourierPhone}`}
-                              className="inline-flex items-center gap-1 underline font-medium"
-                            >
-                              <Phone size={12} /> {connected.assignedCourierPhone}
-                            </a>
-                          </>
+                          <a
+                            href={`tel:${connected.assignedCourierPhone}`}
+                            className="inline-flex items-center gap-1 underline text-xs font-medium mt-0.5"
+                          >
+                            <Phone size={12} /> {connected.assignedCourierPhone}
+                          </a>
                         )}
-                      </span>
+                      </div>
                     </div>
                   )}
 
@@ -341,7 +351,15 @@ function Orders() {
 
                   {order.status === "at_gate" && (
                     <div className="at-gate-view">
-                      <QrCode size={54} />
+                      {connected?.assignedCourierPhotoUrl ? (
+                        <img
+                          src={connected.assignedCourierPhotoUrl}
+                          alt={connected.assignedCourierName || "Your courier"}
+                          className="h-16 w-16 rounded-full object-cover border-2 border-primary shadow-sm"
+                        />
+                      ) : (
+                        <QrCode size={54} />
+                      )}
                       <strong>COURIER AT DROP POINT</strong>
                       <span>
                         Show code <strong>{order.handover_code}</strong> to{" "}

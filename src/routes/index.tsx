@@ -154,7 +154,15 @@ function Home() {
         {activeLunchOrder && (
           <div className="checkout-info mb-4 justify-between">
             <div className="flex items-center gap-3">
-              <Bike size={20} className="shrink-0 text-primary" />
+              {activeLunchOrder.assignedCourierPhotoUrl ? (
+                <img
+                  src={activeLunchOrder.assignedCourierPhotoUrl}
+                  alt={activeLunchOrder.assignedCourierName || "Courier"}
+                  className="h-10 w-10 shrink-0 rounded-full object-cover border border-primary/25"
+                />
+              ) : (
+                <Bike size={20} className="shrink-0 text-primary" />
+              )}
               <span>
                 <strong>Live order {activeLunchOrder.orderNumber}:</strong>{" "}
                 {activeLunchOrder.status.replace("_", " ").toUpperCase()} ·{" "}

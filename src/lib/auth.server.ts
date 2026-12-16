@@ -444,6 +444,7 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
       guarantor_name: cp?.guarantorName ?? "",
       guarantor_phone: cp?.guarantorPhone ?? "",
       preferred_zone: cp?.preferredZone ?? "Parliament House",
+      profile_photo_url: sanitizeCourierPhotoUrl(cp?.profilePhotoUrl) ?? "",
       status: preservedStatus,
       updated_at: account.updatedAt,
     };
@@ -1960,6 +1961,61 @@ export async function setVendorAccountMenuMode(
   return toPublicAccount(saved);
 }
 
+export function sanitizeCourierPhotoUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 7_500_000) return undefined;
+  if (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export async function setCourierAccountProfilePhoto(
+  accountId: string,
+  photoUrl: string,
+): Promise<AccountProfile | null> {
+  const cleanPhotoUrl = sanitizeCourierPhotoUrl(photoUrl);
+  if (!cleanPhotoUrl) {
+    throw new Error("Invalid courier profile photo format.");
+  }
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "courier") return null;
+
+  const currentProfile: CourierProfileData = existing.courierProfile ?? {
+    vehicleType: "motorbike",
+    plateNumber: "",
+    ghanaCardId: "",
+    momoNumber: existing.phone,
+    guarantorName: "",
+    guarantorPhone: "",
+    preferredZone: "Parliament House · Osu / Ridge",
+    orientationAccepted: false,
+  };
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    courierProfile: {
+      ...currentProfile,
+      profilePhotoUrl: cleanPhotoUrl,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {
@@ -2063,11 +2119,19 @@ export async function saveAccountOnboarding(
     if (!/^GHA-\d{9}-\d$/.test(cleanedCard)) {
       throw new Error("Enter a valid Ghana Card ID in format GHA-XXXXXXXXX-X.");
     }
+    const resolvedPhotoUrl =
+      input.courierProfile.profilePhotoUrl !== undefined
+        ? sanitizeCourierPhotoUrl(input.courierProfile.profilePhotoUrl)
+        : sanitizeCourierPhotoUrl(account.courierProfile?.profilePhotoUrl);
     nextCourierProfile = {
       ...account.courierProfile,
       ...input.courierProfile,
       ghanaCardId: cleanedCard,
+      ...(resolvedPhotoUrl ? { profilePhotoUrl: resolvedPhotoUrl } : {}),
     };
+    if (!resolvedPhotoUrl) {
+      delete nextCourierProfile.profilePhotoUrl;
+    }
   }
 
   const nextCustomerPreferences = input.customerPreferences

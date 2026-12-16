@@ -1697,15 +1697,24 @@ function AdminDashboard() {
                   return (
                     <article className="ops-order space-y-3" key={c.id}>
                       <div className="section-heading">
-                        <div>
-                          <h3>
-                            {c.fullName} <span className="small muted">({c.source})</span>
-                          </h3>
-                          <p className="small muted">
-                            Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle:{" "}
-                            {c.vehicleType} ({c.plateNumber || "No plate"}) · Delivered:{" "}
-                            <strong>{courierDrops}</strong>
-                          </p>
+                        <div className="flex items-center gap-3">
+                          {c.profilePhotoUrl && (
+                            <img
+                              src={c.profilePhotoUrl}
+                              alt={c.fullName}
+                              className="h-11 w-11 shrink-0 rounded-full object-cover border border-border"
+                            />
+                          )}
+                          <div>
+                            <h3>
+                              {c.fullName} <span className="small muted">({c.source})</span>
+                            </h3>
+                            <p className="small muted">
+                              Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle:{" "}
+                              {c.vehicleType} ({c.plateNumber || "No plate"}) · Delivered:{" "}
+                              <strong>{courierDrops}</strong>
+                            </p>
+                          </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           <span className="status-pill">{c.status.toUpperCase()}</span>

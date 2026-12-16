@@ -11,6 +11,7 @@ import {
   verifySmsOtp,
 } from "@/lib/auth.server";
 import {
+  advanceCourierOrderStatus,
   claimCourierOrder,
   createVendorMenuItem,
   getAdminDashboardData,
@@ -19,11 +20,13 @@ import {
   getPublicOpsConfig,
   getSyncedCatalog,
   manageCourierSecurity,
+  markCourierOrderDelivered,
   placeConnectedOrderAndNotify,
   submitCourierIdentityVerification,
   updateAdminSettings,
   updatePartnerManagement,
   updateVendorConnectedOrder,
+  uploadCourierProfilePhoto,
 } from "@/lib/ops.server";
 
 const AUTH_FILE = path.resolve(process.cwd(), ".data", "chopify-auth.json");
@@ -388,14 +391,68 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     expect(readySmsBatch[0]!.recipient).toContain(`0${courierAPhone}`);
     expect(readySmsBatch[0]!.recipient).not.toContain(`0${courierBPhone}`);
 
-    // Approved Courier A can now see and claim the ready order
+    // Courier A uploads a profile photo (valid PNG) -> converted to low-data WebP; invalid payloads are rejected
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    await expect(
+      uploadCourierProfilePhoto(courierTempA.token, {
+        fileName: "bad.svg",
+        contentType: "image/svg+xml",
+        base64Data: tinyPngBase64,
+      }),
+    ).rejects.toThrow("Upload a JPG, PNG, WebP, or GIF portrait photo.");
+
+    await expect(
+      uploadCourierProfilePhoto(courierTempA.token, {
+        fileName: "spoof.png",
+        contentType: "image/png",
+        base64Data: Buffer.from("not-really-a-png-file").toString("base64"),
+      }),
+    ).rejects.toThrow("not a valid JPG, PNG, WebP, or GIF image");
+
+    const uploadedPhoto = await uploadCourierProfilePhoto(courierTempA.token, {
+      fileName: "rider-a.png",
+      contentType: "image/png",
+      base64Data: tinyPngBase64,
+    });
+    expect(uploadedPhoto.contentType).toBe("image/webp");
+    expect(uploadedPhoto.photoUrl).toContain("data:image/webp;base64,");
+    expect(uploadedPhoto.account?.courierProfile?.profilePhotoUrl).toBe(uploadedPhoto.photoUrl);
+
+    // Approved Courier A can now see and claim the ready order (stays "ready" until picked up)
     const activePortalA = await getCourierPortalData(courierTempA.token);
     expect(activePortalA.courierStatus).toBe("active");
     expect(activePortalA.orders.some((o) => o.id === placed.order.id)).toBe(true);
 
     const claimed = await claimCourierOrder(courierTempA.token, placed.order.id);
     expect(claimed.assignedCourierId).toBe(courierTempA.account!.id);
-    expect(claimed.status).toBe("picked_up");
+    expect(claimed.assignedCourierPhotoUrl).toBe(uploadedPhoto.photoUrl);
+    expect(claimed.status).toBe("ready");
+
+    // Courier cannot tap Delivered before marking Package picked up
+    await expect(
+      markCourierOrderDelivered(courierTempA.token, { orderId: placed.order.id }),
+    ).rejects.toThrow("Tap Package picked up first");
+
+    // Courier taps "Package picked up"
+    const picked = await advanceCourierOrderStatus(courierTempA.token, {
+      orderId: placed.order.id,
+      status: "picked_up",
+    });
+    expect(picked.order.status).toBe("picked_up");
+
+    // Customer sees courier's face photo and picked_up status
+    const customerOrdersInTransit = await getMyConnectedOrders(custSession.token);
+    const trackedOrder = customerOrdersInTransit.find((o) => o.id === placed.order.id);
+    expect(trackedOrder?.status).toBe("picked_up");
+    expect(trackedOrder?.assignedCourierPhotoUrl).toBe(uploadedPhoto.photoUrl);
+
+    // Courier taps "Delivered"
+    const delivered = await markCourierOrderDelivered(courierTempA.token, {
+      orderId: placed.order.id,
+    });
+    expect(delivered.order.status).toBe("delivered");
   });
 
   it("charges GH¢5.00 for 12–1 PM break orders and recalculates pooled outside-break fees (8 -> 7 -> 6 GHS)", async () => {

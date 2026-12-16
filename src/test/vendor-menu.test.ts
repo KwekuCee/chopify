@@ -152,6 +152,8 @@ describe("Vendor menu item management", () => {
       base64Data: tinyPng,
     });
     expect(uploaded.bucket).toBe("menu-images");
+    expect(uploaded.contentType).toBe("image/webp");
+    expect(uploaded.imageUrl).toContain("data:image/webp;base64,");
     expect(uploaded.imageUrl.length).toBeGreaterThan(10);
     expect(resolveDishImage(uploaded.imageUrl)).toBe(uploaded.imageUrl);
     expect(resolveDishImage("https://example.com/food.webp")).toBe("https://example.com/food.webp");
