@@ -51,6 +51,7 @@ import {
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
 import { toast } from "sonner";
+import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
 
@@ -568,27 +569,22 @@ export function CourierPortal() {
   const smsAlerts = courierData?.smsAlerts ?? [];
 
   return (
-    <div className="simple-page">
-      <div className="ops-heading">
-        <div>
-          <span className="eyebrow">COURIER DISPATCH PORTAL</span>
-          <h1>
-            {courierTab === "runs"
-              ? "Live alerts & delivery runs"
-              : courierTab === "alerts"
-                ? "Mobile SMS alert inbox"
-                : courierTab === "wallet"
-                  ? "Courier Credit & ledger"
-                  : "Courier profile & vehicle"}
-            <span className="heading-dot">.</span>
-          </h1>
-          <p className="page-intro">
-            {SLOT_HANDOVER_LABEL} Parliament House &amp; Office deliveries. Earn{" "}
-            {money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)} per drop minus{" "}
-            {money(courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS)}{" "}
-            service charge.
-          </p>
-        </div>
+    <div className="simple-page dashboard-page dashboard-courier">
+      <DashboardHero
+        tone="courier"
+        icon={Bike}
+        eyebrow="COURIER DISPATCH · PARLIAMENT HOUSE"
+        title={
+          courierTab === "runs"
+            ? "Live alerts & delivery runs"
+            : courierTab === "alerts"
+              ? "Mobile SMS alert inbox"
+              : courierTab === "wallet"
+                ? "Courier Credit & ledger"
+                : "Courier profile & vehicle"
+        }
+        description={`${SLOT_HANDOVER_LABEL} gate and office deliveries. Earn ${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)} per drop minus ${money(courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS)} service charge.`}
+      >
         <div className="ops-controls">
           <button
             type="button"
@@ -611,7 +607,7 @@ export function CourierPortal() {
             {online ? "Online · Taking runs" : "Go Online"}
           </button>
         </div>
-      </div>
+      </DashboardHero>
 
       {!isCourierAccount && (
         <div className="portal-auth-banner">
@@ -657,34 +653,26 @@ export function CourierPortal() {
       )}
 
       <div className="metric-grid">
-        <div className="metric-card">
-          <span>
-            <BellRing size={14} className="inline mr-1" />
-            Available delivery alerts
-          </span>
-          <b>{unclaimedConnectedOrders.length} open</b>
-          <p>{smsAlerts.length} SMS alert(s) dispatched to couriers</p>
-        </div>
-        <div className="metric-card">
-          <span>
-            <Wallet size={14} className="inline mr-1" />
-            Available Courier Credit
-          </span>
-          <b>{money(availablePesewas)}</b>
-          <p>
-            Total {money(balancePesewas)} · Reserved {money(reservedPesewas)}
-          </p>
-        </div>
-        <div className="metric-card">
-          <span>
-            <Banknote size={14} className="inline mr-1" />
-            Run net earnings &amp; cash cap
-          </span>
-          <b>{money(riderNetEarnings(deliveredOrders.length))}</b>
-          <p>
-            {cashCapRatio}% of {money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap
-          </p>
-        </div>
+        <DashboardMetric
+          icon={BellRing}
+          label="Available delivery alerts"
+          value={`${unclaimedConnectedOrders.length} open`}
+          detail={`${smsAlerts.length} SMS alert(s) dispatched to couriers`}
+        />
+        <DashboardMetric
+          icon={Wallet}
+          tone="gold"
+          label="Available Courier Credit"
+          value={money(availablePesewas)}
+          detail={`Total ${money(balancePesewas)} · Reserved ${money(reservedPesewas)}`}
+        />
+        <DashboardMetric
+          icon={Banknote}
+          tone="neutral"
+          label="Net earnings & cash cap"
+          value={money(riderNetEarnings(deliveredOrders.length))}
+          detail={`${cashCapRatio}% of ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap`}
+        />
       </div>
 
       {courierTab === "profile" && account && (

@@ -48,6 +48,7 @@ import {
 } from "@/lib/ops.functions";
 import type { ConnectedOrderStatus } from "@/lib/ops-types";
 import { toast } from "sonner";
+import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 
 type VendorOrderStatus =
   "awaiting_payment" | "placed" | "accepted" | "preparing" | "ready" | "rejected";
@@ -578,19 +579,14 @@ function VendorPortal() {
   };
 
   return (
-    <div className="simple-page">
-      <div className="ops-heading">
-        <div>
-          <span className="eyebrow">VENDOR KITCHEN PORTAL · CONNECTED</span>
-          <h1>
-            {account?.vendorProfile?.shopName || vendor?.name || "Kitchen portal"}
-            <span className="heading-dot">.</span>
-          </h1>
-          <p className="page-intro">
-            One lunch batch, clear prep counts by drop point, pinned kitchen location, and
-            transparent weekly commission.
-          </p>
-        </div>
+    <div className="simple-page dashboard-page dashboard-vendor">
+      <DashboardHero
+        tone="vendor"
+        icon={Store}
+        eyebrow="VENDOR WORKSPACE · TODAY'S LUNCH BATCH"
+        title={account?.vendorProfile?.shopName || vendor?.name || "Kitchen portal"}
+        description="Your prep counts, drop-bag labels, kitchen status and weekly commission in one clear workspace."
+      >
         <div className="ops-controls">
           <label className="small muted" htmlFor="vendor-select">
             Kitchen
@@ -653,7 +649,7 @@ function VendorPortal() {
             </button>
           )}
         </div>
-      </div>
+      </DashboardHero>
 
       {!user && !account && (
         <div className="portal-auth-banner">
@@ -978,24 +974,29 @@ function VendorPortal() {
       ) : tab === "orders" ? (
         <>
           <div className="metric-grid">
-            <div className="metric-card">
-              <span>Batch orders ({SLOT_HANDOVER_LABEL})</span>
-              <b>{activeBatchOrders.length}</b>
-              <p>Cook to {SLOT_CUTOFF_LABEL} cut-off</p>
-            </div>
-            <div className="metric-card">
-              <span>Item prep count</span>
-              <b>{[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)} plates</b>
-              <p>
-                {[...prepCounts.values()].map((p) => `${p.quantity}× ${p.name}`).join(" · ") ||
-                  "No active plates"}
-              </p>
-            </div>
-            <div className="metric-card">
-              <span>Batch food value</span>
-              <b>{money(batchFoodPesewas)}</b>
-              <p>Shop price total · {rateBps / 100}% commission on delivered orders</p>
-            </div>
+            <DashboardMetric
+              icon={ReceiptText}
+              label={`Batch orders · ${SLOT_HANDOVER_LABEL}`}
+              value={activeBatchOrders.length}
+              detail={`Cook to ${SLOT_CUTOFF_LABEL} cut-off`}
+            />
+            <DashboardMetric
+              icon={ChefHat}
+              tone="gold"
+              label="Plates to prepare"
+              value={`${[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)} plates`}
+              detail={
+                [...prepCounts.values()].map((p) => `${p.quantity}× ${p.name}`).join(" · ") ||
+                "No active plates"
+              }
+            />
+            <DashboardMetric
+              icon={Banknote}
+              tone="neutral"
+              label="Batch food value"
+              value={money(batchFoodPesewas)}
+              detail={`Shop price total · ${rateBps / 100}% commission on delivered orders`}
+            />
           </div>
 
           <section className="checkout-section">

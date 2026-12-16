@@ -236,7 +236,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
       ) : isCourierPath ? (
-        <aside className="sidebar">
+        <aside className="sidebar portal-sidebar">
           <div className="brand">
             <span className="brand-icon">
               <Bike size={22} />
@@ -314,7 +314,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
       ) : isVendorPath ? (
-        <aside className="sidebar">
+        <aside className="sidebar portal-sidebar">
           <div className="brand">
             <span className="brand-icon">
               <ChefHat size={22} />

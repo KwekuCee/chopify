@@ -16,6 +16,7 @@ import {
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
+import { DashboardHero } from "@/components/chopgate/dashboard";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
@@ -170,12 +171,26 @@ function Account() {
   };
 
   return (
-    <div className="simple-page">
-      <span className="eyebrow">A LITTLE ABOUT YOU</span>
-      <h1>My account.</h1>
-      <p className="page-intro">Your own little corner of {BRAND_NAME}.</p>
+    <div className="simple-page dashboard-page dashboard-account">
+      <DashboardHero
+        tone="account"
+        icon={UserRound}
+        eyebrow="MY CHOPIFY · LUNCH, YOUR WAY"
+        title={account?.fullName ? `Hello, ${account.fullName.split(" ")[0]}` : "My account"}
+        description="Your delivery preferences, order history and account details, all in one calm little corner."
+      >
+        <div className="dashboard-hero-actions">
+          <span className="status-pill">
+            <Clock3 size={14} />
+            12:30 PM handover
+          </span>
+          <Link to="/orders" className="outline-button">
+            My orders <ArrowRight size={15} />
+          </Link>
+        </div>
+      </DashboardHero>
 
-      <div className="account-card">
+      <div className="account-card account-profile-card">
         <span className="account-icon">
           <UserRound size={32} />
         </span>
@@ -354,9 +369,9 @@ function Account() {
         </section>
       )}
 
-      <section className="checkout-section">
+      <section className="checkout-section account-partner-panel">
         <div className="section-heading">
-          <h2>Partner login</h2>
+          <h2>Partner workspaces</h2>
           <span className="subtle-tag">VENDOR · COURIER</span>
         </div>
         <p className="small muted">
@@ -398,25 +413,27 @@ function Account() {
         </div>
       </section>
 
-      <div className="account-row">
-        {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
-        <div>
-          <strong>Your default delivery destination</strong>
-          <p>
-            {defaultDeliveryType === "office" && savedOfficeAddress
-              ? `Office · ${savedOfficeAddress}`
-              : selectedHandoverName}
-          </p>
+      <div className="account-quick-grid">
+        <div className="account-row">
+          {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
+          <div>
+            <strong>Your default delivery destination</strong>
+            <p>
+              {defaultDeliveryType === "office" && savedOfficeAddress
+                ? `Office · ${savedOfficeAddress}`
+                : selectedHandoverName}
+            </p>
+          </div>
+          <span className="subtle-tag">
+            {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
+          </span>
         </div>
-        <span className="subtle-tag">
-          {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
-        </span>
-      </div>
-      <div className="account-row">
-        <ShieldCheck />
-        <div>
-          <strong>Your privacy</strong>
-          <p>Your basket and orders are private to your signed-in account.</p>
+        <div className="account-row">
+          <ShieldCheck />
+          <div>
+            <strong>Your privacy</strong>
+            <p>Your basket and orders are private to your signed-in account.</p>
+          </div>
         </div>
       </div>
 

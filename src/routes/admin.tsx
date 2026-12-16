@@ -39,6 +39,7 @@ import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { commission, computeRiderLedgerBalance, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate } from "@/components/chopgate/provider";
+import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 import {
   checkMnotifySenderStatusFn,
   checkMnotifySmsBalanceFn,
@@ -175,22 +176,15 @@ function AdminLoginGate() {
   };
 
   return (
-    <div className="simple-page max-w-xl">
-      <div className="checkout-section">
-        <div className="flex items-center gap-3 mb-4">
-          <span className="brand-icon">
-            <Lock size={20} />
-          </span>
-          <div>
-            <span className="eyebrow mb-1">RESTRICTED OPERATIONS ACCESS</span>
-            <h1>Admin Sign In</h1>
-          </div>
-        </div>
-        <p className="small muted mb-5">
-          Admin access requires your username and a 6-digit verification code from Google
-          Authenticator or Microsoft Authenticator.
-        </p>
-
+    <div className="simple-page dashboard-page admin-login-page">
+      <DashboardHero
+        tone="admin"
+        icon={Lock}
+        eyebrow="RESTRICTED OPERATIONS ACCESS"
+        title="Admin sign in"
+        description="Use your username and a 6-digit code from Google Authenticator or Microsoft Authenticator to open the secure coordinator console."
+      />
+      <div className="checkout-section admin-auth-card">
         {loadingStatus ? (
           <p className="small muted">Checking authenticator registration...</p>
         ) : statusError || !totpStatus ? (
@@ -654,35 +648,32 @@ function AdminDashboard() {
   };
 
   return (
-    <div className="simple-page">
-      <div className="ops-heading">
-        <div>
-          <span className="eyebrow">COORDINATOR OPERATIONS CONSOLE · ADMIN 2FA</span>
-          <h1>
-            {adminTab === "board"
-              ? "Run board & ongoing orders"
-              : adminTab === "dispatch"
-                ? "Orders & mNotify BMS alerts"
-                : adminTab === "handover"
-                  ? "Handover points & office delivery"
-                  : adminTab === "vendors"
-                    ? "Vendors & kitchen locations"
-                    : adminTab === "couriers"
-                      ? "Couriers & SMS dispatch roster"
-                      : adminTab === "ledger"
-                        ? "Finances & commission ledger"
-                        : adminTab === "approvals"
-                          ? "Approvals, customers & incidents"
-                          : adminTab === "audit"
-                            ? "Audit trail & KPI reports"
-                            : "Maintenance & mNotify BMS settings"}
-            <span className="heading-dot">.</span>
-          </h1>
-          <p className="page-intro">
-            Full operations rights across orders, finances, app maintenance, handover points, and
-            live mNotify BMS courier alerts.
-          </p>
-        </div>
+    <div className="simple-page dashboard-page dashboard-admin">
+      <DashboardHero
+        tone="admin"
+        icon={ShieldCheck}
+        eyebrow="COORDINATOR CONSOLE · SECURE 2FA SESSION"
+        title={
+          adminTab === "board"
+            ? "Run board & ongoing orders"
+            : adminTab === "dispatch"
+              ? "Orders & mNotify BMS alerts"
+              : adminTab === "handover"
+                ? "Handover points & office delivery"
+                : adminTab === "vendors"
+                  ? "Vendors & kitchen locations"
+                  : adminTab === "couriers"
+                    ? "Couriers & SMS dispatch roster"
+                    : adminTab === "ledger"
+                      ? "Finances & commission ledger"
+                      : adminTab === "approvals"
+                        ? "Approvals, customers & incidents"
+                        : adminTab === "audit"
+                          ? "Audit trail & KPI reports"
+                          : "Maintenance & mNotify BMS settings"
+        }
+        description="Live oversight of orders, partner finances, dispatch alerts, handover points and platform health."
+      >
         <div className="ops-controls">
           <span className="status-pill">
             <LayoutDashboard size={14} />
@@ -696,9 +687,9 @@ function AdminDashboard() {
             {notifyConfigured ? "MNOTIFY BMS LIVE" : "MNOTIFY PREVIEW QUEUE"}
           </span>
         </div>
-      </div>
+      </DashboardHero>
 
-      <div className="preview-alert">
+      <div className="preview-alert dashboard-pulse">
         <strong>
           <AlertTriangle size={15} className="inline mr-1" />
           Live operations pulse
@@ -711,36 +702,30 @@ function AdminDashboard() {
       </div>
 
       <div className="metric-grid">
-        <div className="metric-card">
-          <span>Orders (Total / Ongoing / Delivered)</span>
-          <b>
-            {finances.totalOrders} · {finances.ongoingOrders} live · {finances.deliveredOrders} done
-          </b>
-          <p>
-            Cut-off {settings.cutoffLabel} · Handover {settings.handoverLabel} · Cap{" "}
-            {settings.maxOrdersPerSlot}
-          </p>
-        </div>
-        <div className="metric-card">
-          <span>Finances (Live GMV &amp; Commission)</span>
-          <b>{money(finances.totalGmvPesewas)}</b>
-          <p>
-            Commission {money(finances.totalCommissionPesewas)} · Service fees{" "}
-            {money(finances.serviceChargeRevenuePesewas)} · Ledger{" "}
-            {money(totalCommissionReceivable)}
-          </p>
-        </div>
-        <div className="metric-card">
-          <span>Registered couriers &amp; mNotify BMS</span>
-          <b>
-            {couriers.filter((c) => c.status === "active").length} active · {smsAlerts.length} SMS
-          </b>
-          <p>
-            {notifyConfigured
+        <DashboardMetric
+          icon={ReceiptText}
+          label="Orders · total / live / delivered"
+          value={`${finances.totalOrders} · ${finances.ongoingOrders} live · ${finances.deliveredOrders} done`}
+          detail={`Cut-off ${settings.cutoffLabel} · Handover ${settings.handoverLabel} · Cap ${settings.maxOrdersPerSlot}`}
+        />
+        <DashboardMetric
+          icon={Wallet}
+          tone="gold"
+          label="Live GMV & commission"
+          value={money(finances.totalGmvPesewas)}
+          detail={`Commission ${money(finances.totalCommissionPesewas)} · Service fees ${money(finances.serviceChargeRevenuePesewas)} · Ledger ${money(totalCommissionReceivable)}`}
+        />
+        <DashboardMetric
+          icon={Bike}
+          tone="neutral"
+          label="Courier roster & SMS dispatch"
+          value={`${couriers.filter((c) => c.status === "active").length} active · ${smsAlerts.length} SMS`}
+          detail={
+            notifyConfigured
               ? "mNotify BMS API key connected"
-              : "Add MNOTIFY_BMS_API_KEY in Secrets to push carrier SMS"}
-          </p>
-        </div>
+              : "Add MNOTIFY_BMS_API_KEY in Secrets to push carrier SMS"
+          }
+        />
       </div>
 
       {adminTab === "board" && (
