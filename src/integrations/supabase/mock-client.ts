@@ -129,6 +129,7 @@ const STORAGE_SLOT_OPEN_KEY = "chopify_lunch_slot_open";
 type MenuOverride = {
   available?: boolean;
   price_pesewas?: number;
+  stock_limit?: number | null;
 };
 
 const memoryStore = new Map<string, string>();
@@ -180,6 +181,7 @@ function getEffectiveMenuItems(): MenuItemRow[] {
       ...item,
       available: ov.available ?? item.available,
       price_pesewas: ov.price_pesewas ?? item.price_pesewas,
+      ...(ov.stock_limit !== undefined ? { stock_limit: ov.stock_limit } : {}),
     };
   });
 }
@@ -228,6 +230,7 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
   private singleMode: "none" | "maybe" | "one" = "none";
   private pendingWrite:
     | { kind: "upsert"; payload: Record<string, unknown> }
+    | { kind: "insert"; payload: Record<string, unknown> | Array<Record<string, unknown>> }
     | { kind: "update"; payload: Record<string, unknown> }
     | null = null;
 
@@ -269,6 +272,11 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
     return this.execute() as Promise<QueryResult<Row[]>>;
   }
 
+  insert(values: Record<string, unknown> | Array<Record<string, unknown>>): this {
+    this.pendingWrite = { kind: "insert", payload: values };
+    return this;
+  }
+
   update(values: Record<string, unknown>): this {
     this.pendingWrite = { kind: "update", payload: values };
     return this;
@@ -296,6 +304,21 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
       return { data: [nextCart], error: null };
     }
 
+    if (this.pendingWrite?.kind === "insert") {
+      const rowsToInsert = Array.isArray(this.pendingWrite.payload)
+        ? this.pendingWrite.payload
+        : [this.pendingWrite.payload];
+      const storageKey = `chopify_preview_${this.table}`;
+      const existing = readStorage<Array<Record<string, unknown>>>(storageKey, []);
+      const created = rowsToInsert.map((entry) => ({
+        id: crypto.randomUUID(),
+        created_at: new Date().toISOString(),
+        ...entry,
+      }));
+      writeStorage(storageKey, [...created, ...existing]);
+      return { data: created, error: null };
+    }
+
     if (this.pendingWrite?.kind === "update" && this.table === "menu_items") {
       const overrides = readStorage<Record<string, MenuOverride>>(STORAGE_MENU_OVERRIDES_KEY, {});
       const updatedRows = getEffectiveMenuItems().filter((r) =>
@@ -308,6 +331,12 @@ class MockQueryBuilder<Row extends Record<string, unknown>> implements PromiseLi
         }
         if (typeof this.pendingWrite.payload["price_pesewas"] === "number") {
           nextOv.price_pesewas = this.pendingWrite.payload["price_pesewas"];
+        }
+        if (
+          typeof this.pendingWrite.payload["stock_limit"] === "number" ||
+          this.pendingWrite.payload["stock_limit"] === null
+        ) {
+          nextOv.stock_limit = this.pendingWrite.payload["stock_limit"];
         }
         overrides[row.id] = nextOv;
       }

@@ -736,7 +736,7 @@ export async function sendNotifySmsBatch(input: {
           channel: "notify",
           recipientCount: uniquePhones.length,
           recipientsMasked,
-          campaignId: res.payload?.summary?._id,
+          ...(res.payload?.summary?._id ? { campaignId: res.payload.summary._id } : {}),
           creditLeft:
             typeof res.payload?.summary?.credit_left === "number"
               ? res.payload.summary.credit_left
@@ -1181,7 +1181,7 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       sent: true,
       channel: "resend",
       to: account.email,
-      emailId: payload?.id,
+      ...(payload?.id ? { emailId: payload.id } : {}),
       message: `Branded Chopify confirmation email sent to ${account.email} via Resend.`,
     };
   } catch {
@@ -1331,7 +1331,7 @@ export async function saveAccountOnboarding(
     token: nextToken,
     role: account.role,
     account: toPublicAccount(account),
-    welcomeEmail,
+    ...(welcomeEmail ? { welcomeEmail } : {}),
   };
 }
 

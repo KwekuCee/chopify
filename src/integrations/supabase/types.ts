@@ -39,6 +39,7 @@ export type Database = {
           image_key: string;
           name: string;
           price_pesewas: number;
+          stock_limit?: number | null;
           vendor_id: string;
         };
         ComputedFields: never;
@@ -50,6 +51,7 @@ export type Database = {
           image_key: string;
           name: string;
           price_pesewas: number;
+          stock_limit?: number | null;
           vendor_id: string;
         };
         Update: {
@@ -60,6 +62,7 @@ export type Database = {
           image_key?: string;
           name?: string;
           price_pesewas?: number;
+          stock_limit?: number | null;
           vendor_id?: string;
         };
         Relationships: [
@@ -357,6 +360,67 @@ export type Database = {
           reason?: string;
         };
         Update: never;
+        Relationships: [];
+      };
+      rider_credit_refunds: {
+        Row: {
+          admin_fee_pesewas: number;
+          approved_by: string | null;
+          created_at: string;
+          id: string;
+          net_pesewas: number;
+          provider_ref: string | null;
+          requested_pesewas: number;
+          rider_id: string;
+          status: string;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          admin_fee_pesewas: number;
+          approved_by?: string | null;
+          created_at?: string;
+          id?: string;
+          net_pesewas: number;
+          provider_ref?: string | null;
+          requested_pesewas: number;
+          rider_id: string;
+          status?: string;
+          updated_at?: string;
+        };
+        Update: {
+          approved_by?: string | null;
+          provider_ref?: string | null;
+          status?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      support_tickets: {
+        Row: {
+          category: string;
+          created_at: string;
+          description: string;
+          id: string;
+          order_id: string | null;
+          photo_url: string | null;
+          status: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          created_at?: string;
+          description: string;
+          id?: string;
+          order_id?: string | null;
+          photo_url?: string | null;
+          status?: string;
+          user_id: string;
+        };
+        Update: {
+          status?: string;
+        };
         Relationships: [];
       };
     };

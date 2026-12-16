@@ -1735,6 +1735,37 @@ p {
 .auth-text-input:focus {
   border-color: var(--primary);
 }
+.password-field-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+.password-field-input {
+  padding-right: 42px !important;
+}
+.password-peek-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+.password-peek-btn:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
 .auth-phone {
   display: flex;
   align-items: center;

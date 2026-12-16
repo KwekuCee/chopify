@@ -146,8 +146,8 @@ function Checkout() {
           officeAddress: deliveryType === "office" ? officeAddress.trim() : "",
           deliveryContactPhone: deliveryContactPhone.trim(),
           customerName: account?.fullName || user?.email || "Customer",
-          orderNumber: previewOrder?.order_number,
-          handoverCode: previewOrder?.handover_code,
+          ...(previewOrder?.order_number ? { orderNumber: previewOrder.order_number } : {}),
+          ...(previewOrder?.handover_code ? { handoverCode: previewOrder.handover_code } : {}),
         },
       });
 

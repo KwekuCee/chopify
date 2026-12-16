@@ -13,6 +13,7 @@ import {
 } from "@/lib/auth.functions";
 import { toast } from "sonner";
 import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
+import { PasswordInput } from "./password-input";
 
 const ROLE_OPTIONS: Array<{
   role: UserPortalRole;
@@ -436,10 +437,10 @@ export function AuthDialog() {
               <label className="auth-phone-label" htmlFor="auth-password">
                 Password
               </label>
-              <input
+              <PasswordInput
                 id="auth-password"
-                className="auth-text-input mt-1.5"
-                type="password"
+                wrapperClassName="mt-1.5"
+                className="auth-text-input"
                 autoComplete="current-password"
                 placeholder="Enter your password"
                 value={password}

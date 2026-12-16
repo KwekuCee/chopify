@@ -340,6 +340,40 @@ function requireAdmin(token: string | null | undefined): void {
   }
 }
 
+function toCourierStatus(
+  status: string | undefined,
+  fallback: RegisteredDispatchCourier["status"],
+): RegisteredDispatchCourier["status"] {
+  if (status === "active" || status === "pending" || status === "suspended") return status;
+  if (status === "paused") return "suspended";
+  return fallback;
+}
+
+function buildSmsDispatchAlert(params: {
+  orderId: string;
+  orderNumber: string;
+  title: string;
+  message: string;
+  res: Awaited<ReturnType<typeof sendNotifySmsBatch>>;
+  createdAt?: string;
+}): SmsDispatchAlert {
+  const { res } = params;
+  return {
+    id: `sms-${randomUUID().slice(0, 8)}`,
+    orderId: params.orderId,
+    orderNumber: params.orderNumber,
+    title: params.title,
+    message: params.message,
+    recipientCount: res.recipientCount,
+    recipientsMasked: res.recipientsMasked,
+    channel: res.channel,
+    ...(res.campaignId !== undefined ? { campaignId: res.campaignId } : {}),
+    ...(res.creditLeft !== undefined ? { creditLeft: res.creditLeft } : {}),
+    ...(res.providerMessage !== undefined ? { providerMessage: res.providerMessage } : {}),
+    createdAt: params.createdAt ?? new Date().toISOString(),
+  };
+}
+
 function getMergedCouriers(db: OpsDatabase): RegisteredDispatchCourier[] {
   const authCouriers = listRegisteredAccountsInternal()
     .filter((a) => a.role === "courier")
@@ -352,14 +386,14 @@ function getMergedCouriers(db: OpsDatabase): RegisteredDispatchCourier[] {
       plateNumber: a.courierProfile?.plateNumber ?? "Pending plate",
       ghanaCardId: a.courierProfile?.ghanaCardId ?? "Pending ID",
       preferredZone: a.courierProfile?.preferredZone ?? "Parliament House",
-      status: db.partnerStatuses[a.id] ?? (a.profileCompleted ? "active" : "pending"),
+      status: toCourierStatus(db.partnerStatuses[a.id], a.profileCompleted ? "active" : "pending"),
       source: "signup",
       updatedAt: a.updatedAt,
     }));
 
   const extra = db.extraCouriers.map((c) => ({
     ...c,
-    status: db.partnerStatuses[c.id] ?? c.status,
+    status: toCourierStatus(db.partnerStatuses[c.id], c.status),
   }));
 
   const seenPhones = new Set(authCouriers.map((c) => c.phone).filter(Boolean));
@@ -686,20 +720,14 @@ export async function placeConnectedOrderAndNotify(
     senderId: db.settings.notifySenderId,
   });
 
-  const smsAlert: SmsDispatchAlert = {
-    id: `sms-${randomUUID().slice(0, 8)}`,
+  const smsAlert = buildSmsDispatchAlert({
     orderId: order.id,
     orderNumber: order.orderNumber,
     title: `New Delivery · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"})`,
     message: smsMessage,
-    recipientCount: smsRes.recipientCount,
-    recipientsMasked: smsRes.recipientsMasked,
-    channel: smsRes.channel,
-    campaignId: smsRes.campaignId,
-    creditLeft: smsRes.creditLeft,
-    providerMessage: smsRes.providerMessage,
+    res: smsRes,
     createdAt: order.createdAt,
-  };
+  });
 
   db.smsAlerts.unshift(smsAlert);
   if (db.smsAlerts.length > 150) {
@@ -900,20 +928,15 @@ export async function advanceCourierOrderStatus(
       senderId: db.settings.notifySenderId,
     });
     customerSmsSent = res.recipientCount > 0;
-    db.smsAlerts.unshift({
-      id: `sms-${randomUUID().slice(0, 8)}`,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      title: `Customer Arrival Alert · ${order.orderNumber}`,
-      message: msg,
-      recipientCount: res.recipientCount,
-      recipientsMasked: res.recipientsMasked,
-      channel: res.channel,
-      campaignId: res.campaignId,
-      creditLeft: res.creditLeft,
-      providerMessage: res.providerMessage,
-      createdAt: new Date().toISOString(),
-    });
+    db.smsAlerts.unshift(
+      buildSmsDispatchAlert({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        title: `Customer Arrival Alert · ${order.orderNumber}`,
+        message: msg,
+        res,
+      }),
+    );
   }
 
   appendAudit(
@@ -1276,20 +1299,13 @@ export async function broadcastCourierSms(
     senderId: db.settings.notifySenderId,
   });
 
-  const alert: SmsDispatchAlert = {
-    id: `sms-${randomUUID().slice(0, 8)}`,
+  const alert = buildSmsDispatchAlert({
     orderId: input.orderId || "broadcast",
     orderNumber,
     title,
     message,
-    recipientCount: res.recipientCount,
-    recipientsMasked: res.recipientsMasked,
-    channel: res.channel,
-    campaignId: res.campaignId,
-    creditLeft: res.creditLeft,
-    providerMessage: res.providerMessage,
-    createdAt: new Date().toISOString(),
-  };
+    res,
+  });
 
   db.smsAlerts.unshift(alert);
   appendAudit(
@@ -1323,20 +1339,13 @@ export async function testMnotifySms(
     senderId: db.settings.notifySenderId,
   });
 
-  const alert: SmsDispatchAlert = {
-    id: `sms-${randomUUID().slice(0, 8)}`,
+  const alert = buildSmsDispatchAlert({
     orderId: "mnotify-test",
     orderNumber: "BMS-TEST",
     title: "mNotify BMS API Diagnostic Test",
     message: text,
-    recipientCount: res.recipientCount,
-    recipientsMasked: res.recipientsMasked,
-    channel: res.channel,
-    campaignId: res.campaignId,
-    creditLeft: res.creditLeft,
-    providerMessage: res.providerMessage,
-    createdAt: new Date().toISOString(),
-  };
+    res,
+  });
 
   db.smsAlerts.unshift(alert);
   appendAudit(
@@ -1439,7 +1448,7 @@ export function updateVendorSettlement(
   };
   if (input.status === "paused") {
     db.partnerStatuses[input.vendorId] = "paused";
-  } else if (input.status === "paid" || input.status === "active" || input.status === "grace") {
+  } else if (input.status === "paid" || input.status === "accruing" || input.status === "grace") {
     db.partnerStatuses[input.vendorId] = "active";
   }
   appendAudit(

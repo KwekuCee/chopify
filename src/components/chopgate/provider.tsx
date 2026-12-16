@@ -100,11 +100,18 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthDialogMode>("signin");
   const [authRole, setAuthRole] = useState<UserPortalRole>("customer");
-  const [activeRole, setActiveRoleState] = useState<PortalRole>(() => readStoredRole());
+  const [activeRole, setActiveRoleState] = useState<PortalRole>("customer");
   const [adminTab, setAdminTab] = useState<AdminTab>("board");
   const [courierTab, setCourierTab] = useState<CourierTab>("runs");
   const [vendorTab, setVendorTab] = useState<VendorTab>("orders");
   const loaded = useRef(false);
+
+  useEffect(() => {
+    const stored = readStoredRole();
+    if (stored !== "customer") {
+      setActiveRoleState(stored);
+    }
+  }, []);
 
   const setActiveRole = (role: PortalRole) => {
     setActiveRoleState(role);

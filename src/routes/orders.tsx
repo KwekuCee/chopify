@@ -253,6 +253,7 @@ function Orders() {
                       day: "numeric",
                       month: "long",
                       year: "numeric",
+                      timeZone: "UTC",
                     })}
                     {items.length > 0 &&
                       ` · ${items.map((item) => `${item.quantity}× ${item.name}`).join(", ")}`}
@@ -365,12 +366,16 @@ function Orders() {
                             onClick={async () => {
                               setRating((current) => ({ ...current, [order.id]: star }));
                               try {
+                                const ratingComment =
+                                  commentDraft[order.id] ?? connected?.ratingComment;
                                 await rateCustomerConnectedOrderFn({
                                   data: {
                                     orderId: connected?.id ?? order.id,
                                     orderNumber: order.order_number,
                                     rating: star,
-                                    comment: commentDraft[order.id] ?? connected?.ratingComment,
+                                    ...(ratingComment !== undefined
+                                      ? { comment: ratingComment }
+                                      : {}),
                                   },
                                 });
                                 await queryClient.invalidateQueries({

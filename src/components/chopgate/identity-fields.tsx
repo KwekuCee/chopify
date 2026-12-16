@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Lock, Pencil, Check } from "lucide-react";
+import { PasswordInput } from "./password-input";
 
 type IdentityFieldsProps = {
   fullName: string;
@@ -135,10 +136,10 @@ export function IdentityFields({
           <label className="auth-phone-label" htmlFor="onboarding-password">
             {passwordAlreadySet ? "New password (optional)" : "Set password"}
           </label>
-          <input
+          <PasswordInput
             id="onboarding-password"
-            className="auth-text-input mt-1.5"
-            type="password"
+            wrapperClassName="mt-1.5"
+            className="auth-text-input"
             autoComplete="new-password"
             placeholder={passwordAlreadySet ? "Leave blank to keep" : "Min 8 characters"}
             value={password}
@@ -149,10 +150,10 @@ export function IdentityFields({
           <label className="auth-phone-label" htmlFor="onboarding-confirm-password">
             Confirm password
           </label>
-          <input
+          <PasswordInput
             id="onboarding-confirm-password"
-            className="auth-text-input mt-1.5"
-            type="password"
+            wrapperClassName="mt-1.5"
+            className="auth-text-input"
             autoComplete="new-password"
             placeholder="Repeat password"
             value={confirmPassword}

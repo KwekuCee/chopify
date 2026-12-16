@@ -630,7 +630,7 @@ function AdminDashboard() {
     try {
       await upsertHandoverPointFn({
         data: {
-          id: editingPointId ?? undefined,
+          ...(editingPointId ? { id: editingPointId } : {}),
           name: hpName.trim(),
           area: hpArea.trim() || "Accra Central",
           instructions: hpInstructions.trim(),
@@ -2277,7 +2277,10 @@ function AdminDashboard() {
                   setTestingSms(true);
                   try {
                     const res = await testMnotifySmsFn({
-                      data: { phone: testSmsPhone, message: testSmsMessage || undefined },
+                      data: {
+                        phone: testSmsPhone,
+                        ...(testSmsMessage ? { message: testSmsMessage } : {}),
+                      },
                     });
                     setLastTestResult(res);
                     await refreshAll();
