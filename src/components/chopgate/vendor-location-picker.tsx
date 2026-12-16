@@ -4,7 +4,6 @@ import {
   APILoadingStatus,
   AdvancedMarker,
   Map as GoogleMap,
-  Pin,
   useApiLoadingStatus,
   useMapsLibrary,
   type MapCameraChangedEvent,
@@ -160,15 +159,35 @@ function VendorMapInner({ value, onChange }: Props) {
   const [locating, setLocating] = useState(false);
   const [geocoding, setGeocoding] = useState(false);
 
-  const pinPosition =
-    value.lat !== null && value.lng !== null
-      ? { lat: value.lat, lng: value.lng }
-      : ACCRA_DEFAULT_CENTER;
+  const hasValidCoords =
+    value.lat !== null &&
+    value.lng !== null &&
+    Number.isFinite(value.lat) &&
+    Number.isFinite(value.lng);
+
+  const pinPosition = hasValidCoords
+    ? { lat: value.lat as number, lng: value.lng as number }
+    : ACCRA_DEFAULT_CENTER;
 
   const [cameraProps, setCameraProps] = useState<MapCameraProps>({
     center: pinPosition,
-    zoom: value.lat !== null ? 16 : 13,
+    zoom: hasValidCoords ? 16 : 13,
   });
+
+  const lastSyncedCoordsRef = useRef<string | null>(
+    hasValidCoords ? `${value.lat},${value.lng}` : null,
+  );
+
+  useEffect(() => {
+    if (!hasValidCoords) return;
+    const key = `${value.lat},${value.lng}`;
+    if (lastSyncedCoordsRef.current === key) return;
+    lastSyncedCoordsRef.current = key;
+    setCameraProps({
+      center: { lat: value.lat as number, lng: value.lng as number },
+      zoom: 16,
+    });
+  }, [hasValidCoords, value.lat, value.lng]);
 
   const { suggestions, isLoading, error, retry, resetSession } = useAutocompleteSuggestions(
     searchInput,
@@ -182,7 +201,10 @@ function VendorMapInner({ value, onChange }: Props) {
   }, [loadingStatus]);
 
   const handleCameraChange = useCallback((ev: MapCameraChangedEvent) => {
-    setCameraProps(ev.detail);
+    setCameraProps({
+      center: ev.detail.center,
+      zoom: ev.detail.zoom,
+    });
   }, []);
 
   const updateCoordinates = useCallback(
@@ -384,10 +406,31 @@ function VendorMapInner({ value, onChange }: Props) {
             onDragEnd={(ev) => {
               const pos = ev.latLng;
               if (!pos) return;
-              void updateCoordinates(pos.lat(), pos.lng());
+              const lat = typeof pos.lat === "function" ? pos.lat() : Number(pos.lat);
+              const lng = typeof pos.lng === "function" ? pos.lng() : Number(pos.lng);
+              if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                void updateCoordinates(lat, lng);
+              }
             }}
           >
-            <Pin background="#b43227" borderColor="#7f1d1d" glyphColor="#ffffff" />
+            <div className="pointer-events-none select-none drop-shadow-md">
+              <svg
+                width="34"
+                height="42"
+                viewBox="0 0 34 42"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-hidden="true"
+              >
+                <path
+                  d="M17 1C8.71573 1 2 7.71573 2 16C2 26.5 17 41 17 41C17 41 32 26.5 32 16C32 7.71573 25.2843 1 17 1Z"
+                  fill="#B43227"
+                  stroke="#7F1D1D"
+                  strokeWidth="2"
+                />
+                <circle cx="17" cy="16" r="5.5" fill="#FFFFFF" />
+              </svg>
+            </div>
           </AdvancedMarker>
         </GoogleMap>
       </div>
