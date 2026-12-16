@@ -248,42 +248,48 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(secondLogin.token).toBeTruthy();
   });
 
-  it("falls back to preview OTP when mNotify BMS rejects the server IP with 403", async () => {
+  it("sends SMS OTP via mNotify BMS when API key is configured and never exposes preview code on 403", async () => {
     snapshotAuthFile();
     process.env["MNOTIFY_BMS_API_KEY"] = "test_mnotify_key";
 
-    const fetchMock = vi.fn().mockResolvedValue({
+    const uniqueSuffix = String(Date.now() + 19).slice(-7);
+    const phoneDigits = `24${uniqueSuffix}`;
+
+    const okFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({ status: "success", code: "2000", message: "Message sent" }),
+    });
+    vi.stubGlobal("fetch", okFetch);
+
+    const liveOtp = await requestSmsOtp({
+      role: "customer",
+      fullName: "Kofi Ghana",
+      phone: phoneDigits,
+    });
+    expect(liveOtp.delivery).toBe("notify");
+    expect(liveOtp.previewCode).toBeUndefined();
+    expect(okFetch).toHaveBeenCalledTimes(1);
+
+    const blockedFetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 403,
       text: async () =>
         JSON.stringify({
           status: "error",
           message:
-            "this api key cannot be used from your ip address (13.218.114.89). add it to the key's allowed ip list on the developer page of your dashboard.",
+            "this api key cannot be used from your ip address (98.83.134.127). add it to the key's allowed ip list on the developer page of your dashboard.",
         }),
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", blockedFetch);
 
-    const uniqueSuffix = String(Date.now() + 19).slice(-7);
-    const phoneDigits = `24${uniqueSuffix}`;
-    const otpReq = await requestSmsOtp({
-      role: "customer",
-      fullName: "Kofi Ghana",
-      phone: phoneDigits,
-    });
-
-    expect(otpReq.delivery).toBe("preview");
-    expect(otpReq.previewCode).toMatch(/^\d{6}$/);
-    expect(otpReq.providerWarning).toContain("mNotify BMS (403)");
-    expect(otpReq.providerWarning).toContain("hosting server's outbound IP");
-
-    const session = await verifySmsOtp({
-      role: "customer",
-      fullName: "Kofi Ghana",
-      phone: phoneDigits,
-      code: otpReq.previewCode!,
-    });
-    expect(session.role).toBe("customer");
-    expect(session.account?.phone).toBe(`+233${phoneDigits}`);
+    await expect(
+      requestSmsOtp({
+        role: "customer",
+        fullName: "Kofi Ghana",
+        phone: phoneDigits,
+      }),
+    ).rejects.toThrow("Remove IP restrictions on the mNotify API key");
   });
 });
