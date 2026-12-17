@@ -14,6 +14,7 @@ import {
   sendNotifySmsBatch,
   sendTransactionalEmail,
   setCourierAccountProfilePhoto,
+  setCustomerAccountProfilePhoto,
   setVendorAccountMenuMode,
   verifySessionToken,
 } from "./auth.server";
@@ -2731,6 +2732,102 @@ export async function uploadCourierProfilePhoto(
   );
   writeOpsDb(db);
 
+  return {
+    photoUrl,
+    bucket: COURIER_AVATARS_BUCKET,
+    storage,
+    contentType: "image/webp",
+    byteLength: webpBuffer.byteLength,
+    account: updatedAccount,
+  };
+}
+
+export async function uploadCustomerProfilePhoto(
+  token: string | null | undefined,
+  input: {
+    fileName: string;
+    contentType: string;
+    base64Data: string;
+  },
+): Promise<{
+  photoUrl: string;
+  bucket: string;
+  storage: "supabase" | "inline";
+  contentType: "image/webp";
+  byteLength: number;
+  account: AccountProfile | null;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "customer" || !caller.account) {
+    throw new Error("Sign in as a Customer to upload your profile photo.");
+  }
+
+  const allowedTypes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]);
+  const mime = input.contentType.trim().toLowerCase();
+  if (!allowedTypes.has(mime)) {
+    throw new Error("Upload a JPG, PNG, WebP, or GIF profile photo.");
+  }
+
+  const stripped = input.base64Data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+    throw new Error("Invalid image upload payload.");
+  }
+  const rawBuffer = Buffer.from(stripped, "base64");
+  const webpBuffer = await convertImageBufferToLowDataWebp(rawBuffer, mime, {
+    maxDimension: 480,
+    quality: 78,
+    label: "Profile photo",
+  });
+
+  let photoUrl = `data:image/webp;base64,${webpBuffer.toString("base64")}`;
+  let storage: "supabase" | "inline" = "inline";
+
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    const bucketCheck = await supabaseAdmin.storage.getBucket(COURIER_AVATARS_BUCKET);
+    if (bucketCheck.error) {
+      const createdBucket = await supabaseAdmin.storage.createBucket(COURIER_AVATARS_BUCKET, {
+        public: true,
+        fileSizeLimit: 2 * 1024 * 1024,
+        allowedMimeTypes: ["image/webp", "image/jpeg", "image/png"],
+      });
+      if (
+        createdBucket.error &&
+        !createdBucket.error.message.toLowerCase().includes("already exists")
+      ) {
+        throw new Error(createdBucket.error.message || "Could not prepare profile photo bucket.");
+      }
+    }
+
+    const safeStem =
+      input.fileName
+        .replace(/\.[^.]+$/, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 24) || "customer";
+    const objectPath = `customers/${caller.account.id}/${Date.now()}-${randomUUID().slice(0, 6)}-${safeStem}.webp`;
+
+    const uploadRes = await supabaseAdmin.storage
+      .from(COURIER_AVATARS_BUCKET)
+      .upload(objectPath, webpBuffer, {
+        contentType: "image/webp",
+        cacheControl: "31536000",
+        upsert: false,
+      });
+
+    if (uploadRes.error) {
+      throw new Error(uploadRes.error.message || "Could not upload profile photo.");
+    }
+
+    const publicUrlRes = supabaseAdmin.storage
+      .from(COURIER_AVATARS_BUCKET)
+      .getPublicUrl(objectPath);
+    photoUrl = publicUrlRes.data.publicUrl;
+    storage = "supabase";
+  }
+
+  const updatedAccount = await setCustomerAccountProfilePhoto(caller.account.id, photoUrl);
   return {
     photoUrl,
     bucket: COURIER_AVATARS_BUCKET,

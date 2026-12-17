@@ -37,6 +37,7 @@ export type CustomerPreferences = {
   defaultHandoverPointId?: string;
   defaultDropPoint?: string;
   savedOfficeAddress?: string;
+  profilePhotoUrl?: string;
 };
 
 export type WelcomeEmailResult = {

@@ -1,21 +1,15 @@
 import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import {
   Search,
   ArrowRight,
   Star,
   Clock3,
-  ShieldCheck,
-  Bike,
   Utensils,
-  Leaf,
   ChevronRight,
-  Flame,
-  Sun,
-  MapPin,
-  Bell,
   Navigation,
+  X,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -27,15 +21,13 @@ import {
   resolveDishImage,
   vendorImage,
   pageHead,
-  getCutOffCountdown,
 } from "@/lib/catalog";
-import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
 import {
   ActiveDeliveryCard,
   connectedToTrackingOrder,
 } from "@/components/chopgate/delivery-tracker";
-import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
+import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
 
@@ -69,11 +61,6 @@ export const Route = createFileRoute("/")({
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
   const { user, account, add } = useChopGate();
-  const [countdown, setCountdown] = useState(() => getCutOffCountdown());
-  useEffect(() => {
-    const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const routerNavigate = useRouterNavigate();
@@ -93,20 +80,10 @@ function Home() {
   });
 
   const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
-  const primaryHandover = publicOps?.handoverPoints[0]?.name ?? "Parliament House · Main gate";
-  const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
   const activeLunchOrders = (connectedOrders ?? []).filter(
     (o) => !["delivered", "cancelled", "locked"].includes(o.status),
   );
   const firstName = account?.fullName?.trim().split(/\s+/)[0] || "";
-
-  const categories = [
-    { name: "All kitchens", icon: Utensils },
-    { name: "Rice dishes", icon: Flame },
-    { name: "Local dishes", icon: Leaf },
-    { name: "Grills", icon: Flame },
-    { name: "Waakye", icon: Sun },
-  ];
 
   const todayKey = getGhanaWeekdayKey();
   const openVendors = data.vendors.filter((v) => !pausedVendorIds.has(v.id));
@@ -126,16 +103,11 @@ function Home() {
 
   const filtered = openVendors.filter((v) => {
     const todayItems = getVendorTodayItems(v.id);
-    const matches =
+    return (
       !search.q ||
       `${v.name} ${v.cuisine} ${todayItems.map((i) => i.name).join(" ")}`
         .toLowerCase()
-        .includes(search.q.toLowerCase());
-    return (
-      matches &&
-      (!search.category ||
-        search.category === "All kitchens" ||
-        todayItems.some((i) => i.category === search.category))
+        .includes(search.q.toLowerCase())
     );
   });
 
@@ -145,93 +117,107 @@ function Home() {
   const usualVendor = usual ? openVendors.find((v) => v.id === usual.vendor_id) : undefined;
 
   return (
-    <div className="customer-layout">
+    <div className="customer-layout customer-layout-single">
       <section className="home-content">
-        {/* Hero Command Card tailored to first reference UX with Chopify palette */}
-        <section className="cg-home-hero" aria-label="Lunch ordering and live tracking overview">
+        <form
+          className="cg-standalone-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = (search.q ?? "").trim();
+            if (/^#?ch-/i.test(q)) {
+              void routerNavigate({
+                to: "/orders",
+                search: { q: q.replace(/^#/, "") },
+              });
+            } else {
+              document.getElementById("kitchens")?.scrollIntoView({ behavior: "smooth" });
+            }
+          }}
+        >
+          <Search size={18} className="shrink-0 text-muted-foreground" />
+          <input
+            aria-label="Search kitchens, dishes, or order number"
+            placeholder="Search kitchens, dishes, or #CH- order..."
+            value={search.q ?? ""}
+            onChange={(e) =>
+              navigate({
+                to: ".",
+                search: (prev) => ({ ...prev, q: e.target.value || undefined }),
+                replace: true,
+              })
+            }
+          />
+          {search.q && /^#?ch-/i.test(search.q.trim()) && (
+            <button type="submit" className="cg-hero-search-go">
+              Track
+            </button>
+          )}
+          {search.q && (
+            <button
+              type="button"
+              className="cg-search-clear"
+              aria-label="Clear search"
+              onClick={() =>
+                navigate({
+                  to: ".",
+                  search: (prev) => ({ ...prev, q: undefined }),
+                  replace: true,
+                })
+              }
+            >
+              <X size={15} />
+            </button>
+          )}
+        </form>
+
+        <motion.section
+          className="cg-home-hero"
+          aria-label="Lunch ordering and live tracking overview"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
           <div className="cg-hero-left">
             <div className="cg-hero-user-row">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="cg-hero-avatar">
-                  {firstName ? firstName.slice(0, 1).toUpperCase() : <Sun size={18} />}
+              <div className="min-w-0">
+                <span className="cg-hero-kicker">
+                  {firstName ? `Hello, ${firstName}` : "Good lunch starts here"}
                 </span>
-                <div className="min-w-0">
-                  <span className="cg-hero-kicker">
-                    {firstName ? `Hello, ${firstName}` : "Good lunch starts here"}
-                  </span>
-                  <h1>
-                    Lunch, without the long walk<span>.</span>
-                  </h1>
-                </div>
+                <h1>
+                  Lunch, without the long walk<span>.</span>
+                </h1>
               </div>
-              <Link
-                to="/orders"
-                className="cg-hero-bell"
-                aria-label="Open order notifications and tracking"
-              >
-                <Bell size={18} />
-                {activeLunchOrders.length > 0 && <span className="cg-hero-bell-dot" />}
-              </Link>
             </div>
 
-            <form
-              className="cg-hero-search"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const q = (search.q ?? "").trim();
-                if (/^#?ch-/i.test(q)) {
-                  void routerNavigate({
-                    to: "/orders",
-                    search: { q: q.replace(/^#/, "") },
-                  });
-                } else {
-                  document.getElementById("kitchens")?.scrollIntoView({ behavior: "smooth" });
-                }
-              }}
-            >
-              <Search size={17} className="shrink-0 text-muted-foreground" />
-              <input
-                aria-label="Search kitchens, dishes, or order number"
-                placeholder="Search kitchens, dishes, or #CH- order..."
-                value={search.q ?? ""}
-                onChange={(e) =>
-                  navigate({
-                    to: ".",
-                    search: (prev) => ({ ...prev, q: e.target.value || undefined }),
-                    replace: true,
-                  })
-                }
-              />
-              {search.q && /^#?ch-/i.test(search.q.trim()) && (
-                <button type="submit" className="cg-hero-search-go">
-                  Track
-                </button>
-              )}
-            </form>
-
             <div className="cg-hero-actions">
-              <a href="#kitchens" className="cg-hero-action-tile">
-                <span className="cg-hero-tile-icon">
+              <motion.a
+                href="#kitchens"
+                className="cg-hero-action-tile primary"
+                whileTap={{ scale: 0.98 }}
+              >
+                <span className="cg-hero-tile-icon alt">
                   <Utensils size={16} />
                 </span>
                 <div>
                   <strong>Order lunch</strong>
                   <small>{openVendors.length} kitchens open</small>
                 </div>
-              </a>
-              <Link to="/orders" className="cg-hero-action-tile">
-                <span className="cg-hero-tile-icon alt">
-                  <Navigation size={16} />
-                </span>
-                <div>
-                  <strong>Track order</strong>
-                  <small>
-                    {activeLunchOrders.length > 0
-                      ? `${activeLunchOrders.length} active run`
-                      : "Live courier route"}
-                  </small>
-                </div>
-              </Link>
+              </motion.a>
+              <motion.div whileTap={{ scale: 0.98 }}>
+                <Link to="/orders" className="cg-hero-action-tile">
+                  <span className="cg-hero-tile-icon">
+                    <Navigation size={16} />
+                  </span>
+                  <div>
+                    <strong>Track order</strong>
+                    <small>
+                      {activeLunchOrders.length > 0
+                        ? `${activeLunchOrders.length} active run`
+                        : "Live courier route"}
+                    </small>
+                  </div>
+                </Link>
+              </motion.div>
             </div>
           </div>
 
@@ -244,27 +230,21 @@ function Home() {
             />
             <div className="cg-hero-media-scrim" />
             <div className="cg-hero-media-caption">
-              <div className="cg-hero-media-meta">
-                <ShieldCheck size={14} />
-                <span>Same shop prices</span>
-                <span>·</span>
-                <Bike size={14} />
-                <span className="tabular-nums">{money(deliveryFee)} delivery</span>
-              </div>
-              <strong>
-                Made fresh · Meet you at{" "}
-                <span>{publicOps?.settings.handoverLabel ?? "12:30"}.</span>
-              </strong>
-              <small>
-                Order before {publicOps?.settings.cutoffLabel ?? "11:30 AM"} · {primaryHandover}
-              </small>
+              <span className="cg-hero-glass-tag">
+                <strong>Made fresh</strong>
+              </span>
             </div>
           </div>
-        </section>
+        </motion.section>
 
-        {/* Active Delivery Section (Reference Image 1 pattern) */}
         {activeLunchOrders.length > 0 && (
-          <section className="mb-6" aria-label="Active deliveries">
+          <motion.section
+            className="mb-6"
+            aria-label="Active deliveries"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.05 }}
+          >
             <div className="section-heading mb-3">
               <h2>Active delivery</h2>
               <Link to="/orders" className="text-button inline-flex items-center gap-1">
@@ -286,32 +266,8 @@ function Home() {
                 />
               ))}
             </div>
-          </section>
+          </motion.section>
         )}
-
-        <div className="slot-strip">
-          <div>
-            <span className="soft-icon">
-              <MapPin size={20} />
-            </span>
-            <span>
-              <strong>
-                {publicOps?.settings.handoverLabel ?? "12:30 PM"} handover ·{" "}
-                {publicOps?.handoverPoints.length ?? 3} active point(s)
-              </strong>
-              <small>
-                {primaryHandover}
-                {publicOps?.settings.allowOfficeDelivery !== false
-                  ? " · or direct office delivery"
-                  : ""}
-              </small>
-            </span>
-          </div>
-          <span className="cutoff-pill">
-            <Clock3 size={14} />
-            {publicOps?.settings.slotOpen === false ? "Slot closed" : countdown.label}
-          </span>
-        </div>
 
         {usual && usualVendor && (
           <section className="usual-section">
@@ -347,28 +303,8 @@ function Home() {
               {openVendors.length} kitchens open
             </span>
           </div>
-          <div className="category-chips">
-            {categories.map(({ name, icon: Icon }) => (
-              <button
-                key={name}
-                className={(search.category ?? "All kitchens") === name ? "selected" : ""}
-                onClick={() =>
-                  navigate({
-                    to: ".",
-                    search: (prev) => ({
-                      ...prev,
-                      category: name === "All kitchens" ? undefined : name,
-                    }),
-                  })
-                }
-              >
-                <Icon size={16} />
-                {name}
-              </button>
-            ))}
-          </div>
           <div className="vendor-grid">
-            {filtered.map((v) => {
+            {filtered.map((v, idx) => {
               const vendorMode = getVendorMenuMode(v.id, data.vendorSchedules);
               const items = getVendorTodayItems(v.id);
               const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
@@ -382,42 +318,50 @@ function Home() {
                 ? resolveDishImage(customHeroItem.image_key)
                 : vendorImage(v.id);
               return (
-                <Link
-                  to="/vendors/$vendorId"
-                  params={{ vendorId: v.id }}
+                <motion.div
                   key={v.id}
-                  className="vendor-card"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.28, delay: Math.min(idx * 0.04, 0.24) }}
+                  whileTap={{ scale: 0.99 }}
                 >
-                  <div className="vendor-photo">
-                    <img src={cardImg} alt={`Fresh lunch from ${v.name}`} loading="lazy" />
-                    <span className="vendor-open">
-                      <span />
-                      Open for lunch
-                    </span>
-                  </div>
-                  <div className="vendor-info">
-                    <div className="vendor-name">
-                      <h3>{v.name}</h3>
-                      <span className="rating">
-                        <Star size={13} fill="currentColor" />
-                        {v.rating}
+                  <Link
+                    to="/vendors/$vendorId"
+                    params={{ vendorId: v.id }}
+                    className="vendor-card block h-full"
+                  >
+                    <div className="vendor-photo">
+                      <img src={cardImg} alt={`Fresh lunch from ${v.name}`} loading="lazy" />
+                      <span className="vendor-open">
+                        <span />
+                        Open for lunch
                       </span>
-                    </div>
-                    <p>
-                      {v.cuisine} · {schedule.mode === "daily" ? "Today's menu" : schedule.badge}
-                    </p>
-                    <div className="vendor-meta">
-                      <span>
-                        From <b>{money(min)}</b>
-                      </span>
-                      <span>
-                        <Clock3 size={13} />
+                      <span className="vendor-handover-pill">
+                        <Clock3 size={12} />
                         {publicOps?.settings.handoverLabel ?? "12:30 PM"}
-                        <ChevronRight size={16} />
                       </span>
                     </div>
-                  </div>
-                </Link>
+                    <div className="vendor-info">
+                      <div className="vendor-name">
+                        <h3>{v.name}</h3>
+                        <span className="rating">
+                          <Star size={13} fill="currentColor" />
+                          {v.rating}
+                        </span>
+                      </div>
+                      <p>
+                        {v.cuisine} · {schedule.mode === "daily" ? "Today's menu" : schedule.badge}
+                      </p>
+                      <div className="vendor-meta">
+                        <span className="vendor-price-pill">From {money(min)}</span>
+                        <span className="vendor-menu-link">
+                          Menu
+                          <ChevronRight size={15} />
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                </motion.div>
               );
             })}
           </div>
@@ -443,7 +387,6 @@ function Home() {
           )}
         </section>
       </section>
-      <Basket />
     </div>
   );
 }

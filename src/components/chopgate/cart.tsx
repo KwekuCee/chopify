@@ -140,19 +140,6 @@ export function Basket({
           <span>Shop prices. No platform fees.</span>
         </div>
       </div>
-      <div className="fair-note">
-        <span>
-          <ShieldCheck size={22} />
-        </span>
-        <div>
-          <h3>The same price. The shorter walk.</h3>
-          <p>
-            You pay what you’d pay at the shop.
-            <br />
-            Just add {money(standardFee)} cash for your courier (12–1 PM break).
-          </p>
-        </div>
-      </div>
     </aside>
   );
 }

@@ -104,6 +104,13 @@ export const uploadCourierProfilePhotoFn = createServerFn({ method: "POST" })
     return uploadCourierProfilePhoto(extractBearerToken(), data);
   });
 
+export const uploadCustomerProfilePhotoFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { fileName: string; contentType: string; base64Data: string }) => data)
+  .handler(async ({ data }) => {
+    const { uploadCustomerProfilePhoto } = await import("./ops.server");
+    return uploadCustomerProfilePhoto(extractBearerToken(), data);
+  });
+
 export const submitCourierIdentityVerificationFn = createServerFn({ method: "POST" })
   .validator((data: Record<string, never>) => data)
   .handler(async () => {

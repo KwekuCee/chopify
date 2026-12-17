@@ -272,6 +272,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
   const prefsRaw = isRecord(row.customer_preferences) ? row.customer_preferences : null;
+  const cleanPhotoUrl = prefsRaw ? sanitizeCourierPhotoUrl(prefsRaw["profilePhotoUrl"]) : undefined;
   const customerPreferences: CustomerPreferences | undefined = prefsRaw
     ? {
         ...(prefsRaw["defaultDeliveryType"] === "handover_point" ||
@@ -291,6 +292,7 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
           : row.saved_office_address
             ? { savedOfficeAddress: row.saved_office_address }
             : {}),
+        ...(cleanPhotoUrl ? { profilePhotoUrl: cleanPhotoUrl } : {}),
       }
     : row.default_drop_point || row.saved_office_address
       ? {
@@ -2016,6 +2018,28 @@ export async function setCourierAccountProfilePhoto(
   return toPublicAccount(saved);
 }
 
+export async function setCustomerAccountProfilePhoto(
+  accountId: string,
+  photoUrl: string,
+): Promise<AccountProfile | null> {
+  const cleanPhotoUrl = sanitizeCourierPhotoUrl(photoUrl);
+  if (!cleanPhotoUrl) {
+    throw new Error("Invalid customer profile photo format.");
+  }
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "customer") return null;
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    customerPreferences: {
+      ...(existing.customerPreferences ?? {}),
+      profilePhotoUrl: cleanPhotoUrl,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {
@@ -2134,12 +2158,21 @@ export async function saveAccountOnboarding(
     }
   }
 
-  const nextCustomerPreferences = input.customerPreferences
-    ? {
-        ...(account.customerPreferences ?? {}),
-        ...input.customerPreferences,
-      }
-    : account.customerPreferences;
+  let nextCustomerPreferences = account.customerPreferences;
+  if (input.customerPreferences) {
+    const resolvedCustomerPhoto =
+      input.customerPreferences.profilePhotoUrl !== undefined
+        ? sanitizeCourierPhotoUrl(input.customerPreferences.profilePhotoUrl)
+        : sanitizeCourierPhotoUrl(account.customerPreferences?.profilePhotoUrl);
+    nextCustomerPreferences = {
+      ...(account.customerPreferences ?? {}),
+      ...input.customerPreferences,
+      ...(resolvedCustomerPhoto ? { profilePhotoUrl: resolvedCustomerPhoto } : {}),
+    };
+    if (!resolvedCustomerPhoto) {
+      delete nextCustomerPreferences.profilePhotoUrl;
+    }
+  }
 
   let updatedAccount: StoredAccount = {
     ...account,
