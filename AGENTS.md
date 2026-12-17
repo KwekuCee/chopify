@@ -5,3 +5,5 @@
 - Store all money as integer pesewas; use shared money.ts helpers and server-priced order RPCs to prevent client price tampering.
 - Keep pilot sample orders in preview_orders, separate from live operations; never fake payment confirmation or dispatch.
 - Keep generated food asset pointers in src/assets and use their CDN URLs; use semantic colour tokens in styles.css.
+
+- Use @lovable.dev/vite-tanstack-config for Vite configuration; it owns framework plugins and the deployable Worker output, preventing generic Node builds from missing the publishing artifact.

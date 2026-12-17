@@ -1,16 +1,8 @@
-import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-import { nitro } from "nitro/vite";
-import { defineConfig } from "vite";
+import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+// The Lovable wrapper owns the framework plugins and deployable Worker output.
 export default defineConfig({
-  plugins: [
-    tailwindcss(),
-    tanstackStart({ server: { entry: "server" } }),
-    nitro({ preset: process.env["VERCEL"] ? "vercel" : "node-server" }),
-    react(),
-  ],
-  resolve: { tsconfigPaths: true },
-  server: { host: "0.0.0.0", port: 3000, strictPort: true, allowedHosts: true },
+  tanstackStart: {
+    server: { entry: "server" },
+  },
 });
