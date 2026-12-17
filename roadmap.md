@@ -6,3 +6,5 @@
 - [x] Verify integer-pesewa money rules (GH¢4 delivery fee, GH¢300 cash cap, GH¢1.50 service charge), routing, and responsive layout.
 - [ ] Live payment, production SMS/WhatsApp automation, dispatch automation and native release: held for provider credentials, approved operators and launch prerequisites.
 - [ ] Finalize public brand name (`BRAND_NAME` in `src/lib/catalog.ts`, currently `Chopify`).
+
+- [x] Reference-led food-browsing polish: image categories, quick-add dish cards, combined search, reduced-motion support; desktop/phone layouts and interaction tests checked.

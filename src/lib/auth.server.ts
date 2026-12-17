@@ -272,6 +272,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
   const prefsRaw = isRecord(row.customer_preferences) ? row.customer_preferences : null;
+  const cleanPhotoUrl = prefsRaw ? sanitizeCourierPhotoUrl(prefsRaw["profilePhotoUrl"]) : undefined;
   const customerPreferences: CustomerPreferences | undefined = prefsRaw
     ? {
         ...(prefsRaw["defaultDeliveryType"] === "handover_point" ||
@@ -291,6 +292,7 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
           : row.saved_office_address
             ? { savedOfficeAddress: row.saved_office_address }
             : {}),
+        ...(cleanPhotoUrl ? { profilePhotoUrl: cleanPhotoUrl } : {}),
       }
     : row.default_drop_point || row.saved_office_address
       ? {
@@ -444,6 +446,7 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
       guarantor_name: cp?.guarantorName ?? "",
       guarantor_phone: cp?.guarantorPhone ?? "",
       preferred_zone: cp?.preferredZone ?? "Parliament House",
+      profile_photo_url: sanitizeCourierPhotoUrl(cp?.profilePhotoUrl) ?? "",
       status: preservedStatus,
       updated_at: account.updatedAt,
     };
@@ -624,7 +627,7 @@ async function findAccountsForLoginInStore(params: {
   isEmail: boolean;
   emailLower: string;
   normalizedPhone: string;
-}): Promise<StoredAccount[]> {
+}): Promise<{ matchingRole: StoredAccount[]; otherRoles: StoredAccount[] }> {
   const supabase = getSupabaseAdminClient();
   if (!supabase) {
     const db = readDb();
@@ -634,10 +637,10 @@ async function findAccountsForLoginInStore(params: {
       }
       return Boolean(params.normalizedPhone) && a.phone === params.normalizedPhone;
     });
-    return [
-      ...matches.filter((a) => a.role === params.role),
-      ...matches.filter((a) => a.role !== params.role),
-    ];
+    return {
+      matchingRole: matches.filter((a) => a.role === params.role),
+      otherRoles: matches.filter((a) => a.role !== params.role),
+    };
   }
 
   const query = supabase
@@ -653,10 +656,10 @@ async function findAccountsForLoginInStore(params: {
     throw formatSupabaseDbError("portal_accounts", error);
   }
   const accounts = (data ?? []).map(mapPortalRowToStoredAccount);
-  return [
-    ...accounts.filter((a) => a.role === params.role),
-    ...accounts.filter((a) => a.role !== params.role),
-  ];
+  return {
+    matchingRole: accounts.filter((a) => a.role === params.role),
+    otherRoles: accounts.filter((a) => a.role !== params.role),
+  };
 }
 
 async function checkPhoneOrEmailConflict(params: {
@@ -1474,6 +1477,18 @@ export async function verifySmsOtp(input: {
   };
 }
 
+function formatRoleLabel(role: UserPortalRole): string {
+  if (role === "vendor") return "Vendor";
+  if (role === "courier") return "Courier";
+  return "Customer";
+}
+
+function formatRolePortalPath(role: UserPortalRole): string {
+  if (role === "vendor") return "/vendor";
+  if (role === "courier") return "/courier";
+  return "/account";
+}
+
 export async function signInWithPassword(input: {
   role: UserPortalRole;
   identifier: string;
@@ -1492,24 +1507,32 @@ export async function signInWithPassword(input: {
     throw new Error("Enter a valid registered Ghana phone number or email address.");
   }
 
-  const candidates = await findAccountsForLoginInStore({
+  const { matchingRole, otherRoles } = await findAccountsForLoginInStore({
     role: input.role,
     isEmail: isEmailLogin,
     emailLower,
     normalizedPhone,
   });
 
-  if (candidates.length === 0) {
-    throw new Error("No account found with that phone number or email. Please register first.");
+  if (matchingRole.length === 0) {
+    if (otherRoles.length > 0) {
+      const actualRole = otherRoles[0]!.role;
+      throw new Error(
+        `This account is registered as a ${formatRoleLabel(actualRole)}, not a ${formatRoleLabel(input.role)}. Please sign in on the ${formatRoleLabel(actualRole)} portal (${formatRolePortalPath(actualRole)}).`,
+      );
+    }
+    throw new Error(
+      `No ${formatRoleLabel(input.role).toLowerCase()} account found with that phone number or email. Please register first.`,
+    );
   }
 
-  const verifiedAccount = candidates.find(
+  const verifiedAccount = matchingRole.find(
     (candidate) =>
       Boolean(candidate.passwordHash) && verifySecret(input.password, candidate.passwordHash!),
   );
 
   if (!verifiedAccount) {
-    const anyWithoutPassword = candidates.some((c) => !c.passwordSet || !c.passwordHash);
+    const anyWithoutPassword = matchingRole.some((c) => !c.passwordSet || !c.passwordHash);
     if (anyWithoutPassword) {
       throw new Error(
         "Your temporary account does not have a password yet. Register with SMS OTP or set a password in My account.",
@@ -1581,7 +1604,7 @@ export async function getAccountFromToken(token: string | null | undefined): Pro
     return { role: "admin", adminUsername: "admin" };
   }
   const account = await findAccountByIdInStore(claims.sub);
-  if (!account) return null;
+  if (!account || account.role !== claims.role) return null;
   return { role: account.role, account: toPublicAccount(account) };
 }
 
@@ -1940,6 +1963,83 @@ export async function setVendorAccountMenuMode(
   return toPublicAccount(saved);
 }
 
+export function sanitizeCourierPhotoUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 7_500_000) return undefined;
+  if (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export async function setCourierAccountProfilePhoto(
+  accountId: string,
+  photoUrl: string,
+): Promise<AccountProfile | null> {
+  const cleanPhotoUrl = sanitizeCourierPhotoUrl(photoUrl);
+  if (!cleanPhotoUrl) {
+    throw new Error("Invalid courier profile photo format.");
+  }
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "courier") return null;
+
+  const currentProfile: CourierProfileData = existing.courierProfile ?? {
+    vehicleType: "motorbike",
+    plateNumber: "",
+    ghanaCardId: "",
+    momoNumber: existing.phone,
+    guarantorName: "",
+    guarantorPhone: "",
+    preferredZone: "Parliament House · Osu / Ridge",
+    orientationAccepted: false,
+  };
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    courierProfile: {
+      ...currentProfile,
+      profilePhotoUrl: cleanPhotoUrl,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
+export async function setCustomerAccountProfilePhoto(
+  accountId: string,
+  photoUrl: string,
+): Promise<AccountProfile | null> {
+  const cleanPhotoUrl = sanitizeCourierPhotoUrl(photoUrl);
+  if (!cleanPhotoUrl) {
+    throw new Error("Invalid customer profile photo format.");
+  }
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "customer") return null;
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    customerPreferences: {
+      ...(existing.customerPreferences ?? {}),
+      profilePhotoUrl: cleanPhotoUrl,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {
@@ -2043,19 +2143,36 @@ export async function saveAccountOnboarding(
     if (!/^GHA-\d{9}-\d$/.test(cleanedCard)) {
       throw new Error("Enter a valid Ghana Card ID in format GHA-XXXXXXXXX-X.");
     }
+    const resolvedPhotoUrl =
+      input.courierProfile.profilePhotoUrl !== undefined
+        ? sanitizeCourierPhotoUrl(input.courierProfile.profilePhotoUrl)
+        : sanitizeCourierPhotoUrl(account.courierProfile?.profilePhotoUrl);
     nextCourierProfile = {
       ...account.courierProfile,
       ...input.courierProfile,
       ghanaCardId: cleanedCard,
+      ...(resolvedPhotoUrl ? { profilePhotoUrl: resolvedPhotoUrl } : {}),
     };
+    if (!resolvedPhotoUrl) {
+      delete nextCourierProfile.profilePhotoUrl;
+    }
   }
 
-  const nextCustomerPreferences = input.customerPreferences
-    ? {
-        ...(account.customerPreferences ?? {}),
-        ...input.customerPreferences,
-      }
-    : account.customerPreferences;
+  let nextCustomerPreferences = account.customerPreferences;
+  if (input.customerPreferences) {
+    const resolvedCustomerPhoto =
+      input.customerPreferences.profilePhotoUrl !== undefined
+        ? sanitizeCourierPhotoUrl(input.customerPreferences.profilePhotoUrl)
+        : sanitizeCourierPhotoUrl(account.customerPreferences?.profilePhotoUrl);
+    nextCustomerPreferences = {
+      ...(account.customerPreferences ?? {}),
+      ...input.customerPreferences,
+      ...(resolvedCustomerPhoto ? { profilePhotoUrl: resolvedCustomerPhoto } : {}),
+    };
+    if (!resolvedCustomerPhoto) {
+      delete nextCustomerPreferences.profilePhotoUrl;
+    }
+  }
 
   let updatedAccount: StoredAccount = {
     ...account,

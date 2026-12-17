@@ -30,7 +30,7 @@ function How() {
           {
             Icon: MapPin,
             title: "Meet us at the gate.",
-            text: "Collect at 12:30 PM at Parliament House main gate. Show your four-digit code and pay GH¢4.00 cash to your courier.",
+            text: "Collect at 12:30 PM at Parliament House main gate. Show your four-digit code and pay GH¢5.00 cash to your courier (or pooled rates of GH¢8.00 / GH¢7.00 / GH¢6.00 outside the 12–1 PM break).",
           },
         ].map(({ Icon, title, text }, i) => (
           <article key={title}>

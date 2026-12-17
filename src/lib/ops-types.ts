@@ -63,6 +63,8 @@ export type ConnectedOrder = {
   dropPoint: string;
   officeAddress: string;
   deliveryContactPhone: string;
+  deliveryWindow?: "break" | "outside_break";
+  requestedDeliveryTime?: string;
   items: ConnectedOrderItem[];
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
@@ -75,6 +77,7 @@ export type ConnectedOrder = {
   assignedCourierId: string | null;
   assignedCourierName: string | null;
   assignedCourierPhone: string | null;
+  assignedCourierPhotoUrl?: string | null;
   failedHandoverAttempts: number;
   customerEmailRegistered?: boolean;
   customerRating?: number | null;
@@ -151,6 +154,7 @@ export type RegisteredDispatchCourier = {
   guarantorName?: string;
   guarantorPhone?: string;
   preferredZone: string;
+  profilePhotoUrl?: string | null;
   status: "active" | "pending" | "suspended";
   source: "signup" | "admin";
   updatedAt: string;
@@ -225,6 +229,8 @@ export type PublicOpsConfig = {
   handoverPoints: HandoverPoint[];
   pausedVendorIds: string[];
   extraVendors: RegisteredVendorSummary[];
+  outsideBreakOrdersToday?: number;
+  outsideBreakFeePesewas?: number;
 };
 
 export type AdminDashboardData = {

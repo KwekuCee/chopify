@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -19,6 +20,8 @@ import {
   ShieldCheck,
   Lock,
   Award,
+  Camera,
+  Upload,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -37,8 +40,6 @@ import {
   RIDER_MIN_ONLINE_PESEWAS,
   RIDER_MIN_TOPUP_PESEWAS,
   RIDER_SERVICE_CHARGE_PESEWAS,
-  riderNetEarnings,
-  riderRunDeliveryCash,
   riderRunServiceCharge,
   type RiderLedgerEntry,
 } from "@/lib/money";
@@ -51,10 +52,13 @@ import {
   advanceCourierOrderStatusFn,
   claimCourierOrderFn,
   getCourierPortalDataFn,
+  markCourierOrderDeliveredFn,
   submitCourierBondDepositFn,
+  uploadCourierProfilePhotoFn,
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
 import { toast } from "sonner";
+import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
@@ -75,6 +79,9 @@ type CourierDropOrder = {
   itemsSummary: string;
   paymentMode: "momo" | "cash";
   foodCashPesewas: number;
+  deliveryFeePesewas: number;
+  deliveryWindow: "break" | "outside_break";
+  requestedDeliveryTime: string;
   expectedCode: string;
   liveStatus: string;
   state: CourierOrderState;
@@ -84,8 +91,15 @@ type CourierDropOrder = {
 };
 
 export function CourierPortal() {
-  const { user, account, openAuthForRole, updateAccountProfile, courierTab, setCourierTab } =
-    useChopGate();
+  const {
+    user,
+    account,
+    openAuthForRole,
+    updateAccountProfile,
+    signOutSession,
+    courierTab,
+    setCourierTab,
+  } = useChopGate();
   const queryClient = useQueryClient();
   const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
@@ -125,6 +139,11 @@ export function CourierPortal() {
   const [orientationAccepted, setOrientationAccepted] = useState(
     account?.courierProfile?.orientationAccepted ?? false,
   );
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState(
+    account?.courierProfile?.profilePhotoUrl ?? "",
+  );
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [bondReference, setBondReference] = useState("");
   const [bondAmountCedis, setBondAmountCedis] = useState(
@@ -137,6 +156,7 @@ export function CourierPortal() {
 
   const { data: courierData } = useQuery({
     queryKey: ["courier-portal-data", account?.id ?? "guest"],
+    enabled: isCourierAccount,
     queryFn: () => getCourierPortalDataFn(),
     refetchInterval: isCourierAccount ? 5_000 : false,
   });
@@ -197,6 +217,7 @@ export function CourierPortal() {
       setGuarantorPhone(account.courierProfile.guarantorPhone);
       setPreferredZone(account.courierProfile.preferredZone);
       setOrientationAccepted(account.courierProfile.orientationAccepted);
+      setProfilePhotoUrl(account.courierProfile.profilePhotoUrl ?? "");
     }
   }, [account, setCourierTab]);
 
@@ -241,6 +262,9 @@ export function CourierPortal() {
         itemsSummary: o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ") || "Lunch order",
         paymentMode: o.paymentMode,
         foodCashPesewas: o.paymentMode === "cash" ? o.foodTotalPesewas : 0,
+        deliveryFeePesewas: o.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS,
+        deliveryWindow: o.deliveryWindow ?? "break",
+        requestedDeliveryTime: o.requestedDeliveryTime ?? "",
         expectedCode: o.handoverCode,
         liveStatus: o.status,
         state:
@@ -294,6 +318,13 @@ export function CourierPortal() {
   );
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
+  const serviceChargePerDrop =
+    courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS;
+  const totalRunDeliveryCashPesewas = runOrders.reduce((s, o) => s + o.deliveryFeePesewas, 0);
+  const deliveredNetEarningsPesewas = deliveredOrders.reduce(
+    (s, o) => s + Math.max(0, o.deliveryFeePesewas - serviceChargePerDrop),
+    0,
+  );
   const visibleRunOrders = runOrders.filter((o) => {
     if (runFilter === "alerts") return o.liveStatus === "ready" && !o.assignedCourierId;
     if (runFilter === "mine") {
@@ -384,6 +415,7 @@ export function CourierPortal() {
             guarantorPhone: guarantorPhone.trim(),
             preferredZone: preferredZone.trim(),
             orientationAccepted,
+            ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
           },
         },
       });
@@ -444,7 +476,42 @@ export function CourierPortal() {
     }
   };
 
+  const handleUploadProfilePhoto = async (file: File) => {
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Profile photo must be under 10 MB.");
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 480, quality: 0.78 });
+      const res = await uploadCourierProfilePhotoFn({
+        data: {
+          fileName: prepared.fileName,
+          contentType: prepared.contentType,
+          base64Data: prepared.base64Data,
+        },
+      });
+      setProfilePhotoUrl(res.photoUrl);
+      if (res.account) {
+        updateAccountProfile(res.account);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+      ]);
+      toast.success(
+        "Profile photo optimized to WebP! Customers can see your face clearly even on low data.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not upload profile photo.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const handleStageTransition = async (order: CourierDropOrder, next: "picked_up" | "at_gate") => {
+    setBusyOrderId(order.id);
     try {
       const res = await advanceCourierOrderStatusFn({
         data: { orderId: order.id, status: next },
@@ -453,6 +520,7 @@ export function CourierPortal() {
         queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
         queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
         queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
       ]);
       if (next === "picked_up") {
         toast.success(`${order.orderNumber} marked Picked Up. Head to ${order.dropPoint}.`);
@@ -460,11 +528,41 @@ export function CourierPortal() {
         toast.success(
           res.customerSmsSent
             ? `${order.orderNumber} marked At Drop. Arrival SMS + code sent to customer!`
-            : `${order.orderNumber} marked At Drop. Request 4-digit handover code from customer.`,
+            : `${order.orderNumber} marked At Drop. Tap Delivered once handed to customer.`,
         );
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not update delivery stage.");
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleMarkDelivered = async (order: CourierDropOrder) => {
+    if (order.state !== "pending") return;
+    setBusyOrderId(order.id);
+    try {
+      await markCourierOrderDeliveredFn({ data: { orderId: order.id } });
+      setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
+      appendLedgerEntry(
+        "delivery_settle",
+        -RIDER_SERVICE_CHARGE_PESEWAS,
+        order.orderNumber,
+        `Delivered (${order.orderNumber})`,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+      ]);
+      toast.success(
+        `${order.orderNumber} marked Delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not mark order delivered.");
+    } finally {
+      setBusyOrderId(null);
     }
   };
 
@@ -586,6 +684,69 @@ export function CourierPortal() {
 
   const smsAlerts = courierData?.smsAlerts ?? [];
 
+  if (!isCourierAccount) {
+    return (
+      <div className="simple-page dashboard-page dashboard-courier">
+        <DashboardHero
+          tone="courier"
+          icon={Bike}
+          eyebrow="COURIER PORTAL · SIGN IN REQUIRED"
+          title="Courier Dispatch Portal"
+          description="Sign in with your courier account to view live order alerts, claim gate or office delivery runs, verify 4-digit handover codes, and manage your Courier Credit."
+        />
+
+        <section className="checkout-section mt-6">
+          <div className="section-heading">
+            <h2>
+              <Bike size={18} className="inline mr-2 text-primary" />
+              {account ? `Signed in as ${account.role}` : "Sign in to access courier dispatch"}
+            </h2>
+            <span className="subtle-tag">PRIVATE COURIER WORKSPACE</span>
+          </div>
+          <p className="small muted mb-4">
+            {account
+              ? `You are currently signed in as a ${account.role}. Sign out and switch to a Courier account to access dispatch runs and alerts.`
+              : "Live delivery runs, customer phone numbers, and courier payouts are only accessible after signing in to your courier account."}
+          </p>
+          <div className="ops-actions">
+            {account ? (
+              <button
+                type="button"
+                className="outline-button"
+                onClick={async () => {
+                  await signOutSession();
+                  openAuthForRole("courier", "signin");
+                }}
+              >
+                Switch to Courier account
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => openAuthForRole("courier", "signin")}
+                >
+                  Sign in as Courier
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => openAuthForRole("courier", "register")}
+                >
+                  Register as Courier
+                </button>
+              </>
+            )}
+            <Link to="/" className="outline-button">
+              Back to home
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="simple-page dashboard-page dashboard-courier">
       <DashboardHero
@@ -626,27 +787,6 @@ export function CourierPortal() {
           </button>
         </div>
       </DashboardHero>
-
-      {!isCourierAccount && (
-        <div className="portal-auth-banner">
-          <div>
-            <strong>
-              Sign in as a Courier to receive live ready-for-delivery SMS alerts &amp; claim runs
-            </strong>
-            <p>
-              Verify your name and phone number via SMS, complete Live Liveness + Ghana Card check,
-              and get approved by Admin before accepting orders.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="primary-button shrink-0"
-            onClick={() => openAuthForRole("courier")}
-          >
-            Sign in as Courier
-          </button>
-        </div>
-      )}
 
       {needsOnboarding && (
         <div className="preview-alert">
@@ -763,7 +903,7 @@ export function CourierPortal() {
           icon={Banknote}
           tone="neutral"
           label="Net earnings & cash cap"
-          value={money(riderNetEarnings(deliveredOrders.length))}
+          value={money(deliveredNetEarningsPesewas)}
           detail={`${cashCapRatio}% of ${money(effectiveCodCapPesewas)} active COD cap`}
         />
       </div>
@@ -790,6 +930,54 @@ export function CourierPortal() {
             your phone receives mNotify BMS SMS alerts whenever an order is marked Ready for
             delivery.
           </p>
+
+          <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-background p-4">
+            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-primary/20 bg-muted flex items-center justify-center">
+              {profilePhotoUrl ? (
+                <img
+                  src={profilePhotoUrl}
+                  alt={account.fullName || "Courier profile"}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Camera size={26} className="text-muted-foreground" />
+              )}
+            </div>
+            <div className="min-w-[200px] flex-1 space-y-1">
+              <strong className="block text-sm">Delivery profile photo (shown to customers)</strong>
+              <p className="small muted">
+                Upload a clear photo of your face so customers know who is bringing their lunch at
+                handover. Photos are automatically converted to compact WebP for low-data viewing.
+              </p>
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                <label className="outline-button cursor-pointer inline-flex items-center gap-1.5">
+                  <Upload size={15} />
+                  {uploadingPhoto
+                    ? "Converting & uploading..."
+                    : profilePhotoUrl
+                      ? "Change profile photo"
+                      : "Upload profile photo"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="sr-only"
+                    disabled={uploadingPhoto}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleUploadProfilePhoto(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                {profilePhotoUrl && (
+                  <span className="status-pill">
+                    <CheckCircle2 size={13} /> Photo visible to customers
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
           <IdentityFields
             fullName={fullName}
             onFullNameChange={setFullName}
@@ -1311,6 +1499,26 @@ export function CourierPortal() {
             ))}
           </div>
 
+          {!profilePhotoUrl && (
+            <div className="portal-auth-banner mb-4">
+              <div>
+                <strong>Upload your courier profile photo</strong>
+                <p>
+                  Add a clear portrait photo of your face so customers can recognize you before
+                  handover.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="outline-button shrink-0"
+                onClick={() => setCourierTab("profile")}
+              >
+                <Camera size={15} />
+                Upload photo
+              </button>
+            </div>
+          )}
+
           <section className="checkout-section">
             <div className="section-heading">
               <h2>
@@ -1318,8 +1526,7 @@ export function CourierPortal() {
                 Live delivery runs &amp; incoming order alerts
               </h2>
               <span className="status-pill">
-                {pendingOrders.length} pending · {money(riderRunDeliveryCash(runOrders.length))}{" "}
-                fees
+                {pendingOrders.length} pending · {money(totalRunDeliveryCashPesewas)} fees
               </span>
             </div>
 
@@ -1335,7 +1542,8 @@ export function CourierPortal() {
               visibleRunOrders.map((order) => {
                 const usedAttempts = attempts[order.id] ?? 0;
                 const totalCashAtGate =
-                  DELIVERY_FEE_PESEWAS + (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
+                  order.deliveryFeePesewas +
+                  (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
                 const needsClaim = !order.assignedCourierId;
 
                 return (
@@ -1376,6 +1584,9 @@ export function CourierPortal() {
                         <span>
                           {order.deliveryType === "office" ? "Office Delivery:" : "Handover Point:"}{" "}
                           {order.dropPoint}
+                          {order.deliveryWindow === "outside_break"
+                            ? ` · Outside break (${order.requestedDeliveryTime || "Outside 12–1 PM"})`
+                            : ""}
                         </span>
                       </div>
                       {order.customerPhone && (
@@ -1399,7 +1610,10 @@ export function CourierPortal() {
 
                     <p className="small mt-2">
                       Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
-                      {money(DELIVERY_FEE_PESEWAS)} delivery fee
+                      {money(order.deliveryFeePesewas)}{" "}
+                      {order.deliveryWindow === "outside_break"
+                        ? "outside-break delivery fee"
+                        : "delivery fee"}
                       {order.paymentMode === "cash"
                         ? ` + ${money(order.foodCashPesewas)} vendor food cash`
                         : " · food paid via MoMo"}
@@ -1420,72 +1634,92 @@ export function CourierPortal() {
                     ) : (
                       order.state === "pending" && (
                         <div className="space-y-3 mt-3">
-                          {order.source === "connected" && (
-                            <div className="ops-actions flex-wrap">
-                              {order.liveStatus !== "picked_up" &&
-                                order.liveStatus !== "at_gate" && (
+                          <div className="ops-actions flex-wrap">
+                            {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate" ? (
+                              <button
+                                type="button"
+                                className="primary-button"
+                                disabled={busyOrderId === order.id}
+                                onClick={() => handleStageTransition(order, "picked_up")}
+                              >
+                                <PackageCheck size={16} />
+                                {busyOrderId === order.id ? "Updating..." : "Package picked up"}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="primary-button"
+                                  disabled={busyOrderId === order.id}
+                                  onClick={() => handleMarkDelivered(order)}
+                                >
+                                  <CheckCircle2 size={16} />
+                                  {busyOrderId === order.id ? "Completing..." : "Delivered"}
+                                </button>
+                                {order.liveStatus !== "at_gate" && (
                                   <button
                                     type="button"
                                     className="outline-button"
-                                    onClick={() => handleStageTransition(order, "picked_up")}
+                                    disabled={busyOrderId === order.id}
+                                    onClick={() => handleStageTransition(order, "at_gate")}
                                   >
-                                    <PackageCheck size={15} />
-                                    Mark picked up from kitchen
+                                    <BellRing size={15} />
+                                    Arrived at drop (SMS customer)
                                   </button>
                                 )}
-                              {order.liveStatus !== "at_gate" && (
-                                <button
-                                  type="button"
-                                  className="outline-button"
-                                  onClick={() => handleStageTransition(order, "at_gate")}
-                                >
-                                  <BellRing size={15} />
-                                  Arrived at drop (SMS customer)
-                                </button>
-                              )}
+                              </>
+                            )}
+                          </div>
+
+                          <p className="small muted">
+                            {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate"
+                              ? "Click Package picked up once you have collected the food from the kitchen."
+                              : "Package picked up! Tap Delivered once you hand the meal to the customer (or verify their 4-digit code below)."}
+                          </p>
+
+                          {(order.liveStatus === "picked_up" || order.liveStatus === "at_gate") && (
+                            <div className="ops-form">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={4}
+                                aria-label={`4-digit handover code for ${order.orderNumber}`}
+                                placeholder="Optional 4-digit customer code"
+                                value={codeInputs[order.id] ?? ""}
+                                onChange={(e) =>
+                                  setCodeInputs((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="outline-button shrink-0"
+                                onClick={() => handleVerifyCode(order)}
+                              >
+                                <KeyRound size={16} />
+                                Verify code
+                              </button>
+                              <button
+                                type="button"
+                                className="outline-button shrink-0"
+                                onClick={() => {
+                                  if (noShowSeconds === 0) handleNoShow(order);
+                                  else {
+                                    setNoShowSeconds(300);
+                                    toast.info(
+                                      "No-show countdown started. Make two calls before marking no-show.",
+                                    );
+                                  }
+                                }}
+                              >
+                                {noShowSeconds && noShowSeconds > 0
+                                  ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
+                                  : "No-show (5m)"}
+                              </button>
                             </div>
                           )}
-                          <div className="ops-form">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={4}
-                              aria-label={`4-digit handover code for ${order.orderNumber}`}
-                              placeholder="Enter 4-digit customer code"
-                              value={codeInputs[order.id] ?? ""}
-                              onChange={(e) =>
-                                setCodeInputs((prev) => ({
-                                  ...prev,
-                                  [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
-                                }))
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="primary-button shrink-0"
-                              onClick={() => handleVerifyCode(order)}
-                            >
-                              <KeyRound size={16} />
-                              Verify handover
-                            </button>
-                            <button
-                              type="button"
-                              className="outline-button shrink-0"
-                              onClick={() => {
-                                if (noShowSeconds === 0) handleNoShow(order);
-                                else {
-                                  setNoShowSeconds(300);
-                                  toast.info(
-                                    "No-show countdown started. Make two calls before marking no-show.",
-                                  );
-                                }
-                              }}
-                            >
-                              {noShowSeconds && noShowSeconds > 0
-                                ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
-                                : "No-show (5m)"}
-                            </button>
-                          </div>
                         </div>
                       )
                     )}

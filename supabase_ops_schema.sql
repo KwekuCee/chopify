@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS public.platform_settings (
   office_delivery_note text NOT NULL DEFAULT 'Enter your office building, floor, room, and mobile number.',
   cutoff_label text NOT NULL DEFAULT '11:30 AM',
   handover_label text NOT NULL DEFAULT '12:30 PM',
-  delivery_fee_pesewas integer NOT NULL DEFAULT 400 CHECK (delivery_fee_pesewas >= 0),
+  delivery_fee_pesewas integer NOT NULL DEFAULT 500 CHECK (delivery_fee_pesewas >= 0),
   service_charge_pesewas integer NOT NULL DEFAULT 150 CHECK (service_charge_pesewas >= 0),
   courier_min_credit_pesewas integer NOT NULL DEFAULT 1500 CHECK (courier_min_credit_pesewas >= 0),
   courier_cash_cap_pesewas integer NOT NULL DEFAULT 30000 CHECK (courier_cash_cap_pesewas >= 0),
@@ -200,10 +200,14 @@ CREATE TABLE IF NOT EXISTS public.couriers (
   guarantor_name text NOT NULL DEFAULT '',
   guarantor_phone text NOT NULL DEFAULT '',
   preferred_zone text NOT NULL DEFAULT 'Parliament House',
+  profile_photo_url text NOT NULL DEFAULT '',
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
   credit_balance_pesewas integer NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.couriers
+  ADD COLUMN IF NOT EXISTS profile_photo_url text NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS couriers_status_idx ON public.couriers (status);
 CREATE UNIQUE INDEX IF NOT EXISTS couriers_account_id_uidx
@@ -230,13 +234,19 @@ GRANT SELECT ON public.courier_credit_ledger TO authenticated;
 
 -- 7. Extend public.preview_orders (connected operational fields)
 ALTER TABLE public.preview_orders
+  ALTER COLUMN delivery_fee_pesewas SET DEFAULT 500;
+
+ALTER TABLE public.preview_orders
   ADD COLUMN IF NOT EXISTS delivery_type text NOT NULL DEFAULT 'handover_point' CHECK (delivery_type IN ('handover_point', 'office')),
   ADD COLUMN IF NOT EXISTS handover_point_id text REFERENCES public.handover_points(id),
   ADD COLUMN IF NOT EXISTS office_address text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS delivery_contact_phone text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS delivery_window text NOT NULL DEFAULT 'break' CHECK (delivery_window IN ('break', 'outside_break')),
+  ADD COLUMN IF NOT EXISTS requested_delivery_time text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS momo_confirmed boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS vendor_cash_settled boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS assigned_courier_id uuid REFERENCES public.couriers(id),
+  ADD COLUMN IF NOT EXISTS assigned_courier_photo_url text,
   ADD COLUMN IF NOT EXISTS failed_handover_attempts integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS commission_bps_snapshot integer NOT NULL DEFAULT 1000,
   ADD COLUMN IF NOT EXISTS customer_rating integer CHECK (customer_rating BETWEEN 1 AND 5),
@@ -308,7 +318,19 @@ ALTER TABLE public.ops_audit_log ENABLE ROW LEVEL SECURITY;
 
 GRANT ALL ON public.vendor_settlements, public.financial_adjustments, public.ops_incidents, public.ops_audit_log TO service_role;
 
--- 10. Server-priced connected checkout RPC (supports Handover Points & Office Delivery)
+-- 10. Server-priced connected checkout RPC (supports Handover Points, Office Delivery & Outside-Break Pooling)
+CREATE OR REPLACE FUNCTION public.outside_break_delivery_fee_pesewas(outside_break_count integer)
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT CASE
+    WHEN GREATEST(1, COALESCE(outside_break_count, 1)) >= 7 THEN 600
+    WHEN GREATEST(1, COALESCE(outside_break_count, 1)) >= 4 THEN 700
+    ELSE 800
+  END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.place_connected_order(
   p_items jsonb,
   p_notes text,
@@ -316,7 +338,9 @@ CREATE OR REPLACE FUNCTION public.place_connected_order(
   p_delivery_type text DEFAULT 'handover_point',
   p_handover_point_id text DEFAULT 'hp-main-gate',
   p_office_address text DEFAULT '',
-  p_delivery_contact_phone text DEFAULT ''
+  p_delivery_contact_phone text DEFAULT '',
+  p_delivery_window text DEFAULT 'break',
+  p_requested_delivery_time text DEFAULT ''
 )
 RETURNS public.preview_orders
 LANGUAGE plpgsql
@@ -335,6 +359,10 @@ DECLARE
   qty integer;
   normalized jsonb := '[]'::jsonb;
   resolved_drop text := 'Parliament House · Main gate';
+  resolved_window text := CASE WHEN p_delivery_window = 'outside_break' THEN 'outside_break' ELSE 'break' END;
+  resolved_time text := trim(COALESCE(p_requested_delivery_time, ''));
+  outside_pool_count integer := 0;
+  resolved_fee integer := 500;
   result public.preview_orders;
 BEGIN
   IF uid IS NULL THEN RAISE EXCEPTION 'Sign in to place your lunch order'; END IF;
@@ -377,14 +405,34 @@ BEGIN
     RAISE EXCEPTION 'Cash food orders exceed the courier cash carrying cap';
   END IF;
 
+  IF resolved_window = 'outside_break' THEN
+    SELECT count(*) + 1 INTO outside_pool_count
+    FROM public.preview_orders
+    WHERE delivery_window = 'outside_break'
+      AND status <> 'cancelled'
+      AND created_at::date = CURRENT_DATE;
+    resolved_fee := public.outside_break_delivery_fee_pesewas(outside_pool_count);
+    UPDATE public.preview_orders
+    SET delivery_fee_pesewas = resolved_fee,
+        updated_at = now()
+    WHERE delivery_window = 'outside_break'
+      AND status <> 'cancelled'
+      AND created_at::date = CURRENT_DATE;
+  ELSE
+    resolved_fee := cfg.delivery_fee_pesewas;
+  END IF;
+
   INSERT INTO public.preview_orders (
     user_id, vendor_id, order_number, items, food_total_pesewas, delivery_fee_pesewas,
+    delivery_window, requested_delivery_time,
     payment_mode, momo_confirmed, notes, delivery_type, handover_point_id, drop_point,
     office_address, delivery_contact_phone, handover_code, status, commission_bps_snapshot
   )
   VALUES (
     uid, vendor, 'CH-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6)),
-    normalized, subtotal, cfg.delivery_fee_pesewas, p_payment_mode, (p_payment_mode = 'cash'),
+    normalized, subtotal, resolved_fee,
+    resolved_window, resolved_time,
+    p_payment_mode, (p_payment_mode = 'cash'),
     p_notes, p_delivery_type, CASE WHEN p_delivery_type = 'handover_point' THEN hp.id ELSE NULL END,
     resolved_drop, CASE WHEN p_delivery_type = 'office' THEN trim(p_office_address) ELSE '' END,
     trim(p_delivery_contact_phone), lpad(floor(random() * 10000)::text, 4, '0'),
@@ -398,18 +446,27 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.place_connected_order(jsonb, text, text, text, text, text, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.place_connected_order(jsonb, text, text, text, text, text, text) TO authenticated;
+DROP FUNCTION IF EXISTS public.place_connected_order(jsonb, text, text, text, text, text, text);
+REVOKE EXECUTE ON FUNCTION public.place_connected_order(jsonb, text, text, text, text, text, text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.place_connected_order(jsonb, text, text, text, text, text, text, text, text) TO authenticated;
 
--- 11. Supabase Storage bucket for vendor dish photos (menu-images)
+-- 11. Supabase Storage buckets for low-data WebP dish & courier photos
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES (
-  'menu-images',
-  'menu-images',
-  true,
-  5242880,
-  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif']
-)
+VALUES
+  (
+    'menu-images',
+    'menu-images',
+    true,
+    5242880,
+    ARRAY['image/webp', 'image/jpeg', 'image/png', 'image/gif']
+  ),
+  (
+    'courier-avatars',
+    'courier-avatars',
+    true,
+    2097152,
+    ARRAY['image/webp', 'image/jpeg', 'image/png']
+  )
 ON CONFLICT (id) DO UPDATE
 SET
   public = EXCLUDED.public,
@@ -429,6 +486,18 @@ BEGIN
   ) THEN
     CREATE POLICY "Service role manage menu-images" ON storage.objects
       FOR ALL TO service_role USING (bucket_id = 'menu-images') WITH CHECK (bucket_id = 'menu-images');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Public read courier-avatars'
+  ) THEN
+    CREATE POLICY "Public read courier-avatars" ON storage.objects
+      FOR SELECT TO anon, authenticated USING (bucket_id = 'courier-avatars');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Service role manage courier-avatars'
+  ) THEN
+    CREATE POLICY "Service role manage courier-avatars" ON storage.objects
+      FOR ALL TO service_role USING (bucket_id = 'courier-avatars') WITH CHECK (bucket_id = 'courier-avatars');
   END IF;
 END $$;
 

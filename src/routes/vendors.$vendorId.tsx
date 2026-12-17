@@ -1,5 +1,5 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowLeft, Star, Clock3, Plus, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -17,7 +17,8 @@ import {
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
-import { money } from "@/lib/money";
+import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
+import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 export const Route = createFileRoute("/vendors/$vendorId")({
   loader: async ({ context, params }) => {
     const data = await context.queryClient.ensureQueryData(catalogOptions);
@@ -44,6 +45,12 @@ export const Route = createFileRoute("/vendors/$vendorId")({
 function Menu() {
   const { vendorId } = Route.useParams();
   const { data } = useSuspenseQuery(catalogOptions);
+  const { data: publicOps } = useQuery({
+    queryKey: ["public-ops-config"],
+    queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 10_000,
+  });
+  const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
   const [selectedItem, setSelectedItem] = useState<(typeof data.items)[number] | null>(null);
   const [pepper, setPepper] = useState("Normal");
@@ -108,7 +115,7 @@ function Menu() {
         </div>
         <div className="slot-strip">
           <strong>{countdown.label}</strong>
-          <span className="cutoff-pill">GH¢4.00 cash to your rider</span>
+          <span className="cutoff-pill">{money(deliveryFee)} cash to your rider</span>
         </div>
         <div className="section-heading">
           <div>

@@ -31,6 +31,8 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       handoverPointId?: string | null;
       officeAddress?: string;
       deliveryContactPhone?: string;
+      deliveryWindow?: "break" | "outside_break";
+      requestedDeliveryTime?: string;
       customerName?: string;
       orderNumber?: string;
       handoverCode?: string;
@@ -86,6 +88,27 @@ export const verifyCourierHandoverFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { verifyCourierHandover } = await import("./ops.server");
     return verifyCourierHandover(extractBearerToken(), data);
+  });
+
+export const markCourierOrderDeliveredFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string }) => data)
+  .handler(async ({ data }) => {
+    const { markCourierOrderDelivered } = await import("./ops.server");
+    return markCourierOrderDelivered(extractBearerToken(), data);
+  });
+
+export const uploadCourierProfilePhotoFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { fileName: string; contentType: string; base64Data: string }) => data)
+  .handler(async ({ data }) => {
+    const { uploadCourierProfilePhoto } = await import("./ops.server");
+    return uploadCourierProfilePhoto(extractBearerToken(), data);
+  });
+
+export const uploadCustomerProfilePhotoFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { fileName: string; contentType: string; base64Data: string }) => data)
+  .handler(async ({ data }) => {
+    const { uploadCustomerProfilePhoto } = await import("./ops.server");
+    return uploadCustomerProfilePhoto(extractBearerToken(), data);
   });
 
 export const submitCourierIdentityVerificationFn = createServerFn({ method: "POST" })

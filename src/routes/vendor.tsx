@@ -68,6 +68,7 @@ import {
 } from "@/lib/ops.functions";
 import type { ConnectedOrderStatus } from "@/lib/ops-types";
 import { toast } from "sonner";
+import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 
 type VendorOrderStatus =
@@ -82,6 +83,7 @@ type BatchOrder = {
   dropPoint?: string;
   assignedCourierName?: string | null;
   assignedCourierPhone?: string | null;
+  assignedCourierPhotoUrl?: string | null;
   items: { id: string; name: string; quantity: number; price_pesewas: number }[];
   foodTotalPesewas: number;
   paymentMode: "momo" | "cash";
@@ -161,21 +163,6 @@ async function playLoudOrderAlertChime(existingCtx?: AudioContext | null): Promi
   }
 }
 
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-      } else {
-        reject(new Error("Could not read selected image."));
-      }
-    };
-    reader.onerror = () => reject(new Error("Could not read selected image."));
-    reader.readAsDataURL(file);
-  });
-}
-
 export const Route = createFileRoute("/vendor")({
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
@@ -208,7 +195,7 @@ function VendorPortal() {
       wasSignedInVendorRef.current = true;
     } else if (wasSignedInVendorRef.current) {
       wasSignedInVendorRef.current = false;
-      void navigate({ to: "/", replace: true });
+      void navigate({ to: "/" });
     }
   }, [isSignedInVendor, navigate]);
 
@@ -525,6 +512,7 @@ function VendorPortal() {
       dropPoint: o.dropPoint,
       assignedCourierName: o.assignedCourierName,
       assignedCourierPhone: o.assignedCourierPhone,
+      assignedCourierPhotoUrl: o.assignedCourierPhotoUrl ?? null,
       items: o.items,
       foodTotalPesewas: o.foodTotalPesewas,
       paymentMode: o.paymentMode,
@@ -704,21 +692,21 @@ function VendorPortal() {
   const handleUploadNewDishPhoto = async (file: File) => {
     setUploadingNewImage(true);
     try {
-      const base64Data = await readFileAsBase64(file);
+      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 960, quality: 0.78 });
       const res = await uploadVendorDishImageFn({
         data: {
           vendorId,
-          fileName: file.name,
-          contentType: file.type || "image/jpeg",
-          base64Data,
+          fileName: prepared.fileName,
+          contentType: prepared.contentType,
+          base64Data: prepared.base64Data,
         },
       });
       setNewItemImageUrl(res.imageUrl);
-      setNewItemImageName(file.name);
+      setNewItemImageName(prepared.fileName);
       toast.success(
         res.storage === "supabase"
-          ? "Dish photo uploaded to Supabase bucket."
-          : "Dish photo attached.",
+          ? "Dish photo converted to WebP and uploaded to Supabase."
+          : "Dish photo converted to lightweight WebP.",
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not upload dish photo.");
@@ -730,20 +718,20 @@ function VendorPortal() {
   const handleReplaceDishPhoto = async (itemId: string, itemName: string, file: File) => {
     setUploadingDishImageId(itemId);
     try {
-      const base64Data = await readFileAsBase64(file);
+      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 960, quality: 0.78 });
       const uploaded = await uploadVendorDishImageFn({
         data: {
           vendorId,
-          fileName: file.name,
-          contentType: file.type || "image/jpeg",
-          base64Data,
+          fileName: prepared.fileName,
+          contentType: prepared.contentType,
+          base64Data: prepared.base64Data,
         },
       });
       await updateVendorMenuItemFn({
         data: { itemId, imageKey: uploaded.imageUrl },
       });
       await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      toast.success(`Updated photo for ${itemName}.`);
+      toast.success(`Updated low-data WebP photo for ${itemName}.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update dish photo.");
     } finally {
@@ -1557,7 +1545,15 @@ function VendorPortal() {
 
                 {order.assignedCourierName && (
                   <p className="small mt-1 flex items-center gap-2">
-                    <Bike size={14} className="text-primary" />
+                    {order.assignedCourierPhotoUrl ? (
+                      <img
+                        src={order.assignedCourierPhotoUrl}
+                        alt={order.assignedCourierName}
+                        className="h-7 w-7 shrink-0 rounded-full object-cover border border-border"
+                      />
+                    ) : (
+                      <Bike size={14} className="text-primary" />
+                    )}
                     <span>
                       Courier: <strong>{order.assignedCourierName}</strong>
                       {order.assignedCourierPhone && (

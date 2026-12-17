@@ -12,6 +12,8 @@ import {
   Clock3,
   Building2,
   MailCheck,
+  Navigation,
+  Camera,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -19,7 +21,12 @@ import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
-import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
+import { prepareLowDataWebpUpload } from "@/lib/image-upload";
+import {
+  getMyConnectedOrdersFn,
+  getPublicOpsConfigFn,
+  uploadCustomerProfilePhotoFn,
+} from "@/lib/ops.functions";
 import { supabase } from "@/lib/supabase-client";
 import { toast } from "sonner";
 import { useEffect, useState } from "react";
@@ -60,6 +67,10 @@ function Account() {
   const [email, setEmail] = useState(account?.email ?? user?.email ?? "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState(
+    account?.customerPreferences?.profilePhotoUrl ?? "",
+  );
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
   const [welcomeNotice, setWelcomeNotice] = useState<WelcomeEmailResult | null>(null);
@@ -69,6 +80,7 @@ function Account() {
       setFullName(account.fullName);
       setPhone(account.phone);
       setEmail(account.email);
+      setProfilePhotoUrl(account.customerPreferences?.profilePhotoUrl ?? "");
       if (account.customerPreferences?.defaultDeliveryType) {
         setDefaultDeliveryType(account.customerPreferences.defaultDeliveryType);
       }
@@ -83,7 +95,9 @@ function Account() {
     }
   }, [account, user]);
 
-  const isSignedIn = Boolean(account || user);
+  const isCustomerAccount = account?.role === "customer" || (!account && Boolean(user));
+  const isWrongRole = Boolean(account && account.role !== "customer");
+  const isSignedIn = isCustomerAccount;
   const isTemporary = account ? account.onboardingStatus === "temporary" : false;
 
   const selectedHandoverName =
@@ -121,6 +135,7 @@ function Account() {
             defaultHandoverPointId: defaultHandoverId,
             defaultDropPoint: selectedHandoverName,
             savedOfficeAddress: savedOfficeAddress.trim(),
+            ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
           },
         },
       });
@@ -170,6 +185,33 @@ function Account() {
     }
   };
 
+  const handleUploadProfilePhoto = async (file: File) => {
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Profile photo must be under 10 MB.");
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 480, quality: 0.78 });
+      const res = await uploadCustomerProfilePhotoFn({
+        data: {
+          fileName: prepared.fileName,
+          contentType: prepared.contentType,
+          base64Data: prepared.base64Data,
+        },
+      });
+      setProfilePhotoUrl(res.photoUrl);
+      if (res.account) {
+        updateAccountProfile(res.account);
+      }
+      toast.success("Profile photo updated!");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not upload profile photo.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   return (
     <div className="simple-page dashboard-page dashboard-account">
       <DashboardHero
@@ -191,8 +233,17 @@ function Account() {
       </DashboardHero>
 
       <div className="account-card account-profile-card">
-        <span className="account-icon">
-          <UserRound size={32} />
+        <span className="account-icon overflow-hidden">
+          {profilePhotoUrl ? (
+            <img
+              src={profilePhotoUrl}
+              alt={account?.fullName || "Profile photo"}
+              className="h-full w-full object-cover"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <UserRound size={32} />
+          )}
         </span>
         <div className="flex flex-wrap items-center gap-2">
           <h2>{account?.fullName || account?.email || user?.email || "Welcome, lunch lover."}</h2>
@@ -204,11 +255,33 @@ function Account() {
           )}
         </div>
         <p>
-          {isSignedIn
-            ? `Your account is connected (${activeRole} mode${account?.phone ? ` · ${account.phone}` : ""}).`
-            : "Sign in as a customer, vendor, or courier using SMS verification or Google."}
+          {isWrongRole && account
+            ? `You are currently signed in as a ${account.role}. This page is for Customer accounts.`
+            : isSignedIn
+              ? `Your customer account is connected (${activeRole} mode${account?.phone ? ` · ${account.phone}` : ""}).`
+              : "Sign in or register as a customer using your Ghana phone number, email, or Google."}
         </p>
-        {!isSignedIn ? (
+        {isWrongRole && account ? (
+          <div className="ops-actions mt-0 flex-wrap">
+            <Link
+              to={account.role === "vendor" ? "/vendor" : "/courier"}
+              className="primary-button"
+            >
+              {account.role === "vendor" ? <Store size={17} /> : <Bike size={17} />}
+              Go to {account.role === "vendor" ? "Vendor" : "Courier"} portal
+            </Link>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={async () => {
+                await signOutSession();
+                openAuthForRole("customer", "signin");
+              }}
+            >
+              Switch to Customer account
+            </button>
+          </div>
+        ) : !isSignedIn ? (
           <div className="ops-actions mt-0 flex-wrap">
             <button
               type="button"
@@ -240,7 +313,7 @@ function Account() {
         )}
       </div>
 
-      {account && (
+      {account && account.role === "customer" && (
         <section className="checkout-section">
           <div className="section-heading">
             <h2>Account setup, password &amp; delivery preferences</h2>
@@ -257,6 +330,46 @@ function Account() {
               </p>
             </div>
           )}
+          {account && (
+            <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-muted/35 p-4">
+              <div className="h-14 w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
+                {profilePhotoUrl ? (
+                  <img
+                    src={profilePhotoUrl}
+                    alt={account.fullName || "Customer avatar"}
+                    className="h-full w-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <UserRound size={24} className="text-primary" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <strong className="block text-sm font-semibold">Profile photo</strong>
+                <p className="small muted m-0">Shown in your top bar alongside your short name.</p>
+              </div>
+              <label className="outline-button cursor-pointer shrink-0">
+                <Camera size={15} />
+                {uploadingPhoto
+                  ? "Uploading..."
+                  : profilePhotoUrl
+                    ? "Change photo"
+                    : "Upload photo"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="sr-only"
+                  disabled={uploadingPhoto}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleUploadProfilePhoto(file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+          )}
+
           <IdentityFields
             fullName={fullName}
             onFullNameChange={setFullName}
@@ -342,18 +455,6 @@ function Account() {
                 {resendingEmail ? "Sending confirmation..." : "Resend confirmation email"}
               </button>
             )}
-            {account.role === "vendor" && (
-              <Link to="/vendor" className="outline-button">
-                <Store size={16} />
-                Complete Vendor shop &amp; map setup
-              </Link>
-            )}
-            {account.role === "courier" && (
-              <Link to="/courier" className="outline-button">
-                <Bike size={16} />
-                Complete Courier profile
-              </Link>
-            )}
           </div>
 
           {(welcomeNotice || account.welcomeEmailSentAt) && (
@@ -375,45 +476,33 @@ function Account() {
           <span className="subtle-tag">VENDOR · COURIER</span>
         </div>
         <p className="small muted">
-          Are you a kitchen partner or dispatch courier? Open your portal or sign in with your role
-          below.
+          Are you a kitchen partner or dispatch courier? Vendor and courier sign-in each happen on
+          their dedicated portal below.
         </p>
         <div className="ops-actions flex-wrap">
-          {isSignedIn ? (
-            <>
-              <Link to="/vendor" className="outline-button">
-                <Store size={16} />
-                Open Vendor portal
-              </Link>
-              <Link to="/courier" className="outline-button">
-                <Bike size={16} />
-                Open Courier portal
-              </Link>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={() => openAuthForRole("vendor")}
-              >
-                <Store size={16} />
-                Vendor login
-              </button>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={() => openAuthForRole("courier")}
-              >
-                <Bike size={16} />
-                Courier login
-              </button>
-            </>
-          )}
+          <Link to="/vendor" className="outline-button">
+            <Store size={16} />
+            Open Vendor portal
+          </Link>
+          <Link to="/courier" className="outline-button">
+            <Bike size={16} />
+            Open Courier portal
+          </Link>
         </div>
       </section>
 
       <div className="account-quick-grid">
+        <Link
+          to="/orders"
+          className="account-row hover:bg-muted/40 transition-colors px-2 rounded-xl"
+        >
+          <Navigation />
+          <div>
+            <strong>Orders &amp; live delivery tracking</strong>
+            <p>Follow active routes, courier portraits, and 4-digit handover codes.</p>
+          </div>
+          <ArrowRight size={17} />
+        </Link>
         <div className="account-row">
           {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
           <div>

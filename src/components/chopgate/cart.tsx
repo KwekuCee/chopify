@@ -9,13 +9,35 @@ import {
   Leaf,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useChopGate } from "./provider";
-import { money, foodSubtotal } from "@/lib/money";
+import { DELIVERY_FEE_PESEWAS, money, foodSubtotal } from "@/lib/money";
 import { resolveDishImage } from "@/lib/catalog";
-export function Basket({ checkout = false }: { checkout?: boolean }) {
+import { getPublicOpsConfigFn } from "@/lib/ops.functions";
+
+export function Basket({
+  checkout = false,
+  deliveryFeePesewas,
+  handoverLabel,
+  isOutsideBreak = false,
+}: {
+  checkout?: boolean;
+  deliveryFeePesewas?: number;
+  handoverLabel?: string;
+  isOutsideBreak?: boolean;
+}) {
   const { cart, change, clear } = useChopGate();
+  const { data: publicOps } = useQuery({
+    queryKey: ["public-ops-config"],
+    queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 10_000,
+  });
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = foodSubtotal(cart);
+  const standardFee = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
+  const activeDeliveryFee = deliveryFeePesewas ?? standardFee;
+  const slotTimeLabel = handoverLabel || publicOps?.settings.handoverLabel || "12:30 PM";
+
   return (
     <aside className="basket-column">
       <div className="basket-card">
@@ -75,9 +97,10 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
             <Clock3 size={19} />
           </span>
           <div>
-            <small>LUNCH HANDOVER</small>
+            <small>{isOutsideBreak ? "OUTSIDE BREAK DELIVERY" : "LUNCH HANDOVER"}</small>
             <strong>
-              12:30 PM <span>· Next open slot</span>
+              {slotTimeLabel}{" "}
+              <span>· {isOutsideBreak ? "Outside 12–1 PM break" : "Next open slot"}</span>
             </strong>
           </div>
         </div>
@@ -92,14 +115,17 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
           </div>
           <div>
             <span>
-              Delivery fee <span className="cash-label">Cash to courier</span>
+              Delivery fee{" "}
+              <span className="cash-label">
+                {isOutsideBreak ? "Outside break · Cash" : "Cash to courier"}
+              </span>
             </span>
-            <strong>{money(400)}</strong>
+            <strong>{money(activeDeliveryFee)}</strong>
           </div>
           {count > 0 && (
             <div className="grand-total">
               <strong>Total to pay</strong>
-              <strong>{money(subtotal + 400)}</strong>
+              <strong>{money(subtotal + activeDeliveryFee)}</strong>
             </div>
           )}
         </div>
@@ -117,19 +143,6 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
         <div className="basket-footnote">
           <ShieldCheck size={15} />
           <span>Shop prices. No platform fees.</span>
-        </div>
-      </div>
-      <div className="fair-note">
-        <span>
-          <ShieldCheck size={22} />
-        </span>
-        <div>
-          <h3>The same price. The shorter walk.</h3>
-          <p>
-            You pay what you’d pay at the shop.
-            <br />
-            Just add GH¢4.00 cash for your courier.
-          </p>
         </div>
       </div>
     </aside>

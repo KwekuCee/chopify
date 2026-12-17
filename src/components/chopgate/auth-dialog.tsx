@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -77,6 +77,29 @@ export function AuthDialog() {
   const [password, setPassword] = useState("");
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+
+  const lockedPortalRole: UserPortalRole =
+    path.startsWith("/vendor") && !path.startsWith("/vendors/")
+      ? "vendor"
+      : path.startsWith("/courier") || path.startsWith("/rider")
+        ? "courier"
+        : "customer";
+
+  useEffect(() => {
+    if (authRole !== lockedPortalRole) {
+      setAuthRole(lockedPortalRole);
+    }
+  }, [authRole, lockedPortalRole, setAuthRole]);
+
+  useEffect(() => {
+    if (!authOpen) {
+      setFormError(null);
+      return;
+    }
+    setAuthRole(lockedPortalRole);
+    setFormError(null);
+  }, [authOpen, lockedPortalRole, setAuthRole]);
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -95,7 +118,7 @@ export function AuthDialog() {
     return () => window.cancelAnimationFrame(frame);
   }, [otpSent]);
 
-  const currentRole = ROLE_OPTIONS.find((r) => r.role === authRole) ?? ROLE_OPTIONS[0]!;
+  const currentRole = ROLE_OPTIONS.find((r) => r.role === lockedPortalRole) ?? ROLE_OPTIONS[0]!;
   const RoleIcon = currentRole.icon;
 
   const resetOtpFlow = () => {
@@ -204,7 +227,7 @@ export function AuthDialog() {
       void navigate({ to: "/vendor" });
     } else if (session.role === "courier") {
       void navigate({ to: "/courier" });
-    } else if (session.account && !session.account.profileCompleted) {
+    } else if (path !== "/checkout") {
       void navigate({ to: "/account" });
     }
   };
@@ -345,32 +368,39 @@ export function AuthDialog() {
   return (
     <Dialog open={authOpen} onOpenChange={setAuthOpen}>
       <DialogContent className="auth-dialog">
-        <div className="brand-icon">
-          <RoleIcon size={24} />
+        <div className="flex items-center gap-3 pr-7">
+          <div className="brand-icon shrink-0 mb-0">
+            <RoleIcon size={20} />
+          </div>
+          <div className="min-w-0">
+            <DialogTitle>{currentRole.title}</DialogTitle>
+          </div>
         </div>
-        <div className="role-switcher" role="tablist" aria-label="Choose your account type">
-          {ROLE_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
-            const selected = opt.role === currentRole.role;
+        <div className="role-switcher" aria-label="Choose account portal">
+          {ROLE_OPTIONS.map((option) => {
+            const Icon = option.icon;
+            const isCurrent = option.role === lockedPortalRole;
+            if (isCurrent) {
+              return (
+                <span key={option.role} className="role-pill selected" aria-current="page">
+                  <Icon size={13} />
+                  {option.label}
+                </span>
+              );
+            }
             return (
-              <button
-                key={opt.role}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                className={`role-pill${selected ? " selected" : ""}`}
-                onClick={() => {
-                  setAuthRole(opt.role);
-                  resetOtpFlow();
-                }}
+              <Link
+                key={option.role}
+                to={option.route}
+                className="role-pill"
+                onClick={() => setAuthOpen(false)}
               >
-                <Icon size={14} />
-                {opt.label}
-              </button>
+                <Icon size={13} />
+                {option.label}
+              </Link>
             );
           })}
         </div>
-        <DialogTitle>{currentRole.title}</DialogTitle>
         <DialogDescription>
           {authMode === "signin" ? currentRole.signInDescription : currentRole.registerDescription}
         </DialogDescription>
@@ -620,7 +650,7 @@ export function AuthDialog() {
           </svg>
           Continue with Google
         </button>
-        <p className="small muted">{currentRole.note}</p>
+        <p className="small muted leading-snug">{currentRole.note}</p>
       </DialogContent>
     </Dialog>
   );

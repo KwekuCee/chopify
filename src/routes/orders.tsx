@@ -3,27 +3,29 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ReceiptText,
   ArrowRight,
-  Clock3,
-  MapPin,
-  ShieldCheck,
+  Search,
   Star,
-  QrCode,
   XCircle,
-  Bike,
-  Phone,
-  Building2,
+  MessageCircle,
+  RotateCcw,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
-import { money } from "@/lib/money";
 import {
   cancelCustomerConnectedOrderFn,
   getMyConnectedOrdersFn,
   rateCustomerConnectedOrderFn,
 } from "@/lib/ops.functions";
-import { useState } from "react";
+import {
+  ActiveDeliveryCard,
+  DeliveryDetailsPanel,
+  LiveRouteMapView,
+  type TrackingOrderView,
+} from "@/components/chopgate/delivery-tracker";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 
 type OrderLineItem = {
   id: string;
@@ -32,61 +34,50 @@ type OrderLineItem = {
   price_pesewas: number;
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  preview: "Preview · Ordered",
-  placed: "Ordered",
-  awaiting_payment: "Awaiting MoMo",
-  accepted: "Accepted by kitchen",
-  preparing: "Cooking",
-  ready: "Ready for pickup",
-  picked_up: "Picked up by courier",
-  at_gate: "Courier arrived",
-  delivered: "Delivered",
-  cancelled: "Cancelled",
-  locked: "Handover locked (Contact support)",
-};
-
-const STEPPER_STAGES = [
-  { key: "ordered", label: "Ordered" },
-  { key: "accepted", label: "Accepted" },
-  { key: "cooking", label: "Cooking" },
-  { key: "picked_up", label: "Picked up" },
-  { key: "at_gate", label: "At drop" },
-];
-
-function getStepIndex(status: string): number {
-  if (status === "delivered" || status === "at_gate") return 4;
-  if (status === "picked_up") return 3;
-  if (status === "preparing" || status === "ready") return 2;
-  if (status === "accepted") return 1;
-  return 0;
-}
-
 export const Route = createFileRoute("/orders")({
+  validateSearch: z.object({
+    order: z.string().optional(),
+    q: z.string().optional(),
+  }),
   head: () =>
     pageHead(
-      "My lunch orders",
-      "Your private lunch order history, live courier tracking, and handover codes.",
+      "Live delivery tracking & orders",
+      "Track your Chopify kitchen prep, live courier route, courier contact, and 4-digit handover code.",
     ),
   component: Orders,
 });
 
 function Orders() {
-  const { user, account, openAuthForRole, add } = useChopGate();
+  const { user, account, openAuthForRole, signOutSession, add } = useChopGate();
+  const routeSearch = Route.useSearch();
+  const isCustomerSession = account?.role === "customer" || (!account && Boolean(user));
+  const isWrongRole = Boolean(account && account.role !== "customer");
   const queryClient = useQueryClient();
+
   const [rating, setRating] = useState<Record<string, number>>({});
   const [commentDraft, setCommentDraft] = useState<Record<string, string>>({});
   const [filterMode, setFilterMode] = useState<"all" | "active" | "completed">("all");
+  const [searchQuery, setSearchQuery] = useState(routeSearch.q ?? "");
+  const [selectedOrderNumber, setSelectedOrderNumber] = useState<string>(routeSearch.order ?? "");
+
+  useEffect(() => {
+    if (routeSearch.order) setSelectedOrderNumber(routeSearch.order);
+  }, [routeSearch.order]);
+
+  useEffect(() => {
+    if (routeSearch.q !== undefined) setSearchQuery(routeSearch.q);
+  }, [routeSearch.q]);
+
   const { data: catalog } = useQuery(catalogOptions);
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
-    enabled: Boolean(user || account),
+    enabled: isCustomerSession,
     queryFn: () => getMyConnectedOrdersFn(),
     refetchInterval: 5_000,
   });
   const { data, error, isLoading } = useQuery({
     queryKey: ["orders", user?.id],
-    enabled: !!user,
+    enabled: !!user && isCustomerSession,
     queryFn: async () => {
       const result = await supabase
         .from("preview_orders")
@@ -100,240 +91,255 @@ function Orders() {
 
   const connectedByNumber = new Map((connectedOrders ?? []).map((co) => [co.orderNumber, co]));
 
-  const mergedOrders = (() => {
-    const byNumber = new Map<string, NonNullable<typeof data>[number]>();
+  const mergedOrders: TrackingOrderView[] = (() => {
+    const byNumber = new Map<string, TrackingOrderView>();
+
     for (const o of data ?? []) {
-      byNumber.set(o.order_number, o);
+      const connected = connectedByNumber.get(o.order_number);
+      const items = Array.isArray(o.items) ? (o.items as unknown as OrderLineItem[]) : [];
+      const vendorName =
+        connected?.vendorName ||
+        catalog?.vendors.find((v) => v.id === o.vendor_id)?.name ||
+        o.vendor_id;
+
+      byNumber.set(o.order_number, {
+        id: o.id,
+        orderNumber: o.order_number,
+        vendorId: o.vendor_id,
+        vendorName,
+        customerName: connected?.customerName || account?.fullName || "You",
+        items,
+        foodTotalPesewas: o.food_total_pesewas,
+        deliveryFeePesewas: connected?.deliveryFeePesewas ?? o.delivery_fee_pesewas,
+        paymentMode: o.payment_mode,
+        notes: o.notes,
+        dropPoint: connected?.dropPoint || o.drop_point || PILOT_SITE,
+        handoverCode: o.handover_code,
+        status: connected?.status ?? o.status,
+        createdAt: o.created_at,
+        updatedAt: connected?.updatedAt,
+        deliveryType: connected?.deliveryType,
+        deliveryWindow: connected?.deliveryWindow,
+        requestedDeliveryTime: connected?.requestedDeliveryTime,
+        assignedCourierName: connected?.assignedCourierName,
+        assignedCourierPhone: connected?.assignedCourierPhone,
+        assignedCourierPhotoUrl: connected?.assignedCourierPhotoUrl,
+      });
     }
+
     for (const co of connectedOrders ?? []) {
-      const existing = byNumber.get(co.orderNumber);
-      if (existing) {
-        byNumber.set(co.orderNumber, {
-          ...existing,
-          status: co.status,
-          drop_point: co.dropPoint,
-        });
-      } else {
+      if (!byNumber.has(co.orderNumber)) {
         byNumber.set(co.orderNumber, {
           id: co.id,
-          user_id: account?.id ?? "connected",
-          vendor_id: co.vendorId,
-          order_number: co.orderNumber,
+          orderNumber: co.orderNumber,
+          vendorId: co.vendorId,
+          vendorName: co.vendorName,
+          customerName: co.customerName,
           items: co.items,
-          food_total_pesewas: co.foodTotalPesewas,
-          delivery_fee_pesewas: co.deliveryFeePesewas,
-          payment_mode: co.paymentMode,
+          foodTotalPesewas: co.foodTotalPesewas,
+          deliveryFeePesewas: co.deliveryFeePesewas,
+          paymentMode: co.paymentMode,
           notes: co.notes,
-          drop_point: co.dropPoint,
-          handover_code: co.handoverCode,
+          dropPoint: co.dropPoint || PILOT_SITE,
+          handoverCode: co.handoverCode,
           status: co.status,
-          created_at: co.createdAt,
+          createdAt: co.createdAt,
+          updatedAt: co.updatedAt,
+          deliveryType: co.deliveryType,
+          deliveryWindow: co.deliveryWindow,
+          requestedDeliveryTime: co.requestedDeliveryTime,
+          assignedCourierName: co.assignedCourierName,
+          assignedCourierPhone: co.assignedCourierPhone,
+          assignedCourierPhotoUrl: co.assignedCourierPhotoUrl,
         });
       }
     }
-    return Array.from(byNumber.values()).sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+    return Array.from(byNumber.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   })();
 
   const activeCount = mergedOrders.filter(
-    (o) => !["delivered", "cancelled"].includes(o.status),
+    (o) => !["delivered", "cancelled", "locked"].includes(o.status),
   ).length;
   const deliveredCount = mergedOrders.filter((o) => o.status === "delivered").length;
 
   const visibleOrders = mergedOrders.filter((o) => {
-    if (filterMode === "active") return !["delivered", "cancelled"].includes(o.status);
-    if (filterMode === "completed") return o.status === "delivered" || o.status === "cancelled";
-    return true;
+    const matchesStatus =
+      filterMode === "active"
+        ? !["delivered", "cancelled", "locked"].includes(o.status)
+        : filterMode === "completed"
+          ? o.status === "delivered" || o.status === "cancelled" || o.status === "locked"
+          : true;
+    if (!matchesStatus) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const haystack = [
+      o.orderNumber,
+      o.vendorName,
+      o.dropPoint,
+      o.assignedCourierName ?? "",
+      ...o.items.map((i) => i.name),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q);
   });
 
-  return (
-    <div className="simple-page">
-      <span className="eyebrow">YOUR LUNCH DIARY &amp; TRACKER</span>
-      <h1>
-        My orders<span className="heading-dot">.</span>
-      </h1>
-      <p className="page-intro">
-        Track kitchen preparation, courier assignment, and your 4-digit handover code in real time.
-      </p>
+  const focusedOrder =
+    visibleOrders.find((o) => o.orderNumber === selectedOrderNumber) ??
+    mergedOrders.find((o) => o.orderNumber === selectedOrderNumber) ??
+    visibleOrders[0] ??
+    mergedOrders[0] ??
+    null;
 
-      {!user && !account ? (
+  const focusedConnected = focusedOrder
+    ? connectedByNumber.get(focusedOrder.orderNumber)
+    : undefined;
+  const focusedRating = focusedOrder
+    ? (rating[focusedOrder.id] ?? focusedConnected?.customerRating ?? 0)
+    : 0;
+
+  return (
+    <div className="simple-page dashboard-page cg-orders-page">
+      <div className="cg-orders-header">
+        <div>
+          <span className="eyebrow">LIVE DELIVERY TRACKER</span>
+          <h1>
+            Track your lunch<span className="heading-dot">.</span>
+          </h1>
+          <p className="page-intro">
+            Follow live route progress, contact your dispatch courier, and view your 4-digit
+            handover code.
+          </p>
+        </div>
+        {isCustomerSession && mergedOrders.length > 0 && (
+          <div className="cg-orders-stats">
+            <div>
+              <small>Active</small>
+              <strong className="tabular-nums">{activeCount}</strong>
+            </div>
+            <div>
+              <small>Delivered</small>
+              <strong className="tabular-nums">{deliveredCount}</strong>
+            </div>
+            <div>
+              <small>Total</small>
+              <strong className="tabular-nums">{mergedOrders.length}</strong>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {!isCustomerSession ? (
         <div className="empty-state">
           <ReceiptText size={40} />
-          <h2>Your orders, all in one place.</h2>
-          <p>Sign in to see your lunch orders and live courier status.</p>
-          <button className="primary-button" onClick={() => openAuthForRole("customer")}>
-            Sign in
-            <ArrowRight size={18} />
-          </button>
+          <h2>
+            {isWrongRole && account
+              ? `Signed in as ${account.role}`
+              : "Track every lunch drop live."}
+          </h2>
+          <p>
+            {isWrongRole && account
+              ? `Order tracking is for Customer accounts. Switch to a Customer account or return to your ${account.role} portal.`
+              : "Sign in as a customer to see live route tracking, courier photos, and your 4-digit handover code."}
+          </p>
+          {isWrongRole && account ? (
+            <div className="ops-actions justify-center">
+              <button
+                type="button"
+                className="primary-button"
+                onClick={async () => {
+                  await signOutSession();
+                  openAuthForRole("customer", "signin");
+                }}
+              >
+                Switch to Customer account
+                <ArrowRight size={18} />
+              </button>
+              <Link
+                to={account.role === "vendor" ? "/vendor" : "/courier"}
+                className="outline-button"
+              >
+                Go to {account.role === "vendor" ? "Vendor" : "Courier"} portal
+              </Link>
+            </div>
+          ) : (
+            <button className="primary-button" onClick={() => openAuthForRole("customer")}>
+              Sign in to track orders
+              <ArrowRight size={18} />
+            </button>
+          )}
         </div>
       ) : isLoading && !connectedOrders ? (
-        <p>Loading your orders…</p>
+        <div className="checkout-section">
+          <p className="muted">Loading your live orders and courier routes…</p>
+        </div>
       ) : error && !connectedOrders?.length ? (
         <div className="preview-alert">
           Your orders could not load. Please refresh to try again.
         </div>
       ) : mergedOrders.length ? (
-        <>
-          <div className="metric-grid mb-5">
-            <div className="metric-card">
-              <span>Total lunch orders</span>
-              <b>{mergedOrders.length}</b>
-              <p>Connected &amp; synced order history</p>
+        <div className="space-y-6">
+          {/* Search & Filter Toolbar */}
+          <div className="cg-tracker-toolbar">
+            <div className="search-field mb-0 flex-1">
+              <Search size={18} />
+              <input
+                aria-label="Track by order number, kitchen, or dish"
+                placeholder="Track order #CH-..., kitchen, or dish..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             </div>
-            <div className="metric-card">
-              <span>Active / ongoing</span>
-              <b>{activeCount}</b>
-              <p>Live updates from kitchen and courier</p>
-            </div>
-            <div className="metric-card">
-              <span>Delivered</span>
-              <b>{deliveredCount}</b>
-              <p>Verified 4-digit handover drops</p>
+            <div className="category-chips my-0">
+              {[
+                { id: "all" as const, label: `All (${mergedOrders.length})` },
+                { id: "active" as const, label: `Ongoing (${activeCount})` },
+                { id: "completed" as const, label: `Completed (${deliveredCount})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={filterMode === tab.id ? "selected" : ""}
+                  onClick={() => setFilterMode(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="category-chips mb-4">
-            {[
-              { id: "all" as const, label: `All (${mergedOrders.length})` },
-              { id: "active" as const, label: `Ongoing (${activeCount})` },
-              { id: "completed" as const, label: `Completed (${deliveredCount})` },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                className={filterMode === tab.id ? "selected" : ""}
-                onClick={() => setFilterMode(tab.id)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          {/* Primary Split View: Live Map + Courier Strip (Left) & Milestone Timeline Details (Right) */}
+          {focusedOrder && (
+            <section
+              className="cg-tracker-split"
+              aria-label={`Live tracking for ${focusedOrder.orderNumber}`}
+            >
+              <LiveRouteMapView order={focusedOrder} catalogItems={catalog?.items} />
 
-          <div className="orders-list">
-            {visibleOrders.map((order) => {
-              const connected = connectedByNumber.get(order.order_number);
-              const items = Array.isArray(order.items)
-                ? (order.items as unknown as OrderLineItem[])
-                : [];
-              const vendorName =
-                connected?.vendorName ||
-                catalog?.vendors.find((v) => v.id === order.vendor_id)?.name ||
-                order.vendor_id;
-              const statusLabel = STATUS_LABELS[order.status] ?? "Ordered";
-              const activeStep = getStepIndex(order.status);
-              const currentRating = rating[order.id] ?? connected?.customerRating ?? 0;
-
-              return (
-                <article className="order-card" key={order.id}>
-                  <div className="section-heading">
-                    <div>
-                      <strong>{order.order_number}</strong>
-                      <span className="small muted ml-2">· {vendorName}</span>
-                    </div>
-                    <span className="status-pill">
-                      <ShieldCheck size={13} />
-                      {statusLabel}
-                    </span>
-                  </div>
-
-                  {order.status !== "cancelled" && (
-                    <div className="order-stepper" aria-label="Order progress">
-                      {STEPPER_STAGES.map((stage, idx) => (
-                        <span
-                          key={stage.key}
-                          className={`order-step ${idx <= activeStep ? "done" : ""}`}
-                        >
-                          {stage.label}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <p>
-                    {new Date(order.created_at).toLocaleDateString("en-GB", {
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                      timeZone: "UTC",
-                    })}
-                    {items.length > 0 &&
-                      ` · ${items.map((item) => `${item.quantity}× ${item.name}`).join(", ")}`}
-                  </p>
-                  {order.notes && <p className="small">Note: “{order.notes}”</p>}
-
-                  <div className="order-row">
-                    <span>
-                      {connected?.deliveryType === "office" ? (
-                        <Building2 size={16} />
-                      ) : (
-                        <MapPin size={16} />
-                      )}
-                      {order.drop_point || PILOT_SITE}
-                    </span>
-                    <span>
-                      <Clock3 size={16} />
-                      12:30 PM handover
-                    </span>
-                    <b>{money(order.food_total_pesewas + order.delivery_fee_pesewas)}</b>
-                  </div>
-
-                  {connected?.assignedCourierName && (
-                    <div className="checkout-info my-2">
-                      <Bike size={16} />
-                      <span>
-                        Assigned courier: <strong>{connected.assignedCourierName}</strong>
-                        {connected.assignedCourierPhone && (
-                          <>
-                            {" · "}
-                            <a
-                              href={`tel:${connected.assignedCourierPhone}`}
-                              className="inline-flex items-center gap-1 underline font-medium"
-                            >
-                              <Phone size={12} /> {connected.assignedCourierPhone}
-                            </a>
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="order-code-row">
-                    Handover code <strong>{order.handover_code}</strong>
-                    <span>
-                      Food {money(order.food_total_pesewas)} (
-                      {order.payment_mode === "momo" ? "MoMo to vendor" : "Cash to courier"}) ·
-                      Delivery {money(order.delivery_fee_pesewas)} cash to courier
-                    </span>
-                  </div>
-
-                  {order.status === "at_gate" && (
-                    <div className="at-gate-view">
-                      <QrCode size={54} />
-                      <strong>COURIER AT DROP POINT</strong>
-                      <span>
-                        Show code <strong>{order.handover_code}</strong> to{" "}
-                        {connected?.assignedCourierName || "your courier"}
-                      </span>
-                    </div>
-                  )}
-
-                  {["preview", "placed", "awaiting_payment", "accepted"].includes(order.status) && (
-                    <div className="ops-actions">
+              <DeliveryDetailsPanel
+                order={focusedOrder}
+                extraActions={
+                  <>
+                    {["preview", "placed", "awaiting_payment", "accepted"].includes(
+                      focusedOrder.status,
+                    ) && (
                       <button
                         type="button"
-                        className="outline-button"
+                        className="outline-button w-full"
                         onClick={async () => {
                           try {
                             await cancelCustomerConnectedOrderFn({
                               data: {
-                                orderId: connected?.id ?? order.id,
-                                orderNumber: order.order_number,
+                                orderId: focusedConnected?.id ?? focusedOrder.id,
+                                orderNumber: focusedOrder.orderNumber,
                               },
                             });
                             if (user) {
                               await supabase
                                 .from("preview_orders")
                                 .update({ status: "cancelled" })
-                                .eq("id", order.id);
+                                .eq("id", focusedOrder.id);
                             }
                             await Promise.all([
                               queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
@@ -342,7 +348,7 @@ function Orders() {
                               queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
                               queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
                             ]);
-                            toast.success(`${order.order_number} cancelled.`);
+                            toast.success(`${focusedOrder.orderNumber} cancelled.`);
                           } catch (err) {
                             toast.error(
                               err instanceof Error ? err.message : "Could not cancel order.",
@@ -352,120 +358,166 @@ function Orders() {
                       >
                         <XCircle size={15} /> Cancel order
                       </button>
-                    </div>
-                  )}
+                    )}
 
-                  {order.status === "delivered" && (
-                    <div className="space-y-2 mt-2">
-                      <div className="rating-row" aria-label="Rate this order">
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <button
-                            type="button"
-                            key={star}
-                            className={star <= currentRating ? "selected" : ""}
-                            onClick={async () => {
-                              setRating((current) => ({ ...current, [order.id]: star }));
-                              try {
-                                const ratingComment =
-                                  commentDraft[order.id] ?? connected?.ratingComment;
+                    {focusedOrder.status === "delivered" && (
+                      <div className="cg-kv-card space-y-2">
+                        <span className="block text-xs font-semibold">Rate your delivery</span>
+                        <div className="rating-row" aria-label="Rate this order">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              type="button"
+                              key={star}
+                              className={star <= focusedRating ? "selected" : ""}
+                              onClick={async () => {
+                                setRating((current) => ({ ...current, [focusedOrder.id]: star }));
+                                try {
+                                  const ratingComment =
+                                    commentDraft[focusedOrder.id] ??
+                                    focusedConnected?.ratingComment;
+                                  await rateCustomerConnectedOrderFn({
+                                    data: {
+                                      orderId: focusedConnected?.id ?? focusedOrder.id,
+                                      orderNumber: focusedOrder.orderNumber,
+                                      rating: star,
+                                      ...(ratingComment !== undefined
+                                        ? { comment: ratingComment }
+                                        : {}),
+                                    },
+                                  });
+                                  await queryClient.invalidateQueries({
+                                    queryKey: ["connected-orders"],
+                                  });
+                                  toast.success(`Thanks — ${star}-star rating saved.`);
+                                } catch {
+                                  toast.success(`Thanks — ${star}-star rating noted.`);
+                                }
+                              }}
+                              aria-label={`${star} stars`}
+                            >
+                              <Star
+                                size={19}
+                                fill={star <= focusedRating ? "currentColor" : "none"}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                        {!focusedConnected?.ratingComment ? (
+                          <div className="ops-form mt-2">
+                            <input
+                              placeholder="Optional feedback for kitchen or courier..."
+                              value={commentDraft[focusedOrder.id] ?? ""}
+                              onChange={(e) =>
+                                setCommentDraft((prev) => ({
+                                  ...prev,
+                                  [focusedOrder.id]: e.target.value,
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="outline-button shrink-0"
+                              onClick={async () => {
+                                const stars = focusedRating || 5;
                                 await rateCustomerConnectedOrderFn({
                                   data: {
-                                    orderId: connected?.id ?? order.id,
-                                    orderNumber: order.order_number,
-                                    rating: star,
-                                    ...(ratingComment !== undefined
-                                      ? { comment: ratingComment }
-                                      : {}),
+                                    orderId: focusedConnected?.id ?? focusedOrder.id,
+                                    orderNumber: focusedOrder.orderNumber,
+                                    rating: stars,
+                                    comment: commentDraft[focusedOrder.id] ?? "",
                                   },
                                 });
                                 await queryClient.invalidateQueries({
                                   queryKey: ["connected-orders"],
                                 });
-                                toast.success(`Thanks — ${star}-star rating saved.`);
-                              } catch {
-                                toast.success(`Thanks — ${star}-star rating noted.`);
-                              }
-                            }}
-                            aria-label={`${star} stars`}
-                          >
-                            <Star
-                              size={18}
-                              fill={star <= currentRating ? "currentColor" : "none"}
-                            />
-                          </button>
-                        ))}
+                                toast.success("Feedback submitted.");
+                              }}
+                            >
+                              Save
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="small muted">
+                            Your feedback: “{focusedConnected.ratingComment}”
+                          </p>
+                        )}
                       </div>
-                      {!connected?.ratingComment && (
-                        <div className="ops-form">
-                          <input
-                            placeholder="Optional feedback for the kitchen or courier..."
-                            value={commentDraft[order.id] ?? ""}
-                            onChange={(e) =>
-                              setCommentDraft((prev) => ({ ...prev, [order.id]: e.target.value }))
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="outline-button shrink-0"
-                            onClick={async () => {
-                              const stars = currentRating || 5;
-                              await rateCustomerConnectedOrderFn({
-                                data: {
-                                  orderId: connected?.id ?? order.id,
-                                  orderNumber: order.order_number,
-                                  rating: stars,
-                                  comment: commentDraft[order.id] ?? "",
-                                },
-                              });
-                              await queryClient.invalidateQueries({
-                                queryKey: ["connected-orders"],
-                              });
-                              toast.success("Feedback submitted.");
-                            }}
-                          >
-                            Save review
-                          </button>
-                        </div>
-                      )}
-                      {connected?.ratingComment && (
-                        <p className="small muted">Your feedback: “{connected.ratingComment}”</p>
-                      )}
-                    </div>
-                  )}
+                    )}
 
-                  <div className="ops-actions">
-                    {items.map((item) => (
-                      <button
-                        type="button"
-                        className="outline-button"
-                        key={item.id}
-                        onClick={() => {
-                          const catalogItem = catalog?.items.find((entry) => entry.id === item.id);
-                          if (catalogItem) add(catalogItem);
-                        }}
+                    <div className="flex flex-wrap gap-2">
+                      {focusedOrder.items.map((item) => (
+                        <button
+                          type="button"
+                          className="outline-button flex-1"
+                          key={item.id}
+                          onClick={() => {
+                            const catalogItem = catalog?.items.find(
+                              (entry) => entry.id === item.id,
+                            );
+                            if (catalogItem) add(catalogItem);
+                          }}
+                        >
+                          <RotateCcw size={14} /> Reorder {item.name}
+                        </button>
+                      ))}
+                      <a
+                        className="outline-button flex-1"
+                        href={`https://wa.me/233000000000?text=${encodeURIComponent(
+                          `Chopify support - ${focusedOrder.orderNumber}`,
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
                       >
-                        Reorder {item.name}
-                      </button>
-                    ))}
-                    <a
-                      className="outline-button"
-                      href={`https://wa.me/233000000000?text=${encodeURIComponent(`Chopify support - ${order.order_number}`)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      WhatsApp support
-                    </a>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </>
+                        <MessageCircle size={14} /> WhatsApp support
+                      </a>
+                    </div>
+                  </>
+                }
+              />
+            </section>
+          )}
+
+          {/* Clickable Active & Recent Deliveries Grid (Image 1 style horizontal cards) */}
+          <section className="space-y-3">
+            <div className="section-heading mb-2">
+              <h2>Active &amp; recent deliveries</h2>
+              <span className="small muted">Tap any order to switch live map</span>
+            </div>
+            {visibleOrders.length > 0 ? (
+              <div className="cg-track-grid">
+                {visibleOrders.map((order) => (
+                  <ActiveDeliveryCard
+                    key={order.id}
+                    order={order}
+                    catalogItems={catalog?.items}
+                    selected={focusedOrder?.orderNumber === order.orderNumber}
+                    onSelect={() => setSelectedOrderNumber(order.orderNumber)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="empty-results">
+                <Search size={24} />
+                <h3>No matching deliveries found</h3>
+                <button
+                  type="button"
+                  className="text-button mt-2"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setFilterMode("all");
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
       ) : (
         <div className="empty-state">
           <ReceiptText size={40} />
           <h2>Your first favourite is waiting.</h2>
-          <p>Explore a kitchen and place your lunch order.</p>
+          <p>Explore a kitchen and place your lunch order to start live tracking.</p>
           <Link to="/" className="primary-button">
             Find my lunch
             <ArrowRight size={18} />

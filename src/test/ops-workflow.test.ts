@@ -11,18 +11,22 @@ import {
   verifySmsOtp,
 } from "@/lib/auth.server";
 import {
+  advanceCourierOrderStatus,
   claimCourierOrder,
   createVendorMenuItem,
   getAdminDashboardData,
   getCourierPortalData,
+  getMyConnectedOrders,
   getPublicOpsConfig,
   getSyncedCatalog,
   manageCourierSecurity,
+  markCourierOrderDelivered,
   placeConnectedOrderAndNotify,
   submitCourierIdentityVerification,
   updateAdminSettings,
   updatePartnerManagement,
   updateVendorConnectedOrder,
+  uploadCourierProfilePhoto,
 } from "@/lib/ops.server";
 
 const AUTH_FILE = path.resolve(process.cwd(), ".data", "chopify-auth.json");
@@ -391,7 +395,36 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     expect(readySmsBatch[0]!.recipient).toContain(`0${courierAPhone}`);
     expect(readySmsBatch[0]!.recipient).not.toContain(`0${courierBPhone}`);
 
-    // Approved Courier A can now see and claim the ready order
+    // Courier A uploads a profile photo (valid PNG) -> converted to low-data WebP; invalid payloads are rejected
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    await expect(
+      uploadCourierProfilePhoto(courierTempA.token, {
+        fileName: "bad.svg",
+        contentType: "image/svg+xml",
+        base64Data: tinyPngBase64,
+      }),
+    ).rejects.toThrow("Upload a JPG, PNG, WebP, or GIF portrait photo.");
+
+    await expect(
+      uploadCourierProfilePhoto(courierTempA.token, {
+        fileName: "spoof.png",
+        contentType: "image/png",
+        base64Data: Buffer.from("not-really-a-png-file").toString("base64"),
+      }),
+    ).rejects.toThrow("not a valid JPG, PNG, WebP, or GIF image");
+
+    const uploadedPhoto = await uploadCourierProfilePhoto(courierTempA.token, {
+      fileName: "rider-a.png",
+      contentType: "image/png",
+      base64Data: tinyPngBase64,
+    });
+    expect(uploadedPhoto.contentType).toBe("image/webp");
+    expect(uploadedPhoto.photoUrl).toContain("data:image/webp;base64,");
+    expect(uploadedPhoto.account?.courierProfile?.profilePhotoUrl).toBe(uploadedPhoto.photoUrl);
+
+    // Approved Courier A can now see and claim the ready order (stays "ready" until picked up)
     const activePortalA = await getCourierPortalData(courierTempA.token);
     expect(activePortalA.courierStatus).toBe("active");
     expect(activePortalA.orders.some((o) => o.id === placed.order.id)).toBe(true);
@@ -405,10 +438,166 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
 
     const claimed = await claimCourierOrder(courierTempA.token, placed.order.id);
     expect(claimed.assignedCourierId).toBe(courierTempA.account!.id);
-    expect(claimed.status).toBe("picked_up");
+    expect(claimed.assignedCourierPhotoUrl).toBe(uploadedPhoto.photoUrl);
+    expect(claimed.status).toBe("ready");
     const assignedOrder = (await getCourierPortalData(courierTempA.token)).orders.find(
       (o) => o.id === placed.order.id,
     );
     expect(assignedOrder?.handoverCode).toBe(placed.order.handoverCode);
+
+    // Courier cannot tap Delivered before marking Package picked up
+    await expect(
+      markCourierOrderDelivered(courierTempA.token, { orderId: placed.order.id }),
+    ).rejects.toThrow("Tap Package picked up first");
+
+    // Courier taps "Package picked up"
+    const picked = await advanceCourierOrderStatus(courierTempA.token, {
+      orderId: placed.order.id,
+      status: "picked_up",
+    });
+    expect(picked.order.status).toBe("picked_up");
+
+    // Customer sees courier's face photo and picked_up status
+    const customerOrdersInTransit = await getMyConnectedOrders(custSession.token);
+    const trackedOrder = customerOrdersInTransit.find((o) => o.id === placed.order.id);
+    expect(trackedOrder?.status).toBe("picked_up");
+    expect(trackedOrder?.assignedCourierPhotoUrl).toBe(uploadedPhoto.photoUrl);
+
+    // Courier taps "Delivered"
+    const delivered = await markCourierOrderDelivered(courierTempA.token, {
+      orderId: placed.order.id,
+    });
+    expect(delivered.order.status).toBe("delivered");
+  });
+
+  it("charges GH¢5.00 for 12–1 PM break orders and recalculates pooled outside-break fees (8 -> 7 -> 6 GHS)", async () => {
+    snapshotFiles();
+    const suffix = String(Date.now()).slice(-7);
+
+    const vPhone = `56${suffix}`;
+    await requestSmsOtp({ role: "vendor", fullName: "Pool Kitchen", phone: vPhone });
+    const vOtp = await requestSmsOtp({ role: "vendor", fullName: "Pool Kitchen", phone: vPhone });
+    const vendorSession = await verifySmsOtp({
+      role: "vendor",
+      fullName: "Pool Kitchen",
+      phone: vPhone,
+      code: vOtp.previewCode!,
+    });
+    await saveAccountOnboarding(vendorSession.token, {
+      email: `pool-vendor+${suffix}@example.com`,
+      newPassword: "VendorPass!12",
+      vendorProfile: {
+        shopName: "Pool Kitchen",
+        shopDescription: "Fresh lunch",
+        cuisine: "Ghanaian",
+        momoNumber: `0${vPhone}`,
+        momoAccountName: "Pool Kitchen",
+        menuMode: "daily",
+        dailyCapacity: 50,
+        openingHours: "08:00 - 16:00",
+        ghanaCardId: "GHA-123456789-0",
+        hygieneCertNumber: "FDA-55",
+        hygieneCertExpiry: "2027-01-01",
+        shopAddress: "Osu, Accra",
+        shopPlaceId: "p-osu-2",
+        shopLat: 5.556,
+        shopLng: -0.18,
+        priceParityDeclared: true,
+      },
+    });
+    const dish = await createVendorMenuItem(vendorSession.token, {
+      vendorId: vendorSession.account!.id,
+      name: "Banku & Tilapia",
+      pricePesewas: 4500,
+    });
+
+    const cPhone = `57${suffix}`;
+    const cOtp = await requestSmsOtp({ role: "customer", fullName: "Kwame Tester", phone: cPhone });
+    const custSession = await verifySmsOtp({
+      role: "customer",
+      fullName: "Kwame Tester",
+      phone: cPhone,
+      code: cOtp.previewCode!,
+    });
+
+    // Standard break order costs GH¢5.00 (500 pesewas)
+    const breakOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "cash",
+      notes: "",
+      deliveryType: "handover_point",
+      deliveryWindow: "break",
+    });
+    expect(breakOrder.order.deliveryFeePesewas).toBe(500);
+
+    // Reject outside-break order with a time inside 12:00 PM - 1:00 PM
+    await expect(
+      placeConnectedOrderAndNotify(custSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+        deliveryWindow: "outside_break",
+        requestedDeliveryTime: "12:30 PM",
+      }),
+    ).rejects.toThrow("12:00 PM – 1:00 PM break");
+
+    // Orders 1..3 outside break -> GH¢8.00 each (800 pesewas)
+    const outsideIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await placeConnectedOrderAndNotify(custSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+        deliveryWindow: "outside_break",
+        requestedDeliveryTime: "2:00 PM",
+      });
+      outsideIds.push(res.order.id);
+      expect(res.order.deliveryFeePesewas).toBe(800);
+    }
+
+    // 4th outside-break order drops pool to GH¢7.00 each (700 pesewas)
+    const fourth = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "cash",
+      notes: "",
+      deliveryType: "handover_point",
+      deliveryWindow: "outside_break",
+      requestedDeliveryTime: "2:30 PM",
+    });
+    outsideIds.push(fourth.order.id);
+    expect(fourth.order.deliveryFeePesewas).toBe(700);
+
+    const ordersAfterFour = await getMyConnectedOrders(custSession.token);
+    for (const id of outsideIds) {
+      expect(ordersAfterFour.find((o) => o.id === id)?.deliveryFeePesewas).toBe(700);
+    }
+
+    // Orders 5..7 drop pool to GH¢6.00 each (600 pesewas)
+    for (let i = 4; i < 7; i++) {
+      const res = await placeConnectedOrderAndNotify(custSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+        deliveryWindow: "outside_break",
+        requestedDeliveryTime: "3:00 PM",
+      });
+      outsideIds.push(res.order.id);
+    }
+
+    const ordersAfterSeven = await getMyConnectedOrders(custSession.token);
+    for (const id of outsideIds) {
+      expect(ordersAfterSeven.find((o) => o.id === id)?.deliveryFeePesewas).toBe(600);
+    }
+    expect(ordersAfterSeven.find((o) => o.id === breakOrder.order.id)?.deliveryFeePesewas).toBe(
+      500,
+    );
   });
 });

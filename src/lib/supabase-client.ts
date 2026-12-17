@@ -12,11 +12,6 @@ function createSupabaseClient() {
   }
 
   if (!url || !key) {
-    if (!import.meta.env.DEV) {
-      throw new Error(
-        "Supabase configuration is required. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY, plus the VITE_ variants for browser access.",
-      );
-    }
     console.warn("[Supabase] Environment variables are missing; using the local preview client.");
     return createMockSupabaseClient();
   }

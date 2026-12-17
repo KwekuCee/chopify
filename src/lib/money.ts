@@ -1,4 +1,9 @@
-export const DELIVERY_FEE_PESEWAS = 400;
+export const DELIVERY_FEE_PESEWAS = 500;
+export const BREAK_WINDOW_START_MINUTES = 12 * 60; // 12:00 PM
+export const BREAK_WINDOW_END_MINUTES = 13 * 60; // 1:00 PM
+export const OUTSIDE_BREAK_TIER_1_PESEWAS = 800; // 1–3 deliveries outside break
+export const OUTSIDE_BREAK_TIER_2_PESEWAS = 700; // 4–6 deliveries outside break
+export const OUTSIDE_BREAK_TIER_3_PESEWAS = 600; // 7+ deliveries outside break
 export const RIDER_SERVICE_CHARGE_PESEWAS = 150;
 export const RIDER_MIN_ONLINE_PESEWAS = 2000;
 export const RIDER_MIN_TOPUP_PESEWAS = 1000;
@@ -8,6 +13,35 @@ export const COURIER_REQUIRED_BOND_PESEWAS = 1500;
 export const COURIER_PROBATION_DROPS_LIMIT = 3;
 export const COURIER_PROBATION_MAX_ORDERS_PER_RUN = 2;
 export const COURIER_PROBATION_COD_CAP_PESEWAS = 15000;
+
+export type DeliveryWindow = "break" | "outside_break";
+
+/**
+ * Tiered per-person delivery fee for orders outside the 12:00 PM – 1:00 PM break:
+ * - 1 to 3 deliveries: GH¢8.00 (800 pesewas) each
+ * - 4 to 6 deliveries: GH¢7.00 (700 pesewas) each
+ * - 7+ deliveries:     GH¢6.00 (600 pesewas) each
+ */
+export function outsideBreakDeliveryFeePesewas(outsideBreakCount: number): number {
+  const count = Math.max(1, Math.floor(outsideBreakCount));
+  if (count >= 7) return OUTSIDE_BREAK_TIER_3_PESEWAS;
+  if (count >= 4) return OUTSIDE_BREAK_TIER_2_PESEWAS;
+  return OUTSIDE_BREAK_TIER_1_PESEWAS;
+}
+
+export function isTimeInBreakWindow(timeInput: string): boolean {
+  const clean = timeInput.trim().toUpperCase();
+  const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)?$/.exec(clean);
+  if (!match) return false;
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3];
+  if (minutes < 0 || minutes > 59 || hours < 0 || hours > 23) return false;
+  if (meridiem === "AM" && hours === 12) hours = 0;
+  if (meridiem === "PM" && hours < 12) hours += 12;
+  const totalMinutes = hours * 60 + minutes;
+  return totalMinutes >= BREAK_WINDOW_START_MINUTES && totalMinutes <= BREAK_WINDOW_END_MINUTES;
+}
 
 export function money(pesewas: number) {
   return `GH¢${(pesewas / 100).toFixed(2)}`;

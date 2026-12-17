@@ -77,49 +77,94 @@ export type Database = {
       };
       preview_orders: {
         Row: {
+          assigned_courier_id?: string | null;
+          assigned_courier_photo_url?: string | null;
+          commission_bps_snapshot?: number;
           created_at: string;
+          customer_rating?: number | null;
+          delivery_contact_phone?: string;
           delivery_fee_pesewas: number;
+          delivery_type?: string;
+          delivery_window?: string;
           drop_point: string;
+          failed_handover_attempts?: number;
           food_total_pesewas: number;
           handover_code: string;
+          handover_point_id?: string | null;
           id: string;
           items: NonNullable<Json>;
+          momo_confirmed?: boolean;
           notes: string;
+          office_address?: string;
           order_number: string;
           payment_mode: string;
+          rating_comment?: string;
+          requested_delivery_time?: string;
           status: string;
+          updated_at?: string;
           user_id: string;
+          vendor_cash_settled?: boolean;
           vendor_id: string;
         };
         ComputedFields: never;
         Insert: {
+          assigned_courier_id?: string | null;
+          assigned_courier_photo_url?: string | null;
+          commission_bps_snapshot?: number;
           created_at?: string;
+          customer_rating?: number | null;
+          delivery_contact_phone?: string;
           delivery_fee_pesewas?: number;
+          delivery_type?: string;
+          delivery_window?: string;
           drop_point?: string;
+          failed_handover_attempts?: number;
           food_total_pesewas: number;
           handover_code: string;
+          handover_point_id?: string | null;
           id?: string;
           items: NonNullable<Json>;
+          momo_confirmed?: boolean;
           notes?: string;
+          office_address?: string;
           order_number: string;
           payment_mode: string;
+          rating_comment?: string;
+          requested_delivery_time?: string;
           status?: string;
+          updated_at?: string;
           user_id: string;
+          vendor_cash_settled?: boolean;
           vendor_id: string;
         };
         Update: {
+          assigned_courier_id?: string | null;
+          assigned_courier_photo_url?: string | null;
+          commission_bps_snapshot?: number;
           created_at?: string;
+          customer_rating?: number | null;
+          delivery_contact_phone?: string;
           delivery_fee_pesewas?: number;
+          delivery_type?: string;
+          delivery_window?: string;
           drop_point?: string;
+          failed_handover_attempts?: number;
           food_total_pesewas?: number;
           handover_code?: string;
+          handover_point_id?: string | null;
           id?: string;
           items?: NonNullable<Json>;
+          momo_confirmed?: boolean;
           notes?: string;
+          office_address?: string;
           order_number?: string;
           payment_mode?: string;
+          rating_comment?: string;
+          requested_delivery_time?: string;
           status?: string;
+          updated_at?: string;
           user_id?: string;
+          vendor_cash_settled?: boolean;
           vendor_id?: string;
         };
         Relationships: [
@@ -379,6 +424,7 @@ export type Database = {
           security_bond_pesewas: number;
           security_bond_reference: string;
           security_bond_status: string;
+          profile_photo_url: string;
           status: string;
           updated_at: string;
           user_id: string | null;
@@ -405,6 +451,7 @@ export type Database = {
           security_bond_pesewas?: number;
           security_bond_reference?: string;
           security_bond_status?: string;
+          profile_photo_url?: string;
           status?: string;
           updated_at?: string;
           user_id?: string | null;
@@ -429,6 +476,7 @@ export type Database = {
           security_bond_pesewas?: number;
           security_bond_reference?: string;
           security_bond_status?: string;
+          profile_photo_url?: string;
           status?: string;
           updated_at?: string;
           user_id?: string | null;
@@ -538,10 +586,12 @@ export type Database = {
       };
       orders: {
         Row: {
+          assigned_courier_photo_url?: string | null;
           commission_bps_snapshot: number;
           created_at: string;
           delivered_at: string | null;
           delivery_fee_pesewas: number;
+          delivery_window?: string;
           drop_point: string;
           failure_reason: string | null;
           food_total_pesewas: number;
@@ -553,6 +603,7 @@ export type Database = {
           notes: string;
           order_number: string;
           payment_mode: string;
+          requested_delivery_time?: string;
           rider_id: string | null;
           run_id: string | null;
           slot_id: string;
@@ -563,8 +614,10 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          assigned_courier_photo_url?: string | null;
           commission_bps_snapshot: number;
           delivery_fee_pesewas?: number;
+          delivery_window?: string;
           drop_point?: string;
           food_total_pesewas: number;
           handover_code: string;
@@ -572,13 +625,18 @@ export type Database = {
           notes?: string;
           order_number: string;
           payment_mode: string;
+          requested_delivery_time?: string;
           slot_id: string;
           status?: string;
           user_id: string;
           vendor_id: string;
         };
         Update: {
+          assigned_courier_photo_url?: string | null;
+          delivery_fee_pesewas?: number;
+          delivery_window?: string;
           momo_confirmed_at?: string | null;
+          requested_delivery_time?: string;
           rider_id?: string | null;
           run_id?: string | null;
           status?: string;

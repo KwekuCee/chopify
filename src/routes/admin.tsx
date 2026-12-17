@@ -1697,15 +1697,24 @@ function AdminDashboard() {
                   return (
                     <article className="ops-order space-y-3" key={c.id}>
                       <div className="section-heading">
-                        <div>
-                          <h3>
-                            {c.fullName} <span className="small muted">({c.source})</span>
-                          </h3>
-                          <p className="small muted">
-                            Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle:{" "}
-                            {c.vehicleType} ({c.plateNumber || "No plate"}) · Delivered:{" "}
-                            <strong>{courierDrops}</strong>
-                          </p>
+                        <div className="flex items-center gap-3">
+                          {c.profilePhotoUrl && (
+                            <img
+                              src={c.profilePhotoUrl}
+                              alt={c.fullName}
+                              className="h-11 w-11 shrink-0 rounded-full object-cover border border-border"
+                            />
+                          )}
+                          <div>
+                            <h3>
+                              {c.fullName} <span className="small muted">({c.source})</span>
+                            </h3>
+                            <p className="small muted">
+                              Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle:{" "}
+                              {c.vehicleType} ({c.plateNumber || "No plate"}) · Delivered:{" "}
+                              <strong>{courierDrops}</strong>
+                            </p>
+                          </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           <span className="status-pill">{c.status.toUpperCase()}</span>
@@ -2985,7 +2994,7 @@ function AdminDashboard() {
                     data: {
                       cutoffLabel: cutoffDraft.trim() || "11:30 AM",
                       handoverLabel: handoverDraft.trim() || "12:30 PM",
-                      deliveryFeePesewas: Math.round(Number(deliveryFeeDraft || 4) * 100),
+                      deliveryFeePesewas: Math.round(Number(deliveryFeeDraft || 5) * 100),
                       serviceChargePesewas: Math.round(Number(serviceChargeDraft || 1.5) * 100),
                       courierMinCreditPesewas: Math.round(Number(minCreditDraft || 15) * 100),
                       courierCashCapPesewas: Math.round(Number(cashCapDraft || 300) * 100),

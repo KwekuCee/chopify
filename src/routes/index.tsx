@@ -1,19 +1,18 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { MotionConfig, motion } from "framer-motion";
 import {
   Search,
   ArrowRight,
   Star,
   Clock3,
-  ShieldCheck,
-  Bike,
   Utensils,
-  Leaf,
   ChevronRight,
-  Flame,
-  Sun,
-  MapPin,
+  Navigation,
+  Plus,
+  SlidersHorizontal,
+  ShieldCheck,
+  X,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -25,13 +24,16 @@ import {
   resolveDishImage,
   vendorImage,
   pageHead,
-  getCutOffCountdown,
 } from "@/lib/catalog";
-import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
+import {
+  ActiveDeliveryCard,
+  connectedToTrackingOrder,
+} from "@/components/chopgate/delivery-tracker";
 import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
+import { matchesDishSearch } from "@/lib/ui-helpers";
 
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional(), category: z.string().optional() }),
@@ -63,13 +65,9 @@ export const Route = createFileRoute("/")({
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
   const { user, account, add } = useChopGate();
-  const [countdown, setCountdown] = useState(() => getCutOffCountdown());
-  useEffect(() => {
-    const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const routerNavigate = useRouterNavigate();
 
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
@@ -77,27 +75,19 @@ function Home() {
     staleTime: 10_000,
   });
 
+  const isCustomerSignedIn = account?.role === "customer" || (!account && Boolean(user));
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
-    enabled: Boolean(user || account),
+    enabled: isCustomerSignedIn,
     queryFn: () => getMyConnectedOrdersFn(),
     refetchInterval: 5_000,
   });
 
   const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
-  const primaryHandover = publicOps?.handoverPoints[0]?.name ?? "Parliament House · Main gate";
-  const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? 400;
-  const activeLunchOrder = (connectedOrders ?? []).find(
-    (o) => !["delivered", "cancelled"].includes(o.status),
+  const activeLunchOrders = (connectedOrders ?? []).filter(
+    (o) => !["delivered", "cancelled", "locked"].includes(o.status),
   );
-
-  const categories = [
-    { name: "All kitchens", icon: Utensils },
-    { name: "Rice dishes", icon: Flame },
-    { name: "Local dishes", icon: Leaf },
-    { name: "Grills", icon: Flame },
-    { name: "Waakye", icon: Sun },
-  ];
+  const firstName = account?.fullName?.trim().split(/\s+/)[0] || "";
 
   const todayKey = getGhanaWeekdayKey();
   const openVendors = data.vendors.filter((v) => !pausedVendorIds.has(v.id));
@@ -117,174 +107,63 @@ function Home() {
 
   const filtered = openVendors.filter((v) => {
     const todayItems = getVendorTodayItems(v.id);
-    const matches =
+    return (
       !search.q ||
       `${v.name} ${v.cuisine} ${todayItems.map((i) => i.name).join(" ")}`
         .toLowerCase()
-        .includes(search.q.toLowerCase());
-    return (
-      matches &&
-      (!search.category ||
-        search.category === "All kitchens" ||
-        todayItems.some((i) => i.category === search.category))
+        .includes(search.q.toLowerCase())
     );
   });
 
-  const usual = openVendors.length
-    ? data.items.find((i) => i.available && openVendors.some((v) => v.id === i.vendor_id))
-    : undefined;
-  const usualVendor = usual ? openVendors.find((v) => v.id === usual.vendor_id) : undefined;
+  const todayDishes = openVendors.flatMap((vendor) =>
+    getVendorTodayItems(vendor.id)
+      .filter((item) => item.available)
+      .map((item) => ({ item, vendor })),
+  );
+  const categories = [...new Set(todayDishes.map(({ item }) => item.category))].filter(Boolean);
+  const selectedCategory = categories.includes(search.category ?? "")
+    ? (search.category ?? "")
+    : "";
+  const matchingDishes = todayDishes.filter(({ item, vendor }) =>
+    matchesDishSearch(item, vendor.name, search.q, selectedCategory),
+  );
 
   return (
-    <div className="customer-layout">
-      <section className="home-content">
-        <div className="greeting">
-          <div>
-            <span className="eyebrow">A GOOD AFTERNOON STARTS WITH GOOD FOOD</span>
-            <h1>
-              Lunch, without the long walk<span>.</span>
-            </h1>
-            <p>Your favourite local kitchens. Gate pickup or direct office drop.</p>
-          </div>
-          <span className="greeting-sun">
-            <Sun size={29} />
-          </span>
-        </div>
-
-        {activeLunchOrder && (
-          <div className="checkout-info mb-4 justify-between">
-            <div className="flex items-center gap-3">
-              <Bike size={20} className="shrink-0 text-primary" />
-              <span>
-                <strong>Live order {activeLunchOrder.orderNumber}:</strong>{" "}
-                {activeLunchOrder.status.replace("_", " ").toUpperCase()} ·{" "}
-                {activeLunchOrder.dropPoint} · Handover code{" "}
-                <strong>{activeLunchOrder.handoverCode}</strong>
-                {activeLunchOrder.assignedCourierName
-                  ? ` · Courier: ${activeLunchOrder.assignedCourierName}`
-                  : " · Waiting for courier"}
-              </span>
-            </div>
-            <Link to="/orders" className="text-button shrink-0">
-              Track order <ArrowRight size={14} />
-            </Link>
-          </div>
-        )}
-
-        <section className="lunch-banner">
-          <div className="banner-text">
-            <span className="banner-eyebrow">
-              <span />
-              YOUR NEXT LUNCH RUN
-            </span>
-            <h2>
-              Made fresh.
-              <br />
-              Meet you at <span>{publicOps?.settings.handoverLabel ?? "12:30"}.</span>
-            </h2>
-            <p>
-              Order before {publicOps?.settings.cutoffLabel ?? "11:30 AM"}. Collect at{" "}
-              {primaryHandover} or your office floor.
-            </p>
-            <a href="#kitchens" className="banner-button">
-              Find your lunch
-              <ArrowRight size={17} />
-            </a>
-            <div className="banner-bottom">
-              <ShieldCheck size={15} />
-              Same shop prices<span>·</span>
-              <Bike size={16} />
-              {money(deliveryFee)} delivery
-            </div>
-          </div>
-          <div className="banner-photo-wrap">
-            <img
-              src={foodImages["jollof"]}
-              className="banner-photo"
-              alt="Ghanaian jollof rice with grilled chicken and golden plantain"
-              fetchPriority="high"
-              decoding="async"
-            />
-            <div className="photo-caption">
-              <span className="caption-icon">
-                <Utensils size={19} />
-              </span>
-              <span>
-                Good food. Local hands.
-                <small>
-                  {openVendors[0]?.name
-                    ? `Fresh from ${openVendors[0].name}`
-                    : "Fresh Ghanaian lunch kitchens"}
-                </small>
-              </span>
-            </div>
-          </div>
-          <span className="banner-doodle">✳</span>
-        </section>
-
-        <div className="slot-strip">
-          <div>
-            <span className="soft-icon">
-              <MapPin size={20} />
-            </span>
-            <span>
-              <strong>
-                {publicOps?.settings.handoverLabel ?? "12:30 PM"} handover ·{" "}
-                {publicOps?.handoverPoints.length ?? 3} active point(s)
-              </strong>
-              <small>
-                {primaryHandover}
-                {publicOps?.settings.allowOfficeDelivery !== false
-                  ? " · or direct office delivery"
-                  : ""}
-              </small>
-            </span>
-          </div>
-          <span className="cutoff-pill">
-            <Clock3 size={14} />
-            {publicOps?.settings.slotOpen === false ? "Slot closed" : countdown.label}
-          </span>
-        </div>
-
-        {usual && usualVendor && (
-          <section className="usual-section">
-            <div className="section-heading">
-              <h2>Your usual, one tap away</h2>
-              <span className="subtle-tag">A LITTLE INSPIRATION</span>
-            </div>
-            <div className="usual-card">
-              <img src={resolveDishImage(usual.image_key)} alt={usual.name} loading="lazy" />
-              <div>
-                <span className="usual-label">THE LUNCH-BREAK FAVOURITE</span>
-                <h3>{usual.name}</h3>
-                <p>
-                  {usualVendor.name} <span>·</span> {money(usual.price_pesewas)}
-                </p>
-              </div>
-              <button className="usual-button" onClick={() => add(usual)}>
-                Add to basket
-                <PlusIcon />
-              </button>
-            </div>
-          </section>
-        )}
-
-        <section id="kitchens" className="kitchens-section">
-          <div className="section-heading">
+    <MotionConfig reducedMotion="user">
+      <div className="customer-layout customer-layout-single cg-polished-home">
+        <section className="home-content">
+          <div className="cg-welcome-row">
             <div>
-              <h2>Good kitchens, close by</h2>
-              <p>Local favourites worth looking forward to.</p>
+              <span className="eyebrow">YOUR LUNCH BREAK, UPGRADED</span>
+              <h2>
+                {firstName
+                  ? `Hi, ${firstName}. What's cooking?`
+                  : "A little craving. A lot of flavour."}
+              </h2>
             </div>
-            <span className="open-count">
-              <span />
-              {openVendors.length} kitchens open
+            <span className="cg-welcome-note">
+              <Utensils size={16} /> Local kitchens. Real flavour.
             </span>
           </div>
-          <div className="search-field">
-            <Search size={19} />
+          <form
+            className="cg-standalone-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const q = (search.q ?? "").trim();
+              if (/^#?ch-/i.test(q)) {
+                void routerNavigate({
+                  to: "/orders",
+                  search: { q: q.replace(/^#/, "") },
+                });
+              } else {
+                document.getElementById("kitchens")?.scrollIntoView({ behavior: "smooth" });
+              }
+            }}
+          >
+            <Search size={18} className="shrink-0 text-muted-foreground" />
             <input
-              aria-label="Search kitchens or dishes"
-              placeholder="What are you craving? Search kitchens or dishes"
+              aria-label="Search kitchens, dishes, or order number"
+              placeholder="Search kitchens, dishes, or #CH- order..."
               value={search.q ?? ""}
               onChange={(e) =>
                 navigate({
@@ -294,109 +173,364 @@ function Home() {
                 })
               }
             />
-            <span className="search-shortcut">Find your favourite</span>
-          </div>
-          <div className="category-chips">
-            {categories.map(({ name, icon: Icon }) => (
+            <a
+              href={todayDishes.length ? "#dish-discovery" : "#kitchens"}
+              className="cg-discovery-jump"
+              aria-label="Browse dish categories"
+            >
+              <SlidersHorizontal size={19} />
+            </a>
+            {search.q && /^#?ch-/i.test(search.q.trim()) && (
+              <button type="submit" className="cg-hero-search-go">
+                Track
+              </button>
+            )}
+            {search.q && (
               <button
-                key={name}
-                className={(search.category ?? "All kitchens") === name ? "selected" : ""}
+                type="button"
+                className="cg-search-clear"
+                aria-label="Clear search"
                 onClick={() =>
                   navigate({
                     to: ".",
-                    search: (prev) => ({
-                      ...prev,
-                      category: name === "All kitchens" ? undefined : name,
-                    }),
+                    search: (prev) => ({ ...prev, q: undefined }),
+                    replace: true,
                   })
                 }
               >
-                <Icon size={16} />
-                {name}
+                <X size={15} />
               </button>
-            ))}
-          </div>
-          <div className="vendor-grid">
-            {filtered.map((v) => {
-              const vendorMode = getVendorMenuMode(v.id, data.vendorSchedules);
-              const items = getVendorTodayItems(v.id);
-              const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
-              const schedule = getVendorMenuSchedule(v.id, vendorMode);
-              const customHeroItem = items.find(
-                (i) =>
-                  i.image_key &&
-                  (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
-              );
-              const cardImg = customHeroItem
-                ? resolveDishImage(customHeroItem.image_key)
-                : vendorImage(v.id);
-              return (
-                <Link
-                  to="/vendors/$vendorId"
-                  params={{ vendorId: v.id }}
-                  key={v.id}
-                  className="vendor-card"
-                >
-                  <div className="vendor-photo">
-                    <img src={cardImg} alt={`Fresh lunch from ${v.name}`} loading="lazy" />
-                    <span className="vendor-open">
-                      <span />
-                      Open for lunch
-                    </span>
-                  </div>
-                  <div className="vendor-info">
-                    <div className="vendor-name">
-                      <h3>{v.name}</h3>
-                      <span className="rating">
-                        <Star size={13} fill="currentColor" />
-                        {v.rating}
-                      </span>
-                    </div>
-                    <p>
-                      {v.cuisine} · {schedule.mode === "daily" ? "Today's menu" : schedule.badge}
-                    </p>
-                    <div className="vendor-meta">
-                      <span>
-                        From <b>{money(min)}</b>
-                      </span>
-                      <span>
-                        <Clock3 size={13} />
-                        {publicOps?.settings.handoverLabel ?? "12:30 PM"}
-                        <ChevronRight size={16} />
-                      </span>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-          {filtered.length === 0 && (
-            <div className="empty-results">
-              <Search size={26} />
-              <h3>
-                {openVendors.length === 0
-                  ? "No kitchens are open yet."
-                  : "No kitchens match that craving."}
-              </h3>
-              {openVendors.length === 0 ? (
-                <p className="small muted">
-                  Approved kitchens and their live daily or weekly menus appear here as soon as
-                  vendors register and add dishes.
-                </p>
-              ) : (
-                <button className="text-button" onClick={() => navigate({ to: ".", search: {} })}>
-                  Show all kitchens
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      </section>
-      <Basket />
-    </div>
-  );
-}
+            )}
+          </form>
 
-function PlusIcon() {
-  return <span className="plus-icon">+</span>;
+          <motion.section
+            className="cg-home-hero"
+            aria-label="Lunch ordering and live tracking overview"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <div className="cg-hero-left">
+              <div className="cg-hero-user-row">
+                <div className="min-w-0">
+                  <span className="cg-hero-kicker">
+                    {firstName ? `Hello, ${firstName}` : "Good lunch starts here"}
+                  </span>
+                  <h1>
+                    Lunch, without the long walk<span>.</span>
+                  </h1>
+                </div>
+              </div>
+
+              <p className="cg-hero-description">
+                Fresh Ghanaian favourites, straight from nearby kitchens. Make your lunch break the
+                best part of your day.
+              </p>
+              <div className="cg-hero-actions">
+                <motion.a
+                  href="#kitchens"
+                  className="cg-hero-action-tile primary"
+                  whileTap={{ scale: 0.98 }}
+                >
+                  <span className="cg-hero-tile-icon alt">
+                    <Utensils size={16} />
+                  </span>
+                  <div>
+                    <strong>Order lunch</strong>
+                    <small>{openVendors.length} kitchens open</small>
+                  </div>
+                </motion.a>
+                <motion.div whileTap={{ scale: 0.98 }}>
+                  <Link to="/orders" className="cg-hero-action-tile">
+                    <span className="cg-hero-tile-icon">
+                      <Navigation size={16} />
+                    </span>
+                    <div>
+                      <strong>Track order</strong>
+                      <small>
+                        {activeLunchOrders.length > 0
+                          ? `${activeLunchOrders.length} active run`
+                          : "Live courier route"}
+                      </small>
+                    </div>
+                  </Link>
+                </motion.div>
+              </div>
+            </div>
+
+            <div className="cg-hero-media">
+              <img
+                src={foodImages["jollof"]}
+                className="cg-hero-photo"
+                alt="Ghanaian jollof rice with grilled chicken and golden plantain"
+                fetchPriority="high"
+                decoding="async"
+                width={1024}
+                height={1024}
+              />
+              <div className="cg-hero-media-scrim" />
+              <div className="cg-hero-media-caption">
+                <span className="cg-hero-glass-tag">
+                  <strong>Made fresh</strong>
+                </span>
+              </div>
+            </div>
+          </motion.section>
+
+          {activeLunchOrders.length > 0 && (
+            <motion.section
+              className="mb-6"
+              aria-label="Active deliveries"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.05 }}
+            >
+              <div className="section-heading mb-3">
+                <h2>Active delivery</h2>
+                <Link to="/orders" className="text-button inline-flex items-center gap-1">
+                  Open live map <ArrowRight size={14} />
+                </Link>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {activeLunchOrders.slice(0, 2).map((order) => (
+                  <ActiveDeliveryCard
+                    key={order.id}
+                    order={connectedToTrackingOrder(order)}
+                    catalogItems={data.items}
+                    onSelect={() => {
+                      void routerNavigate({
+                        to: "/orders",
+                        search: { order: order.orderNumber },
+                      });
+                    }}
+                  />
+                ))}
+              </div>
+            </motion.section>
+          )}
+
+          <div className="cg-lunch-perks" aria-label="Ordering benefits">
+            <span>
+              <Utensils size={16} /> Shop-price food
+            </span>
+            <span>
+              <ShieldCheck size={16} /> No platform fee
+            </span>
+            <span>
+              <Clock3 size={16} /> Scheduled lunch drops
+            </span>
+          </div>
+
+          {todayDishes.length > 0 && (
+            <section
+              id="dish-discovery"
+              className="cg-dish-discovery"
+              aria-label="Discover lunch dishes"
+            >
+              <div className="cg-food-categories" aria-label="Dish categories">
+                <button
+                  type="button"
+                  aria-pressed={!selectedCategory}
+                  onClick={() =>
+                    navigate({
+                      to: ".",
+                      search: (prev) => ({ ...prev, category: undefined }),
+                      replace: true,
+                    })
+                  }
+                >
+                  <span className="cg-category-photo">
+                    <Utensils size={28} />
+                  </span>
+                  <strong>All dishes</strong>
+                </button>
+                {categories.map((category) => {
+                  const sample = todayDishes.find(({ item }) => item.category === category);
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      aria-pressed={selectedCategory === category}
+                      onClick={() =>
+                        navigate({
+                          to: ".",
+                          search: (prev) => ({ ...prev, category }),
+                          replace: true,
+                        })
+                      }
+                    >
+                      <span className="cg-category-photo">
+                        <img
+                          src={resolveDishImage(sample?.item.image_key)}
+                          alt=""
+                          width={72}
+                          height={72}
+                          loading="lazy"
+                        />
+                      </span>
+                      <strong>{category}</strong>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="section-heading">
+                <div>
+                  <span className="eyebrow">FIND YOUR NEXT FAVOURITE</span>
+                  <h2>{selectedCategory || "On the menu today"}</h2>
+                  <p>Made by local kitchens. Priced just like in the shop.</p>
+                </div>
+                <span className="subtle-tag" role="status">
+                  {matchingDishes.length} dishes
+                </span>
+              </div>
+              <div className="cg-dish-grid">
+                {matchingDishes.slice(0, 8).map(({ item, vendor }) => (
+                  <article className="cg-dish-card" key={item.id}>
+                    <Link
+                      to="/vendors/$vendorId"
+                      params={{ vendorId: vendor.id }}
+                      className="cg-dish-image-link"
+                      aria-label={`View ${item.name} at ${vendor.name}`}
+                    >
+                      <img
+                        src={resolveDishImage(item.image_key)}
+                        alt={item.name}
+                        width={400}
+                        height={300}
+                        loading="lazy"
+                      />
+                      <span className="cg-dish-badge">{item.category}</span>
+                    </Link>
+                    <div className="cg-dish-card-body">
+                      <h3>{item.name}</h3>
+                      <p>{vendor.name}</p>
+                      <div className="cg-dish-card-bottom">
+                        <strong>{money(item.price_pesewas)}</strong>
+                        <button
+                          type="button"
+                          onClick={() => add(item)}
+                          aria-label={`Add ${item.name} to basket`}
+                        >
+                          <Plus size={19} />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {matchingDishes.length === 0 && (
+                <div className="empty-results">
+                  <Search size={24} />
+                  <h3>No dishes match this craving.</h3>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => navigate({ to: ".", search: {}, replace: true })}
+                  >
+                    Clear dish filters
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          <section id="kitchens" className="kitchens-section">
+            <div className="section-heading">
+              <div>
+                <h2>Good kitchens, close by</h2>
+                <p>Local favourites worth looking forward to.</p>
+              </div>
+              <span className="open-count">
+                <span />
+                {openVendors.length} kitchens open
+              </span>
+            </div>
+            <div className="vendor-grid">
+              {filtered.map((v, idx) => {
+                const vendorMode = getVendorMenuMode(v.id, data.vendorSchedules);
+                const items = getVendorTodayItems(v.id);
+                const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
+                const schedule = getVendorMenuSchedule(v.id, vendorMode);
+                const customHeroItem = items.find(
+                  (i) =>
+                    i.image_key &&
+                    (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
+                );
+                const cardImg = customHeroItem
+                  ? resolveDishImage(customHeroItem.image_key)
+                  : vendorImage(v.id);
+                return (
+                  <motion.div
+                    key={v.id}
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.28, delay: Math.min(idx * 0.04, 0.24) }}
+                    whileTap={{ scale: 0.99 }}
+                  >
+                    <Link
+                      to="/vendors/$vendorId"
+                      params={{ vendorId: v.id }}
+                      className="vendor-card block h-full"
+                    >
+                      <div className="vendor-photo">
+                        <img src={cardImg} alt={`Fresh lunch from ${v.name}`} loading="lazy" />
+                        <span className="vendor-open">
+                          <span />
+                          Open for lunch
+                        </span>
+                        <span className="vendor-handover-pill">
+                          <Clock3 size={12} />
+                          {publicOps?.settings.handoverLabel ?? "12:30 PM"}
+                        </span>
+                      </div>
+                      <div className="vendor-info">
+                        <div className="vendor-name">
+                          <h3>{v.name}</h3>
+                          <span className="rating">
+                            <Star size={13} fill="currentColor" />
+                            {v.rating}
+                          </span>
+                        </div>
+                        <p>
+                          {v.cuisine} ·{" "}
+                          {schedule.mode === "daily" ? "Today's menu" : schedule.badge}
+                        </p>
+                        <div className="vendor-meta">
+                          <span className="vendor-price-pill">From {money(min)}</span>
+                          <span className="vendor-menu-link">
+                            Menu
+                            <ChevronRight size={15} />
+                          </span>
+                        </div>
+                      </div>
+                    </Link>
+                  </motion.div>
+                );
+              })}
+            </div>
+            {filtered.length === 0 && (
+              <div className="empty-results">
+                <Search size={26} />
+                <h3>
+                  {openVendors.length === 0
+                    ? "No kitchens are open yet."
+                    : "No kitchens match that craving."}
+                </h3>
+                {openVendors.length === 0 ? (
+                  <p className="small muted">
+                    Approved kitchens and their live daily or weekly menus appear here as soon as
+                    vendors register and add dishes.
+                  </p>
+                ) : (
+                  <button className="text-button" onClick={() => navigate({ to: ".", search: {} })}>
+                    Show all kitchens
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        </section>
+      </div>
+    </MotionConfig>
+  );
 }

@@ -506,7 +506,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
         order_number: orderNumber,
         items: normalized as unknown as NonNullable<Json>,
         food_total_pesewas: subtotal,
-        delivery_fee_pesewas: 400,
+        delivery_fee_pesewas: 500,
         payment_mode: paymentMode,
         notes,
         drop_point: "Parliament House · Main gate",
