@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ReceiptText,
   ArrowRight,
@@ -16,6 +16,7 @@ import {
   cancelCustomerConnectedOrderFn,
   getMyConnectedOrdersFn,
   rateCustomerConnectedOrderFn,
+  submitCustomerMomoReferenceFn,
 } from "@/lib/ops.functions";
 import {
   ActiveDeliveryCard,
@@ -59,6 +60,7 @@ function Orders() {
   const [filterMode, setFilterMode] = useState<"all" | "active" | "completed">("all");
   const [searchQuery, setSearchQuery] = useState(routeSearch.q ?? "");
   const [selectedOrderNumber, setSelectedOrderNumber] = useState<string>(routeSearch.order ?? "");
+  const [momoReferenceDrafts, setMomoReferenceDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (routeSearch.order) setSelectedOrderNumber(routeSearch.order);
@@ -112,6 +114,7 @@ function Orders() {
         foodTotalPesewas: o.food_total_pesewas,
         deliveryFeePesewas: connected?.deliveryFeePesewas ?? o.delivery_fee_pesewas,
         paymentMode: o.payment_mode,
+        momoPaymentReference: connected?.momoPaymentReference,
         notes: o.notes,
         dropPoint: connected?.dropPoint || o.drop_point || PILOT_SITE,
         handoverCode: o.handover_code,
@@ -139,6 +142,7 @@ function Orders() {
           foodTotalPesewas: co.foodTotalPesewas,
           deliveryFeePesewas: co.deliveryFeePesewas,
           paymentMode: co.paymentMode,
+          momoPaymentReference: co.momoPaymentReference,
           notes: co.notes,
           dropPoint: co.dropPoint || PILOT_SITE,
           handoverCode: co.handoverCode,
@@ -198,6 +202,20 @@ function Orders() {
   const focusedRating = focusedOrder
     ? (rating[focusedOrder.id] ?? focusedConnected?.customerRating ?? 0)
     : 0;
+  const momoReferenceMutation = useMutation({
+    mutationFn: (input: { orderId: string; reference: string }) =>
+      submitCustomerMomoReferenceFn({ data: input }),
+    onSuccess: async ({ orderId, reference }) => {
+      setMomoReferenceDrafts((drafts) => ({ ...drafts, [orderId]: reference }));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+      ]);
+      toast.success("Payment reference sent to the vendor for confirmation.");
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "Could not submit payment reference."),
+  });
 
   return (
     <div className="simple-page dashboard-page cg-orders-page">
@@ -321,6 +339,60 @@ function Orders() {
                 order={focusedOrder}
                 extraActions={
                   <>
+                    {focusedConnected?.paymentMode === "momo" &&
+                      !focusedConnected.momoConfirmed &&
+                      !["cancelled", "delivered"].includes(focusedConnected.status) && (
+                        <div className="cg-kv-card space-y-2">
+                          <strong className="block text-xs">Confirm your direct MoMo payment</strong>
+                          <p className="small">
+                            Send the food amount to the vendor, then submit the transaction
+                            reference. The vendor must still confirm receipt.
+                          </p>
+                          <input
+                            aria-label="MoMo transaction reference"
+                            placeholder="MoMo transaction reference"
+                            maxLength={80}
+                            value={
+                              momoReferenceDrafts[focusedConnected.id] ??
+                              focusedConnected.momoPaymentReference ??
+                              ""
+                            }
+                            onChange={(event) =>
+                              setMomoReferenceDrafts((drafts) => ({
+                                ...drafts,
+                                [focusedConnected.id]: event.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="outline-button w-full"
+                            disabled={
+                              momoReferenceMutation.isPending ||
+                              !(
+                                momoReferenceDrafts[focusedConnected.id] ??
+                                focusedConnected.momoPaymentReference ??
+                                ""
+                              ).trim()
+                            }
+                            onClick={() =>
+                              momoReferenceMutation.mutate({
+                                orderId: focusedConnected.id,
+                                reference:
+                                  momoReferenceDrafts[focusedConnected.id] ??
+                                  focusedConnected.momoPaymentReference ??
+                                  "",
+                              })
+                            }
+                          >
+                            {momoReferenceMutation.isPending
+                              ? "Sending reference…"
+                              : focusedConnected.momoPaymentReference
+                                ? "Update payment reference"
+                                : "Submit payment reference"}
+                          </button>
+                        </div>
+                      )}
                     {["preview", "placed", "awaiting_payment", "accepted"].includes(
                       focusedOrder.status,
                     ) && (

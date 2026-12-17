@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useSuspenseQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useSuspenseQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   Clock3,
@@ -47,7 +47,7 @@ import {
   type VendorMenuMode,
   type WeekdayKey,
 } from "@/lib/catalog";
-import { commission, isPriceParityWarning, money } from "@/lib/money";
+import { isPriceParityWarning, money } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
@@ -58,6 +58,7 @@ import {
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   createVendorMenuItemFn,
+  beginVendorCommissionPaymentFn,
   getVendorPortalDataFn,
   sendVendorA6TicketEmailFn,
   toggleVendorOwnOpenStatusFn,
@@ -79,6 +80,7 @@ type BatchOrder = {
   orderNumber: string;
   vendorId: string;
   customerLabel: string;
+  momoPaymentReference?: string | undefined;
   customerEmailRegistered?: boolean | undefined;
   dropPoint?: string;
   assignedCourierName?: string | null;
@@ -214,7 +216,6 @@ function VendorPortal() {
   const [settledCashIds, setSettledCashIds] = useState<Record<string, boolean>>({});
   const [orderFilter, setOrderFilter] = useState<"all" | "action" | "cooking" | "ready">("all");
   const [orderQuery, setOrderQuery] = useState("");
-  const [statementPaid, setStatementPaid] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [audioBlockedNotice, setAudioBlockedNotice] = useState(false);
   const [unacknowledgedOrderAlert, setUnacknowledgedOrderAlert] = useState<string | null>(null);
@@ -364,6 +365,12 @@ function VendorPortal() {
     queryFn: () => getVendorPortalDataFn(),
     refetchInterval: 5_000,
   });
+  const commissionPaymentMutation = useMutation({
+    mutationFn: () => beginVendorCommissionPaymentFn(),
+    onSuccess: ({ checkoutUrl }) => window.location.assign(checkoutUrl),
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "Could not start KoraPay checkout."),
+  });
 
   useEffect(() => {
     if (!isSignedInVendor || !vendorId) return;
@@ -509,6 +516,7 @@ function VendorPortal() {
       vendorId: o.vendorId,
       customerLabel: `${o.customerName}${o.deliveryContactPhone ? ` · ${o.deliveryContactPhone}` : ""}`,
       customerEmailRegistered: Boolean(o.customerEmailRegistered),
+      momoPaymentReference: o.momoPaymentReference,
       dropPoint: o.dropPoint,
       assignedCourierName: o.assignedCourierName,
       assignedCourierPhone: o.assignedCourierPhone,
@@ -594,12 +602,18 @@ function VendorPortal() {
     }
   }
 
-  const rateBps = mergedVendorRecord?.commissionBps ?? vendor?.commission_bps ?? 1000;
-  const weeklyOrdersCount = activeBatchOrders.length;
-  const batchFoodPesewas = activeBatchOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
-  const weeklyFoodPesewas = batchFoodPesewas;
-  const weeklyCommissionPesewas = commission(weeklyFoodPesewas, rateBps);
-  const isPaidStatement = statementPaid || vendorSettlement?.status === "paid";
+  const commissionStatement = vendorPortalData?.commissionStatement;
+  const rateBps =
+    commissionStatement?.commissionBps ??
+    mergedVendorRecord?.commissionBps ??
+    vendor?.commission_bps ??
+    800;
+  const weeklyOrdersCount = commissionStatement?.orderCount ?? 0;
+  const batchFoodPesewas = activeBatchOrders.reduce((total, order) => total + order.foodTotalPesewas, 0);
+  const weeklyFoodPesewas = commissionStatement?.foodSubtotalPesewas ?? 0;
+  const weeklyCommissionPesewas = commissionStatement?.amountDuePesewas ?? 0;
+  const statementStatus = commissionStatement?.status ?? vendorSettlement?.status ?? "accruing";
+  const isPaidStatement = statementStatus === "paid" || vendorSettlement?.status === "paid";
 
   const openAndPrintA6Ticket = (singleOrderId: string | null) => {
     pendingPrintRef.current = true;
@@ -1577,7 +1591,8 @@ function VendorPortal() {
                   {order.paymentMode === "momo" ? (
                     <>
                       <Smartphone size={14} className="inline mr-1" />
-                      Direct MoMo to vendor (reference: <strong>{order.orderNumber}</strong>){" "}
+                      Direct MoMo to vendor (customer reference:{" "}
+                      <strong>{order.momoPaymentReference || order.orderNumber}</strong>){" "}
                       {order.momoConfirmed ? "· Payment confirmed" : "· Awaiting confirmation"}
                     </>
                   ) : (
@@ -2162,7 +2177,11 @@ function VendorPortal() {
             <div className="metric-card">
               <span>Commission accrued ({rateBps / 100}%)</span>
               <b>{money(weeklyCommissionPesewas)}</b>
-              <p>{vendorSettlement?.note || "Statement issues Friday 17:30 · Due Monday 10:00"}</p>
+              <p>
+                {commissionStatement
+                  ? `Statement ${commissionStatement.periodStart}–${commissionStatement.periodEnd} · Due Monday 10:00`
+                  : vendorSettlement?.note || "Statement issues Friday 17:30 · Due Monday 10:00"}
+              </p>
             </div>
           </div>
 
@@ -2175,7 +2194,7 @@ function VendorPortal() {
               <span className="status-pill">
                 {isPaidStatement
                   ? "PAID · ACTIVE"
-                  : vendorSettlement?.status?.toUpperCase() || "ACCRUING"}
+                  : statementStatus.toUpperCase()}
               </span>
             </div>
             <table className="ops-table">
@@ -2191,7 +2210,11 @@ function VendorPortal() {
               </thead>
               <tbody>
                 <tr>
-                  <td>Current week (Mon–Fri 17:00)</td>
+                  <td>
+                    {commissionStatement
+                      ? `${commissionStatement.periodStart}–${commissionStatement.periodEnd}`
+                      : "Current week (Mon–Fri)"}
+                  </td>
                   <td>{weeklyOrdersCount}</td>
                   <td>{money(weeklyFoodPesewas)}</td>
                   <td>{rateBps / 100}%</td>
@@ -2201,7 +2224,9 @@ function VendorPortal() {
                   <td>
                     {isPaidStatement
                       ? "Paid"
-                      : vendorSettlement?.status?.toUpperCase() || "Accruing (closes Fri 17:30)"}
+                      : statementStatus === "accruing"
+                        ? "Accruing (issues Fri 17:30)"
+                        : statementStatus.toUpperCase()}
                   </td>
                 </tr>
               </tbody>
@@ -2210,27 +2235,28 @@ function VendorPortal() {
             <div className="checkout-info">
               <ShieldCheck size={19} />
               <span>
-                <strong>Payment instructions:</strong> Statements are issued Friday at 17:30 via SMS
-                and in this portal. Pay {money(weeklyCommissionPesewas)} by MoMo through{" "}
-                {BRAND_NAME}’s payment option before Monday 10:00 (grace period until Monday 10:30)
-                to stay open for the next week.
+                <strong>Payment instructions:</strong> Statements are issued Friday at 17:30 and
+                available here. Pay {money(weeklyCommissionPesewas)} through KoraPay before Monday
+                10:00 (grace period until Monday 10:30) to stay open for the next week.
               </span>
             </div>
 
             <div className="ops-actions">
               <button
                 className="primary-button"
-                disabled={isPaidStatement}
-                onClick={() => {
-                  setStatementPaid(true);
-                  toast.success(
-                    `Payment of ${money(weeklyCommissionPesewas)} recorded. Kitchen stays Active.`,
-                  );
-                }}
+                disabled={
+                  isPaidStatement ||
+                  weeklyCommissionPesewas <= 0 ||
+                  statementStatus === "accruing" ||
+                  commissionPaymentMutation.isPending
+                }
+                onClick={() => commissionPaymentMutation.mutate()}
               >
                 {isPaidStatement
                   ? "Weekly statement paid"
-                  : `Record pay ${money(weeklyCommissionPesewas)} by MoMo`}
+                  : commissionPaymentMutation.isPending
+                    ? "Opening KoraPay…"
+                    : `Pay ${money(weeklyCommissionPesewas)} with KoraPay`}
               </button>
               <button
                 className="outline-button"

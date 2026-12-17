@@ -11,6 +11,7 @@ import type {
   UserPortalRole,
 } from "@/lib/auth-types";
 import { setMemoryAuthToken } from "@/lib/auth-memory";
+import { getMyAccountFn, signOutSessionFn } from "@/lib/auth.functions";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
 export type AuthDialogMode = "signin" | "register";
@@ -144,6 +145,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   };
 
   const signOutSession = async () => {
+    await signOutSessionFn();
     setMemoryAuthToken(null);
     setAccount(null);
     setAdminAuthenticated(false);
@@ -154,16 +156,45 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user ?? null);
-      setReady(true);
-    });
+    let cancelled = false;
+    const restoreSession = async () => {
+      try {
+        const [{ data }, savedSession] = await Promise.all([
+          supabase.auth.getSession(),
+          getMyAccountFn(),
+        ]);
+        if (cancelled) return;
+        setUser(data.session?.user ?? null);
+        if (savedSession?.role === "admin") {
+          setAdminAuthenticated(true);
+          setActiveRoleState("admin");
+          writeStoredRole("admin");
+        } else if (savedSession?.account) {
+          setAccount(savedSession.account);
+          setActiveRoleState(savedSession.account.role);
+          writeStoredRole(savedSession.account.role);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          toast.error(
+            error instanceof Error
+              ? `Your saved sign-in could not be restored: ${error.message}`
+              : "Your saved sign-in could not be restored.",
+          );
+        }
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    };
+    void restoreSession();
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
-      setReady(true);
       if (session) setAuthOpen(false);
     });
-    return () => data.subscription.unsubscribe();
+    return () => {
+      cancelled = true;
+      data.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {

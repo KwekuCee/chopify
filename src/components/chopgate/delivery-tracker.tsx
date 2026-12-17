@@ -30,6 +30,7 @@ export type TrackingOrderView = {
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
   paymentMode: string;
+  momoPaymentReference?: string | undefined;
   notes?: string;
   dropPoint: string;
   handoverCode: string;

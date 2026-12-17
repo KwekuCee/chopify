@@ -1,17 +1,37 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequest } from "@tanstack/react-start/server";
+import { deleteCookie, getRequest, setCookie } from "@tanstack/react-start/server";
 import type {
   CourierProfileData,
   CustomerPreferences,
   UserPortalRole,
   VendorProfileData,
 } from "./auth-types";
+import { AUTH_SESSION_COOKIE_NAME, AUTH_SESSION_TTL_SECONDS } from "./auth-types";
+
+function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    maxAge: AUTH_SESSION_TTL_SECONDS,
+    path: "/",
+    sameSite: "lax" as const,
+    secure: process.env["NODE_ENV"] === "production",
+  };
+}
+
+function setSessionCookie(token: string): void {
+  setCookie(AUTH_SESSION_COOKIE_NAME, token, sessionCookieOptions());
+}
 
 function extractBearerToken(): string | null {
   const req = getRequest();
   const header = req?.headers?.get("x-chopify-auth") || req?.headers?.get("authorization");
-  if (!header || !header.startsWith("Bearer ")) return null;
-  return header.slice("Bearer ".length).trim() || null;
+  if (header?.startsWith("Bearer ")) return header.slice("Bearer ".length).trim() || null;
+  const cookie = req?.headers?.get("cookie");
+  const sessionCookie = cookie
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${AUTH_SESSION_COOKIE_NAME}=`));
+  return sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
 }
 
 export const requestSmsOtpFn = createServerFn({ method: "POST" })
@@ -27,14 +47,18 @@ export const verifySmsOtpFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { verifySmsOtp } = await import("./auth.server");
-    return verifySmsOtp(data);
+    const session = await verifySmsOtp(data);
+    setSessionCookie(session.token);
+    return session;
   });
 
 export const passwordSignInFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; identifier: string; password: string }) => data)
   .handler(async ({ data }) => {
     const { signInWithPassword } = await import("./auth.server");
-    return signInWithPassword(data);
+    const session = await signInWithPassword(data);
+    setSessionCookie(session.token);
+    return session;
   });
 
 export const googleSessionBridgeFn = createServerFn({ method: "POST" })
@@ -44,7 +68,9 @@ export const googleSessionBridgeFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { bridgeGoogleAccount } = await import("./auth.server");
-    return bridgeGoogleAccount(data);
+    const session = await bridgeGoogleAccount(data);
+    setSessionCookie(session.token);
+    return session;
   });
 
 export const getMyAccountFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -78,8 +104,15 @@ export const verifyAdminTotpFn = createServerFn({ method: "POST" })
   .inputValidator((data: { username: string; code: string }) => data)
   .handler(async ({ data }) => {
     const { verifyAdminTotpLogin } = await import("./auth.server");
-    return verifyAdminTotpLogin(data);
+    const session = await verifyAdminTotpLogin(data);
+    setSessionCookie(session.token);
+    return session;
   });
+
+export const signOutSessionFn = createServerFn({ method: "POST" }).handler(async () => {
+  deleteCookie(AUTH_SESSION_COOKIE_NAME, sessionCookieOptions());
+  return { ok: true };
+});
 
 export const resetAdminTotpWithPasscodeFn = createServerFn({ method: "POST" })
   .inputValidator((data: { username: string; passcode: string }) => data)

@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import { AUTH_SESSION_COOKIE_NAME } from "./auth-types";
 import type { VendorMenuMode, WeekdayKey } from "./catalog";
 import type {
   ConnectedOrderStatus,
@@ -11,8 +12,13 @@ import type {
 function extractBearerToken(): string | null {
   const req = getRequest();
   const header = req?.headers?.get("x-chopify-auth") || req?.headers?.get("authorization");
-  if (!header || !header.startsWith("Bearer ")) return null;
-  return header.slice("Bearer ".length).trim() || null;
+  if (header?.startsWith("Bearer ")) return header.slice("Bearer ".length).trim() || null;
+  const cookie = req?.headers?.get("cookie");
+  const sessionCookie = cookie
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${AUTH_SESSION_COOKIE_NAME}=`));
+  return sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
 }
 
 export const getPublicOpsConfigFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -62,6 +68,13 @@ export const rateCustomerConnectedOrderFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { rateCustomerConnectedOrder } = await import("./ops.server");
     return rateCustomerConnectedOrder(extractBearerToken(), data);
+  });
+
+export const submitCustomerMomoReferenceFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; reference: string }) => data)
+  .handler(async ({ data }) => {
+    const { submitCustomerMomoReference } = await import("./ops.server");
+    return submitCustomerMomoReference(extractBearerToken(), data);
   });
 
 export const getCourierPortalDataFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -125,6 +138,20 @@ export const submitCourierBondDepositFn = createServerFn({ method: "POST" })
     return submitCourierBondDeposit(extractBearerToken(), data);
   });
 
+export const beginCourierBondPaymentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { amountPesewas: number }) => data)
+  .handler(async ({ data }) => {
+    const { beginCourierBondPayment } = await import("./ops.server");
+    return beginCourierBondPayment(extractBearerToken(), data);
+  });
+
+export const beginCourierCreditTopupFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { amountPesewas: number }) => data)
+  .handler(async ({ data }) => {
+    const { beginCourierCreditTopup } = await import("./ops.server");
+    return beginCourierCreditTopup(extractBearerToken(), data);
+  });
+
 export const manageCourierSecurityFn = createServerFn({ method: "POST" })
   .inputValidator(
     (data: {
@@ -151,6 +178,12 @@ export const getVendorPortalDataFn = createServerFn({ method: "GET" }).handler(a
   const { getVendorPortalData } = await import("./ops.server");
   return getVendorPortalData(extractBearerToken());
 });
+
+export const beginVendorCommissionPaymentFn = createServerFn({ method: "POST" })
+  .handler(async () => {
+    const { beginVendorCommissionPayment } = await import("./ops.server");
+    return beginVendorCommissionPayment(extractBearerToken());
+  });
 
 export const updateVendorConnectedOrderFn = createServerFn({ method: "POST" })
   .inputValidator(

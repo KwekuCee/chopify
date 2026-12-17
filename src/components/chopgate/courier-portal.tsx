@@ -50,10 +50,11 @@ import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-che
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   advanceCourierOrderStatusFn,
+  beginCourierBondPaymentFn,
+  beginCourierCreditTopupFn,
   claimCourierOrderFn,
   getCourierPortalDataFn,
   markCourierOrderDeliveredFn,
-  submitCourierBondDepositFn,
   uploadCourierProfilePhotoFn,
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
@@ -145,11 +146,11 @@ export function CourierPortal() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
-  const [bondReference, setBondReference] = useState("");
   const [bondAmountCedis, setBondAmountCedis] = useState(
     String(COURIER_REQUIRED_BOND_PESEWAS / 100),
   );
   const [submittingBond, setSubmittingBond] = useState(false);
+  const [submittingTopup, setSubmittingTopup] = useState(false);
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
 
   useQuery(catalogOptions);
@@ -239,7 +240,18 @@ export function CourierPortal() {
     return () => window.clearInterval(timer);
   }, [noShowSeconds]);
 
-  const balancePesewas = computeRiderLedgerBalance(ledger);
+  const walletLedger: RiderLedgerEntry[] =
+    courierData?.creditLedger?.map((entry) => ({
+      id: entry.id,
+      type: entry.entryType,
+      amountPesewas: entry.amountPesewas,
+      balanceAfterPesewas: entry.balanceAfterPesewas,
+      referenceId: entry.referenceId,
+      reason: entry.reason,
+      createdAt: entry.createdAt,
+    })) ?? ledger;
+  const balancePesewas =
+    courierData?.creditBalancePesewas ?? computeRiderLedgerBalance(walletLedger);
   const vendorLookup = new Map((courierData?.vendors ?? []).map((v) => [v.id, v]));
 
   const connectedRunOrders: CourierDropOrder[] = (courierData?.orders ?? [])
@@ -288,6 +300,7 @@ export function CourierPortal() {
   const requiredBondPesewas =
     courierData?.settings.courierRequiredBondPesewas ?? COURIER_REQUIRED_BOND_PESEWAS;
   const bondPostedPesewas = sec?.securityBondPesewas ?? 0;
+  const bondOutstandingPesewas = Math.max(0, requiredBondPesewas - bondPostedPesewas);
   const bondStatus = sec?.securityBondStatus ?? "unpaid";
   const bondSatisfied =
     requiredBondPesewas <= 0 ||
@@ -317,6 +330,9 @@ export function CourierPortal() {
       (!isCourierAccount || probationGraduated || o.deliveryType !== "office"),
   );
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
+  const activeClaimedOrders = pendingOrders.filter(
+    (order) => order.assignedCourierId === account?.id,
+  );
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
   const serviceChargePerDrop =
     courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS;
@@ -334,7 +350,7 @@ export function CourierPortal() {
     return Boolean(o.assignedCourierId) || o.liveStatus === "ready";
   });
 
-  const reservedPesewas = riderRunServiceCharge(pendingOrders.length);
+  const reservedPesewas = riderRunServiceCharge(activeClaimedOrders.length);
   const availablePesewas = Math.max(0, balancePesewas - reservedPesewas);
 
   const canGoOnline = canAcceptRun(availablePesewas, 1);
@@ -444,7 +460,7 @@ export function CourierPortal() {
     }
   };
 
-  const handleTopUp = (amountPesewas: number) => {
+  const handleTopUp = async (amountPesewas: number) => {
     if (amountPesewas < RIDER_MIN_TOPUP_PESEWAS) {
       toast.error(`Minimum top-up is ${money(RIDER_MIN_TOPUP_PESEWAS)}.`);
       return;
@@ -453,13 +469,14 @@ export function CourierPortal() {
       toast.error(`Balance cannot exceed the ${money(RIDER_CREDIT_CAP_PESEWAS)} cap.`);
       return;
     }
-    appendLedgerEntry(
-      "topup",
-      amountPesewas,
-      `MOMO-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-      "MoMo credit top-up",
-    );
-    toast.success(`Top-up of ${money(amountPesewas)} added to Courier Credit ledger.`);
+    setSubmittingTopup(true);
+    try {
+      const checkout = await beginCourierCreditTopupFn({ data: { amountPesewas } });
+      window.location.assign(checkout.checkoutUrl);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not start Courier Credit top-up.");
+      setSubmittingTopup(false);
+    }
   };
 
   const handleClaimRun = async (order: CourierDropOrder) => {
@@ -542,14 +559,8 @@ export function CourierPortal() {
     if (order.state !== "pending") return;
     setBusyOrderId(order.id);
     try {
-      await markCourierOrderDeliveredFn({ data: { orderId: order.id } });
+      const result = await markCourierOrderDeliveredFn({ data: { orderId: order.id } });
       setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-      appendLedgerEntry(
-        "delivery_settle",
-        -RIDER_SERVICE_CHARGE_PESEWAS,
-        order.orderNumber,
-        `Delivered (${order.orderNumber})`,
-      );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
         queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
@@ -557,7 +568,9 @@ export function CourierPortal() {
         queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
       ]);
       toast.success(
-        `${order.orderNumber} marked Delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
+        result.serviceChargeRecorded
+          ? `${order.orderNumber} delivered. ${money(RIDER_SERVICE_CHARGE_PESEWAS)} deducted from Courier Credit.`
+          : `${order.orderNumber} marked delivered.`,
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not mark order delivered.");
@@ -574,19 +587,15 @@ export function CourierPortal() {
         });
         if (res.ok) {
           setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-          appendLedgerEntry(
-            "delivery_settle",
-            -RIDER_SERVICE_CHARGE_PESEWAS,
-            order.orderNumber,
-            `Handover settled (${order.orderNumber})`,
-          );
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
             queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
             queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
           ]);
           toast.success(
-            `${order.orderNumber} delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
+            res.serviceChargeRecorded
+              ? `${order.orderNumber} delivered. ${money(RIDER_SERVICE_CHARGE_PESEWAS)} deducted from Courier Credit.`
+              : `${order.orderNumber} marked delivered.`,
           );
           return true;
         }
@@ -671,14 +680,8 @@ export function CourierPortal() {
 
   const handleNoShow = (order: CourierDropOrder) => {
     setOrderStates((prev) => ({ ...prev, [order.id]: "noshow" }));
-    appendLedgerEntry(
-      "reserve_release",
-      0,
-      order.orderNumber,
-      `No-show release (${order.orderNumber})`,
-    );
     toast.info(
-      `${order.orderNumber} marked Customer no-show (5m wait + 2 calls). ${money(RIDER_SERVICE_CHARGE_PESEWAS)} reserve released.`,
+      `${order.orderNumber} marked Customer no-show. Follow the five-minute wait and two-call process.`,
     );
   };
 
@@ -1219,56 +1222,42 @@ export function CourierPortal() {
             {!bondSatisfied && isCourierAccount && (
               <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
                 <strong className="text-xs block">
-                  Submit Refundable Security Bond MoMo Deposit
+                  Pay the refundable Security Bond through KoraPay
                 </strong>
                 <p className="small muted">
-                  Send your refundable {money(requiredBondPesewas)} Security Bond to the Chopify
-                  Trust MoMo merchant line, then enter the MoMo Transaction ID below for Admin
-                  confirmation.
+                  Pay at least the outstanding {money(bondOutstandingPesewas)} by MoMo checkout.
+                  The balance is credited automatically after KoraPay verifies the payment.
                 </p>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <input
-                    placeholder="MoMo Transaction ID (e.g. MP260416...)"
-                    value={bondReference}
-                    onChange={(e) => setBondReference(e.target.value)}
-                  />
+                <div className="grid gap-3 sm:grid-cols-2">
                   <input
                     type="number"
-                    min={requiredBondPesewas / 100}
-                    step="10"
-                    placeholder={`Amount GH¢ (min ${(requiredBondPesewas / 100).toFixed(0)})`}
+                    min={bondOutstandingPesewas / 100}
+                    step="0.01"
+                    placeholder={`Amount GH¢ (min ${money(bondOutstandingPesewas)})`}
                     value={bondAmountCedis}
                     onChange={(e) => setBondAmountCedis(e.target.value)}
                   />
                   <button
                     type="button"
                     className="primary-button"
-                    disabled={submittingBond || bondReference.trim().length < 4}
+                    disabled={submittingBond}
                     onClick={async () => {
                       setSubmittingBond(true);
                       try {
                         const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
-                        await submitCourierBondDepositFn({
-                          data: {
-                            reference: bondReference.trim(),
-                            amountPesewas: pesewas,
-                          },
+                        const checkout = await beginCourierBondPaymentFn({
+                          data: { amountPesewas: pesewas },
                         });
-                        setBondReference("");
-                        await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
-                        toast.success(
-                          "Security Bond reference submitted! Admin has been notified to confirm receipt.",
-                        );
+                        window.location.assign(checkout.checkoutUrl);
                       } catch (err) {
                         toast.error(
-                          err instanceof Error ? err.message : "Could not submit bond reference.",
+                          err instanceof Error ? err.message : "Could not start bond payment.",
                         );
-                      } finally {
                         setSubmittingBond(false);
                       }
                     }}
                   >
-                    {submittingBond ? "Submitting..." : "Submit Bond Reference"}
+                    {submittingBond ? "Opening KoraPay…" : "Pay Security Bond"}
                   </button>
                 </div>
               </div>
@@ -1355,15 +1344,16 @@ export function CourierPortal() {
                   key={amt}
                   type="button"
                   className="outline-button"
-                  onClick={() => handleTopUp(amt)}
+                  disabled={submittingTopup}
+                  onClick={() => void handleTopUp(amt)}
                 >
-                  + Top up {money(amt)}
+                  {submittingTopup ? "Opening KoraPay…" : `+ Top up ${money(amt)}`}
                 </button>
               ))}
               <button
                 type="button"
                 className="outline-button"
-                disabled={pendingOrders.length > 0 || availablePesewas < 200}
+                disabled={activeClaimedOrders.length > 0 || availablePesewas < 200}
                 onClick={async () => {
                   const fee = refundFee(availablePesewas);
                   const net = Math.max(0, availablePesewas - fee);
@@ -1391,7 +1381,7 @@ export function CourierPortal() {
                   else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
                 }}
               >
-                {pendingOrders.length > 0
+                {activeClaimedOrders.length > 0
                   ? "Refund blocked (run in progress)"
                   : `Preview refund (fee ${money(refundFee(availablePesewas))})`}
               </button>
@@ -1415,7 +1405,7 @@ export function CourierPortal() {
                 </tr>
               </thead>
               <tbody>
-                {ledger.map((entry) => (
+                {walletLedger.map((entry) => (
                   <tr key={entry.id}>
                     <td>{entry.createdAt}</td>
                     <td>{entry.type}</td>

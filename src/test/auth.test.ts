@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  getAccountFromToken,
   getAdminTotpStatus,
   getResendEmailStatus,
   normalizeGhanaPhone,
@@ -166,6 +167,9 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
       password,
     });
     expect(emailLogin.account?.id).toBe(phoneLogin.account?.id);
+    const restoredSession = await getAccountFromToken(phoneLogin.token);
+    expect(restoredSession?.account?.id).toBe(phoneLogin.account?.id);
+    expect(restoredSession?.account?.role).toBe("customer");
 
     // Register a vendor and a courier and verify logins are strictly role-isolated per portal
     const vendorSuffix = String(Date.now() + 7).slice(-7);

@@ -70,6 +70,7 @@ export type ConnectedOrder = {
   deliveryFeePesewas: number;
   paymentMode: "momo" | "cash";
   momoConfirmed: boolean;
+  momoPaymentReference?: string;
   vendorCashSettled?: boolean;
   notes: string;
   handoverCode: string;
@@ -84,6 +85,7 @@ export type ConnectedOrder = {
   ratingComment?: string;
   commissionBpsSnapshot?: number;
   createdAt: string;
+  deliveredAt?: string;
   updatedAt?: string;
 };
 
@@ -197,6 +199,29 @@ export type VendorBillingSettlement = {
   updatedAt: string;
 };
 
+export type VendorCommissionStatement = {
+  periodStart: string;
+  periodEnd: string;
+  orderCount: number;
+  foodSubtotalPesewas: number;
+  commissionBps: number;
+  amountDuePesewas: number;
+  status: "accruing" | "issued" | "grace" | "overdue" | "paid";
+  issuedAt: string;
+  dueAt: string;
+  graceUntil: string;
+};
+
+export type CourierCreditLedgerEntry = {
+  id: string;
+  entryType: "topup" | "run_reserve" | "delivery_settle" | "reserve_release" | "refund_debit" | "admin_adjustment";
+  amountPesewas: number;
+  balanceAfterPesewas: number;
+  referenceId: string;
+  reason: string;
+  createdAt: string;
+};
+
 export type FinancialAdjustment = {
   id: string;
   kind: "refund" | "payout" | "bonus" | "penalty";
@@ -270,6 +295,8 @@ export type CourierPortalData = {
   authenticated: boolean;
   courierStatus?: "active" | "pending" | "suspended";
   courierSecurity?: CourierSecuritySnapshot;
+  creditBalancePesewas?: number;
+  creditLedger?: CourierCreditLedgerEntry[];
   settings: OpsSettings;
   handoverPoints: HandoverPoint[];
   vendors: RegisteredVendorSummary[];
@@ -283,5 +310,6 @@ export type VendorPortalData = {
   handoverPoints: HandoverPoint[];
   vendors: RegisteredVendorSummary[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
+  commissionStatement?: VendorCommissionStatement;
   orders: ConnectedOrder[];
 };

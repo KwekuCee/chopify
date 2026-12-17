@@ -74,6 +74,9 @@ export type AuthSessionPayload = {
   welcomeEmail?: WelcomeEmailResult;
 };
 
+export const AUTH_SESSION_COOKIE_NAME = "chopify_session";
+export const AUTH_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
 export type AdminTotpStatus = {
   enrolled: boolean;
   serverTimeUtc: string;

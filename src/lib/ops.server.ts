@@ -30,13 +30,29 @@ import {
   type WeekdayKey,
 } from "./catalog";
 import { isTimeInBreakWindow, outsideBreakDeliveryFeePesewas } from "./money";
-import { getSupabaseAdminClient, isSupabaseMissingTableError } from "./supabase-admin.server";
+import {
+  getSupabaseAdminClient,
+  hasSupabaseAdminConfig,
+  isSupabaseMissingTableError,
+} from "./supabase-admin.server";
+import {
+  createKorapayCheckout,
+  getCourierBondLedger,
+  getCourierCreditWallet,
+  getKorapayPaymentStatus,
+  getVendorCommissionStatement,
+  getVendorOpenCommissionStatement,
+  setVendorSettlementStatus,
+  settleCourierDeliveryCharge,
+  upsertVendorCommissionStatement,
+} from "./korapay.server";
 import type {
   AdminDashboardData,
   AdminFinanceSummary,
   ConnectedOrder,
   ConnectedOrderStatus,
   CourierBondEntry,
+  CourierCreditLedgerEntry,
   CourierLivenessStatus,
   CourierPortalData,
   CourierSecurityBondStatus,
@@ -52,6 +68,7 @@ import type {
   RegisteredVendorSummary,
   SmsDispatchAlert,
   VendorBillingSettlement,
+  VendorCommissionStatement,
   VendorPortalData,
 } from "./ops-types";
 
@@ -66,6 +83,7 @@ type MenuItemOverride = {
 };
 
 const DEMO_VENDOR_IDS = new Set(["efua", "waakye", "mama", "grill"]);
+const COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS = 150;
 const MENU_IMAGES_BUCKET = "menu-images";
 const COURIER_AVATARS_BUCKET = "courier-avatars";
 const VALID_WEEKDAY_SET = new Set<WeekdayKey>(ALL_WEEKDAYS);
@@ -693,7 +711,7 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
       menuMode: a.vendorProfile?.menuMode ?? "daily",
       hygieneCertNumber: a.vendorProfile?.hygieneCertNumber || "Pending",
       hygieneCertExpiry: a.vendorProfile?.hygieneCertExpiry || "",
-      commissionBps: db.vendorRatesBps[a.id] ?? 1000,
+      commissionBps: db.vendorRatesBps[a.id] ?? 800,
       status:
         (db.partnerStatuses[a.id] as "active" | "paused" | "pending") ??
         (a.profileCompleted ? "active" : "pending"),
@@ -758,7 +776,7 @@ function computeAdminFinances(db: OpsDatabase): AdminFinanceSummary {
   );
   const deliveredFoodPesewas = deliveredList.reduce((sum, o) => sum + o.foodTotalPesewas, 0);
   const totalCommissionPesewas = activeOrders.reduce((sum, o) => {
-    const rate = o.commissionBpsSnapshot ?? db.vendorRatesBps[o.vendorId] ?? 1000;
+    const rate = o.commissionBpsSnapshot ?? db.vendorRatesBps[o.vendorId] ?? 800;
     return sum + Math.round((o.foodTotalPesewas * rate) / 10000);
   }, 0);
   const deliveryFeePoolPesewas = activeOrders.reduce((sum, o) => sum + o.deliveryFeePesewas, 0);
@@ -984,7 +1002,7 @@ export async function placeConnectedOrderAndNotify(
     throw new Error(`${vendorMatch.name} is currently paused for this lunch slot.`);
   }
   const vendorName = vendorMatch?.name ?? input.vendorId;
-  const commissionBpsSnapshot = vendorMatch?.commissionBps ?? 1000;
+  const commissionBpsSnapshot = vendorMatch?.commissionBps ?? 800;
   const orderNumber =
     input.orderNumber?.trim() ||
     `CH-${randomInt(1000, 9999)}-${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
@@ -1254,6 +1272,45 @@ export async function rateCustomerConnectedOrder(
   return order;
 }
 
+export async function submitCustomerMomoReference(
+  token: string | null | undefined,
+  input: { orderId: string; reference: string },
+): Promise<{ orderId: string; reference: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "customer" || !caller.account) {
+    throw new Error("Sign in as the customer who placed this order.");
+  }
+  const reference = input.reference.trim().replace(/\s+/g, " ");
+  if (reference.length < 4 || reference.length > 80) {
+    throw new Error("Enter a valid MoMo transaction reference (4–80 characters).");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((candidate) => candidate.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  const isOwner =
+    order.customerAccountId === caller.account.id ||
+    (!order.customerAccountId &&
+      Boolean(caller.account.phone && order.customerPhone === caller.account.phone));
+  if (!isOwner) throw new Error("You can only submit a reference for your own order.");
+  if (order.paymentMode !== "momo") {
+    throw new Error("This order is not using direct MoMo payment.");
+  }
+  if (order.status === "cancelled" || order.status === "delivered") {
+    throw new Error("This order can no longer accept a payment reference.");
+  }
+  if (order.momoConfirmed) {
+    throw new Error("The vendor has already confirmed payment for this order.");
+  }
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  order.momoPaymentReference = reference;
+  order.updatedAt = new Date().toISOString();
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+  return { orderId: order.id, reference };
+}
+
 function assertCourierApproved(
   db: OpsDatabase,
   accounts: AccountProfile[],
@@ -1454,6 +1511,8 @@ export async function getCourierPortalData(
 
   let courierStatus: "active" | "pending" | "suspended" = "active";
   let courierSecurity: CourierSecuritySnapshot | undefined;
+  let creditBalancePesewas: number | undefined;
+  let creditLedger: CourierCreditLedgerEntry[] | undefined;
 
   if (claims.role === "courier") {
     const courierAcc = accounts.find((a) => a.id === claims.sub);
@@ -1479,8 +1538,34 @@ export async function getCourierPortalData(
         : db.settings.courierProbationCodCapPesewas,
       bondLedger: db.courierBondLedger.filter((entry) => entry.courierId === claims.sub),
     };
+    if (hasSupabaseAdminConfig()) {
+      const [walletValue, bondValue] = await Promise.all([
+        getCourierCreditWallet(claims.sub),
+        getCourierBondLedger(claims.sub),
+      ]);
+      if (
+        !isRecord(walletValue) ||
+        !Array.isArray(walletValue["entries"]) ||
+        !Array.isArray(bondValue)
+      ) {
+        throw new Error("Supabase returned an invalid Courier Credit or bond ledger.");
+      }
+      creditBalancePesewas = numberField(
+        walletValue["balancePesewas"],
+        "Courier Credit balance",
+      );
+      creditLedger = walletValue["entries"].map((entry) => normalizeCourierCreditEntry(entry));
+      courierSecurity = {
+        ...courierSecurity,
+        bondLedger: bondValue.map((entry) => normalizeCourierBondEntry(entry, claims.sub)),
+      };
+    }
   }
 
+  const paymentData = {
+    ...(creditBalancePesewas !== undefined ? { creditBalancePesewas } : {}),
+    ...(creditLedger ? { creditLedger } : {}),
+  };
   const bondSatisfied =
     claims.role === "admin" || (courierSecurity ? hasValidCourierBond(db, courierSecurity) : false);
 
@@ -1489,6 +1574,7 @@ export async function getCourierPortalData(
       authenticated: true,
       courierStatus,
       ...(courierSecurity ? { courierSecurity } : {}),
+      ...paymentData,
       settings: db.settings,
       handoverPoints: db.handoverPoints.filter((h) => h.active),
       vendors,
@@ -1533,6 +1619,7 @@ export async function getCourierPortalData(
     authenticated: true,
     courierStatus,
     ...(courierSecurity ? { courierSecurity } : {}),
+    ...paymentData,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors,
@@ -1710,23 +1797,50 @@ async function completeDeliveredOrderForCourier(
   caller: NonNullable<Awaited<ReturnType<typeof getAccountFromToken>>>,
   auditTitle: string,
   auditDetail: string,
-): Promise<void> {
+): Promise<boolean> {
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const wasDelivered = order.status === "delivered";
-  order.status = "delivered";
-  order.updatedAt = new Date().toISOString();
-  if (!order.assignedCourierId) {
-    order.assignedCourierId = caller.account?.id ?? "admin";
-    order.assignedCourierName = caller.account?.fullName || "Verified Courier";
-    order.assignedCourierPhone = caller.account?.phone || "";
-  }
-  order.assignedCourierPhotoUrl =
-    getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
+  const completedAt = new Date().toISOString();
+  const updatedOrder: ConnectedOrder = {
+    ...order,
+    status: "delivered",
+    deliveredAt: order.deliveredAt ?? (wasDelivered ? previousUpdatedAt : completedAt),
+    updatedAt: completedAt,
+    ...(!order.assignedCourierId
+      ? {
+          assignedCourierId: caller.account?.id ?? "admin",
+          assignedCourierName: caller.account?.fullName || "Verified Courier",
+          assignedCourierPhone: caller.account?.phone || "",
+        }
+      : {}),
+  };
+  const courierId = updatedOrder.assignedCourierId || caller.account?.id;
+  const isRegisteredCourier = accounts.some(
+    (account) => account.id === courierId && account.role === "courier",
+  );
+  updatedOrder.assignedCourierPhotoUrl =
+    getCourierPhotoUrlForId(accounts, updatedOrder.assignedCourierId) ??
     sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ??
-    order.assignedCourierPhotoUrl ??
+    updatedOrder.assignedCourierPhotoUrl ??
     null;
+  const deliveryChargeSettled = Boolean(
+    !wasDelivered &&
+      courierId &&
+      courierId !== "admin" &&
+      isRegisteredCourier &&
+      hasSupabaseAdminConfig(),
+  );
+  if (deliveryChargeSettled && courierId) {
+    await settleCourierDeliveryCharge({
+      orderId: updatedOrder.id,
+      expectedUpdatedAt: previousUpdatedAt,
+      orderData: serializeOrder(updatedOrder),
+      courierAccountId: courierId,
+      chargePesewas: COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
+    });
+  }
+  Object.assign(order, updatedOrder);
 
-  const courierId = order.assignedCourierId || caller.account?.id;
   if (!wasDelivered && courierId && courierId !== "admin") {
     const courierAcc = accounts.find((a) => a.id === courierId);
     const sec = getCourierSecurityRecord(db, courierId);
@@ -1765,14 +1879,17 @@ async function completeDeliveredOrderForCourier(
     auditTitle,
     auditDetail,
   );
-  await updateLiveOrder(order, previousUpdatedAt);
+  if (!deliveryChargeSettled) {
+    await updateLiveOrder(order, previousUpdatedAt);
+  }
   writeOpsDb(db);
+  return deliveryChargeSettled;
 }
 
 export async function markCourierOrderDelivered(
   token: string | null | undefined,
   input: { orderId: string },
-): Promise<{ order: ConnectedOrder }> {
+): Promise<{ order: ConnectedOrder; serviceChargeRecorded: boolean }> {
   const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
     throw new Error("Sign in as a Courier to mark orders delivered.");
@@ -1804,7 +1921,7 @@ export async function markCourierOrderDelivered(
     throw new Error("Tap Package picked up first before marking this order delivered.");
   }
 
-  await completeDeliveredOrderForCourier(
+  const serviceChargeRecorded = await completeDeliveredOrderForCourier(
     db,
     accounts,
     order,
@@ -1812,13 +1929,19 @@ export async function markCourierOrderDelivered(
     "Order marked delivered by courier",
     `Delivered at ${order.dropPoint}.`,
   );
-  return { order };
+  return { order, serviceChargeRecorded };
 }
 
 export async function verifyCourierHandover(
   token: string | null | undefined,
   input: { orderId: string; code: string },
-): Promise<{ ok: boolean; locked: boolean; attemptsLeft: number; order: ConnectedOrder }> {
+): Promise<{
+  ok: boolean;
+  locked: boolean;
+  attemptsLeft: number;
+  order: ConnectedOrder;
+  serviceChargeRecorded?: boolean;
+}> {
   const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
     throw new Error("Sign in as a Courier to verify handovers.");
@@ -1845,7 +1968,7 @@ export async function verifyCourierHandover(
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const cleanCode = input.code.replace(/\D/g, "");
   if (cleanCode === order.handoverCode) {
-    await completeDeliveredOrderForCourier(
+    const serviceChargeRecorded = await completeDeliveredOrderForCourier(
       db,
       accounts,
       order,
@@ -1853,7 +1976,7 @@ export async function verifyCourierHandover(
       "Handover verified & delivered",
       `4-digit code verified at ${order.dropPoint}.`,
     );
-    return { ok: true, locked: false, attemptsLeft: 3, order };
+    return { ok: true, locked: false, attemptsLeft: 3, order, serviceChargeRecorded };
   }
 
   order.failedHandoverAttempts += 1;
@@ -1892,6 +2015,185 @@ function findCustomerAccountForOrder(
   );
 }
 
+function getVendorStatementWindow(now: Date): {
+  periodStart: string;
+  periodEnd: string;
+  issuedAt: string;
+  dueAt: string;
+  graceUntil: string;
+  status: VendorCommissionStatement["status"];
+} {
+  const day = now.getUTCDay();
+  const minutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const startOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const daysSinceMonday = (day + 6) % 7;
+  const usePreviousWeek = day === 0 || day === 6 || (day === 1 && minutes < 10 * 60 + 30);
+  const monday = startOfToday - (daysSinceMonday + (usePreviousWeek ? 7 : 0)) * 86_400_000;
+  const fridayClose = monday + 4 * 86_400_000 + 17 * 60 * 60 * 1000;
+  const statementIssue = fridayClose + 30 * 60 * 1000;
+  const mondayDue = monday + 7 * 86_400_000 + 10 * 60 * 60 * 1000;
+  const graceEnd = mondayDue + 30 * 60 * 1000;
+  const toDate = (time: number) => new Date(time).toISOString();
+  return {
+    periodStart: new Date(monday).toISOString().slice(0, 10),
+    periodEnd: new Date(monday + 4 * 86_400_000).toISOString().slice(0, 10),
+    issuedAt: toDate(statementIssue),
+    dueAt: toDate(mondayDue),
+    graceUntil: toDate(graceEnd),
+    status:
+      now.getTime() >= graceEnd
+        ? "overdue"
+        : now.getTime() >= mondayDue
+          ? "grace"
+          : now.getTime() >= statementIssue
+            ? "issued"
+            : "accruing",
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function numberField(value: unknown, label: string): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`KoraPay returned an invalid ${label}.`);
+  }
+  return parsed;
+}
+
+function signedIntegerField(value: unknown, label: string): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error(`KoraPay returned an invalid ${label}.`);
+  }
+  return parsed;
+}
+
+function normalizeCourierCreditEntry(value: unknown): CourierCreditLedgerEntry {
+  if (!isRecord(value)) throw new Error("Courier Credit ledger entry is invalid.");
+  const entryType = value["entry_type"];
+  if (
+    entryType !== "topup" &&
+    entryType !== "run_reserve" &&
+    entryType !== "delivery_settle" &&
+    entryType !== "reserve_release" &&
+    entryType !== "refund_debit" &&
+    entryType !== "admin_adjustment"
+  ) {
+    throw new Error("Courier Credit ledger contains an unsupported entry type.");
+  }
+  return {
+    id: String(value["id"] ?? ""),
+    entryType,
+    amountPesewas: signedIntegerField(value["amount_pesewas"], "ledger amount"),
+    balanceAfterPesewas: numberField(value["balance_after_pesewas"], "ledger balance"),
+    referenceId: String(value["reference_id"] ?? ""),
+    reason: String(value["reason"] ?? ""),
+    createdAt: String(value["created_at"] ?? ""),
+  };
+}
+
+function normalizeCourierBondEntry(value: unknown, accountId: string): CourierBondEntry {
+  if (!isRecord(value)) throw new Error("Courier bond ledger entry is invalid.");
+  const kind = value["kind"];
+  if (
+    kind !== "deposit_submitted" &&
+    kind !== "bond_confirmed" &&
+    kind !== "bond_slashed" &&
+    kind !== "bond_refunded"
+  ) {
+    throw new Error("Courier bond ledger contains an unsupported entry type.");
+  }
+  return {
+    id: String(value["id"] ?? ""),
+    courierId: accountId,
+    kind,
+    amountPesewas: signedIntegerField(value["amount_pesewas"], "bond amount"),
+    balanceAfterPesewas: numberField(value["balance_after_pesewas"], "bond balance"),
+    reference: String(value["reference"] ?? ""),
+    note: String(value["note"] ?? ""),
+    createdAt: String(value["created_at"] ?? ""),
+  };
+}
+
+function normalizeVendorCommissionStatement(value: unknown): VendorCommissionStatement {
+  if (!isRecord(value)) {
+    throw new Error("The vendor commission statement is not available.");
+  }
+  const status = value["status"];
+  if (
+    status !== "accruing" &&
+    status !== "issued" &&
+    status !== "grace" &&
+    status !== "overdue" &&
+    status !== "paid"
+  ) {
+    throw new Error("KoraPay returned an invalid vendor commission status.");
+  }
+  return {
+    periodStart: String(value["period_start"] ?? ""),
+    periodEnd: String(value["period_end"] ?? ""),
+    orderCount: numberField(value["order_count"], "statement order count"),
+    foodSubtotalPesewas: numberField(value["food_subtotal_pesewas"], "statement subtotal"),
+    commissionBps: numberField(value["commission_bps"], "commission rate"),
+    amountDuePesewas: numberField(value["amount_due_pesewas"], "statement amount"),
+    status,
+    issuedAt: String(value["issued_at"] ?? ""),
+    dueAt: String(value["due_at"] ?? ""),
+    graceUntil: String(value["grace_until"] ?? ""),
+  };
+}
+
+function buildVendorCommissionStatement(
+  orders: ConnectedOrder[],
+  vendorId: string,
+  now: Date,
+): VendorCommissionStatement {
+  const window = getVendorStatementWindow(now);
+  const periodStartMs = Date.parse(`${window.periodStart}T00:00:00.000Z`);
+  const periodEndMs = Date.parse(window.issuedAt);
+  const deliveredOrders = orders.filter((order) => {
+    if (order.vendorId !== vendorId || order.status !== "delivered") return false;
+    const deliveredAt = Date.parse(order.deliveredAt || order.updatedAt || order.createdAt);
+    return deliveredAt >= periodStartMs && deliveredAt <= periodEndMs;
+  });
+  const foodSubtotalPesewas = deliveredOrders.reduce(
+    (total, order) => total + Math.max(0, Math.round(order.foodTotalPesewas)),
+    0,
+  );
+  const amountDuePesewas = deliveredOrders.reduce(
+    (total, order) => total + Math.round(Math.max(0, order.foodTotalPesewas) * 800 / 10_000),
+    0,
+  );
+  return {
+    periodStart: window.periodStart,
+    periodEnd: window.periodEnd,
+    orderCount: deliveredOrders.length,
+    foodSubtotalPesewas,
+    commissionBps: 800,
+    amountDuePesewas,
+    status: amountDuePesewas === 0 && window.status === "overdue" ? "issued" : window.status,
+    issuedAt: window.issuedAt,
+    dueAt: window.dueAt,
+    graceUntil: window.graceUntil,
+  };
+}
+
+async function getCurrentVendorCommissionStatement(
+  orders: ConnectedOrder[],
+  vendorId: string,
+): Promise<VendorCommissionStatement> {
+  const statement = buildVendorCommissionStatement(orders, vendorId, new Date());
+  if (!hasSupabaseAdminConfig()) return statement;
+  const persisted = await upsertVendorCommissionStatement({ vendorId, ...statement });
+  const openStatement = await getVendorOpenCommissionStatement(vendorId);
+  return openStatement
+    ? normalizeVendorCommissionStatement(openStatement)
+    : normalizeVendorCommissionStatement(persisted);
+}
+
 export async function getVendorPortalData(
   token: string | null | undefined,
 ): Promise<VendorPortalData> {
@@ -1909,14 +2211,70 @@ export async function getVendorPortalData(
         customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
       }))
     : [];
+  const commissionStatement =
+    claims?.role === "vendor"
+      ? await getCurrentVendorCommissionStatement(db.orders, claims.sub)
+      : undefined;
   return {
     authenticated: isVendorOrAdmin,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors: getMergedVendors(db, accounts),
     vendorSettlements: db.vendorSettlements,
+    ...(commissionStatement ? { commissionStatement } : {}),
     orders,
   };
+}
+
+export async function beginVendorCommissionPayment(
+  token: string | null | undefined,
+): Promise<{ reference: string; checkoutUrl: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "vendor" || !caller.account) {
+    throw new Error("Sign in as a Vendor to pay the weekly commission.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const statement = await getCurrentVendorCommissionStatement(db.orders, caller.account.id);
+  if (statement.amountDuePesewas <= 0 || !["issued", "grace", "overdue"].includes(statement.status)) {
+    throw new Error("This weekly commission statement is not currently payable.");
+  }
+
+  if (hasSupabaseAdminConfig()) {
+    const rawStatement = await getVendorCommissionStatement(
+      caller.account.id,
+      statement.periodStart,
+    );
+    if (
+      isRecord(rawStatement) &&
+      typeof rawStatement["payment_reference"] === "string"
+    ) {
+      const pending = await getKorapayPaymentStatus(
+        caller.account.id,
+        rawStatement["payment_reference"],
+      );
+      if (isRecord(pending) && pending["status"] === "pending") {
+        if (typeof pending["checkout_url"] !== "string" || !pending["checkout_url"]) {
+          throw new Error("A KoraPay checkout is already being prepared. Try again shortly.");
+        }
+        return {
+          reference: rawStatement["payment_reference"],
+          checkoutUrl: pending["checkout_url"],
+        };
+      }
+    }
+  }
+
+  return createKorapayCheckout({
+    accountId: caller.account.id,
+    amountPesewas: statement.amountDuePesewas,
+    customerEmail: caller.account.email ?? "",
+    customerName: caller.account.fullName || "ChopGate Vendor",
+    purpose: "vendor_commission",
+    returnPath: "/vendor",
+    vendorId: caller.account.id,
+    periodStart: statement.periodStart,
+  });
 }
 
 export async function updateVendorConnectedOrder(
@@ -1942,6 +2300,9 @@ export async function updateVendorConnectedOrder(
 
   const previousStatus = order.status;
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  if (input.status === "delivered" && previousStatus !== "delivered") {
+    throw new Error("Only courier handover verification can complete a delivery.");
+  }
 
   if (typeof input.momoConfirmed === "boolean") {
     order.momoConfirmed = input.momoConfirmed;
@@ -2183,6 +2544,7 @@ export async function updateAdminOrder(
 
   const previousStatus = order.status;
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  const markDelivered = input.status === "delivered" && previousStatus !== "delivered";
   const accounts = await listRegisteredAccountsInternal();
   await syncCourierStateFromSupabase(db, accounts);
 
@@ -2192,7 +2554,7 @@ export async function updateAdminOrder(
       order.status = "placed";
     }
   }
-  if (input.status) {
+  if (input.status && !markDelivered) {
     order.status = input.status;
     if (input.status !== "locked") {
       order.failedHandoverAttempts = 0;
@@ -2213,6 +2575,21 @@ export async function updateAdminOrder(
         order.assignedCourierPhotoUrl = courier.profilePhotoUrl ?? null;
       }
     }
+  }
+  if (markDelivered) {
+    const caller = await getAccountFromToken(token);
+    if (!caller || caller.role !== "admin") {
+      throw new Error("Administrator authorization is required to complete an order.");
+    }
+    await completeDeliveredOrderForCourier(
+      db,
+      accounts,
+      order,
+      caller,
+      "Order marked delivered by Admin",
+      input.reason?.trim() || "Administrator verified order completion.",
+    );
+    return order;
   }
   order.updatedAt = new Date().toISOString();
 
@@ -2494,20 +2871,28 @@ export function addDispatchCourierPhone(
   return courier;
 }
 
-export function updateVendorSettlement(
+export async function updateVendorSettlement(
   token: string | null | undefined,
   input: {
     vendorId: string;
     status: VendorBillingSettlement["status"];
     note?: string;
   },
-): Record<string, VendorBillingSettlement> {
+): Promise<Record<string, VendorBillingSettlement>> {
   requireAdmin(token);
   const db = readOpsDb();
+  const note = input.note?.trim() || `Marked ${input.status.toUpperCase()} by coordinator`;
+  if (hasSupabaseAdminConfig()) {
+    await setVendorSettlementStatus({
+      vendorId: input.vendorId,
+      status: input.status,
+      note,
+    });
+  }
   db.vendorSettlements[input.vendorId] = {
     vendorId: input.vendorId,
     status: input.status,
-    note: input.note?.trim() || `Marked ${input.status.toUpperCase()} by coordinator`,
+    note,
     updatedAt: new Date().toISOString(),
   };
   if (input.status === "paused") {
@@ -2659,7 +3044,7 @@ function buildVendorRowFromAccount(account: AccountProfile, status?: string): Ve
     billing_status: "active",
     rating: 5.0,
     review_count: 0,
-    commission_bps: 1000,
+    commission_bps: 800,
     updated_at: account.updatedAt,
   };
 }
@@ -3624,6 +4009,50 @@ export async function submitCourierIdentityVerification(
   writeOpsDb(db);
   await notifyAdminOfPendingCourier(caller.account);
   return { ok: true, livenessStatus: "submitted" };
+}
+
+export async function beginCourierBondPayment(
+  token: string | null | undefined,
+  input: { amountPesewas: number },
+): Promise<{ reference: string; checkoutUrl: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to pay the refundable security bond.");
+  }
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+    throw new Error("Enter a valid bond amount.");
+  }
+  return createKorapayCheckout({
+    accountId: caller.account.id,
+    amountPesewas,
+    customerEmail: caller.account.email ?? "",
+    customerName: caller.account.fullName || "ChopGate Courier",
+    purpose: "courier_bond",
+    returnPath: "/courier",
+  });
+}
+
+export async function beginCourierCreditTopup(
+  token: string | null | undefined,
+  input: { amountPesewas: number },
+): Promise<{ reference: string; checkoutUrl: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to top up Courier Credit.");
+  }
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas < 1000) {
+    throw new Error("Courier Credit top-ups start at GH¢10.00.");
+  }
+  return createKorapayCheckout({
+    accountId: caller.account.id,
+    amountPesewas,
+    customerEmail: caller.account.email ?? "",
+    customerName: caller.account.fullName || "ChopGate Courier",
+    purpose: "courier_credit_topup",
+    returnPath: "/courier",
+  });
 }
 
 export async function submitCourierBondDeposit(

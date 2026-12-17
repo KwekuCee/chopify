@@ -20,6 +20,7 @@ import { Route as OrdersRouteImport } from './routes/orders'
 import { Route as RiderRouteImport } from './routes/rider'
 import { Route as VendorRouteImport } from './routes/vendor'
 import { Route as VendorsVendorIdRouteImport } from './routes/vendors.$vendorId'
+import { Route as ApiKorapayWebhookRouteImport } from './routes/api.korapay.webhook'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -76,6 +77,11 @@ const VendorsVendorIdRoute = VendorsVendorIdRouteImport.update({
   path: '/vendors/$vendorId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiKorapayWebhookRoute = ApiKorapayWebhookRouteImport.update({
+  id: '/api/korapay/webhook',
+  path: '/api/korapay/webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -89,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/rider': typeof RiderRoute
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
+  '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/rider': typeof RiderRoute
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
+  '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -116,6 +124,7 @@ export interface FileRoutesById {
   '/rider': typeof RiderRoute
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
+  '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -131,6 +140,7 @@ export interface FileRouteTypes {
     | '/rider'
     | '/vendor'
     | '/vendors/$vendorId'
+    | '/api/korapay/webhook'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -144,6 +154,7 @@ export interface FileRouteTypes {
     | '/rider'
     | '/vendor'
     | '/vendors/$vendorId'
+    | '/api/korapay/webhook'
   id:
     | '__root__'
     | '/'
@@ -157,6 +168,7 @@ export interface FileRouteTypes {
     | '/rider'
     | '/vendor'
     | '/vendors/$vendorId'
+    | '/api/korapay/webhook'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -171,6 +183,7 @@ export interface RootRouteChildren {
   RiderRoute: typeof RiderRoute
   VendorRoute: typeof VendorRoute
   VendorsVendorIdRoute: typeof VendorsVendorIdRoute
+  ApiKorapayWebhookRoute: typeof ApiKorapayWebhookRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -252,6 +265,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VendorsVendorIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/korapay/webhook': {
+      id: '/api/korapay/webhook'
+      path: '/api/korapay/webhook'
+      fullPath: '/api/korapay/webhook'
+      preLoaderRoute: typeof ApiKorapayWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -267,6 +287,7 @@ const rootRouteChildren: RootRouteChildren = {
   RiderRoute: RiderRoute,
   VendorRoute: VendorRoute,
   VendorsVendorIdRoute: VendorsVendorIdRoute,
+  ApiKorapayWebhookRoute: ApiKorapayWebhookRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

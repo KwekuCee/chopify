@@ -34,7 +34,11 @@ import {
   outsideBreakDeliveryFeePesewas,
   type DeliveryWindow,
 } from "@/lib/money";
-import { getPublicOpsConfigFn, placeConnectedOrderAndNotifyFn } from "@/lib/ops.functions";
+import {
+  getPublicOpsConfigFn,
+  placeConnectedOrderAndNotifyFn,
+  submitCustomerMomoReferenceFn,
+} from "@/lib/ops.functions";
 import type { SmsDispatchAlert } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -106,7 +110,8 @@ function Checkout() {
   const [mode, setMode] = useState<"momo" | "cash">("momo");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
   const [smsDispatchInfo, setSmsDispatchInfo] = useState<SmsDispatchAlert | null>(null);
-  const [momoPaid, setMomoPaid] = useState(false);
+  const [momoReference, setMomoReference] = useState("");
+  const [momoReferenceSubmitted, setMomoReferenceSubmitted] = useState(false);
   const [consent, setConsent] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
@@ -223,6 +228,26 @@ function Checkout() {
       toast.error(error instanceof Error ? error.message : "Could not place order."),
   });
 
+  const momoReferenceMutation = useMutation({
+    mutationFn: async () => {
+      if (!order) throw new Error("Place the order before submitting a payment reference.");
+      return submitCustomerMomoReferenceFn({
+        data: { orderId: order.id, reference: momoReference },
+      });
+    },
+    onSuccess: ({ reference }) => {
+      setMomoReference(reference);
+      setMomoReferenceSubmitted(true);
+      toast.success("Payment reference sent to the vendor for confirmation.");
+      void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+      void qc.invalidateQueries({ queryKey: ["connected-orders"] });
+    },
+    onError: (error) =>
+      toast.error(
+        error instanceof Error ? error.message : "Could not submit the payment reference.",
+      ),
+  });
+
   if (order) {
     const totalPesewas = order.food_total_pesewas + order.delivery_fee_pesewas;
     const confirmedVendor =
@@ -268,14 +293,31 @@ function Checkout() {
               Send {money(order.food_total_pesewas)} with reference{" "}
               <strong>{order.order_number}</strong>.
             </p>
-            <button
-              className={momoPaid ? "primary-button" : "outline-button"}
-              onClick={() => {
-                setMomoPaid(true);
-                toast.success("Payment marked as sent. The vendor must confirm receipt.");
+            <label className="sr-only" htmlFor="momo-payment-reference">
+              MoMo transaction reference
+            </label>
+            <input
+              id="momo-payment-reference"
+              className="auth-text-input mt-2"
+              value={momoReference}
+              onChange={(event) => {
+                setMomoReference(event.target.value);
+                setMomoReferenceSubmitted(false);
               }}
+              placeholder="Enter your MoMo transaction reference"
+              maxLength={80}
+              disabled={momoReferenceSubmitted}
+            />
+            <button
+              className={momoReferenceSubmitted ? "primary-button" : "outline-button"}
+              disabled={momoReferenceSubmitted || momoReferenceMutation.isPending}
+              onClick={() => momoReferenceMutation.mutate()}
             >
-              {momoPaid ? "I have paid · Awaiting vendor confirmation" : "I have paid"}
+              {momoReferenceSubmitted
+                ? "Reference sent · Awaiting vendor confirmation"
+                : momoReferenceMutation.isPending
+                  ? "Sending reference…"
+                  : "Submit payment reference"}
             </button>
           </div>
         ) : null}

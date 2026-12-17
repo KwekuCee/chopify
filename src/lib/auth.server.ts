@@ -22,6 +22,7 @@ import type {
   VendorProfileData,
   WelcomeEmailResult,
 } from "./auth-types";
+import { AUTH_SESSION_TTL_SECONDS } from "./auth-types";
 import { formatSupabaseDbError, getSupabaseAdminClient } from "./supabase-admin.server";
 
 type StoredAccount = AccountProfile & {
@@ -1046,7 +1047,10 @@ function hashOtp(code: string, salt: string): string {
   return createHash("sha256").update(`${salt}:${code}`).digest("hex");
 }
 
-function signToken(claims: Omit<TokenClaims, "exp">, ttlMs = 12 * 60 * 60 * 1000): string {
+function signToken(
+  claims: Omit<TokenClaims, "exp">,
+  ttlMs = AUTH_SESSION_TTL_SECONDS * 1000,
+): string {
   const payload: TokenClaims = {
     ...claims,
     exp: Date.now() + ttlMs,
