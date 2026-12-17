@@ -117,3 +117,14 @@ export function buildCustomerOrderNotifications(
     };
   });
 }
+
+/** Category and text searches combine rather than replacing one another. */
+export function matchesDishSearch(
+  item: { name: string; category: string },
+  vendorName: string,
+  query = "",
+  category = "",
+): boolean {
+  return (!category || item.category === category) &&
+    `${item.name} ${vendorName} ${item.category}`.toLowerCase().includes(query.trim().toLowerCase());
+}

@@ -3,6 +3,7 @@ import {
   buildCustomerOrderNotifications,
   formatShortUserName,
   getUserInitial,
+  matchesDishSearch,
 } from "@/lib/ui-helpers";
 import type { ConnectedOrder } from "@/lib/ops-types";
 
@@ -81,5 +82,16 @@ describe("Customer topbar & notification helpers", () => {
     expect(items[1]?.isActive).toBe(false);
     expect(items[2]?.title).toContain("Order CH-1003 placed");
     expect(items[2]?.isActive).toBe(true);
+  });
+});
+
+describe("Dish browsing", () => {
+  it("combines the selected category with case-insensitive dish or kitchen search", () => {
+    const dish = { name: "Jollof rice", category: "Rice" };
+    expect(matchesDishSearch(dish, "Ama Kitchen", " JOLLOF ", "Rice")).toBe(true);
+    expect(matchesDishSearch(dish, "Ama Kitchen", "ama", "Rice")).toBe(true);
+    expect(matchesDishSearch(dish, "Ama Kitchen", "jollof", "Soups")).toBe(false);
+    expect(matchesDishSearch(dish, "Ama Kitchen", "banku", "Rice")).toBe(false);
+    expect(matchesDishSearch(dish, "Ama Kitchen")).toBe(true);
   });
 });

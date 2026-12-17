@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import { MotionConfig, motion } from "framer-motion";
 import {
   Search,
   ArrowRight,
@@ -9,6 +9,9 @@ import {
   Utensils,
   ChevronRight,
   Navigation,
+  Plus,
+  SlidersHorizontal,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import {
@@ -30,6 +33,7 @@ import {
 import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
+import { matchesDishSearch } from "@/lib/ui-helpers";
 
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional(), category: z.string().optional() }),
@@ -111,14 +115,23 @@ function Home() {
     );
   });
 
-  const usual = openVendors.length
-    ? data.items.find((i) => i.available && openVendors.some((v) => v.id === i.vendor_id))
-    : undefined;
-  const usualVendor = usual ? openVendors.find((v) => v.id === usual.vendor_id) : undefined;
+  const todayDishes = openVendors.flatMap((vendor) =>
+    getVendorTodayItems(vendor.id).filter((item) => item.available).map((item) => ({ item, vendor })),
+  );
+  const categories = [...new Set(todayDishes.map(({ item }) => item.category))].filter(Boolean);
+  const selectedCategory = categories.includes(search.category ?? "") ? search.category ?? "" : "";
+  const matchingDishes = todayDishes.filter(({ item, vendor }) =>
+    matchesDishSearch(item, vendor.name, search.q, selectedCategory),
+  );
 
   return (
-    <div className="customer-layout customer-layout-single">
+    <MotionConfig reducedMotion="user">
+    <div className="customer-layout customer-layout-single cg-polished-home">
       <section className="home-content">
+        <div className="cg-welcome-row">
+          <div><span className="eyebrow">YOUR LUNCH BREAK, UPGRADED</span><h2>{firstName ? `Hi, ${firstName}. What's cooking?` : "A little craving. A lot of flavour."}</h2></div>
+          <span className="cg-welcome-note"><Utensils size={16} /> Local kitchens. Real flavour.</span>
+        </div>
         <form
           className="cg-standalone-search"
           onSubmit={(e) => {
@@ -147,6 +160,7 @@ function Home() {
               })
             }
           />
+          <a href={todayDishes.length ? "#dish-discovery" : "#kitchens"} className="cg-discovery-jump" aria-label="Browse dish categories"><SlidersHorizontal size={19} /></a>
           {search.q && /^#?ch-/i.test(search.q.trim()) && (
             <button type="submit" className="cg-hero-search-go">
               Track
@@ -189,6 +203,7 @@ function Home() {
               </div>
             </div>
 
+            <p className="cg-hero-description">Fresh Ghanaian favourites, straight from nearby kitchens. Make your lunch break the best part of your day.</p>
             <div className="cg-hero-actions">
               <motion.a
                 href="#kitchens"
@@ -227,6 +242,8 @@ function Home() {
               className="cg-hero-photo"
               alt="Ghanaian jollof rice with grilled chicken and golden plantain"
               fetchPriority="high"
+              width={1024}
+              height={1024}
             />
             <div className="cg-hero-media-scrim" />
             <div className="cg-hero-media-caption">
@@ -269,26 +286,38 @@ function Home() {
           </motion.section>
         )}
 
-        {usual && usualVendor && (
-          <section className="usual-section">
-            <div className="section-heading">
-              <h2>Your usual, one tap away</h2>
-              <span className="subtle-tag">A LITTLE INSPIRATION</span>
-            </div>
-            <div className="usual-card">
-              <img src={resolveDishImage(usual.image_key)} alt={usual.name} loading="lazy" />
-              <div>
-                <span className="usual-label">THE LUNCH-BREAK FAVOURITE</span>
-                <h3>{usual.name}</h3>
-                <p>
-                  {usualVendor.name} <span>·</span> {money(usual.price_pesewas)}
-                </p>
-              </div>
-              <button className="usual-button" onClick={() => add(usual)}>
-                Add to basket
-                <PlusIcon />
+        <div className="cg-lunch-perks" aria-label="Ordering benefits">
+          <span><Utensils size={16} /> Shop-price food</span>
+          <span><ShieldCheck size={16} /> No platform fee</span>
+          <span><Clock3 size={16} /> Scheduled lunch drops</span>
+        </div>
+
+        {todayDishes.length > 0 && (
+          <section id="dish-discovery" className="cg-dish-discovery" aria-label="Discover lunch dishes">
+            <div className="cg-food-categories" aria-label="Dish categories">
+              <button type="button" aria-pressed={!selectedCategory} onClick={() => navigate({ to: ".", search: (prev) => ({ ...prev, category: undefined }), replace: true })}>
+                <span className="cg-category-photo"><Utensils size={28} /></span><strong>All dishes</strong>
               </button>
+              {categories.map((category) => {
+                const sample = todayDishes.find(({ item }) => item.category === category);
+                return <button key={category} type="button" aria-pressed={selectedCategory === category} onClick={() => navigate({ to: ".", search: (prev) => ({ ...prev, category }), replace: true })}>
+                  <span className="cg-category-photo"><img src={resolveDishImage(sample?.item.image_key)} alt="" width={72} height={72} loading="lazy" /></span><strong>{category}</strong>
+                </button>;
+              })}
             </div>
+            <div className="section-heading"><div><span className="eyebrow">FIND YOUR NEXT FAVOURITE</span><h2>{selectedCategory || "On the menu today"}</h2><p>Made by local kitchens. Priced just like in the shop.</p></div><span className="subtle-tag" role="status">{matchingDishes.length} dishes</span></div>
+            <div className="cg-dish-grid">
+              {matchingDishes.slice(0, 8).map(({ item, vendor }) => (
+                <article className="cg-dish-card" key={item.id}>
+                  <Link to="/vendors/$vendorId" params={{ vendorId: vendor.id }} className="cg-dish-image-link" aria-label={`View ${item.name} at ${vendor.name}`}>
+                    <img src={resolveDishImage(item.image_key)} alt={item.name} width={400} height={300} loading="lazy" />
+                    <span className="cg-dish-badge">{item.category}</span>
+                  </Link>
+                  <div className="cg-dish-card-body"><h3>{item.name}</h3><p>{vendor.name}</p><div className="cg-dish-card-bottom"><strong>{money(item.price_pesewas)}</strong><button type="button" onClick={() => add(item)} aria-label={`Add ${item.name} to basket`}><Plus size={19} /></button></div></div>
+                </article>
+              ))}
+            </div>
+            {matchingDishes.length === 0 && <div className="empty-results"><Search size={24} /><h3>No dishes match this craving.</h3><button type="button" className="text-button" onClick={() => navigate({ to: ".", search: {}, replace: true })}>Clear dish filters</button></div>}
           </section>
         )}
 
@@ -388,9 +417,7 @@ function Home() {
         </section>
       </section>
     </div>
+    </MotionConfig>
   );
 }
 
-function PlusIcon() {
-  return <span className="plus-icon">+</span>;
-}

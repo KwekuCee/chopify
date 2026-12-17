@@ -35,13 +35,13 @@ export type TrackingOrderView = {
   handoverCode: string;
   status: string;
   createdAt: string;
-  updatedAt?: string;
-  deliveryType?: "handover_point" | "office";
-  deliveryWindow?: "break" | "outside_break";
-  requestedDeliveryTime?: string;
-  assignedCourierName?: string | null;
-  assignedCourierPhone?: string | null;
-  assignedCourierPhotoUrl?: string | null;
+  updatedAt?: string | undefined;
+  deliveryType?: "handover_point" | "office" | undefined;
+  deliveryWindow?: "break" | "outside_break" | undefined;
+  requestedDeliveryTime?: string | undefined;
+  assignedCourierName?: string | null | undefined;
+  assignedCourierPhone?: string | null | undefined;
+  assignedCourierPhotoUrl?: string | null | undefined;
 };
 
 export type TrackingStageMeta = {
@@ -159,7 +159,7 @@ export function resolveOrderThumb(
   if (matchedItem?.image_key) {
     return resolveDishImage(matchedItem.image_key);
   }
-  return order.vendorId ? vendorImage(order.vendorId) : null;
+  return order.vendorId ? vendorImage(order.vendorId) ?? null : null;
 }
 
 export function buildTrackingTimeline(order: TrackingOrderView) {
@@ -257,7 +257,7 @@ export function ActiveDeliveryCard({
   onSelect,
 }: {
   order: TrackingOrderView;
-  catalogItems?: MenuItem[];
+  catalogItems?: MenuItem[] | undefined;
   selected?: boolean;
   onSelect?: () => void;
 }) {
@@ -327,7 +327,7 @@ export function LiveRouteMapView({
   catalogItems,
 }: {
   order: TrackingOrderView;
-  catalogItems?: MenuItem[];
+  catalogItems?: MenuItem[] | undefined;
 }) {
   const meta = getTrackingMeta(order.status);
   const thumb = resolveOrderThumb(order, catalogItems);

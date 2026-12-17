@@ -38,6 +38,11 @@ import {
 import { getPublicOpsConfigFn, placeConnectedOrderAndNotifyFn } from "@/lib/ops.functions";
 import type { SmsDispatchAlert } from "@/lib/ops-types";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const trackingItemsSchema = z.array(z.object({
+  id: z.string(), name: z.string(), quantity: z.number(), price_pesewas: z.number(),
+}));
 
 export const Route = createFileRoute("/checkout")({
   head: () =>
@@ -310,7 +315,7 @@ function Checkout() {
               orderNumber: order.order_number,
               vendorId: order.vendor_id,
               vendorName: confirmedVendor,
-              items: Array.isArray(order.items) ? order.items : [],
+              items: trackingItemsSchema.safeParse(order.items).data ?? [],
               foodTotalPesewas: order.food_total_pesewas,
               deliveryFeePesewas: order.delivery_fee_pesewas,
               paymentMode: order.payment_mode,
