@@ -378,6 +378,30 @@ function VendorPortal() {
     refetchInterval: 5_000,
   });
 
+  useEffect(() => {
+    if (!isSignedInVendor || !vendorId) return;
+    const channel = supabase
+      .channel(`vendor-order-events:${vendorId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "chopgate_order_events",
+          filter: `vendor_id=eq.${vendorId}`,
+        },
+        () => {
+          void queryClient.invalidateQueries({
+            queryKey: ["vendor-portal-data", vendorId],
+          });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [isSignedInVendor, vendorId, queryClient]);
+
   const triggerVendorChime = async () => {
     const res = await playLoudOrderAlertChime(audioCtxRef.current);
     if (res.ctx) {
@@ -1792,6 +1816,8 @@ function VendorPortal() {
                     src={newItemImageUrl}
                     alt="Uploaded dish preview"
                     className="h-10 w-10 rounded-md object-cover border border-border"
+                    loading="lazy"
+                    decoding="async"
                   />
                   <button
                     type="button"
@@ -1924,6 +1950,8 @@ function VendorPortal() {
                       src={resolveDishImage(item.image_key)}
                       alt={item.name}
                       className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
+                      loading="lazy"
+                      decoding="async"
                     />
                     <div className="min-w-0">
                       <h3>{item.name}</h3>

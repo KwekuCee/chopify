@@ -23,7 +23,6 @@ import {
   pageHead,
   type PreviewOrder,
 } from "@/lib/catalog";
-import { supabase } from "@/lib/supabase-client";
 import { canPayCash, DELIVERY_FEE_PESEWAS, foodSubtotal, money } from "@/lib/money";
 import { getPublicOpsConfigFn, placeConnectedOrderAndNotifyFn } from "@/lib/ops.functions";
 import type { SmsDispatchAlert } from "@/lib/ops-types";
@@ -117,18 +116,6 @@ function Checkout() {
         }
       }
 
-      let previewOrder: PreviewOrder | null = null;
-      if (user) {
-        const { data, error } = await supabase.rpc("place_preview_order", {
-          p_items: cart.map((i) => ({ id: i.id, quantity: i.quantity })),
-          p_notes: notes,
-          p_payment_mode: mode,
-        });
-        if (!error && data) {
-          previewOrder = data;
-        }
-      }
-
       const connectedRes = await placeConnectedOrderAndNotifyFn({
         data: {
           vendorId,
@@ -146,32 +133,24 @@ function Checkout() {
           officeAddress: deliveryType === "office" ? officeAddress.trim() : "",
           deliveryContactPhone: deliveryContactPhone.trim(),
           customerName: account?.fullName || user?.email || "Customer",
-          ...(previewOrder?.order_number ? { orderNumber: previewOrder.order_number } : {}),
-          ...(previewOrder?.handover_code ? { handoverCode: previewOrder.handover_code } : {}),
         },
       });
 
-      const resolvedOrder: PreviewOrder = previewOrder
-        ? {
-            ...previewOrder,
-            drop_point: connectedRes.order.dropPoint,
-            delivery_fee_pesewas: connectedRes.order.deliveryFeePesewas,
-          }
-        : {
-            id: connectedRes.order.id,
-            user_id: account?.id ?? "connected-customer",
-            vendor_id: connectedRes.order.vendorId,
-            order_number: connectedRes.order.orderNumber,
-            items: connectedRes.order.items,
-            food_total_pesewas: connectedRes.order.foodTotalPesewas,
-            delivery_fee_pesewas: connectedRes.order.deliveryFeePesewas,
-            payment_mode: connectedRes.order.paymentMode,
-            notes: connectedRes.order.notes,
-            drop_point: connectedRes.order.dropPoint,
-            handover_code: connectedRes.order.handoverCode,
-            status: connectedRes.order.status,
-            created_at: connectedRes.order.createdAt,
-          };
+      const resolvedOrder: PreviewOrder = {
+        id: connectedRes.order.id,
+        user_id: account?.id ?? "connected-customer",
+        vendor_id: connectedRes.order.vendorId,
+        order_number: connectedRes.order.orderNumber,
+        items: connectedRes.order.items,
+        food_total_pesewas: connectedRes.order.foodTotalPesewas,
+        delivery_fee_pesewas: connectedRes.order.deliveryFeePesewas,
+        payment_mode: connectedRes.order.paymentMode,
+        notes: connectedRes.order.notes,
+        drop_point: connectedRes.order.dropPoint,
+        handover_code: connectedRes.order.handoverCode,
+        status: connectedRes.order.status,
+        created_at: connectedRes.order.createdAt,
+      };
 
       return {
         order: resolvedOrder,
@@ -187,9 +166,12 @@ function Checkout() {
       void qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
-      toast.success(
-        `Order ${placedOrder.order_number} placed! ${smsAlert.recipientCount} registered courier(s) alerted.`,
-      );
+      toast.success(`Order ${placedOrder.order_number} placed. The kitchen has been notified.`);
+      if (smsAlert.channel !== "notify") {
+        toast.warning(
+          `Kitchen SMS delivery could not be confirmed: ${smsAlert.providerMessage || "Check the SMS configuration."}`,
+        );
+      }
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "Could not place order."),
@@ -204,20 +186,21 @@ function Checkout() {
         <span className="confirmation-icon">
           <CheckCircle2 size={42} />
         </span>
-        <span className="eyebrow">ORDER DISPATCHED &amp; SAVED</span>
+        <span className="eyebrow">ORDER SAVED · KITCHEN NOTIFIED</span>
         <h1>Your lunch order is placed.</h1>
         <p>
-          Your order is now visible to the vendor, admin operations, and all registered couriers on
-          the dispatch network.
+          The kitchen has received your order. Eligible couriers are alerted when it is marked ready
+          for pickup.
         </p>
 
         {smsDispatchInfo && (
           <div className="checkout-info w-full max-w-xl text-left">
             <BellRing size={19} />
             <span>
-              <strong>Courier SMS Alert Sent:</strong> {smsDispatchInfo.recipientCount} registered
-              courier mobile{smsDispatchInfo.recipientCount === 1 ? "" : "s"} notified via{" "}
-              {smsDispatchInfo.channel === "notify" ? "Notify Bulk SMS" : "Dispatch Alert Queue"}.
+              <strong>Kitchen SMS:</strong>{" "}
+              {smsDispatchInfo.channel === "notify"
+                ? `Sent to the kitchen SMS provider for ${smsDispatchInfo.recipientCount} number(s).`
+                : `Delivery could not be confirmed. ${smsDispatchInfo.providerMessage || "Check the SMS configuration."}`}
             </span>
           </div>
         )}

@@ -55,6 +55,7 @@ export type ConnectedOrder = {
   orderNumber: string;
   vendorId: string;
   vendorName: string;
+  customerAccountId?: string | null;
   customerName: string;
   customerPhone: string;
   deliveryType: "handover_point" | "office";

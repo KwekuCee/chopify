@@ -23,11 +23,16 @@ Deploy with Vercel and set the variables from `.env.example` in the Vercel
 project settings. Use the direct Supabase project URL and keys. Set
 `DATABASE_URL` only when running Drizzle migrations.
 
-To prepare Supabase for courier verification and probation, run
-`supabase/courier-security-upgrade.sql` in the Supabase SQL Editor after the
-base operations schema has been installed.
+In the Supabase SQL Editor, apply the database scripts in this order:
 
-The courier security upgrade adds Supabase schema and access policies, but the
-existing operations registry still writes most courier and dispatch state to
-`.data`. That filesystem is not durable across Vercel function instances;
-move that state to Supabase before relying on it for live operations.
+1. `supabase_ops_schema.sql`
+2. `supabase/courier-security-upgrade.sql`
+3. `supabase/operations-reliability-upgrade.sql`
+
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel for server-side
+live-order and courier-state persistence. Keep the service-role key server-only;
+the browser must use the publishable key. Configure the mNotify variables in
+`.env.example` to send SMS. Realtime order events update connected vendor and
+courier dashboards promptly, with short polling as a fallback. SMS submission
+is initiated at order placement or kitchen-ready transitions, but actual SMS
+delivery time depends on mNotify and the mobile network.

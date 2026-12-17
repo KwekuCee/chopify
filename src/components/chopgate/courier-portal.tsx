@@ -138,8 +138,32 @@ export function CourierPortal() {
   const { data: courierData } = useQuery({
     queryKey: ["courier-portal-data", account?.id ?? "guest"],
     queryFn: () => getCourierPortalDataFn(),
-    refetchInterval: isCourierAccount ? 8_000 : false,
+    refetchInterval: isCourierAccount ? 5_000 : false,
   });
+
+  useEffect(() => {
+    if (!isCourierAccount || !account?.id) return;
+    const channel = supabase
+      .channel(`courier-order-events:${account.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "chopgate_order_events",
+          filter: "event_type=eq.ready_for_delivery",
+        },
+        () => {
+          void queryClient.invalidateQueries({
+            queryKey: ["courier-portal-data", account.id],
+          });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [isCourierAccount, account?.id, queryClient]);
 
   useEffect(() => {
     const alerts = courierData?.smsAlerts ?? [];
@@ -263,6 +287,7 @@ export function CourierPortal() {
 
   const unclaimedConnectedOrders = connectedRunOrders.filter(
     (o) =>
+      o.liveStatus === "ready" &&
       !o.assignedCourierId &&
       o.state === "pending" &&
       (!isCourierAccount || probationGraduated || o.deliveryType !== "office"),
@@ -270,12 +295,12 @@ export function CourierPortal() {
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
   const visibleRunOrders = runOrders.filter((o) => {
-    if (runFilter === "alerts") return !o.assignedCourierId;
+    if (runFilter === "alerts") return o.liveStatus === "ready" && !o.assignedCourierId;
     if (runFilter === "mine") {
       return o.state === "pending" && o.assignedCourierId === account?.id;
     }
     if (runFilter === "delivered") return o.state === "delivered";
-    return true;
+    return Boolean(o.assignedCourierId) || o.liveStatus === "ready";
   });
 
   const reservedPesewas = riderRunServiceCharge(pendingOrders.length);

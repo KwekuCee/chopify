@@ -338,6 +338,10 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
       deliveryType: "office",
       officeAddress: "Job 600, 4th Floor",
     });
+    await updateVendorConnectedOrder(vendorSession.token, {
+      orderId: officeOrder.order.id,
+      status: "ready",
+    });
     await expect(claimCourierOrder(courierTempA.token, officeOrder.order.id)).rejects.toThrow(
       "verified gate handovers before claiming office deliveries",
     );
@@ -391,9 +395,20 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     const activePortalA = await getCourierPortalData(courierTempA.token);
     expect(activePortalA.courierStatus).toBe("active");
     expect(activePortalA.orders.some((o) => o.id === placed.order.id)).toBe(true);
+    expect(activePortalA.orders.some((o) => o.id === officeOrder.order.id)).toBe(false);
+    const availableOrder = activePortalA.orders.find((o) => o.id === placed.order.id)!;
+    expect(availableOrder.handoverCode).toBe("");
+    expect(availableOrder.customerPhone).toBe("");
+    expect(availableOrder.dropPoint).toBe("Gate handover");
+    expect(readySmsBatch[0]!.message).not.toContain(cPhone);
+    expect(readySmsBatch[0]!.message).not.toContain("Job 600");
 
     const claimed = await claimCourierOrder(courierTempA.token, placed.order.id);
     expect(claimed.assignedCourierId).toBe(courierTempA.account!.id);
     expect(claimed.status).toBe("picked_up");
+    const assignedOrder = (await getCourierPortalData(courierTempA.token)).orders.find(
+      (o) => o.id === placed.order.id,
+    );
+    expect(assignedOrder?.handoverCode).toBe(placed.order.handoverCode);
   });
 });

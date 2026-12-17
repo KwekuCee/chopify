@@ -81,7 +81,7 @@ function Home() {
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: Boolean(user || account),
     queryFn: () => getMyConnectedOrdersFn(),
-    refetchInterval: 15_000,
+    refetchInterval: 5_000,
   });
 
   const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
@@ -203,6 +203,7 @@ function Home() {
               className="banner-photo"
               alt="Ghanaian jollof rice with grilled chicken and golden plantain"
               fetchPriority="high"
+              decoding="async"
             />
             <div className="photo-caption">
               <span className="caption-icon">

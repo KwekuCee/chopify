@@ -40,7 +40,12 @@ export function Basket({ checkout = false }: { checkout?: boolean }) {
           <div className="cart-lines">
             {cart.map((line) => (
               <div className="cart-line" key={line.id}>
-                <img src={resolveDishImage(line.image_key)} alt="" />
+                <img
+                  src={resolveDishImage(line.image_key)}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
                 <div>
                   <strong>{line.name}</strong>
                   <small>{money(line.price_pesewas)}</small>

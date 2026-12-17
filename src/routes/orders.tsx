@@ -82,7 +82,7 @@ function Orders() {
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: Boolean(user || account),
     queryFn: () => getMyConnectedOrdersFn(),
-    refetchInterval: 10_000,
+    refetchInterval: 5_000,
   });
   const { data, error, isLoading } = useQuery({
     queryKey: ["orders", user?.id],

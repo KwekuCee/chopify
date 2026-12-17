@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabase as publicSupabase } from "@/lib/supabase-client";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database, Json } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
   getAccountFromToken,
@@ -25,7 +25,7 @@ import {
   type VendorMenuMode,
   type WeekdayKey,
 } from "./catalog";
-import { getSupabaseAdminClient } from "./supabase-admin.server";
+import { getSupabaseAdminClient, isSupabaseMissingTableError } from "./supabase-admin.server";
 import type {
   AdminDashboardData,
   AdminFinanceSummary,
@@ -52,6 +52,7 @@ import type {
 
 type VendorRow = Database["public"]["Tables"]["vendors"]["Row"];
 type MenuItemRow = Database["public"]["Tables"]["menu_items"]["Row"];
+type JsonObject = { [key: string]: Json | undefined };
 type MenuItemOverride = {
   available?: boolean;
   price_pesewas?: number;
@@ -259,6 +260,229 @@ function writeOpsDb(db: OpsDatabase): void {
   } catch {
     // Ignore filesystem persistence failure in read-only runtimes
   }
+}
+
+function getPersistentOperationsClient() {
+  const client = getSupabaseAdminClient();
+  if (!client && (process.env["NODE_ENV"] === "production" || process.env["VERCEL"] === "1")) {
+    throw new Error(
+      "Live operations require SUPABASE_URL and the server-only SUPABASE_SERVICE_ROLE_KEY.",
+    );
+  }
+  return client;
+}
+
+function serializeOrder(order: ConnectedOrder): JsonObject {
+  return JSON.parse(JSON.stringify(order)) as JsonObject;
+}
+
+function isConnectedOrder(value: unknown): value is ConnectedOrder {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const order = value as Record<string, unknown>;
+  return (
+    typeof order["id"] === "string" &&
+    typeof order["orderNumber"] === "string" &&
+    typeof order["vendorId"] === "string" &&
+    typeof order["customerName"] === "string" &&
+    Array.isArray(order["items"]) &&
+    typeof order["foodTotalPesewas"] === "number" &&
+    typeof order["deliveryFeePesewas"] === "number" &&
+    typeof order["createdAt"] === "string"
+  );
+}
+
+function liveOrderPersistenceError(error: { code?: string; message?: string }): Error {
+  if (isSupabaseMissingTableError(error)) {
+    return new Error(
+      "Live-order storage is missing. Run supabase/operations-reliability-upgrade.sql in Supabase first.",
+    );
+  }
+  return new Error(error.message || "Could not persist live order state.");
+}
+
+function toLiveOrderRow(order: ConnectedOrder, emitEvents = true) {
+  return {
+    id: order.id,
+    order_number: order.orderNumber,
+    customer_account_id: order.customerAccountId ?? null,
+    customer_phone: order.customerPhone,
+    vendor_id: order.vendorId,
+    assigned_courier_id: order.assignedCourierId,
+    status: order.status,
+    order_data: serializeOrder(order),
+    emit_events: emitEvents,
+    created_at: order.createdAt,
+    updated_at: order.updatedAt ?? order.createdAt,
+  };
+}
+
+async function loadLiveOrders(db: OpsDatabase): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+
+  const { data, error } = await client
+    .from("chopgate_live_orders")
+    .select("id, order_data, updated_at")
+    .order("created_at", { ascending: false });
+  if (error) throw liveOrderPersistenceError(error);
+
+  if (data.length === 0 && db.orders.length > 0) {
+    const { error: importError } = await client.from("chopgate_live_orders").upsert(
+      db.orders.map((order) => toLiveOrderRow(order, false)),
+      {
+        onConflict: "id",
+        ignoreDuplicates: true,
+      },
+    );
+    if (importError) throw liveOrderPersistenceError(importError);
+  }
+
+  if (data.length === 0) return;
+  db.orders = data.map((row) => {
+    const parsed: unknown = JSON.parse(JSON.stringify(row.order_data));
+    if (!isConnectedOrder(parsed) || parsed.id !== row.id) {
+      throw new Error(`Stored live order ${row.id} has invalid order data.`);
+    }
+    return { ...parsed, updatedAt: row.updated_at };
+  });
+}
+
+async function insertLiveOrder(order: ConnectedOrder): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+  const { error } = await client.from("chopgate_live_orders").insert(toLiveOrderRow(order));
+  if (error) throw liveOrderPersistenceError(error);
+}
+
+async function updateLiveOrder(order: ConnectedOrder, expectedUpdatedAt: string): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+  const { data, error } = await client
+    .from("chopgate_live_orders")
+    .update(toLiveOrderRow(order))
+    .eq("id", order.id)
+    .eq("updated_at", expectedUpdatedAt)
+    .select("id")
+    .maybeSingle();
+  if (error) throw liveOrderPersistenceError(error);
+  if (!data) {
+    throw new Error("This order was updated elsewhere. Refresh the page and try again.");
+  }
+}
+
+const courierBondStatuses = new Set<CourierSecurityBondStatus>([
+  "unpaid",
+  "pending_review",
+  "posted",
+  "slashed",
+  "refunded",
+]);
+
+async function syncCourierStateFromSupabase(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  accountIds?: string[],
+): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+  const courierIds = (
+    accountIds ?? accounts.filter((a) => a.role === "courier").map((a) => a.id)
+  ).filter(Boolean);
+  if (!courierIds.length) return;
+
+  const { data, error } = await client.from("couriers").select("*").in("account_id", courierIds);
+  if (error) {
+    if (isSupabaseMissingTableError(error)) {
+      throw new Error("Courier state storage is missing. Run supabase_ops_schema.sql first.");
+    }
+    throw new Error(error.message || "Could not load persisted courier approval state.");
+  }
+
+  for (const courier of data) {
+    if (!courier.account_id) continue;
+    db.partnerStatuses[courier.account_id] = toCourierStatus(courier.status, "pending");
+    const existing = db.courierSecurity[courier.account_id];
+    db.courierSecurity[courier.account_id] = {
+      livenessStatus:
+        courier.liveness_status === "submitted" ||
+        courier.liveness_status === "verified" ||
+        courier.liveness_status === "rejected"
+          ? courier.liveness_status
+          : (existing?.livenessStatus ?? "not_submitted"),
+      securityBondPesewas: courier.security_bond_pesewas ?? existing?.securityBondPesewas ?? 0,
+      securityBondStatus: courierBondStatuses.has(
+        courier.security_bond_status as CourierSecurityBondStatus,
+      )
+        ? (courier.security_bond_status as CourierSecurityBondStatus)
+        : (existing?.securityBondStatus ?? "unpaid"),
+      securityBondReference:
+        courier.security_bond_reference ?? existing?.securityBondReference ?? "",
+      probationCompletedDrops:
+        courier.probation_completed_drops ?? existing?.probationCompletedDrops ?? 0,
+      probationLimitDrops:
+        courier.probation_limit_drops ??
+        existing?.probationLimitDrops ??
+        db.settings.courierProbationDropsLimit,
+      probationGraduated: courier.probation_graduated ?? existing?.probationGraduated ?? false,
+    };
+  }
+}
+
+async function persistCourierState(
+  db: OpsDatabase,
+  courierId: string,
+  account: AccountProfile,
+): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+  const security = getCourierSecurityRecord(db, courierId);
+  const status = toCourierStatus(db.partnerStatuses[courierId], "pending");
+  const profile = account.courierProfile;
+  const payload = {
+    status,
+    liveness_status: security.livenessStatus,
+    security_bond_pesewas: security.securityBondPesewas,
+    security_bond_status: security.securityBondStatus,
+    security_bond_reference: security.securityBondReference,
+    probation_completed_drops: security.probationCompletedDrops,
+    probation_limit_drops: security.probationLimitDrops,
+    probation_graduated: security.probationGraduated,
+    full_name: account.fullName || "Registered Courier",
+    phone: account.phone,
+    email: account.email,
+    vehicle_type: profile?.vehicleType ?? "motorbike",
+    plate_number: profile?.plateNumber ?? "",
+    ghana_card_id: profile?.ghanaCardId ?? "",
+    momo_number: profile?.momoNumber ?? account.phone,
+    guarantor_name: profile?.guarantorName ?? "",
+    guarantor_phone: profile?.guarantorPhone ?? "",
+    preferred_zone: profile?.preferredZone ?? "Parliament House",
+    updated_at: new Date().toISOString(),
+  };
+  const { data: existing, error: lookupError } = await client
+    .from("couriers")
+    .select("id")
+    .eq("account_id", courierId)
+    .maybeSingle();
+  if (lookupError) {
+    if (isSupabaseMissingTableError(lookupError)) {
+      throw new Error("Courier state storage is missing. Run supabase_ops_schema.sql first.");
+    }
+    throw new Error(lookupError.message || "Could not check the courier record.");
+  }
+
+  if (existing) {
+    const { error } = await client.from("couriers").update(payload).eq("id", existing.id);
+    if (error) throw new Error(error.message || "Could not save courier approval state.");
+    return;
+  }
+
+  const { error } = await client.from("couriers").insert({
+    account_id: courierId,
+    ...payload,
+    credit_balance_pesewas: 0,
+  });
+  if (error) throw new Error(error.message || "Could not create persistent courier state.");
 }
 
 function appendAudit(
@@ -600,6 +824,7 @@ export async function placeConnectedOrderAndNotify(
   smsAlert: SmsDispatchAlert;
 }> {
   const db = readOpsDb();
+  await loadLiveOrders(db);
   if (db.settings.maintenanceMode) {
     throw new Error(db.settings.maintenanceBanner || "Platform is in scheduled maintenance.");
   }
@@ -614,6 +839,7 @@ export async function placeConnectedOrderAndNotify(
     getAccountFromToken(token),
     listRegisteredAccountsInternal(),
   ]);
+  await syncCourierStateFromSupabase(db, registeredAccounts);
   const customerName =
     caller?.account?.fullName?.trim() || input.customerName?.trim() || "Preview Customer";
 
@@ -734,6 +960,7 @@ export async function placeConnectedOrderAndNotify(
     orderNumber,
     vendorId: input.vendorId,
     vendorName,
+    customerAccountId: caller?.account?.id ?? null,
     customerName,
     customerPhone: normalizedContactPhone,
     deliveryType: input.deliveryType,
@@ -761,18 +988,15 @@ export async function placeConnectedOrderAndNotify(
     updatedAt: nowIso,
   };
 
+  await insertLiveOrder(order);
   db.orders.unshift(order);
 
-  // Alert only Admin-approved ("active") + Bonded couriers via mNotify BMS SMS
-  const activeCouriers = getMergedCouriers(db, registeredAccounts).filter((courier) =>
-    canReceiveCourierOrderAlert(db, courier, order),
-  );
-  const courierPhones = activeCouriers.map((c) => c.phone);
-  const contactPart = order.deliveryContactPhone ? ` Contact: ${order.deliveryContactPhone}.` : "";
-  const smsMessage = `Chopify Alert ${order.orderNumber}: New order at ${order.vendorName} -> ${order.dropPoint}.${contactPart} Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Wait for Ready alert to pick up.`;
+  const vendor = getMergedVendors(db, registeredAccounts).find((v) => v.id === order.vendorId);
+  const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
+  const smsMessage = `Chopify: New order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Total GH¢${(order.foodTotalPesewas / 100).toFixed(2)}. Open the Vendor Portal to accept and prepare.`;
 
   const smsRes = await sendNotifySmsBatch({
-    recipients: courierPhones,
+    recipients: vendor?.phone ? [vendor.phone] : [],
     message: smsMessage,
     senderId: db.settings.notifySenderId,
   });
@@ -780,7 +1004,7 @@ export async function placeConnectedOrderAndNotify(
   const smsAlert = buildSmsDispatchAlert({
     orderId: order.id,
     orderNumber: order.orderNumber,
-    title: `New Order · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"})`,
+    title: `New kitchen order · ${order.orderNumber}`,
     message: smsMessage,
     res: smsRes,
     createdAt: order.createdAt,
@@ -796,7 +1020,7 @@ export async function placeConnectedOrderAndNotify(
     customerName,
     order.orderNumber,
     `Order placed (${order.deliveryType === "office" ? "Office delivery" : "Handover point"})`,
-    `${order.dropPoint} · SMS alert dispatched to ${smsRes.recipientCount} approved courier(s) via ${smsRes.channel === "notify" ? "mNotify BMS" : "Preview Log"}.`,
+    `${order.dropPoint} · vendor SMS ${smsRes.channel === "notify" ? "sent" : "not confirmed"} (${smsRes.recipientCount} recipient(s)).`,
   );
 
   writeOpsDb(db);
@@ -809,11 +1033,13 @@ export async function getMyConnectedOrders(
   const caller = await getAccountFromToken(token);
   if (!caller) return [];
   const db = readOpsDb();
+  await loadLiveOrders(db);
   if (caller.role === "admin") return db.orders;
   const phone = caller.account?.phone;
-  const name = caller.account?.fullName;
   return db.orders.filter(
-    (o) => (phone && o.customerPhone === phone) || (name && o.customerName === name),
+    (o) =>
+      (caller.account?.id && o.customerAccountId === caller.account.id) ||
+      (!o.customerAccountId && phone && o.customerPhone === phone),
   );
 }
 
@@ -826,6 +1052,7 @@ export async function cancelCustomerConnectedOrder(
     throw new Error("Sign in to cancel your order.");
   }
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const order = db.orders.find(
     (o) =>
       (input.orderId && o.id === input.orderId) ||
@@ -835,8 +1062,10 @@ export async function cancelCustomerConnectedOrder(
 
   const isOwner =
     caller.role === "admin" ||
-    (caller.account?.phone && order.customerPhone === caller.account.phone) ||
-    (caller.account?.fullName && order.customerName === caller.account.fullName);
+    (caller.account?.id && order.customerAccountId === caller.account.id) ||
+    (!order.customerAccountId &&
+      caller.account?.phone &&
+      order.customerPhone === caller.account.phone);
   if (!isOwner) {
     throw new Error("You can only cancel your own orders.");
   }
@@ -844,6 +1073,7 @@ export async function cancelCustomerConnectedOrder(
     throw new Error("Orders already cooking or picked up cannot be cancelled here.");
   }
 
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   order.status = "cancelled";
   order.updatedAt = new Date().toISOString();
   appendAudit(
@@ -853,6 +1083,7 @@ export async function cancelCustomerConnectedOrder(
     "Order cancelled by customer",
     "Cancelled prior to kitchen preparation.",
   );
+  await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
   return order;
 }
@@ -870,6 +1101,7 @@ export async function rateCustomerConnectedOrder(
     throw new Error("Select a rating between 1 and 5 stars.");
   }
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const order = db.orders.find(
     (o) =>
       (input.orderId && o.id === input.orderId) ||
@@ -879,12 +1111,15 @@ export async function rateCustomerConnectedOrder(
 
   const isOwner =
     caller.role === "admin" ||
-    (caller.account?.phone && order.customerPhone === caller.account.phone) ||
-    (caller.account?.fullName && order.customerName === caller.account.fullName);
+    (caller.account?.id && order.customerAccountId === caller.account.id) ||
+    (!order.customerAccountId &&
+      caller.account?.phone &&
+      order.customerPhone === caller.account.phone);
   if (!isOwner) {
     throw new Error("You can only rate your own orders.");
   }
 
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   order.customerRating = stars;
   order.ratingComment = (input.comment ?? "").trim().slice(0, 200);
   order.updatedAt = new Date().toISOString();
@@ -895,6 +1130,7 @@ export async function rateCustomerConnectedOrder(
     `Customer rated ${stars}/5`,
     order.ratingComment || "Star rating submitted.",
   );
+  await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
   return order;
 }
@@ -1037,8 +1273,8 @@ export async function dispatchReadyForDeliverySmsToCouriers(
     vendor?.shopAddress && vendor.shopAddress !== "Location pending"
       ? ` (${vendor.shopAddress})`
       : "";
-  const contactPart = order.deliveryContactPhone ? ` Drop tel: ${order.deliveryContactPhone}.` : "";
-  const smsMessage = `Chopify READY FOR DELIVERY ${order.orderNumber}: Pick up at ${order.vendorName}${vendorLocation} -> Deliver to ${order.dropPoint}.${contactPart} Payout GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Open Courier Portal to accept now!`;
+  const dropType = order.deliveryType === "office" ? "Office drop" : "Gate handover";
+  const smsMessage = `Chopify READY FOR DELIVERY ${order.orderNumber}: Ready for pickup at ${order.vendorName}${vendorLocation}. ${dropType} · delivery fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}. Open Courier Portal to accept and view delivery details.`;
 
   const smsRes = await sendNotifySmsBatch({
     recipients: courierPhones,
@@ -1076,6 +1312,14 @@ export async function getCourierPortalData(
   const db = readOpsDb();
   const claims = verifySessionToken(token);
   const accounts = await listRegisteredAccountsInternal();
+  await Promise.all([
+    loadLiveOrders(db),
+    syncCourierStateFromSupabase(
+      db,
+      accounts,
+      claims?.role === "courier" ? [claims.sub] : undefined,
+    ),
+  ]);
   const isCourierOrAdmin = claims?.role === "courier" || claims?.role === "admin";
   const vendors = getMergedVendors(db, accounts);
   if (!isCourierOrAdmin) {
@@ -1134,6 +1378,38 @@ export async function getCourierPortalData(
     };
   }
 
+  const courierOrders =
+    claims.role === "admin"
+      ? db.orders
+      : db.orders
+          .filter(
+            (order) =>
+              order.assignedCourierId === claims.sub ||
+              (order.status === "ready" &&
+                !order.assignedCourierId &&
+                (courierSecurity?.probationGraduated || order.deliveryType !== "office")),
+          )
+          .map((order) =>
+            order.assignedCourierId === claims.sub
+              ? order
+              : {
+                  ...order,
+                  customerAccountId: null,
+                  customerName: "Customer",
+                  customerPhone: "",
+                  deliveryContactPhone: "",
+                  dropPoint: order.deliveryType === "office" ? "Office drop" : "Gate handover",
+                  officeAddress: "",
+                  handoverCode: "",
+                  notes: "",
+                },
+          );
+  const courierOrderIds = new Set(courierOrders.map((order) => order.id));
+  const courierSmsAlerts =
+    claims.role === "admin"
+      ? db.smsAlerts
+      : db.smsAlerts.filter((alert) => courierOrderIds.has(alert.orderId));
+
   return {
     authenticated: true,
     courierStatus,
@@ -1141,8 +1417,8 @@ export async function getCourierPortalData(
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors,
-    orders: db.orders,
-    smsAlerts: db.smsAlerts,
+    orders: courierOrders,
+    smsAlerts: courierSmsAlerts,
   };
 }
 
@@ -1156,11 +1432,16 @@ export async function claimCourierOrder(
   }
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
+  await loadLiveOrders(db);
+  await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
   assertCourierApproved(db, accounts, caller);
 
   const order = db.orders.find((o) => o.id === orderId);
   if (!order) throw new Error("Order not found.");
-  if (order.assignedCourierId && order.assignedCourierId !== (caller.account?.id ?? "admin")) {
+  if (order.status !== "ready") {
+    throw new Error("Orders can be claimed after the kitchen marks them ready for pickup.");
+  }
+  if (order.assignedCourierId) {
     throw new Error(`Already claimed by ${order.assignedCourierName || "another courier"}.`);
   }
 
@@ -1207,6 +1488,7 @@ export async function claimCourierOrder(
     }
   }
 
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   order.assignedCourierId = caller.account?.id ?? "admin";
   order.assignedCourierName = caller.account?.fullName || "Verified Courier";
   order.assignedCourierPhone = caller.account?.phone || "";
@@ -1222,6 +1504,7 @@ export async function claimCourierOrder(
     "Courier accepted delivery run",
     `Assigned to ${order.assignedCourierName} for ${order.dropPoint}.`,
   );
+  await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
   return order;
 }
@@ -1236,11 +1519,14 @@ export async function advanceCourierOrderStatus(
   }
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
+  await loadLiveOrders(db);
+  await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
   assertCourierApproved(db, accounts, caller);
 
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
 
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   order.status = input.status;
   order.updatedAt = new Date().toISOString();
   if (!order.assignedCourierId) {
@@ -1248,6 +1534,7 @@ export async function advanceCourierOrderStatus(
     order.assignedCourierName = caller.account?.fullName || "Verified Courier";
     order.assignedCourierPhone = caller.account?.phone || "";
   }
+  await updateLiveOrder(order, previousUpdatedAt);
 
   let customerSmsSent = false;
   if (input.status === "at_gate") {
@@ -1293,6 +1580,8 @@ export async function verifyCourierHandover(
   }
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
+  await loadLiveOrders(db);
+  await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
   assertCourierApproved(db, accounts, caller);
 
   const order = db.orders.find((o) => o.id === input.orderId);
@@ -1301,6 +1590,7 @@ export async function verifyCourierHandover(
     return { ok: false, locked: true, attemptsLeft: 0, order };
   }
 
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const cleanCode = input.code.replace(/\D/g, "");
   if (cleanCode === order.handoverCode) {
     const wasDelivered = order.status === "delivered";
@@ -1318,6 +1608,9 @@ export async function verifyCourierHandover(
         probationCompletedDrops: nextDrops,
         probationGraduated: sec.probationGraduated || graduatedNow,
       };
+      if (courierAcc) {
+        await persistCourierState(db, courierId, courierAcc);
+      }
       if (graduatedNow) {
         appendAudit(
           db,
@@ -1343,6 +1636,7 @@ export async function verifyCourierHandover(
       "Handover verified & delivered",
       `4-digit code verified at ${order.dropPoint}.`,
     );
+    await updateLiveOrder(order, previousUpdatedAt);
     writeOpsDb(db);
     return { ok: true, locked: false, attemptsLeft: 3, order };
   }
@@ -1360,6 +1654,7 @@ export async function verifyCourierHandover(
       "Coordinator alerted for manual customer verification.",
     );
   }
+  await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
   return {
     ok: false,
@@ -1376,8 +1671,9 @@ function findCustomerAccountForOrder(
   return accounts.find(
     (a) =>
       Boolean(a.email) &&
-      ((order.customerPhone && a.phone === order.customerPhone) ||
-        (order.customerName && a.fullName && a.fullName === order.customerName)),
+      (order.customerAccountId
+        ? a.id === order.customerAccountId
+        : Boolean(order.customerPhone && a.phone === order.customerPhone)),
   );
 }
 
@@ -1387,12 +1683,15 @@ export async function getVendorPortalData(
   const db = readOpsDb();
   const claims = verifySessionToken(token);
   const accounts = await listRegisteredAccountsInternal();
+  await loadLiveOrders(db);
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
   const orders = isVendorOrAdmin
-    ? db.orders.map((o) => ({
-        ...o,
-        customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
-      }))
+    ? db.orders
+        .filter((o) => claims?.role === "admin" || o.vendorId === claims.sub)
+        .map((o) => ({
+          ...o,
+          customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
+        }))
     : [];
   return {
     authenticated: isVendorOrAdmin,
@@ -1418,10 +1717,15 @@ export async function updateVendorConnectedOrder(
     throw new Error("Sign in as a Vendor to update kitchen orders.");
   }
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
+  if (caller.role === "vendor" && order.vendorId !== caller.account?.id) {
+    throw new Error("You can only update orders for your own kitchen.");
+  }
 
   const previousStatus = order.status;
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
 
   if (typeof input.momoConfirmed === "boolean") {
     order.momoConfirmed = input.momoConfirmed;
@@ -1449,8 +1753,11 @@ export async function updateVendorConnectedOrder(
         : `Kitchen status -> ${order.status}.`,
   );
 
+  await updateLiveOrder(order, previousUpdatedAt);
+
   if (previousStatus !== "ready" && order.status === "ready") {
     const accounts = await listRegisteredAccountsInternal();
+    await syncCourierStateFromSupabase(db, accounts);
     await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
   }
 
@@ -1486,6 +1793,7 @@ export async function getAdminDashboardData(
   requireAdmin(token);
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
+  await Promise.all([loadLiveOrders(db), syncCourierStateFromSupabase(db, accounts)]);
   const notifyStatus = getNotifyConfigStatus();
   return {
     settings: db.settings,
@@ -1653,11 +1961,14 @@ export async function updateAdminOrder(
 ): Promise<ConnectedOrder> {
   requireAdmin(token);
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
 
   const previousStatus = order.status;
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const accounts = await listRegisteredAccountsInternal();
+  await syncCourierStateFromSupabase(db, accounts);
 
   if (typeof input.momoConfirmed === "boolean") {
     order.momoConfirmed = input.momoConfirmed;
@@ -1695,6 +2006,8 @@ export async function updateAdminOrder(
     input.reason?.trim() || `Assigned courier: ${order.assignedCourierName ?? "Unassigned"}`,
   );
 
+  await updateLiveOrder(order, previousUpdatedAt);
+
   if (previousStatus !== "ready" && order.status === "ready") {
     await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
   }
@@ -1709,7 +2022,9 @@ export async function broadcastCourierSms(
 ): Promise<SmsDispatchAlert> {
   requireAdmin(token);
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const accounts = await listRegisteredAccountsInternal();
+  await syncCourierStateFromSupabase(db, accounts);
   const activeCouriers = getMergedCouriers(db, accounts).filter(
     (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
   );
@@ -1810,10 +2125,13 @@ export async function updatePartnerManagement(
 ): Promise<{ ok: true }> {
   requireAdmin(token);
   const db = readOpsDb();
+  const accounts = input.partnerKind === "courier" ? await listRegisteredAccountsInternal() : [];
+  if (input.partnerKind === "courier") {
+    await syncCourierStateFromSupabase(db, accounts);
+  }
   const previousStatus = db.partnerStatuses[input.partnerId];
+  const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
   if (input.partnerKind === "courier" && input.status === "active") {
-    const accounts = await listRegisteredAccountsInternal();
-    const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
     if (!courierAcc) throw new Error("Courier account was not found.");
     const security = getCourierSecurityRecord(db, input.partnerId);
     if (security.livenessStatus !== "verified") {
@@ -1840,23 +2158,14 @@ export async function updatePartnerManagement(
   }
 
   if (input.partnerKind === "courier" && input.status) {
-    const supabaseAdmin = getSupabaseAdminClient();
-    const mappedCourierStatus = input.status === "paused" ? "suspended" : input.status;
-    if (supabaseAdmin) {
-      await supabaseAdmin
-        .from("couriers")
-        .update({ status: mappedCourierStatus, updated_at: new Date().toISOString() })
-        .eq("account_id", input.partnerId);
-    }
-
     if (input.status === "active") {
-      const accounts = await listRegisteredAccountsInternal();
-      const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
       const sec = getCourierSecurityRecord(db, input.partnerId);
       db.courierSecurity[input.partnerId] = {
         ...sec,
         livenessStatus: sec.livenessStatus,
       };
+
+      if (courierAcc) await persistCourierState(db, input.partnerId, courierAcc);
 
       if (previousStatus !== "active") {
         const needsBond = !hasValidCourierBond(db, sec);
@@ -1879,6 +2188,8 @@ export async function updatePartnerManagement(
           });
         }
       }
+    } else if (courierAcc) {
+      await persistCourierState(db, input.partnerId, courierAcc);
     }
   }
 
@@ -2061,9 +2372,14 @@ export function resolveAdminIncident(
   return db.incidents;
 }
 
-export function resetDemoOrders(token: string | null | undefined): { ok: true } {
+export async function resetDemoOrders(token: string | null | undefined): Promise<{ ok: true }> {
   requireAdmin(token);
   const db = readOpsDb();
+  const client = getPersistentOperationsClient();
+  if (client) {
+    const { error } = await client.from("chopgate_live_orders").delete().neq("id", "");
+    if (error) throw liveOrderPersistenceError(error);
+  }
   db.orders = [];
   db.smsAlerts = [];
   db.incidents = [];
@@ -2783,6 +3099,7 @@ export async function submitCourierIdentityVerification(
   }
 
   const db = readOpsDb();
+  await syncCourierStateFromSupabase(db, [caller.account], [caller.account.id]);
   const sec = getCourierSecurityRecord(db, caller.account.id);
   if (sec.livenessStatus === "verified") {
     return { ok: true, livenessStatus: "verified" };
@@ -2794,6 +3111,7 @@ export async function submitCourierIdentityVerification(
     ...sec,
     livenessStatus: "submitted",
   };
+  await persistCourierState(db, caller.account.id, caller.account);
   appendAudit(
     db,
     caller.account.fullName || "Courier",
@@ -2825,6 +3143,7 @@ export async function submitCourierBondDeposit(
   }
 
   const db = readOpsDb();
+  await syncCourierStateFromSupabase(db, [caller.account], [caller.account.id]);
   const amountPesewas = Math.round(Number(input.amountPesewas));
   const required = db.settings.courierRequiredBondPesewas;
   if (!Number.isFinite(amountPesewas) || amountPesewas < required) {
@@ -2839,6 +3158,7 @@ export async function submitCourierBondDeposit(
     securityBondStatus: "pending_review",
     securityBondReference: reference,
   };
+  await persistCourierState(db, caller.account.id, caller.account);
 
   const entry: CourierBondEntry = {
     id: `bond-${randomUUID().slice(0, 8)}`,
@@ -2914,6 +3234,10 @@ export async function manageCourierSecurity(
   requireAdmin(token);
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
+  await Promise.all([
+    loadLiveOrders(db),
+    syncCourierStateFromSupabase(db, accounts, [input.courierId]),
+  ]);
   const courierAcc = accounts.find((a) => a.id === input.courierId && a.role === "courier");
   const extra = db.extraCouriers.find((c) => c.id === input.courierId);
   if (!courierAcc && !extra) {
@@ -3079,6 +3403,9 @@ export async function manageCourierSecurity(
   }
 
   db.courierSecurity[input.courierId] = nextSec;
+  if (courierAcc) {
+    await persistCourierState(db, input.courierId, courierAcc);
+  }
   writeOpsDb(db);
   return { ok: true };
 }

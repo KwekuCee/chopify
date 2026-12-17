@@ -272,8 +272,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </span>
               <h3>Instant SMS alerts</h3>
               <p>
-                New customer orders trigger an SMS dispatch alert directly to registered courier
-                phones.
+                Orders marked ready for pickup trigger an SMS alert to eligible registered couriers.
               </p>
               <button
                 type="button"
@@ -485,11 +484,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <Bike size={20} />
                 </span>
                 <span>
-                  <small>COURIER DISPATCH ZONE</small>
-                  <strong>
-                    {primaryHandoverLabel}{" "}
-                    <span>{allowOfficeDelivery ? "· + Office drops" : "· Gate drops"}</span>
-                  </strong>
+                  <small>COURIER ACCOUNT</small>
+                  <strong>{account?.fullName || user?.email || "Courier"}</strong>
                 </span>
               </div>
             </div>
@@ -500,10 +496,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <ChefHat size={20} />
                 </span>
                 <span>
-                  <small>VENDOR KITCHEN PORTAL</small>
+                  <small>VENDOR ACCOUNT</small>
                   <strong>
-                    {account?.vendorProfile?.shopName || "Partner Kitchens"}{" "}
-                    <span>· {publicOps?.settings.handoverLabel ?? "12:30 PM"} batch</span>
+                    {account?.vendorProfile?.shopName || account?.fullName || "Partner Kitchen"}
                   </strong>
                 </span>
               </div>
@@ -554,16 +549,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           )}
 
           <div className="topbar-actions">
-            <span className="pilot-tag">
-              <span />
-              {isAdminPath
-                ? "ADMIN 2FA"
-                : isCourierPath
-                  ? "COURIER DISPATCH"
-                  : isVendorPath
-                    ? "VENDOR KITCHEN"
-                    : "PILOT PREVIEW"}
-            </span>
+            {!isCourierPath && !isVendorPath && (
+              <span className="pilot-tag">
+                <span />
+                {isAdminPath ? "ADMIN 2FA" : "PILOT PREVIEW"}
+              </span>
+            )}
             {isCustomerPath && (
               <Link
                 to="/checkout"
@@ -574,30 +565,38 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {cart.length > 0 && <span>{basketCount}</span>}
               </Link>
             )}
+            {(isCourierPath || isVendorPath) && (account || user) && (
+              <>
+                <button
+                  type="button"
+                  className="topbar-icon-button"
+                  aria-label={isCourierPath ? "Open courier alerts" : "Open vendor orders"}
+                  title={isCourierPath ? "Courier alerts" : "Vendor orders"}
+                  onClick={() => (isCourierPath ? setCourierTab("runs") : setVendorTab("orders"))}
+                >
+                  <BellRing size={19} />
+                </button>
+                <button
+                  type="button"
+                  className="topbar-icon-button"
+                  aria-label="Sign out"
+                  title="Sign out"
+                  onClick={async () => {
+                    await signOutSession();
+                    toast.success(`Signed out of ${isCourierPath ? "courier" : "vendor"} portal.`);
+                    await navigate({ to: "/", replace: true });
+                  }}
+                >
+                  <LogOut size={18} />
+                </button>
+              </>
+            )}
             {isAdminPath ? (
               <span className="avatar" aria-label="Admin signed in">
                 A
               </span>
             ) : account || user ? (
-              isCourierPath ? (
-                <button
-                  type="button"
-                  className="avatar"
-                  aria-label="Courier profile"
-                  onClick={() => setCourierTab("profile")}
-                >
-                  {signedInInitial}
-                </button>
-              ) : isVendorPath ? (
-                <button
-                  type="button"
-                  className="avatar"
-                  aria-label="Vendor profile"
-                  onClick={() => setVendorTab("profile")}
-                >
-                  {signedInInitial}
-                </button>
-              ) : (
+              isCourierPath ? null : isVendorPath ? null : (
                 <Link to="/account" className="avatar" aria-label="Your account">
                   {signedInInitial}
                 </Link>

@@ -76,7 +76,12 @@ function Menu() {
           All kitchens
         </Link>
         <div className="menu-cover">
-          <img src={vendorImage(vendor.id)} alt={`Lunch from ${vendor.name}`} />
+          <img
+            src={vendorImage(vendor.id)}
+            alt={`Lunch from ${vendor.name}`}
+            fetchPriority="high"
+            decoding="async"
+          />
           <span className="vendor-open">
             <span />
             Open for lunch
@@ -125,7 +130,12 @@ function Menu() {
           ) : (
             visibleItems.map((item) => (
               <article className="menu-item" key={item.id}>
-                <img src={resolveDishImage(item.image_key)} alt={item.name} loading="lazy" />
+                <img
+                  src={resolveDishImage(item.image_key)}
+                  alt={item.name}
+                  loading="lazy"
+                  decoding="async"
+                />
                 <div>
                   <span className="eyebrow">{item.category}</span>
                   <h3>{item.name}</h3>

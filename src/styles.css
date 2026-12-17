@@ -430,6 +430,21 @@ p {
   padding: 2px 5px;
   border-radius: 50%;
 }
+.topbar-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.topbar-icon-button:hover {
+  background: var(--secondary);
+  color: var(--primary);
+}
 .avatar {
   background: var(--secondary);
   color: var(--primary);
@@ -2773,7 +2788,11 @@ p {
   border: 1px solid color-mix(in oklch, var(--dashboard-hero-foreground) 10%, transparent);
   border-radius: 22px;
   background:
-    radial-gradient(circle at 88% 12%, color-mix(in oklch, var(--dashboard-gold) 22%, transparent), transparent 32%),
+    radial-gradient(
+      circle at 88% 12%,
+      color-mix(in oklch, var(--dashboard-gold) 22%, transparent),
+      transparent 32%
+    ),
     linear-gradient(125deg, var(--dashboard-ink), var(--dashboard-ink-soft));
   color: var(--dashboard-hero-foreground);
   box-shadow: var(--shadow-dashboard);
@@ -3015,7 +3034,11 @@ p {
 .dashboard-page .ops-order {
   border-color: var(--dashboard-line);
   border-radius: 16px;
-  background: linear-gradient(120deg, var(--card), color-mix(in oklch, var(--dashboard-surface) 35%, var(--card)));
+  background: linear-gradient(
+    120deg,
+    var(--card),
+    color-mix(in oklch, var(--dashboard-surface) 35%, var(--card))
+  );
 }
 .dashboard-page .ops-order + .ops-order {
   margin-top: 14px;
@@ -3100,7 +3123,11 @@ p {
   flex: 1;
 }
 .account-partner-panel {
-  background: linear-gradient(120deg, var(--card), color-mix(in oklch, var(--dashboard-surface) 45%, var(--card)));
+  background: linear-gradient(
+    120deg,
+    var(--card),
+    color-mix(in oklch, var(--dashboard-surface) 45%, var(--card))
+  );
 }
 .admin-login-page {
   max-width: 790px;
@@ -3227,7 +3254,10 @@ p {
   color: var(--muted-foreground);
   font-size: 11px;
   font-weight: 600;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
 
 .weekday-chip.selected {
@@ -3301,4 +3331,3 @@ p {
     display: none !important;
   }
 }
-
