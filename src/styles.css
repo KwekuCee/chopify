@@ -170,27 +170,20 @@ p {
 .brand {
   display: flex;
   align-items: center;
-  font-size: 25px;
-  font-weight: 750;
-  letter-spacing: -1.3px;
   color: var(--foreground);
 }
-.brand > span:not(.brand-icon) {
-  color: var(--primary);
+.brand-logo {
+  display: block;
+  width: 176px;
+  height: auto;
+  object-fit: contain;
+  flex: 0 0 auto;
 }
-.brand-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 35px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  margin-right: 9px;
+.topbar-brand .brand-logo {
+  width: 146px;
 }
-.brand-dot {
-  color: var(--accent) !important;
+.auth-dialog-brand-logo {
+  width: 132px;
 }
 .sidebar-label {
   font-size: 8px;
@@ -330,16 +323,9 @@ p {
   min-width: 0;
 }
 .topbar-brand {
-  font-size: 21px;
   padding-right: 20px;
   border-right: 1px solid var(--border);
   flex-shrink: 0;
-}
-.topbar-brand .brand-icon {
-  width: 32px;
-  height: 34px;
-  border-radius: 9px;
-  margin-right: 8px;
 }
 .location-button {
   display: flex;
@@ -1859,9 +1845,6 @@ p {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.auth-dialog .brand-icon {
-  margin-bottom: 0;
-}
 .auth-dialog .outline-button,
 .auth-dialog .google-button {
   width: 100%;
@@ -3070,9 +3053,11 @@ a.role-pill:hover {
     padding: 18px 16px;
     gap: 11px;
   }
-  .auth-dialog .brand-icon {
-    width: 32px;
-    height: 32px;
+  .auth-dialog-brand-logo {
+    width: 120px;
+  }
+  .topbar-brand .brand-logo {
+    width: 124px;
   }
   .auth-dialog .auth-text-input,
   .auth-dialog .auth-phone input,

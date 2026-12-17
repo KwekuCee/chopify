@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
+import { BrandLogo } from "./brand-logo";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,7 +43,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { BRAND_NAME, PILOT_SITE, splitBrandParts } from "@/lib/catalog";
+import { BRAND_NAME, PILOT_SITE } from "@/lib/catalog";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import {
   buildCustomerOrderNotifications,
@@ -122,7 +123,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
     setVendorTab,
   } = useChopGate();
   const navigate = useNavigate();
-  const brand = splitBrandParts(BRAND_NAME);
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
 
   const { data: publicOps } = useQuery({
@@ -298,12 +298,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <div className="workspace workspace-standalone">
             <header className="topbar">
               <div className="brand">
-                <span className="brand-icon">
-                  <ShieldCheck size={22} />
-                </span>
-                {brand.primary}
-                {brand.accent && <span>{brand.accent}</span>}
-                <span className="brand-dot">.</span>
+                <BrandLogo className="brand-logo" />
               </div>
               <div className="topbar-actions">
                 <span className="subtle-tag">
@@ -330,12 +325,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           (isAdminPath ? (
             <aside className="sidebar sidebar-admin">
               <div className="brand">
-                <span className="brand-icon">
-                  <ShieldCheck size={22} />
-                </span>
-                {brand.primary}
-                {brand.accent && <span>{brand.accent}</span>}
-                <span className="brand-dot">.</span>
+                <BrandLogo className="brand-logo" />
               </div>
               <div className="sidebar-label">COORDINATOR OPS CONSOLE</div>
               <nav className="main-nav" aria-label="Admin navigation">
@@ -391,12 +381,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           ) : isCourierPath ? (
             <aside className="sidebar portal-sidebar">
               <div className="brand">
-                <span className="brand-icon">
-                  <Bike size={22} />
-                </span>
-                {brand.primary}
-                {brand.accent && <span>{brand.accent}</span>}
-                <span className="brand-dot">.</span>
+                <BrandLogo className="brand-logo" />
               </div>
               <div className="sidebar-label">COURIER DISPATCH PORTAL</div>
               <nav className="main-nav" aria-label="Courier navigation">
@@ -448,12 +433,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           ) : isVendorPath ? (
             <aside className="sidebar portal-sidebar">
               <div className="brand">
-                <span className="brand-icon">
-                  <ChefHat size={22} />
-                </span>
-                {brand.primary}
-                {brand.accent && <span>{brand.accent}</span>}
-                <span className="brand-dot">.</span>
+                <BrandLogo className="brand-logo" />
               </div>
               <div className="sidebar-label">VENDOR KITCHEN PORTAL</div>
               <nav className="main-nav" aria-label="Vendor navigation">
@@ -508,12 +488,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           ) : (
             <aside className="sidebar">
               <Link to="/" className="brand">
-                <span className="brand-icon">
-                  <Utensils size={22} />
-                </span>
-                {brand.primary}
-                {brand.accent && <span>{brand.accent}</span>}
-                <span className="brand-dot">.</span>
+                <BrandLogo className="brand-logo" />
               </Link>
               <div className="sidebar-label">YOUR LUNCH, SORTED.</div>
               <nav className="main-nav" aria-label="Customer navigation">
@@ -571,12 +546,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="topbar-left">
               {!showSidebar && (
                 <Link to="/" className="brand topbar-brand">
-                  <span className="brand-icon">
-                    <Utensils size={20} />
-                  </span>
-                  {brand.primary}
-                  {brand.accent && <span>{brand.accent}</span>}
-                  <span className="brand-dot">.</span>
+                  <BrandLogo className="brand-logo" />
                 </Link>
               )}
               {isAdminPath ? (

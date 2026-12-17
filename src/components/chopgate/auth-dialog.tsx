@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 import { PasswordInput } from "./password-input";
+import { BrandLogo } from "./brand-logo";
 
 const ROLE_OPTIONS: Array<{
   role: UserPortalRole;
@@ -369,9 +370,7 @@ export function AuthDialog() {
     <Dialog open={authOpen} onOpenChange={setAuthOpen}>
       <DialogContent className="auth-dialog">
         <div className="flex items-center gap-3 pr-7">
-          <div className="brand-icon shrink-0 mb-0">
-            <RoleIcon size={20} />
-          </div>
+          <BrandLogo className="brand-logo auth-dialog-brand-logo shrink-0" />
           <div className="min-w-0">
             <DialogTitle>{currentRole.title}</DialogTitle>
           </div>

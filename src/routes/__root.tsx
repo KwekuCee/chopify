@@ -14,6 +14,7 @@ import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
+import chopifyLogo from "@/assets/chopify-full-logo.webp";
 import { BRAND_NAME } from "@/lib/catalog";
 
 function NotFoundComponent() {
@@ -89,14 +90,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         content: "Local favourites at shop prices, delivered to Parliament House main gate.",
       },
       { property: "og:type", content: "website" },
+      { property: "og:image", content: chopifyLogo },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:image", content: chopifyLogo },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "icon", href: chopifyLogo, type: "image/webp" },
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap",
