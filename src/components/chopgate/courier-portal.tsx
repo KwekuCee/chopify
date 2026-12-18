@@ -398,7 +398,9 @@ export function CourierPortal() {
       return;
     }
     if (!email.trim()) {
-      toast.error("Enter your email address to activate permanent access and receive your welcome email.");
+      toast.error(
+        "Enter your email address to activate permanent access and receive your welcome email.",
+      );
       return;
     }
     if (password && password !== confirmPassword) {
@@ -474,7 +476,9 @@ export function CourierPortal() {
       const checkout = await beginCourierCreditTopupFn({ data: { amountPesewas } });
       window.location.assign(checkout.checkoutUrl);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not start Courier Credit top-up.");
+      toast.error(
+        error instanceof Error ? error.message : "Could not start Courier Credit top-up.",
+      );
       setSubmittingTopup(false);
     }
   };
@@ -1104,7 +1108,23 @@ export function CourierPortal() {
               checked={orientationAccepted}
               onChange={(e) => setOrientationAccepted(e.target.checked)}
             />
-            I accept courier orientation, Security Bond terms, and probation drop limits.
+            <span>
+              I accept courier orientation, Security Bond terms, probation drop limits, the{" "}
+              <Link
+                to="/terms"
+                className="underline underline-offset-2 text-foreground font-medium"
+              >
+                Terms of Service
+              </Link>{" "}
+              and{" "}
+              <Link
+                to="/privacy"
+                className="underline underline-offset-2 text-foreground font-medium"
+              >
+                Privacy Policy
+              </Link>
+              .
+            </span>
           </label>
           <div className="ops-actions">
             <button
@@ -1225,8 +1245,8 @@ export function CourierPortal() {
                   Pay the refundable Security Bond through KoraPay
                 </strong>
                 <p className="small muted">
-                  Pay at least the outstanding {money(bondOutstandingPesewas)} by MoMo checkout.
-                  The balance is credited automatically after KoraPay verifies the payment.
+                  Pay at least the outstanding {money(bondOutstandingPesewas)} by MoMo checkout. The
+                  balance is credited automatically after KoraPay verifies the payment.
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
@@ -1339,7 +1359,7 @@ export function CourierPortal() {
               credit is refundable (5% admin fee, min GH¢2.00, max GH¢15.00) when no run is active.
             </p>
             <div className="ops-actions flex-wrap">
-              {[1000, 2000, 5000, 10000].map((amt) => (
+              {[1000, 1500, 5000, 10000].map((amt) => (
                 <button
                   key={amt}
                   type="button"

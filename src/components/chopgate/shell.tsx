@@ -310,7 +310,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <main>{children}</main>
             <footer className="page-footer">
               <span>{BRAND_NAME} Operations Console · Restricted access</span>
-              <span>Google / Microsoft Authenticator required</span>
+              <nav aria-label="Legal" className="footer-legal-links">
+                <Link to="/privacy">Privacy Policy</Link>
+                <span aria-hidden="true">·</span>
+                <Link to="/terms">Terms of Service</Link>
+                <span aria-hidden="true">·</span>
+                <span>Google / Microsoft Authenticator required</span>
+              </nav>
             </footer>
           </div>
         </div>
@@ -376,6 +382,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <LogOut size={15} />
                   Lock admin session
                 </button>
+                <div className="sidebar-legal-links">
+                  <Link to="/privacy">Privacy</Link>
+                  <span aria-hidden="true">·</span>
+                  <Link to="/terms">Terms</Link>
+                </div>
               </div>
             </aside>
           ) : isCourierPath ? (
@@ -428,6 +439,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <LogOut size={15} />
                   Sign out
                 </button>
+                <div className="sidebar-legal-links">
+                  <Link to="/privacy">Privacy</Link>
+                  <span aria-hidden="true">·</span>
+                  <Link to="/terms">Terms</Link>
+                </div>
               </div>
             </aside>
           ) : isVendorPath ? (
@@ -483,6 +499,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <LogOut size={15} />
                   Sign out
                 </button>
+                <div className="sidebar-legal-links">
+                  <Link to="/privacy">Privacy</Link>
+                  <span aria-hidden="true">·</span>
+                  <Link to="/terms">Terms</Link>
+                </div>
               </div>
             </aside>
           ) : (
@@ -532,6 +553,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   Need a hand?
                   <ArrowUpRight size={15} />
                 </Link>
+                <div className="sidebar-legal-links">
+                  <Link to="/privacy">Privacy</Link>
+                  <span aria-hidden="true">·</span>
+                  <Link to="/terms">Terms</Link>
+                </div>
                 <span className="sidebar-copy">Made for your lunch break.</span>
               </div>
             </aside>
@@ -795,9 +821,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     ? `${BRAND_NAME} Vendor Portal · Direct MoMo & batch prep`
                     : "Good food. Fair prices. A better lunch break."}
             </span>
-            <span>
-              {BRAND_NAME} · {primaryHandoverLabel}
-            </span>
+            <nav aria-label="Legal" className="footer-legal-links">
+              <Link to="/privacy">Privacy Policy</Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/terms">Terms of Service</Link>
+              <span aria-hidden="true">·</span>
+              <span>
+                {BRAND_NAME} · {primaryHandoverLabel}
+              </span>
+            </nav>
           </footer>
         </div>
 

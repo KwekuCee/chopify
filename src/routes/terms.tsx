@@ -1,0 +1,228 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowRight, Bike, Scale, Store, Utensils } from "lucide-react";
+import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import {
+  DELIVERY_FEE_PESEWAS,
+  RIDER_CASH_CAP_PESEWAS,
+  RIDER_MIN_ONLINE_PESEWAS,
+  RIDER_SERVICE_CHARGE_PESEWAS,
+  money,
+} from "@/lib/money";
+
+export const Route = createFileRoute("/terms")({
+  head: () =>
+    pageHead(
+      "Terms of Service",
+      `Platform terms, ordering policies, delivery rules, and partner standards for ${BRAND_NAME}.`,
+    ),
+  component: TermsOfServicePage,
+});
+
+function TermsOfServicePage() {
+  return (
+    <div className="simple-page legal-page">
+      <header className="legal-header">
+        <span className="eyebrow">PLATFORM STANDARDS &amp; OPERATING RULES</span>
+        <h1>Terms of Service</h1>
+        <p className="page-intro">
+          Clear rules governing lunch pre-orders, courier dispatch wallets, kitchen price parity,
+          and platform operations on {BRAND_NAME}.
+        </p>
+        <p className="legal-meta">
+          11:30 AM cut-off · 12:30 PM handover · {money(DELIVERY_FEE_PESEWAS)} standard break
+          delivery · {money(RIDER_MIN_ONLINE_PESEWAS)} min courier deposit
+        </p>
+      </header>
+
+      <div className="legal-summary-grid">
+        <article className="checkout-section legal-stat">
+          <span className="legal-number">Lunch batch</span>
+          <strong className="tabular-nums">11:30 AM → 12:30 PM</strong>
+          <p>Pre-orders freeze at 11:30 AM for coordinated 12:30 PM handover.</p>
+        </article>
+        <article className="checkout-section legal-stat">
+          <span className="legal-number">Standard delivery</span>
+          <strong className="tabular-nums">{money(DELIVERY_FEE_PESEWAS)}</strong>
+          <p>
+            Break-window delivery fee; cash-on-delivery capped at {money(RIDER_CASH_CAP_PESEWAS)}.
+          </p>
+        </article>
+        <article className="checkout-section legal-stat">
+          <span className="legal-number">Courier online min</span>
+          <strong className="tabular-nums">{money(RIDER_MIN_ONLINE_PESEWAS)}</strong>
+          <p>
+            Available credit required to go online; {money(RIDER_SERVICE_CHARGE_PESEWAS)} per drop.
+          </p>
+        </article>
+        <article className="checkout-section legal-stat">
+          <span className="legal-number">Vendor commission</span>
+          <strong className="tabular-nums">10%</strong>
+          <p>Standard food-sale commission with walk-in menu price parity.</p>
+        </article>
+      </div>
+
+      <div className="legal-sections">
+        <section className="checkout-section legal-card">
+          <div className="legal-card-head">
+            <span className="soft-icon">
+              <Utensils size={18} />
+            </span>
+            <div>
+              <span className="legal-number">Role 01 · Customers</span>
+              <h2>Customer ordering &amp; collection</h2>
+              <p className="legal-summary">
+                Predictable batch scheduling, transparent fees, and verified handovers.
+              </p>
+            </div>
+          </div>
+          <ul className="legal-list">
+            <li>
+              <strong>Pre-order cut-off:</strong> Lunch orders for the scheduled 12:30 PM batch must
+              be placed before the 11:30 AM cut-off. Orders cannot be modified after kitchen prep
+              freezes at 11:30 AM.
+            </li>
+            <li>
+              <strong>Delivery fees:</strong> Standard delivery during the 12:00 PM – 1:00 PM lunch
+              break is {money(DELIVERY_FEE_PESEWAS)} per order. Deliveries outside the break window
+              follow pooled per-person rates (1–3 orders: GH¢8.00 each; 4–6 orders: GH¢7.00 each; 7+
+              orders: GH¢6.00 each). There is no customer platform fee.
+            </li>
+            <li>
+              <strong>Cash-on-delivery cap:</strong> Cash food orders are capped at{" "}
+              {money(RIDER_CASH_CAP_PESEWAS)} per order. Orders above{" "}
+              {money(RIDER_CASH_CAP_PESEWAS)} require KoraPay MoMo or card prepayment.
+            </li>
+            <li>
+              <strong>Mandatory 4-digit handover code:</strong> You must present your 4-digit order
+              handover code to the courier at collection to confirm delivery and release order
+              completion.
+            </li>
+          </ul>
+        </section>
+
+        <section className="checkout-section legal-card">
+          <div className="legal-card-head">
+            <span className="soft-icon">
+              <Bike size={18} />
+            </span>
+            <div>
+              <span className="legal-number">Role 02 · Couriers</span>
+              <h2>Courier wallet, dispatch &amp; remittance</h2>
+              <p className="legal-summary">
+                Verified identity, funded dispatch credit, and strict cash accountability.
+              </p>
+            </div>
+          </div>
+          <ul className="legal-list">
+            <li>
+              <strong>Minimum online deposit:</strong> Approved couriers must hold at least{" "}
+              {money(RIDER_MIN_ONLINE_PESEWAS)} in available Courier Credit to go online and claim
+              dispatch runs.
+            </li>
+            <li>
+              <strong>Platform service charge:</strong> {money(RIDER_SERVICE_CHARGE_PESEWAS)} is
+              reserved and settled from Courier Credit per completed drop. On standard{" "}
+              {money(DELIVERY_FEE_PESEWAS)} break drops, the courier retains GH¢3.50 net per drop.
+            </li>
+            <li>
+              <strong>Handover verification lockout:</strong> Entering an incorrect 4-digit handover
+              code three times locks the order handover and notifies Coordinator Operations for
+              manual verification.
+            </li>
+            <li>
+              <strong>Cash-on-delivery remittance:</strong> Couriers may never hold more than{" "}
+              {money(RIDER_CASH_CAP_PESEWAS)} in cumulative unremitted vendor cash and must settle
+              all collected food cash with partner kitchens before accepting additional COD runs.
+            </li>
+          </ul>
+        </section>
+
+        <section className="checkout-section legal-card">
+          <div className="legal-card-head">
+            <span className="soft-icon">
+              <Store size={18} />
+            </span>
+            <div>
+              <span className="legal-number">Role 03 · Vendors</span>
+              <h2>Partner kitchens, parity &amp; billing</h2>
+              <p className="legal-summary">
+                Walk-in counter prices paired with scheduled batch predictability.
+              </p>
+            </div>
+          </div>
+          <ul className="legal-list">
+            <li>
+              <strong>Platform commission:</strong> Partner kitchens pay a standard 10% platform
+              commission on completed food subtotals (recorded in integer pesewas on weekly billing
+              statements; delivery fees are excluded).
+            </li>
+            <li>
+              <strong>Menu price parity commitment:</strong> Listed dish prices on {BRAND_NAME} must
+              match the kitchen’s regular walk-in shop prices without inflation or hidden
+              surcharges.
+            </li>
+            <li>
+              <strong>11:30 AM prep freeze:</strong> Menus, availability flags, and batch pricing
+              lock at 11:30 AM so confirmed lunch orders are fulfilled cleanly on schedule.
+            </li>
+          </ul>
+        </section>
+
+        <section className="checkout-section legal-card">
+          <div className="legal-card-head">
+            <span className="soft-icon">
+              <Scale size={18} />
+            </span>
+            <div>
+              <span className="legal-number">Section 04 · Jurisdiction</span>
+              <h2>Governing Law</h2>
+              <p className="legal-summary">Applicable legal framework across all platform roles.</p>
+            </div>
+          </div>
+          <ul className="legal-list">
+            <li>
+              These Terms of Service, together with our{" "}
+              <Link
+                to="/privacy"
+                className="underline underline-offset-2 text-foreground font-medium"
+              >
+                Privacy Policy
+              </Link>{" "}
+              and partner onboarding agreements, are governed by and construed in accordance with
+              the <strong>Laws of the Republic of Ghana</strong>.
+            </li>
+            <li>
+              Disputes relating to order fulfilment, courier ledger settlements, or vendor billing
+              may first be escalated via the{" "}
+              <Link to="/help" className="underline underline-offset-2 text-foreground font-medium">
+                {BRAND_NAME} Help &amp; Support Desk
+              </Link>{" "}
+              for Coordinator Operations review.
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <section className="checkout-section legal-footer-callout">
+        <div>
+          <h2>Need clarification on a policy?</h2>
+          <p className="page-intro">
+            Review how {BRAND_NAME} handles personal data or reach out to Coordinator support.
+          </p>
+        </div>
+        <div className="ops-actions flex-wrap">
+          <Link to="/privacy" className="primary-button">
+            Read Privacy Policy
+            <ArrowRight size={16} />
+          </Link>
+          <Link to="/help" className="outline-button">
+            Help &amp; Support
+          </Link>
+          <Link to="/" className="outline-button">
+            Back to Kitchens
+          </Link>
+        </div>
+      </section>
+    </div>
+  );
+}

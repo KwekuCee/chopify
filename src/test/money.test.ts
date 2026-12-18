@@ -7,6 +7,7 @@ import {
   commission,
   canPayCash,
   DELIVERY_FEE_PESEWAS,
+  RIDER_MIN_ONLINE_PESEWAS,
   riderRunServiceCharge,
   riderRunDeliveryCash,
   riderNetEarnings,
@@ -61,12 +62,13 @@ describe("Chopify business rules", () => {
         { price_pesewas: 2500, quantity: 1 },
       ]),
     ).toBe(10500));
-  it("requires GH¢20 available to go online", () => {
-    expect(canAcceptRun(1999, 1)).toBe(false);
-    expect(canAcceptRun(2000, 1)).toBe(true);
+  it("requires GH¢15.00 (1500 pesewas) available to go online", () => {
+    expect(RIDER_MIN_ONLINE_PESEWAS).toBe(1500);
+    expect(canAcceptRun(1499, 1)).toBe(false);
+    expect(canAcceptRun(1500, 1)).toBe(true);
   });
   it("also requires enough credit for GH¢1.50 per order reserve", () => {
-    expect(canAcceptRun(2000, 20)).toBe(false);
+    expect(canAcceptRun(1500, 20)).toBe(false);
     expect(canAcceptRun(3000, 20)).toBe(true);
   });
   it("calculates rider run service charges, delivery cash, and net earnings in pesewas", () => {

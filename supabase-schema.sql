@@ -17,9 +17,9 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   id text PRIMARY KEY DEFAULT 'default',
   delivery_fee_pesewas integer NOT NULL DEFAULT 500 CHECK (delivery_fee_pesewas >= 0),
   service_charge_pesewas integer NOT NULL DEFAULT 150 CHECK (service_charge_pesewas >= 0),
-  rider_min_online_pesewas integer NOT NULL DEFAULT 2000 CHECK (rider_min_online_pesewas >= 0),
+  rider_min_online_pesewas integer NOT NULL DEFAULT 1500 CHECK (rider_min_online_pesewas >= 0),
   rider_min_topup_pesewas integer NOT NULL DEFAULT 1000 CHECK (rider_min_topup_pesewas > 0),
-  rider_credit_cap_pesewas integer NOT NULL DEFAULT 30000 CHECK (rider_credit_cap_pesewas >= 2000),
+  rider_credit_cap_pesewas integer NOT NULL DEFAULT 30000 CHECK (rider_credit_cap_pesewas >= 1500),
   rider_cash_cap_pesewas integer NOT NULL DEFAULT 30000 CHECK (rider_cash_cap_pesewas > 0),
   refund_fee_bps integer NOT NULL DEFAULT 500 CHECK (refund_fee_bps BETWEEN 0 AND 2000),
   refund_fee_min_pesewas integer NOT NULL DEFAULT 200,
@@ -37,9 +37,12 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO public.admin_settings (id)
-VALUES ('default')
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.admin_settings (id, delivery_fee_pesewas, rider_min_online_pesewas)
+VALUES ('default', 500, 1500)
+ON CONFLICT (id) DO UPDATE
+SET delivery_fee_pesewas = 500,
+    rider_min_online_pesewas = 1500,
+    updated_at = now();
 
 -- -----------------------------------------------------------------------------
 -- 2. User Roles & Profiles (RBAC for Customer, Vendor, Rider, Admin)

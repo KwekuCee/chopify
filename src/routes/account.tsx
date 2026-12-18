@@ -111,7 +111,9 @@ function Account() {
       return;
     }
     if (!email.trim()) {
-      toast.error("Enter your email address to activate permanent access and receive your welcome email.");
+      toast.error(
+        "Enter your email address to activate permanent access and receive your welcome email.",
+      );
       return;
     }
     if (password && password !== confirmPassword) {
@@ -148,9 +150,7 @@ function Account() {
       setPassword("");
       setConfirmPassword("");
       if (res.welcomeEmail?.sent) {
-        toast.success(
-          `Permanent access active! Welcome email sent to ${res.welcomeEmail.to}.`,
-        );
+        toast.success(`Permanent access active! Welcome email sent to ${res.welcomeEmail.to}.`);
       } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
         toast.warning(res.welcomeEmail.message);
       } else if (res.welcomeEmail?.channel === "preview") {
@@ -535,7 +535,23 @@ function Account() {
               checked={consent}
               onChange={(event) => setConsent(event.target.checked)}
             />
-            I consent to privacy, order processing and the current policy terms.
+            <span>
+              I consent to the{" "}
+              <Link
+                to="/privacy"
+                className="underline underline-offset-2 text-foreground font-medium"
+              >
+                Privacy Policy
+              </Link>
+              , order processing, and the{" "}
+              <Link
+                to="/terms"
+                className="underline underline-offset-2 text-foreground font-medium"
+              >
+                Terms of Service
+              </Link>
+              .
+            </span>
           </label>
           <div className="ops-actions flex-wrap">
             <button

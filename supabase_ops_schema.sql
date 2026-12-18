@@ -94,7 +94,12 @@ BEGIN
   END IF;
 END $$;
 
-INSERT INTO public.platform_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.platform_settings (id, delivery_fee_pesewas, courier_min_credit_pesewas)
+VALUES (1, 500, 1500)
+ON CONFLICT (id) DO UPDATE
+SET delivery_fee_pesewas = 500,
+    courier_min_credit_pesewas = 1500,
+    updated_at = now();
 
 -- 5. Portal accounts & role onboarding (Customer, Vendor, Courier)
 CREATE TABLE IF NOT EXISTS public.portal_accounts (
