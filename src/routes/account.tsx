@@ -111,7 +111,7 @@ function Account() {
       return;
     }
     if (!email.trim()) {
-      toast.error("Enter your email address to activate permanent access and confirmation email.");
+      toast.error("Enter your email address to activate permanent access and receive your welcome email.");
       return;
     }
     if (password && password !== confirmPassword) {
@@ -149,7 +149,7 @@ function Account() {
       setConfirmPassword("");
       if (res.welcomeEmail?.sent) {
         toast.success(
-          `Permanent access active! Confirmation email sent to ${res.welcomeEmail.to}.`,
+          `Permanent access active! Welcome email sent to ${res.welcomeEmail.to}.`,
         );
       } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
         toast.warning(res.welcomeEmail.message);
@@ -174,12 +174,12 @@ function Account() {
       updateAccountProfile(res.account);
       setWelcomeNotice(res.welcomeEmail);
       if (res.welcomeEmail.sent) {
-        toast.success(`Chopify confirmation email sent to ${res.welcomeEmail.to}.`);
+        toast.success(`Chopify welcome email sent to ${res.welcomeEmail.to}.`);
       } else {
         toast.warning(res.welcomeEmail.message);
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not send confirmation email.");
+      toast.error(error instanceof Error ? error.message : "Could not send welcome email.");
     } finally {
       setResendingEmail(false);
     }
@@ -452,7 +452,7 @@ function Account() {
                 onClick={handleResendWelcomeEmail}
               >
                 <MailCheck size={16} />
-                {resendingEmail ? "Sending confirmation..." : "Resend confirmation email"}
+                {resendingEmail ? "Sending welcome email..." : "Resend welcome email"}
               </button>
             )}
           </div>
@@ -463,7 +463,7 @@ function Account() {
               <span>
                 {welcomeNotice
                   ? welcomeNotice.message
-                  : `Chopify welcome & confirmation email sent to ${account.email}.`}
+                  : `Chopify welcome email sent to ${account.email}.`}
               </span>
             </div>
           )}

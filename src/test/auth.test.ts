@@ -79,6 +79,15 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(normalizeGhanaPhone("+233241234567")).toBe("+233241234567");
   });
 
+  it("uses the Chopify sender on the configured public domain by default", () => {
+    process.env["RESEND_API_KEY"] = "re_test_key_placeholder";
+
+    expect(getResendEmailStatus()).toEqual({
+      configured: true,
+      fromEmail: "Chopify <welcome@shopify.shop>",
+    });
+  });
+
   it("registers via name & phone OTP, completes onboarding with email+password, sends branded Resend welcome email, and signs in with phone or email", async () => {
     snapshotAuthFile();
 
@@ -153,6 +162,15 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(sentBody.subject).toContain("Chopify");
     expect(sentBody.html).toContain("Kwame &lt;Test&gt; Mensah");
     expect(sentBody.html).not.toContain("Kwame <Test> Mensah");
+    expect(sentBody.html).toContain("https://shopify.shop/account");
+    expect(sentBody.html).not.toContain("registration email has been confirmed");
+
+    const repeatedSave = await saveAccountOnboarding(activeSession.token, {
+      phone: phoneDigits,
+      email: emailAddress,
+    });
+    expect(repeatedSave.welcomeEmail).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const phoneLogin = await signInWithPassword({
       role: "customer",
@@ -185,9 +203,10 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
       phone: vendorPhone,
       code: vendorOtp.previewCode!,
     });
-    await saveAccountOnboarding(vendorTemp.token, {
+    const vendorEmail = `abena+${vendorSuffix}@example.com`;
+    const vendorSession = await saveAccountOnboarding(vendorTemp.token, {
       phone: vendorPhone,
-      email: `abena+${vendorSuffix}@example.com`,
+      email: vendorEmail,
       newPassword: "VendorPassword!99",
       vendorProfile: {
         shopName: "Abena Kitchen",
@@ -222,9 +241,10 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
       phone: courierPhone,
       code: courierOtp.previewCode!,
     });
-    await saveAccountOnboarding(courierTemp.token, {
+    const courierEmail = `kojo.rider+${courierSuffix}@example.com`;
+    const courierSession = await saveAccountOnboarding(courierTemp.token, {
       phone: courierPhone,
-      email: `kojo.rider+${courierSuffix}@example.com`,
+      email: courierEmail,
       newPassword: "CourierPassword!99",
       courierProfile: {
         vehicleType: "motorbike",
@@ -237,6 +257,23 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
         orientationAccepted: true,
       },
     });
+
+    expect(vendorSession.welcomeEmail?.sent).toBe(true);
+    expect(vendorSession.account?.welcomeEmailSentAt).toBeTruthy();
+    expect(courierSession.welcomeEmail?.sent).toBe(true);
+    expect(courierSession.account?.welcomeEmailSentAt).toBeTruthy();
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+    const roleEmails = fetchMock.mock.calls.slice(0, 3).map((call) => {
+      const init = call[1] as RequestInit;
+      return JSON.parse(String(init.body)) as { to: string[]; subject: string; html: string };
+    });
+    expect(roleEmails[1]?.to).toEqual([vendorEmail]);
+    expect(roleEmails[1]?.subject).toContain("Vendor Kitchen Partner");
+    expect(roleEmails[1]?.html).toContain("https://shopify.shop/vendor");
+    expect(roleEmails[2]?.to).toEqual([courierEmail]);
+    expect(roleEmails[2]?.subject).toContain("Courier Dispatch Partner");
+    expect(roleEmails[2]?.html).toContain("https://shopify.shop/courier");
 
     // Cross-role sign-in attempts must be rejected
     await expect(

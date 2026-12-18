@@ -398,7 +398,7 @@ export function CourierPortal() {
       return;
     }
     if (!email.trim()) {
-      toast.error("Enter your email address to activate permanent access and confirmation email.");
+      toast.error("Enter your email address to activate permanent access and receive your welcome email.");
       return;
     }
     if (password && password !== confirmPassword) {
@@ -444,7 +444,7 @@ export function CourierPortal() {
       setCourierTab("runs");
       if (res.welcomeEmail?.sent) {
         toast.success(
-          `Courier registration submitted for Admin verification & confirmation sent to ${res.welcomeEmail.to}.`,
+          `Courier registration submitted for Admin verification & welcome email sent to ${res.welcomeEmail.to}.`,
         );
       } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
         toast.warning(res.welcomeEmail.message);

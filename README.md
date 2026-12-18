@@ -17,6 +17,26 @@ Set the Supabase project URL and publishable key in `.env`. Server-only
 operations also require `SUPABASE_SERVICE_ROLE_KEY`; never expose it through a
 `VITE_` variable.
 
+## Chopify welcome email
+
+Customer, vendor, and courier accounts send a branded welcome email after the
+registration details are first saved successfully. Saving the same account again
+does not duplicate the welcome email; changing the registered email sends a new
+one. A failed email send never discards the saved account.
+
+Add these variables in the Vercel project settings:
+
+```sh
+RESEND_API_KEY=
+RESEND_FROM_EMAIL="Chopify <welcome@shopify.shop>"
+PUBLIC_APP_URL=https://shopify.shop
+```
+
+Verify `shopify.shop` in Resend and add the DNS records Resend displays at the
+domain's DNS provider. Hosting the website on Vercel does not by itself authorize
+Resend to send from the domain. Keep `RESEND_API_KEY` server-only and never
+prefix it with `VITE_`.
+
 ## Deployment
 
 Deploy with Vercel and set the variables from `.env.example` in the Vercel

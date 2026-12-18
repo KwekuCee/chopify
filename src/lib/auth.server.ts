@@ -1621,11 +1621,24 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+const DEFAULT_RESEND_FROM_EMAIL = "Chopify <welcome@shopify.shop>";
+const DEFAULT_PUBLIC_APP_URL = "https://shopify.shop";
+
 function resolveResendConfig() {
   const apiKey = cleanEnvSecret(process.env["RESEND_API_KEY"]);
-  const fromEmail =
-    cleanEnvSecret(process.env["RESEND_FROM_EMAIL"]) || "Chopify <onboarding@resend.dev>";
+  const fromEmail = cleanEnvSecret(process.env["RESEND_FROM_EMAIL"]) || DEFAULT_RESEND_FROM_EMAIL;
   return { apiKey, fromEmail };
+}
+
+function resolvePublicAppUrl(): string {
+  const configured = process.env["PUBLIC_APP_URL"]?.trim() || DEFAULT_PUBLIC_APP_URL;
+  try {
+    const url = new URL(configured);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return DEFAULT_PUBLIC_APP_URL;
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return DEFAULT_PUBLIC_APP_URL;
+  }
 }
 
 export function getResendEmailStatus(token?: string | null): {
@@ -1660,6 +1673,16 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
   const safeEmail = escapeHtml(account.email);
   const safePhone = escapeHtml(account.phone || "Not set");
   const safeRole = escapeHtml(roleLabel);
+  const portalPath =
+    account.role === "vendor" ? "/vendor" : account.role === "courier" ? "/courier" : "/account";
+  const portalUrl = `${resolvePublicAppUrl()}${portalPath}`;
+  const safePortalUrl = escapeHtml(portalUrl);
+  const portalCta =
+    account.role === "vendor"
+      ? "Open your kitchen workspace"
+      : account.role === "courier"
+        ? "Open your courier workspace"
+        : "Start browsing lunch";
 
   const nextNote =
     account.role === "vendor"
@@ -1668,7 +1691,7 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
         ? "Your courier application has been submitted and is currently pending Admin verification. The operations coordinator has been notified via email and SMS to verify you in person before dispatch runs are unlocked."
         : "You can now sign in anytime using your Ghana phone number or email address and password, and place lunch orders before the 11:30 AM cut-off.";
 
-  const subject = `Welcome to Chopify — Your ${roleLabel} account is confirmed`;
+  const subject = `Welcome to Chopify — your ${roleLabel} account is ready`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -1688,7 +1711,7 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
                   Chop<span style="color:#facc15;">ify</span><span style="color:#facc15;">.</span>
                 </div>
                 <div style="margin-top:6px;font-size:12px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.9;">
-                  Your lunch, sorted · Account Confirmed
+                  Your lunch, sorted · Account ready
                 </div>
               </td>
             </tr>
@@ -1698,7 +1721,7 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
                   Welcome to Chopify, ${safeName}!
                 </h1>
                 <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#4f4340;">
-                  Your permanent access setup is complete and your registration email has been confirmed. ${escapeHtml(nextNote)}
+                  Your permanent access setup is complete, and this email address is now linked to your account. ${escapeHtml(nextNote)}
                 </p>
 
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#fdf6f2;border:1px solid #f0ded6;border-radius:12px;margin:20px 0;">
@@ -1733,6 +1756,16 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
                   </tr>
                 </table>
 
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px auto 8px;">
+                  <tr>
+                    <td style="background-color:#9e2a2b;border-radius:999px;">
+                      <a href="${safePortalUrl}" style="display:inline-block;padding:13px 24px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">
+                        ${escapeHtml(portalCta)}
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
                 <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#4f4340;">
                   <strong>Daily Lunch Schedule:</strong> Place orders before <strong>11:30 AM</strong> for the <strong>12:30 PM</strong> Parliament House handover or direct office delivery.
                 </p>
@@ -1754,8 +1787,10 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
   const text = [
     `Welcome to Chopify, ${account.fullName || "Lunch Lover"}!`,
     "",
-    `Your permanent ${roleLabel} account is now active and your email (${account.email}) is confirmed.`,
+    `Your permanent ${roleLabel} account is ready, and ${account.email} is now linked to it.`,
     nextNote,
+    "",
+    `Open your Chopify workspace: ${portalUrl}`,
     "",
     `Full name: ${account.fullName}`,
     `Phone: ${account.phone}`,
@@ -1787,7 +1822,7 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       channel: "preview",
       to: account.email,
       message:
-        "Permanent account saved. Add RESEND_API_KEY in Environment Secrets to deliver branded Chopify welcome emails via Resend.",
+        "Account saved. Add RESEND_API_KEY to the server environment (for example Vercel) to deliver the Chopify welcome email via Resend.",
     };
   }
 
@@ -1836,7 +1871,7 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
         sent: false,
         channel: "resend",
         to: account.email,
-        message: `Account activated, but Resend (${response.status}) could not send the welcome email: ${detail}`,
+        message: `Account saved, but Resend (${response.status}) could not send the welcome email: ${detail}`,
       };
     }
 
@@ -1846,7 +1881,7 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       channel: "resend",
       to: account.email,
       ...(payload?.id ? { emailId: payload.id } : {}),
-      message: `Branded Chopify confirmation email sent to ${account.email} via Resend.`,
+      message: `Chopify welcome email sent to ${account.email} via Resend.`,
     };
   } catch {
     return {
@@ -1854,7 +1889,7 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       sent: false,
       channel: "resend",
       to: account.email,
-      message: "Account activated, but the Resend email service could not be reached right now.",
+      message: "Account saved, but the Resend email service could not be reached right now.",
     };
   }
 }
