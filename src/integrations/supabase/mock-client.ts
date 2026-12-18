@@ -557,6 +557,23 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
         return { error: null };
       },
     },
+    channel(_name: string) {
+      const ch = {
+        on() {
+          return ch;
+        },
+        subscribe() {
+          return ch;
+        },
+        unsubscribe() {
+          return Promise.resolve("ok" as const);
+        },
+      };
+      return ch;
+    },
+    async removeChannel(_channel: unknown) {
+      return "ok" as const;
+    },
   };
 
   return mock as unknown as SupabaseClient<Database>;

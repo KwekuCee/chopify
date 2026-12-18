@@ -22,6 +22,7 @@ import {
   Award,
   Camera,
   Upload,
+  Star,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -33,6 +34,8 @@ import {
   canAssignCodRun,
   computeRiderLedgerBalance,
   DELIVERY_FEE_PESEWAS,
+  grossCourierDeliveryEarnings,
+  isCourierBondEligible,
   money,
   refundFee,
   RIDER_CASH_CAP_PESEWAS,
@@ -55,6 +58,7 @@ import {
   claimCourierOrderFn,
   getCourierPortalDataFn,
   markCourierOrderDeliveredFn,
+  setCourierOnlineStatusFn,
   uploadCourierProfilePhotoFn,
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
@@ -105,12 +109,13 @@ export function CourierPortal() {
   const queryClient = useQueryClient();
   const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
+  const [togglingOnline, setTogglingOnline] = useState(false);
   const [runFilter, setRunFilter] = useState<"all" | "alerts" | "mine" | "delivered">("all");
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
   const [cashSettledWithVendors, setCashSettledWithVendors] = useState(false);
-  const [offerSeconds, setOfferSeconds] = useState(180);
+  const [offerSeconds, setOfferSeconds] = useState(0);
   const [noShowSeconds, setNoShowSeconds] = useState<number | null>(null);
 
   const isCourierAccount = account?.role === "courier";
@@ -158,6 +163,12 @@ export function CourierPortal() {
     queryFn: () => getCourierPortalDataFn(),
     refetchInterval: isCourierAccount ? 5_000 : false,
   });
+
+  useEffect(() => {
+    if (typeof courierData?.isOnline === "boolean") {
+      setOnline(courierData.isOnline);
+    }
+  }, [courierData?.isOnline]);
 
   useEffect(() => {
     if (!isCourierAccount || !account?.id) return;
@@ -294,14 +305,19 @@ export function CourierPortal() {
   const isSuspendedCourier = isCourierAccount && courierStatus === "suspended";
 
   const sec = courierData?.courierSecurity;
+  const serviceChargePerDrop =
+    courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS;
   const requiredBondPesewas =
     courierData?.settings.courierRequiredBondPesewas ?? COURIER_REQUIRED_BOND_PESEWAS;
   const bondPostedPesewas = sec?.securityBondPesewas ?? 0;
   const bondOutstandingPesewas = Math.max(0, requiredBondPesewas - bondPostedPesewas);
   const bondStatus = sec?.securityBondStatus ?? "unpaid";
-  const bondSatisfied =
-    requiredBondPesewas <= 0 ||
-    (bondStatus === "posted" && bondPostedPesewas >= requiredBondPesewas);
+  const bondSatisfied = isCourierBondEligible(
+    bondStatus,
+    bondPostedPesewas,
+    requiredBondPesewas,
+    serviceChargePerDrop,
+  );
   const needsBondGate = isCourierAccount && courierStatus === "active" && !bondSatisfied;
   const probationCompletedDrops = sec?.probationCompletedDrops ?? 0;
   const probationLimitDrops =
@@ -331,13 +347,8 @@ export function CourierPortal() {
     (order) => order.assignedCourierId === account?.id,
   );
   const deliveredOrders = runOrders.filter((o) => o.state === "delivered");
-  const serviceChargePerDrop =
-    courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS;
   const totalRunDeliveryCashPesewas = runOrders.reduce((s, o) => s + o.deliveryFeePesewas, 0);
-  const deliveredNetEarningsPesewas = deliveredOrders.reduce(
-    (s, o) => s + Math.max(0, o.deliveryFeePesewas - serviceChargePerDrop),
-    0,
-  );
+  const deliveredGrossEarningsPesewas = grossCourierDeliveryEarnings(deliveredOrders);
   const visibleRunOrders = runOrders.filter((o) => {
     if (runFilter === "alerts") return o.liveStatus === "ready" && !o.assignedCourierId;
     if (runFilter === "mine") {
@@ -350,18 +361,43 @@ export function CourierPortal() {
   const reservedPesewas = riderRunServiceCharge(activeClaimedOrders.length);
   const availablePesewas = Math.max(0, balancePesewas - reservedPesewas);
 
-  const canGoOnline =
-    canAcceptRun(availablePesewas, 1) ||
-    (bondSatisfied && availablePesewas >= serviceChargePerDrop);
+  const canGoOnline = bondSatisfied || canAcceptRun(availablePesewas, 1);
   const shortfallPesewas = Math.max(0, RIDER_MIN_ONLINE_PESEWAS - availablePesewas);
   const lowBalance = availablePesewas < RIDER_MIN_ONLINE_PESEWAS * 2;
+  const lowBond = bondSatisfied && bondPostedPesewas < serviceChargePerDrop * 2;
+
+  useEffect(() => {
+    if (bondOutstandingPesewas > 0) {
+      setBondAmountCedis((bondOutstandingPesewas / 100).toFixed(2));
+    }
+  }, [bondOutstandingPesewas]);
+
+  const handleToggleOnline = async () => {
+    const next = !online;
+    setTogglingOnline(true);
+    try {
+      const res = await setCourierOnlineStatusFn({ data: { isOnline: next } });
+      const resolved = typeof res?.isOnline === "boolean" ? res.isOnline : next;
+      setOnline(resolved);
+      await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
+      toast.success(
+        resolved
+          ? "You are Online — you will now receive SMS delivery alerts."
+          : "You are Offline — your phone will not receive SMS alerts until you go online.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update online status.");
+    } finally {
+      setTogglingOnline(false);
+    }
+  };
 
   const vendorFoodCashCollected = cashSettledWithVendors
     ? 0
     : deliveredOrders.reduce((s, o) => s + o.foodCashPesewas, 0);
   const cashCapRatio = Math.min(
     100,
-    Math.round((vendorFoodCashCollected / RIDER_CASH_CAP_PESEWAS) * 100),
+    Math.round((vendorFoodCashCollected / Math.max(1, effectiveCodCapPesewas)) * 100),
   );
   const overCashCap = vendorFoodCashCollected > RIDER_CASH_CAP_PESEWAS;
 
@@ -572,7 +608,7 @@ export function CourierPortal() {
       ]);
       toast.success(
         result.serviceChargeRecorded
-          ? `${order.orderNumber} delivered. ${money(RIDER_SERVICE_CHARGE_PESEWAS)} deducted from Courier Credit.`
+          ? `${order.orderNumber} delivered. ${money(serviceChargePerDrop)} deducted from Security Bond.`
           : `${order.orderNumber} marked delivered.`,
       );
     } catch (err) {
@@ -597,7 +633,7 @@ export function CourierPortal() {
           ]);
           toast.success(
             res.serviceChargeRecorded
-              ? `${order.orderNumber} delivered. ${money(RIDER_SERVICE_CHARGE_PESEWAS)} deducted from Courier Credit.`
+              ? `${order.orderNumber} delivered. ${money(serviceChargePerDrop)} deducted from Security Bond.`
               : `${order.orderNumber} marked delivered.`,
           );
           return true;
@@ -749,9 +785,15 @@ export function CourierPortal() {
                 ? "Courier Credit & ledger"
                 : "Courier profile & vehicle"
         }
-        description={`${SLOT_HANDOVER_LABEL} gate and office deliveries. Earn ${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)} per drop minus ${money(courierData?.settings.serviceChargePesewas ?? RIDER_SERVICE_CHARGE_PESEWAS)} service charge.`}
+        description={`${SLOT_HANDOVER_LABEL} gate and office deliveries. Earn ${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)} per drop · ${money(serviceChargePerDrop)} service charge deducted from your Security Bond.`}
       >
         <div className="ops-controls">
+          {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
+            <span className="status-pill tabular-nums" aria-label="Your courier rating">
+              <Star size={14} fill="currentColor" />
+              {courierData.ratingAverage.toFixed(1)} ({courierData.ratingCount})
+            </span>
+          )}
           <button
             type="button"
             className="outline-button"
@@ -763,14 +805,17 @@ export function CourierPortal() {
           <button
             type="button"
             className={online ? "primary-button" : "outline-button"}
-            disabled={!canGoOnline || isPendingApproval || isSuspendedCourier || !bondSatisfied}
-            onClick={() => {
-              setOnline(!online);
-              toast.success(!online ? "You are Online for lunch runs." : "You are Offline.");
-            }}
+            disabled={
+              togglingOnline ||
+              !canGoOnline ||
+              isPendingApproval ||
+              isSuspendedCourier ||
+              !bondSatisfied
+            }
+            onClick={() => void handleToggleOnline()}
           >
             <Bike size={17} />
-            {online ? "Online · Taking runs" : "Go Online"}
+            {togglingOnline ? "Updating..." : online ? "Online · Taking runs" : "Go Online"}
           </button>
         </div>
       </DashboardHero>
@@ -856,33 +901,6 @@ export function CourierPortal() {
         </div>
       )}
 
-      <div className="metric-grid">
-        <DashboardMetric
-          icon={BellRing}
-          label="Available delivery alerts"
-          value={`${unclaimedConnectedOrders.length} open`}
-          detail={
-            isCourierAccount
-              ? `Probation: ${probationCompletedDrops}/${probationLimitDrops} drops · Max ${effectiveMaxActiveRuns} active run(s)`
-              : `${smsAlerts.length} SMS alert(s) dispatched to couriers`
-          }
-        />
-        <DashboardMetric
-          icon={ShieldCheck}
-          tone="gold"
-          label="Security Bond & Credit"
-          value={`${money(bondPostedPesewas)} bond`}
-          detail={`${bondStatus.replace("_", " ").toUpperCase()} (req ${money(requiredBondPesewas)}) · Credit ${money(availablePesewas)}`}
-        />
-        <DashboardMetric
-          icon={Banknote}
-          tone="neutral"
-          label="Net earnings & cash cap"
-          value={money(deliveredNetEarningsPesewas)}
-          detail={`${cashCapRatio}% of ${money(effectiveCodCapPesewas)} active COD cap`}
-        />
-      </div>
-
       {courierTab === "profile" && account && (
         <section className="checkout-section">
           <div className="section-heading">
@@ -890,15 +908,23 @@ export function CourierPortal() {
               <UserCheck size={18} className="inline mr-2 text-primary" />
               Courier onboarding, SMS alert phone &amp; vehicle
             </h2>
-            <span className="subtle-tag">
-              {account.onboardingStatus === "temporary"
-                ? "TEMPORARY ACCESS"
-                : isPendingApproval
-                  ? "PENDING ADMIN APPROVAL"
-                  : isSuspendedCourier
-                    ? "SUSPENDED"
-                    : "APPROVED COURIER"}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
+                <span className="courier-rating-inline tabular-nums">
+                  <Star size={13} fill="currentColor" />
+                  {courierData.ratingAverage.toFixed(1)} ({courierData.ratingCount})
+                </span>
+              )}
+              <span className="subtle-tag">
+                {account.onboardingStatus === "temporary"
+                  ? "TEMPORARY ACCESS"
+                  : isPendingApproval
+                    ? "PENDING ADMIN APPROVAL"
+                    : isSuspendedCourier
+                      ? "SUSPENDED"
+                      : "APPROVED COURIER"}
+              </span>
+            </div>
           </div>
           <p className="small muted mb-4">
             Once an admin verifies your Ghana Card and details in person and activates your account,
@@ -1117,9 +1143,31 @@ export function CourierPortal() {
             <span className="subtle-tag">MNOTIFY BMS SMS FEED</span>
           </div>
           <p className="small muted mb-4">
-            Approved couriers receive an instant SMS alert as soon as a kitchen marks an order Ready
-            for delivery so you can accept the run and pick it up.
+            Approved couriers marked Online receive an instant SMS alert as soon as a kitchen marks
+            an order Ready for delivery so you can accept the run and pick it up.
           </p>
+          {isCourierAccount && courierStatus === "active" && bondSatisfied && !online && (
+            <div
+              className="preview-alert mb-4 flex flex-wrap items-center justify-between gap-3"
+              role="status"
+            >
+              <div>
+                <strong>You are currently Offline</strong>
+                <p>
+                  Your phone will not receive SMS delivery alerts until you mark yourself Online.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={togglingOnline || !canGoOnline}
+                onClick={() => void handleToggleOnline()}
+              >
+                <Bike size={15} />
+                {togglingOnline ? "Updating..." : "Go Online"}
+              </button>
+            </div>
+          )}
           {smsAlerts.length === 0 ? (
             <p className="small muted">
               {isPendingApproval
@@ -1176,21 +1224,25 @@ export function CourierPortal() {
                 <ShieldCheck size={18} className="inline mr-2 text-primary" />
                 Refundable Security Bond &amp; Probation Cap
               </h2>
-              <span className="status-pill">{bondStatus.replace("_", " ").toUpperCase()}</span>
+              <span className="status-pill">{bondStatus.replaceAll("_", " ").toUpperCase()}</span>
             </div>
             <div className="metric-grid mt-3">
               <div className="metric-card">
                 <span>Required Security Bond</span>
-                <b>{money(requiredBondPesewas)}</b>
-                <p>Held as collateral; 100% refundable upon exit with no pending runs</p>
+                <b className="tabular-nums">{money(requiredBondPesewas)}</b>
+                <p>
+                  {money(serviceChargePerDrop)} per completed delivery is deducted from your
+                  Security Bond; remaining balance is refundable on exit.
+                </p>
               </div>
               <div className="metric-card">
                 <span>Your Bond Held</span>
-                <b>{money(bondPostedPesewas)}</b>
+                <b className="tabular-nums">{money(bondPostedPesewas)}</b>
                 <p>
                   {sec?.securityBondReference
                     ? `Ref: ${sec.securityBondReference}`
-                    : "Submit MoMo reference below"}
+                    : "Pay or top up via KoraPay below"}
+                  {` · ${money(serviceChargePerDrop)}/drop deducted automatically`}
                 </p>
               </div>
               <div className="metric-card">
@@ -1207,20 +1259,24 @@ export function CourierPortal() {
               </div>
             </div>
 
-            {!bondSatisfied && isCourierAccount && (
+            {isCourierAccount && (!bondSatisfied || bondPostedPesewas < requiredBondPesewas) && (
               <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
                 <strong className="text-xs block">
-                  Pay the refundable Security Bond through KoraPay
+                  {bondSatisfied
+                    ? "Top up Security Bond through KoraPay"
+                    : "Pay the refundable Security Bond through KoraPay"}
                 </strong>
                 <p className="small muted">
-                  Pay at least the outstanding {money(bondOutstandingPesewas)} by MoMo checkout. The
-                  balance is credited automatically after KoraPay verifies the payment.
+                  {bondSatisfied
+                    ? `Your bond is active (${money(bondPostedPesewas)} left). Top up ${money(bondOutstandingPesewas)} or more to restore the full ${money(requiredBondPesewas)} balance.`
+                    : `Pay at least the outstanding ${money(bondOutstandingPesewas)} by MoMo checkout. The balance is credited automatically after KoraPay verifies the payment.`}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
                     type="number"
-                    min={bondOutstandingPesewas / 100}
+                    min={bondSatisfied ? 1 : bondOutstandingPesewas / 100}
                     step="0.01"
+                    aria-label="Security Bond amount in Ghana cedis"
                     placeholder={`Amount GH¢ (min ${money(bondOutstandingPesewas)})`}
                     value={bondAmountCedis}
                     onChange={(e) => setBondAmountCedis(e.target.value)}
@@ -1245,7 +1301,11 @@ export function CourierPortal() {
                       }
                     }}
                   >
-                    {submittingBond ? "Opening KoraPay…" : "Pay Security Bond"}
+                    {submittingBond
+                      ? "Opening KoraPay…"
+                      : bondSatisfied
+                        ? "Top up Security Bond"
+                        : "Pay Security Bond"}
                   </button>
                 </div>
               </div>
@@ -1265,15 +1325,15 @@ export function CourierPortal() {
                 <tbody>
                   {sec!.bondLedger.map((entry) => (
                     <tr key={entry.id}>
-                      <td className="uppercase text-xs">{entry.kind.replace("_", " ")}</td>
+                      <td className="uppercase text-xs">{entry.kind.replaceAll("_", " ")}</td>
                       <td>
                         <strong>{entry.reference}</strong>
                       </td>
-                      <td>
+                      <td className="tabular-nums">
                         {entry.amountPesewas >= 0 ? "+" : "-"}
                         {money(Math.abs(entry.amountPesewas))}
                       </td>
-                      <td>
+                      <td className="tabular-nums">
                         <strong>{money(entry.balanceAfterPesewas)}</strong>
                       </td>
                       <td className="text-xs muted">{entry.note}</td>
@@ -1284,12 +1344,26 @@ export function CourierPortal() {
             )}
           </section>
 
-          {!canGoOnline && (
+          {lowBond && (
+            <div className="preview-alert">
+              <strong>Low Security Bond balance.</strong>
+              <p>
+                You have {money(bondPostedPesewas)} left in your Security Bond (
+                {money(serviceChargePerDrop)} is deducted per delivered order). Top up above to stay
+                eligible for runs.
+              </p>
+            </div>
+          )}
+
+          {!bondSatisfied && isCourierAccount && (
             <div className="preview-alert">
               <strong>Go Online disabled.</strong>
               <p>
-                You need {money(RIDER_MIN_ONLINE_PESEWAS)} available credit to go online. Add{" "}
-                {money(shortfallPesewas)} to start.
+                Your Security Bond must be active with at least {money(serviceChargePerDrop)} to go
+                online and receive SMS alerts.
+                {!canGoOnline && shortfallPesewas > 0
+                  ? ` Add ${money(bondOutstandingPesewas || requiredBondPesewas)} to restore it.`
+                  : ""}
               </p>
             </div>
           )}
@@ -1418,6 +1492,54 @@ export function CourierPortal() {
 
       {courierTab === "runs" && (
         <>
+          <div className="metric-grid">
+            <DashboardMetric
+              icon={BellRing}
+              label="Available delivery alerts"
+              value={`${unclaimedConnectedOrders.length} open`}
+              detail={
+                isCourierAccount
+                  ? `Probation: ${probationCompletedDrops}/${probationLimitDrops} drops · Max ${effectiveMaxActiveRuns} active run(s)`
+                  : `${smsAlerts.length} SMS alert(s) dispatched to couriers`
+              }
+            />
+            <DashboardMetric
+              icon={ShieldCheck}
+              tone="gold"
+              label="Security Bond & Credit"
+              value={`${money(bondPostedPesewas)} bond`}
+              detail={`${bondStatus.replaceAll("_", " ").toUpperCase()} (${money(serviceChargePerDrop)}/drop deducted from bond) · Credit ${money(availablePesewas)}`}
+            />
+            <DashboardMetric
+              icon={Banknote}
+              tone="neutral"
+              label="Net earnings & cash cap"
+              value={money(deliveredGrossEarningsPesewas)}
+              detail={`Total delivery fees from customers · ${cashCapRatio}% of ${money(effectiveCodCapPesewas)} COD cap`}
+            />
+          </div>
+
+          {isCourierAccount && courierStatus === "active" && bondSatisfied && !online && (
+            <div
+              className="preview-alert mb-4 flex flex-wrap items-center justify-between gap-3"
+              role="status"
+            >
+              <div>
+                <strong>You are Offline — SMS delivery alerts are paused.</strong>
+                <p>Tap Go Online to receive instant SMS alerts when kitchens mark orders ready.</p>
+              </div>
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={togglingOnline || !canGoOnline}
+                onClick={() => void handleToggleOnline()}
+              >
+                <Bike size={15} />
+                {togglingOnline ? "Updating..." : "Go Online"}
+              </button>
+            </div>
+          )}
+
           {online && offerSeconds > 0 && (
             <div className="run-offer-card">
               <div>

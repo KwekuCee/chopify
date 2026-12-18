@@ -123,3 +123,91 @@ export function isPriceParityWarning(oldPricePesewas: number, newPricePesewas: n
   if (oldPricePesewas <= 0) return false;
   return (newPricePesewas - oldPricePesewas) / oldPricePesewas > 0.1;
 }
+
+/**
+ * Once a courier's refundable Security Bond has been posted/confirmed (e.g. GH¢15.00),
+ * each completed delivery deducts the service charge (GH¢1.50) from the bond.
+ * The courier stays eligible while the bond status is "posted" and holds at least
+ * one service charge (or the required bond when the required bond is lower).
+ */
+export function isCourierBondEligible(
+  bondStatus: string | undefined,
+  bondBalancePesewas: number,
+  requiredBondPesewas: number,
+  serviceChargePesewas = RIDER_SERVICE_CHARGE_PESEWAS,
+): boolean {
+  if (requiredBondPesewas <= 0) return true;
+  if (bondStatus !== "posted") return false;
+  const minActive = Math.max(
+    1,
+    Math.min(requiredBondPesewas, Math.max(1, Math.round(serviceChargePesewas))),
+  );
+  return bondBalancePesewas >= minActive;
+}
+
+export function deductBondServiceCharge(
+  currentBondPesewas: number,
+  serviceChargePesewas = RIDER_SERVICE_CHARGE_PESEWAS,
+): {
+  deductedPesewas: number;
+  nextBalancePesewas: number;
+  depletedBelowCharge: boolean;
+} {
+  const charge = Math.max(0, Math.round(serviceChargePesewas));
+  const current = Math.max(0, Math.round(currentBondPesewas));
+  const deductedPesewas = Math.min(current, charge);
+  const nextBalancePesewas = Math.max(0, current - deductedPesewas);
+  return {
+    deductedPesewas,
+    nextBalancePesewas,
+    depletedBelowCharge: charge > 0 && nextBalancePesewas < charge,
+  };
+}
+
+/**
+ * Gross delivery earnings collected by the courier from customers after completed deliveries.
+ * The GH¢1.50 platform service charge is deducted from the Security Bond, not from these earnings.
+ */
+export function grossCourierDeliveryEarnings(
+  deliveredOrders: Array<{ deliveryFeePesewas: number }>,
+): number {
+  return deliveredOrders.reduce((sum, order) => sum + Math.max(0, order.deliveryFeePesewas), 0);
+}
+
+export function isCourierEligibleForDispatchAlert(params: {
+  status: string;
+  phone: string;
+  isOnline: boolean;
+  bondEligible: boolean;
+  isOfficeDelivery?: boolean;
+  probationGraduated?: boolean;
+}): boolean {
+  if (
+    params.status !== "active" ||
+    !params.phone.trim() ||
+    !params.isOnline ||
+    !params.bondEligible
+  ) {
+    return false;
+  }
+  if (params.isOfficeDelivery && !params.probationGraduated) {
+    return false;
+  }
+  return true;
+}
+
+export function aggregateCourierRating(
+  ratings: Array<{ courierId: string; rating: number }>,
+  courierId: string | null | undefined,
+): { average: number | null; count: number } {
+  if (!courierId) return { average: null, count: 0 };
+  const matching = ratings.filter(
+    (entry) => entry.courierId === courierId && entry.rating >= 1 && entry.rating <= 5,
+  );
+  if (matching.length === 0) return { average: null, count: 0 };
+  const sum = matching.reduce((total, entry) => total + entry.rating, 0);
+  return {
+    average: Math.round((sum / matching.length) * 10) / 10,
+    count: matching.length,
+  };
+}

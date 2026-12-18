@@ -21,8 +21,9 @@ import {
   Mail,
   Upload,
   CalendarDays,
-  X,
+  ChevronDown,
   BellRing,
+  Star,
   Volume2,
   VolumeX,
   Headphones,
@@ -87,6 +88,8 @@ type BatchOrder = {
   assignedCourierName?: string | null;
   assignedCourierPhone?: string | null;
   assignedCourierPhotoUrl?: string | null;
+  assignedCourierRating?: number | null;
+  assignedCourierRatingCount?: number;
   items: { id: string; name: string; quantity: number; price_pesewas: number }[];
   foodTotalPesewas: number;
   paymentMode: "momo" | "cash";
@@ -208,8 +211,8 @@ function VendorPortal() {
 
   const [showTicket, setShowTicket] = useState(false);
   const [ticketOrderId, setTicketOrderId] = useState<string | null>(null);
-  const [customerEmailOrderId, setCustomerEmailOrderId] = useState<string>("");
   const [emailingTicketTo, setEmailingTicketTo] = useState<"vendor" | "customer" | null>(null);
+  const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const pendingPrintRef = useRef(false);
 
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
@@ -339,12 +342,17 @@ function VendorPortal() {
   useEffect(() => {
     if (!showTicket || !pendingPrintRef.current) return;
     pendingPrintRef.current = false;
+    const handleAfterPrint = () => setShowTicket(false);
+    window.addEventListener("afterprint", handleAfterPrint, { once: true });
     const frame = window.requestAnimationFrame(() => {
       window.setTimeout(() => {
         window.print();
       }, 60);
     });
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("afterprint", handleAfterPrint);
+    };
   }, [showTicket, ticketOrderId]);
 
   const { data: userOrders } = useQuery({
@@ -523,6 +531,8 @@ function VendorPortal() {
       assignedCourierName: o.assignedCourierName,
       assignedCourierPhone: o.assignedCourierPhone,
       assignedCourierPhotoUrl: o.assignedCourierPhotoUrl ?? null,
+      assignedCourierRating: o.assignedCourierRating ?? null,
+      assignedCourierRatingCount: o.assignedCourierRatingCount ?? 0,
       items: o.items,
       foodTotalPesewas: o.foodTotalPesewas,
       paymentMode: o.paymentMode,
@@ -611,36 +621,31 @@ function VendorPortal() {
     vendor?.commission_bps ??
     800;
   const weeklyOrdersCount = commissionStatement?.orderCount ?? 0;
-  const batchFoodPesewas = activeBatchOrders.reduce((total, order) => total + order.foodTotalPesewas, 0);
+  const batchFoodPesewas = activeBatchOrders.reduce(
+    (total, order) => total + order.foodTotalPesewas,
+    0,
+  );
   const weeklyFoodPesewas = commissionStatement?.foodSubtotalPesewas ?? 0;
   const weeklyCommissionPesewas = commissionStatement?.amountDuePesewas ?? 0;
   const statementStatus = commissionStatement?.status ?? vendorSettlement?.status ?? "accruing";
   const isPaidStatement = statementStatus === "paid" || vendorSettlement?.status === "paid";
 
-  const openAndPrintA6Ticket = (singleOrderId: string | null) => {
+  const openAndPrintA6Ticket = (singleOrderId: string) => {
     pendingPrintRef.current = true;
     setTicketOrderId(singleOrderId);
-    if (singleOrderId) {
-      setCustomerEmailOrderId(singleOrderId);
-    }
     setShowTicket(true);
   };
 
-  const handleEmailA6Ticket = async (recipientType: "vendor" | "customer") => {
-    const targetCustomerOrder =
-      ticketOrders.length === 1
-        ? ticketOrders[0]
-        : (ticketOrders.find((o) => o.id === customerEmailOrderId) ??
-          ticketOrders.find((o) => o.source === "connected" && o.customerEmailRegistered) ??
-          ticketOrders.find((o) => o.source === "connected"));
+  const toggleOrderExpanded = (orderId: string) => {
+    setExpandedOrderIds((prev) => ({ ...prev, [orderId]: !prev[orderId] }));
+  };
 
-    if (recipientType === "customer" && !targetCustomerOrder) {
-      toast.error("Select a customer order to email its A6 ticket.");
+  const handleEmailA6Ticket = async (recipientType: "vendor" | "customer", orderId: string) => {
+    const targetOrder = activeBatchOrders.find((o) => o.id === orderId);
+    if (!targetOrder) {
+      toast.error("Select an order to email its A6 ticket.");
       return;
     }
-
-    const targetOrderId =
-      recipientType === "customer" ? targetCustomerOrder?.id : (ticketOrderId ?? undefined);
 
     setEmailingTicketTo(recipientType);
     try {
@@ -648,8 +653,8 @@ function VendorPortal() {
         data: {
           vendorId,
           recipientType,
-          ...(targetOrderId ? { orderId: targetOrderId } : {}),
-          fallbackOrders: ticketOrders.map((o) => ({
+          orderId: targetOrder.id,
+          fallbackOrders: [targetOrder].map((o) => ({
             orderNumber: o.orderNumber,
             customerLabel: o.customerLabel,
             dropPoint: o.dropPoint || PILOT_SITE,
@@ -854,7 +859,9 @@ function VendorPortal() {
 
   const handleSaveVendorShop = async () => {
     if (!email.trim()) {
-      toast.error("Enter your email address to activate permanent access and receive your welcome email.");
+      toast.error(
+        "Enter your email address to activate permanent access and receive your welcome email.",
+      );
       return;
     }
     if (password && password !== confirmPassword) {
@@ -1027,10 +1034,7 @@ function VendorPortal() {
       )}
 
       {unacknowledgedOrderAlert && (
-        <div
-          className="portal-auth-banner border-2 border-primary bg-primary/10 animate-pulse"
-          role="alert"
-        >
+        <div className="portal-auth-banner border-2 border-primary bg-primary/10" role="alert">
           <div>
             <strong className="flex items-center gap-2 text-primary">
               <BellRing size={16} /> NEW LUNCH ORDER RECEIVED
@@ -1060,149 +1064,46 @@ function VendorPortal() {
         </div>
       )}
 
-      <div className="slot-strip">
-        <div>
-          <span className="soft-icon">
-            <CheckCircle2 size={20} />
-          </span>
-          <span>
-            <strong>
-              Kitchen status: {vendorIsActive ? "Open" : "Paused"} · Billing{" "}
-              {isPaidStatement ? "Paid" : vendorSettlement?.status?.toUpperCase() || "Active"} ·{" "}
-              {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} handover
-            </strong>
-            <small>Kitchen MoMo {vendorMomo} · Billing closes Friday 17:30 (grace Mon 10:30)</small>
-          </span>
-        </div>
-        <span className="cutoff-pill">
-          <Clock3 size={14} />
-          {countdown.label}
-        </span>
-      </div>
-
-      <div className="ops-actions justify-end mb-4">
-        <button
-          type="button"
-          className="outline-button"
-          onClick={() => {
-            if (showTicket && ticketOrderId === null) {
-              setShowTicket(false);
-            } else {
-              openAndPrintA6Ticket(null);
-            }
-          }}
-        >
-          <Printer size={15} />
-          {showTicket && ticketOrderId === null ? "Hide A6 ticket" : "Generate & print A6 ticket"}
-        </button>
-      </div>
-
-      {showTicket && (
-        <section id="printable-a6-ticket" className="a6-ticket-card">
+      {tab === "orders" && showTicket && ticketOrders.length > 0 && (
+        <section id="printable-a6-ticket" className="a6-ticket-card a6-ticket-print-only">
           <div className="a6-ticket-header">
             <div>
-              <span className="eyebrow mb-1">
-                {BRAND_NAME} · A6 {ticketOrderId ? "ORDER TICKET" : "BATCH TICKET"}
-              </span>
+              <span className="eyebrow mb-1">{BRAND_NAME} · A6 ORDER TICKET</span>
               <h2 className="text-sm font-bold leading-tight">{kitchenTitle}</h2>
               <p className="text-[10px] muted">
                 Handover {SLOT_HANDOVER_LABEL} · Cut-off {SLOT_CUTOFF_LABEL}
               </p>
             </div>
-            <button
-              type="button"
-              className="no-print rounded p-1 text-muted-foreground hover:bg-muted"
-              aria-label="Close A6 ticket"
-              onClick={() => setShowTicket(false)}
-            >
-              <X size={14} />
-            </button>
           </div>
-
-          {ticketOrders.length === 0 ? (
-            <p className="text-xs muted py-2">No active orders in this batch yet.</p>
-          ) : (
-            <div>
-              {ticketOrders.map((o) => (
-                <div className="a6-ticket-row" key={o.id}>
-                  <div className="flex items-center justify-between gap-2 font-semibold">
-                    <span>
-                      {o.orderNumber} · {o.customerLabel}
-                    </span>
-                    <span>{money(o.foodTotalPesewas)}</span>
-                  </div>
-                  <div className="mt-1">
-                    {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
-                  </div>
-                  <div className="mt-1 text-[10px] muted flex flex-wrap justify-between gap-2">
-                    <span>Drop: {o.dropPoint || PILOT_SITE}</span>
-                    <span>
-                      {o.paymentMode === "momo"
-                        ? o.momoConfirmed
-                          ? "MoMo Paid"
-                          : "MoMo Pending"
-                        : o.vendorCashSettled
-                          ? "Cash Settled"
-                          : "Cash on delivery"}
-                    </span>
-                  </div>
-                  {o.notes && (
-                    <div className="mt-1 text-[10px] font-medium text-primary">Note: {o.notes}</div>
-                  )}
+          <div>
+            {ticketOrders.map((o) => (
+              <div className="a6-ticket-row" key={o.id}>
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span>
+                    {o.orderNumber} · {o.customerLabel}
+                  </span>
+                  <span className="tabular-nums">{money(o.foodTotalPesewas)}</span>
                 </div>
-              ))}
-            </div>
-          )}
-
-          <div className="no-print mt-3 pt-3 border-t border-border space-y-2">
-            {ticketOrders.length > 1 && (
-              <div className="flex items-center gap-2">
-                <label className="text-[10px] muted shrink-0" htmlFor="ticket-customer-select">
-                  Customer order:
-                </label>
-                <select
-                  id="ticket-customer-select"
-                  className="flex-1 rounded border border-border bg-card px-2 py-1 text-[11px]"
-                  value={customerEmailOrderId}
-                  onChange={(e) => setCustomerEmailOrderId(e.target.value)}
-                >
-                  <option value="">Select order for customer email...</option>
-                  {ticketOrders.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.orderNumber} · {o.customerLabel}
-                    </option>
-                  ))}
-                </select>
+                <div className="mt-1">
+                  {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                </div>
+                <div className="mt-1 text-[10px] muted flex flex-wrap justify-between gap-2">
+                  <span>Drop: {o.dropPoint || PILOT_SITE}</span>
+                  <span>
+                    {o.paymentMode === "momo"
+                      ? o.momoConfirmed
+                        ? "MoMo Paid"
+                        : "MoMo Pending"
+                      : o.vendorCashSettled
+                        ? "Cash Settled"
+                        : "Cash on delivery"}
+                  </span>
+                </div>
+                {o.notes && (
+                  <div className="mt-1 text-[10px] font-medium text-primary">Note: {o.notes}</div>
+                )}
               </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="primary-button h-8 px-3 text-xs"
-                onClick={() => window.print()}
-              >
-                <Printer size={13} />
-                Print A6
-              </button>
-              <button
-                type="button"
-                className="outline-button h-8 px-3 text-xs"
-                disabled={emailingTicketTo !== null}
-                onClick={() => void handleEmailA6Ticket("vendor")}
-              >
-                <Mail size={13} />
-                {emailingTicketTo === "vendor" ? "Sending..." : "Email to vendor"}
-              </button>
-              <button
-                type="button"
-                className="outline-button h-8 px-3 text-xs"
-                disabled={emailingTicketTo !== null || ticketOrders.length === 0}
-                onClick={() => void handleEmailA6Ticket("customer")}
-              >
-                <Mail size={13} />
-                {emailingTicketTo === "customer" ? "Sending..." : "Email to customer"}
-              </button>
-            </div>
+            ))}
           </div>
         </section>
       )}
@@ -1415,14 +1316,18 @@ function VendorPortal() {
             <DashboardMetric
               icon={ReceiptText}
               label={`Batch orders · ${SLOT_HANDOVER_LABEL}`}
-              value={activeBatchOrders.length}
+              value={<span className="tabular-nums">{activeBatchOrders.length}</span>}
               detail={`Cook to ${SLOT_CUTOFF_LABEL} cut-off`}
             />
             <DashboardMetric
               icon={ChefHat}
               tone="gold"
               label="Plates to prepare"
-              value={`${[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)} plates`}
+              value={
+                <span className="tabular-nums">
+                  {[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)} plates
+                </span>
+              }
               detail={
                 [...prepCounts.values()].map((p) => `${p.quantity}× ${p.name}`).join(" · ") ||
                 "No active plates"
@@ -1432,12 +1337,34 @@ function VendorPortal() {
               icon={Banknote}
               tone="neutral"
               label="Batch food value"
-              value={money(batchFoodPesewas)}
+              value={<span className="tabular-nums">{money(batchFoodPesewas)}</span>}
               detail={`Shop price total · ${rateBps / 100}% commission on delivered orders`}
             />
           </div>
 
-          <section className="checkout-section">
+          <div className="slot-strip">
+            <div>
+              <span className="soft-icon">
+                <CheckCircle2 size={20} />
+              </span>
+              <span>
+                <strong>
+                  Kitchen status: {vendorIsActive ? "Open" : "Paused"} · Billing{" "}
+                  {isPaidStatement ? "Paid" : vendorSettlement?.status?.toUpperCase() || "Active"} ·{" "}
+                  {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} handover
+                </strong>
+                <small>
+                  Kitchen MoMo {vendorMomo} · Billing closes Friday 17:30 (grace Mon 10:30)
+                </small>
+              </span>
+            </div>
+            <span className="cutoff-pill">
+              <Clock3 size={14} />
+              {countdown.label}
+            </span>
+          </div>
+
+          <section className="checkout-section batch-section-band">
             <div className="section-heading">
               <h2>
                 <ChefHat size={18} className="inline mr-2 text-primary" />
@@ -1446,7 +1373,7 @@ function VendorPortal() {
               <span className="subtle-tag">SINGLE BATCH PREP</span>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
-              <div>
+              <div className="min-w-0 overflow-x-auto">
                 <h3 className="text-xs font-semibold mb-2">Dishes to cook</h3>
                 {prepCounts.size === 0 ? (
                   <p className="muted small">No active dishes in this batch yet.</p>
@@ -1463,7 +1390,7 @@ function VendorPortal() {
                         <tr key={id}>
                           <td>{entry.name}</td>
                           <td>
-                            <strong>{entry.quantity}</strong>
+                            <strong className="tabular-nums">{entry.quantity}</strong>
                           </td>
                         </tr>
                       ))}
@@ -1471,7 +1398,7 @@ function VendorPortal() {
                   </table>
                 )}
               </div>
-              <div>
+              <div className="min-w-0 overflow-x-auto">
                 <h3 className="text-xs font-semibold mb-2">Drop points to label bags</h3>
                 {dropCounts.size === 0 ? (
                   <p className="muted small">No drop bags yet.</p>
@@ -1488,7 +1415,7 @@ function VendorPortal() {
                         <tr key={drop}>
                           <td className="text-xs">{drop}</td>
                           <td>
-                            <strong>{count}</strong>
+                            <strong className="tabular-nums">{count}</strong>
                           </td>
                         </tr>
                       ))}
@@ -1499,12 +1426,18 @@ function VendorPortal() {
             </div>
           </section>
 
-          <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h2>Incoming lunch batch orders ({filteredBatchOrders.length})</h2>
-            <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5">
-              <Search size={14} className="muted" />
+          <div className="batch-orders-bar mt-7 mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2>Incoming lunch batch orders ({filteredBatchOrders.length})</h2>
+              <p className="small muted">
+                Expand any order to inspect items and update status, or tap Print ticket directly.
+              </p>
+            </div>
+            <div className="flex w-full sm:w-72 items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5">
+              <Search size={14} className="muted shrink-0" />
               <input
-                className="bg-transparent text-xs outline-none"
+                aria-label="Search batch orders"
+                className="min-w-0 flex-1 bg-transparent text-xs outline-none"
                 placeholder="Search order #, customer, or drop..."
                 value={orderQuery}
                 onChange={(e) => setOrderQuery(e.target.value)}
@@ -1544,159 +1477,279 @@ function VendorPortal() {
               <p className="small muted">No incoming orders in this view yet.</p>
             </div>
           ) : (
-            filteredBatchOrders.map((order) => (
-              <article className="ops-order" key={order.id}>
-                <div className="section-heading">
-                  <div>
-                    <h3>
-                      {order.orderNumber} · {order.customerLabel}
-                    </h3>
-                    <p>
-                      {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · Food{" "}
-                      <strong>{money(order.foodTotalPesewas)}</strong>
-                    </p>
-                  </div>
-                  <span className="status-pill">
-                    {order.status === "awaiting_payment" && <AlertCircle size={13} />}
-                    {order.status === "ready" && <CheckCircle2 size={13} />}
-                    {order.status.replace("_", " ").toUpperCase()}
-                  </span>
-                </div>
+            filteredBatchOrders.map((order) => {
+              const isExpanded = Boolean(expandedOrderIds[order.id]);
+              const customerShort = order.customerLabel.split(" · ")[0] || order.customerLabel;
+              const totalItems = order.items.reduce((sum, item) => sum + item.quantity, 0);
+              const firstDish = order.items[0]
+                ? `${order.items[0].quantity}× ${order.items[0].name}${
+                    order.items.length > 1 ? ` +${order.items.length - 1} more` : ""
+                  }`
+                : "Lunch order";
+              const statusTone =
+                order.status === "ready"
+                  ? "tone-ready"
+                  : order.status === "accepted" || order.status === "preparing"
+                    ? "tone-cooking"
+                    : order.status === "rejected"
+                      ? "tone-danger"
+                      : "tone-action";
+              const courierRatingCount = order.assignedCourierRatingCount ?? 0;
 
-                {order.dropPoint && (
-                  <p className="small muted">Delivery destination: {order.dropPoint}</p>
-                )}
-
-                {order.assignedCourierName && (
-                  <p className="small mt-1 flex items-center gap-2">
-                    {order.assignedCourierPhotoUrl ? (
-                      <img
-                        src={order.assignedCourierPhotoUrl}
-                        alt={order.assignedCourierName}
-                        className="h-7 w-7 shrink-0 rounded-full object-cover border border-border"
-                      />
-                    ) : (
-                      <Bike size={14} className="text-primary" />
-                    )}
-                    <span>
-                      Courier: <strong>{order.assignedCourierName}</strong>
-                      {order.assignedCourierPhone && (
-                        <>
-                          {" · "}
-                          <a
-                            href={`tel:${order.assignedCourierPhone}`}
-                            className="inline-flex items-center gap-1 underline"
-                          >
-                            <Phone size={12} /> {order.assignedCourierPhone}
-                          </a>
-                        </>
-                      )}
-                    </span>
-                  </p>
-                )}
-
-                {order.notes && <p>Kitchen note: “{order.notes}”</p>}
-
-                <p className="small">
-                  {order.paymentMode === "momo" ? (
-                    <>
-                      <Smartphone size={14} className="inline mr-1" />
-                      Direct MoMo to vendor (customer reference:{" "}
-                      <strong>{order.momoPaymentReference || order.orderNumber}</strong>){" "}
-                      {order.momoConfirmed ? "· Payment confirmed" : "· Awaiting confirmation"}
-                    </>
-                  ) : (
-                    <>
-                      <Banknote size={14} className="inline mr-1" />
-                      Cash on delivery · Courier collects {money(order.foodTotalPesewas)} food +
-                      delivery fee
-                      {order.vendorCashSettled
-                        ? " · Settled with kitchen"
-                        : " · Pending courier cash return"}
-                    </>
-                  )}
-                </p>
-
-                <div className="ops-actions">
-                  {order.status !== "rejected" && (
+              return (
+                <article
+                  className={`ops-order ops-order-compact ${isExpanded ? "is-expanded" : ""}`}
+                  key={order.id}
+                >
+                  <div className="ops-order-summary-row">
                     <button
                       type="button"
-                      className="outline-button"
-                      onClick={() => openAndPrintA6Ticket(order.id)}
+                      className="ops-order-summary-trigger"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleOrderExpanded(order.id)}
                     >
-                      <Printer size={14} />
-                      A6 Ticket
+                      <span className="ops-order-summary-title">
+                        <span>
+                          Order for <strong>{customerShort}</strong>
+                        </span>
+                        <span className="ops-order-summary-id tabular-nums">
+                          {order.orderNumber}
+                        </span>
+                      </span>
+                      <span className="ops-order-summary-sub">
+                        {firstDish} ({totalItems} {totalItems === 1 ? "pack" : "packs"}) ·{" "}
+                        <strong className="tabular-nums">{money(order.foodTotalPesewas)}</strong>
+                      </span>
                     </button>
-                  )}
-                  {order.paymentMode === "momo" &&
-                    !order.momoConfirmed &&
-                    order.status !== "rejected" && (
-                      <button className="primary-button" onClick={() => confirmMomo(order)}>
-                        Confirm MoMo received
-                      </button>
-                    )}
-                  {(order.status === "placed" || order.status === "awaiting_payment") && (
-                    <>
-                      <button
-                        className="primary-button"
-                        onClick={() =>
-                          void updateOrderStatus(order, "accepted", `${order.orderNumber} accepted`)
-                        }
-                      >
-                        Accept order
-                      </button>
-                      <button
-                        className="outline-button"
-                        onClick={() =>
-                          void updateOrderStatus(order, "rejected", `${order.orderNumber} rejected`)
-                        }
-                      >
-                        Reject
-                      </button>
-                    </>
-                  )}
-                  {order.status === "accepted" && (
-                    <button
-                      className="outline-button"
-                      onClick={() =>
-                        void updateOrderStatus(order, "preparing", `${order.orderNumber} cooking`)
-                      }
-                    >
-                      Mark preparing
-                    </button>
-                  )}
-                  {(order.status === "accepted" || order.status === "preparing") && (
-                    <button
-                      className="primary-button"
-                      onClick={() =>
-                        void updateOrderStatus(
-                          order,
-                          "ready",
-                          `${order.orderNumber} marked ready for delivery — approved couriers alerted via SMS!`,
-                        )
-                      }
-                    >
-                      <BellRing size={14} />
-                      Mark ready for delivery &amp; alert couriers
-                    </button>
-                  )}
-                  {order.paymentMode === "cash" &&
-                    !order.vendorCashSettled &&
-                    order.status !== "rejected" && (
+
+                    <div className="ops-order-summary-actions">
+                      <span className={`status-pill ${statusTone}`}>
+                        {order.status === "awaiting_payment" && <AlertCircle size={12} />}
+                        {order.status === "ready" && <CheckCircle2 size={12} />}
+                        {order.status.replaceAll("_", " ").toUpperCase()}
+                      </span>
+                      {order.status !== "rejected" && (
+                        <button
+                          type="button"
+                          className="ops-order-print-btn"
+                          aria-label={`Print ticket for ${order.orderNumber}`}
+                          title="Print A6 ticket"
+                          onClick={() => openAndPrintA6Ticket(order.id)}
+                        >
+                          <Printer size={14} />
+                          <span>Print ticket</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="outline-button"
-                        onClick={() => void confirmCourierCashSettled(order)}
+                        className="ops-order-chevron-btn"
+                        aria-expanded={isExpanded}
+                        aria-label={
+                          isExpanded
+                            ? `Collapse order ${order.orderNumber}`
+                            : `Expand order ${order.orderNumber}`
+                        }
+                        onClick={() => toggleOrderExpanded(order.id)}
                       >
-                        <Banknote size={14} /> Confirm courier settled cash
+                        <ChevronDown
+                          size={16}
+                          className={`transition-transform duration-150 ${isExpanded ? "rotate-180" : ""}`}
+                        />
                       </button>
-                    )}
-                  {order.status === "ready" && (
-                    <span className="small muted">Ready for delivery · Couriers alerted</span>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="ops-order-details-body">
+                      <p className="small">
+                        <strong>Customer:</strong> {order.customerLabel}
+                      </p>
+                      <p className="small">
+                        <strong>Items:</strong>{" "}
+                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · Food{" "}
+                        <strong className="tabular-nums">{money(order.foodTotalPesewas)}</strong>
+                      </p>
+                      {order.dropPoint && (
+                        <p className="small muted">Delivery destination: {order.dropPoint}</p>
+                      )}
+
+                      {order.assignedCourierName && (
+                        <p className="small flex flex-wrap items-center gap-2">
+                          {order.assignedCourierPhotoUrl ? (
+                            <img
+                              src={order.assignedCourierPhotoUrl}
+                              alt={order.assignedCourierName}
+                              className="h-7 w-7 shrink-0 rounded-full object-cover border border-border"
+                            />
+                          ) : (
+                            <Bike size={14} className="text-primary" />
+                          )}
+                          <span>
+                            Courier: <strong>{order.assignedCourierName}</strong>
+                            {courierRatingCount > 0 && order.assignedCourierRating != null && (
+                              <span className="courier-rating-inline ml-1.5 tabular-nums">
+                                <Star size={12} fill="currentColor" />
+                                {order.assignedCourierRating.toFixed(1)} ({courierRatingCount})
+                              </span>
+                            )}
+                            {order.assignedCourierPhone && (
+                              <>
+                                {" · "}
+                                <a
+                                  href={`tel:${order.assignedCourierPhone}`}
+                                  className="inline-flex items-center gap-1 underline"
+                                >
+                                  <Phone size={12} /> {order.assignedCourierPhone}
+                                </a>
+                              </>
+                            )}
+                          </span>
+                        </p>
+                      )}
+
+                      {order.notes && <p className="small">Kitchen note: “{order.notes}”</p>}
+
+                      <p className="small">
+                        {order.paymentMode === "momo" ? (
+                          <>
+                            <Smartphone size={14} className="inline mr-1" />
+                            Direct MoMo to vendor (customer reference:{" "}
+                            <strong>{order.momoPaymentReference || order.orderNumber}</strong>){" "}
+                            {order.momoConfirmed
+                              ? "· Payment confirmed"
+                              : "· Awaiting confirmation"}
+                          </>
+                        ) : (
+                          <>
+                            <Banknote size={14} className="inline mr-1" />
+                            Cash on delivery · Courier collects {money(order.foodTotalPesewas)} food
+                            + delivery fee
+                            {order.vendorCashSettled
+                              ? " · Settled with kitchen"
+                              : " · Pending courier cash return"}
+                          </>
+                        )}
+                      </p>
+
+                      <div className="ops-actions flex-wrap">
+                        {order.paymentMode === "momo" &&
+                          !order.momoConfirmed &&
+                          order.status !== "rejected" && (
+                            <button
+                              type="button"
+                              className="primary-button"
+                              onClick={() => confirmMomo(order)}
+                            >
+                              Confirm MoMo received
+                            </button>
+                          )}
+                        {(order.status === "placed" || order.status === "awaiting_payment") && (
+                          <>
+                            <button
+                              type="button"
+                              className="primary-button"
+                              onClick={() =>
+                                void updateOrderStatus(
+                                  order,
+                                  "accepted",
+                                  `${order.orderNumber} accepted`,
+                                )
+                              }
+                            >
+                              Accept order
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              onClick={() =>
+                                void updateOrderStatus(
+                                  order,
+                                  "rejected",
+                                  `${order.orderNumber} rejected`,
+                                )
+                              }
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        {order.status === "accepted" && (
+                          <button
+                            type="button"
+                            className="outline-button"
+                            onClick={() =>
+                              void updateOrderStatus(
+                                order,
+                                "preparing",
+                                `${order.orderNumber} cooking`,
+                              )
+                            }
+                          >
+                            Mark preparing
+                          </button>
+                        )}
+                        {(order.status === "accepted" || order.status === "preparing") && (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            onClick={() =>
+                              void updateOrderStatus(
+                                order,
+                                "ready",
+                                `${order.orderNumber} marked ready for delivery — online approved couriers alerted via SMS!`,
+                              )
+                            }
+                          >
+                            <BellRing size={14} />
+                            Mark ready for delivery &amp; alert couriers
+                          </button>
+                        )}
+                        {order.paymentMode === "cash" &&
+                          !order.vendorCashSettled &&
+                          order.status !== "rejected" && (
+                            <button
+                              type="button"
+                              className="outline-button"
+                              onClick={() => void confirmCourierCashSettled(order)}
+                            >
+                              <Banknote size={14} /> Confirm courier settled cash
+                            </button>
+                          )}
+                        {order.status !== "rejected" && (
+                          <>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              disabled={emailingTicketTo !== null}
+                              onClick={() => void handleEmailA6Ticket("vendor", order.id)}
+                            >
+                              <Mail size={13} />
+                              {emailingTicketTo === "vendor" ? "Sending..." : "Email vendor ticket"}
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              disabled={emailingTicketTo !== null}
+                              onClick={() => void handleEmailA6Ticket("customer", order.id)}
+                            >
+                              <Mail size={13} />
+                              {emailingTicketTo === "customer"
+                                ? "Sending..."
+                                : "Email customer ticket"}
+                            </button>
+                          </>
+                        )}
+                        {order.status === "ready" && (
+                          <span className="small muted">
+                            Ready for delivery · Online couriers alerted
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   )}
-                </div>
-              </article>
-            ))
+                </article>
+              );
+            })
           )}
         </>
       ) : tab === "menu" ? (
@@ -2202,9 +2255,7 @@ function VendorPortal() {
                 Weekly commission statement
               </h2>
               <span className="status-pill">
-                {isPaidStatement
-                  ? "PAID · ACTIVE"
-                  : statementStatus.toUpperCase()}
+                {isPaidStatement ? "PAID · ACTIVE" : statementStatus.toUpperCase()}
               </span>
             </div>
             <table className="ops-table">

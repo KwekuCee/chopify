@@ -71,6 +71,15 @@ export const rateCustomerConnectedOrderFn = createServerFn({ method: "POST" })
     return rateCustomerConnectedOrder(extractBearerToken(), data);
   });
 
+export const rateOrderCourierFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { orderId?: string; orderNumber?: string; rating: number; comment?: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { rateOrderCourier } = await import("./ops.server");
+    return rateOrderCourier(extractBearerToken(), data);
+  });
+
 export const submitCustomerMomoReferenceFn = createServerFn({ method: "POST" })
   .inputValidator((data: { orderId: string; reference: string }) => data)
   .handler(async ({ data }) => {
@@ -82,6 +91,13 @@ export const getCourierPortalDataFn = createServerFn({ method: "GET" }).handler(
   const { getCourierPortalData } = await import("./ops.server");
   return getCourierPortalData(extractBearerToken());
 });
+
+export const setCourierOnlineStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { isOnline: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { setCourierOnlineStatus } = await import("./ops.server");
+    return setCourierOnlineStatus(extractBearerToken(), data);
+  });
 
 export const claimCourierOrderFn = createServerFn({ method: "POST" })
   .inputValidator((data: { orderId: string }) => data)
@@ -126,7 +142,7 @@ export const uploadCustomerProfilePhotoFn = createServerFn({ method: "POST" })
   });
 
 export const submitCourierIdentityVerificationFn = createServerFn({ method: "POST" })
-  .validator((data: Record<string, never>) => data)
+  .inputValidator((data: Record<string, never>) => data)
   .handler(async () => {
     const { submitCourierIdentityVerification } = await import("./ops.server");
     return submitCourierIdentityVerification(extractBearerToken());

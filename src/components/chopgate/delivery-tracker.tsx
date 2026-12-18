@@ -3,6 +3,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock3,
   Copy,
   MapPin,
@@ -12,6 +13,7 @@ import {
   Phone,
   QrCode,
   ShieldCheck,
+  Star,
   Store,
   Utensils,
 } from "lucide-react";
@@ -40,9 +42,14 @@ export type TrackingOrderView = {
   deliveryType?: "handover_point" | "office" | undefined;
   deliveryWindow?: "break" | "outside_break" | undefined;
   requestedDeliveryTime?: string | undefined;
+  assignedCourierId?: string | null | undefined;
   assignedCourierName?: string | null | undefined;
   assignedCourierPhone?: string | null | undefined;
   assignedCourierPhotoUrl?: string | null | undefined;
+  assignedCourierRating?: number | null | undefined;
+  assignedCourierRatingCount?: number | undefined;
+  courierRating?: number | null | undefined;
+  courierRatingComment?: string | undefined;
 };
 
 export type TrackingStageMeta = {
@@ -297,6 +304,15 @@ export function ActiveDeliveryCard({
             <span className={`cg-track-badge tone-${meta.badgeTone}`}>{meta.shortLabel}</span>
           </div>
           <strong className="cg-track-title">{itemSummary}</strong>
+          {order.assignedCourierName &&
+            (order.assignedCourierRatingCount ?? 0) > 0 &&
+            order.assignedCourierRating != null && (
+              <span className="courier-rating-inline mt-0.5 text-[11px] tabular-nums">
+                <Star size={11} fill="currentColor" />
+                {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount}) ·{" "}
+                {order.assignedCourierName}
+              </span>
+            )}
         </div>
         <span className="cg-track-pack-badge" aria-hidden="true">
           <PackageCheck size={18} />
@@ -319,6 +335,93 @@ export function ActiveDeliveryCard({
           <span className="truncate text-right">{shortPlaceName(order.dropPoint)}</span>
         </div>
       </div>
+    </button>
+  );
+}
+
+export function RecentDeliveryCard({
+  order,
+  catalogItems,
+  selected = false,
+  onSelect,
+}: {
+  order: TrackingOrderView;
+  catalogItems?: MenuItem[] | undefined;
+  selected?: boolean;
+  onSelect?: () => void;
+}) {
+  const meta = getTrackingMeta(order.status);
+  const thumb = resolveOrderThumb(order, catalogItems);
+  const itemSummary =
+    order.items.length > 0
+      ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")
+      : order.vendorName;
+  const totalPesewas = order.foodTotalPesewas + order.deliveryFeePesewas;
+  const dateLabel = formatShortDate(order.createdAt);
+  const canRateCourier =
+    order.status === "delivered" &&
+    Boolean(order.assignedCourierId) &&
+    order.assignedCourierId !== "admin" &&
+    order.courierRating == null;
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-expanded={selected}
+      className={`cg-recent-card ${selected ? "selected" : ""}`}
+    >
+      <div className="cg-track-thumb-wrap">
+        {thumb ? (
+          <img
+            src={thumb}
+            alt={order.vendorName}
+            className="cg-track-thumb"
+            referrerPolicy="no-referrer"
+          />
+        ) : (
+          <span className="cg-track-thumb cg-track-thumb-fallback">
+            <Utensils size={18} />
+          </span>
+        )}
+      </div>
+
+      <div className="cg-recent-main min-w-0 flex-1 text-left">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="cg-track-id tabular-nums">ID: {order.orderNumber}</span>
+          {dateLabel && <span className="text-[11px] text-muted-foreground">{dateLabel}</span>}
+          <span className={`cg-track-badge tone-${meta.badgeTone}`}>{meta.shortLabel}</span>
+        </div>
+        <strong className="cg-recent-title">{itemSummary}</strong>
+        <p className="cg-recent-route truncate">
+          {order.vendorName} → {order.dropPoint}
+        </p>
+      </div>
+
+      <div className="cg-recent-meta">
+        <strong className="cg-recent-total tabular-nums">{money(totalPesewas)}</strong>
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {order.courierRating != null ? (
+            <span className="courier-rating-inline text-[11px] tabular-nums">
+              <Star size={11} fill="currentColor" />
+              Rated {order.courierRating}
+            </span>
+          ) : canRateCourier ? (
+            <span className="cg-track-badge tone-active">Rate courier</span>
+          ) : order.assignedCourierName &&
+            (order.assignedCourierRatingCount ?? 0) > 0 &&
+            order.assignedCourierRating != null ? (
+            <span className="courier-rating-inline text-[11px] tabular-nums">
+              <Star size={11} fill="currentColor" />
+              {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      <span className="cg-recent-chevron" aria-hidden="true">
+        <ChevronRight size={17} />
+      </span>
     </button>
   );
 }
@@ -514,9 +617,19 @@ export function LiveRouteMapView({
             </span>
           )}
           <div className="min-w-0">
-            <strong className="block truncate text-sm text-white">
-              {order.assignedCourierName || "Assigning dispatch courier"}
-            </strong>
+            <div className="flex items-center gap-2 min-w-0">
+              <strong className="block truncate text-sm text-white">
+                {order.assignedCourierName || "Assigning dispatch courier"}
+              </strong>
+              {order.assignedCourierName &&
+                (order.assignedCourierRatingCount ?? 0) > 0 &&
+                order.assignedCourierRating != null && (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-300 tabular-nums">
+                    <Star size={12} fill="currentColor" />
+                    {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
+                  </span>
+                )}
+            </div>
             <span className="block truncate text-xs text-white/75">
               {order.assignedCourierName
                 ? order.status === "delivered"
@@ -680,6 +793,23 @@ export function DeliveryDetailsPanel({
             <dt>Kitchen</dt>
             <dd>{order.vendorName}</dd>
           </div>
+          {order.assignedCourierName && (
+            <div>
+              <dt>Courier</dt>
+              <dd className="inline-flex items-center justify-end gap-1.5">
+                <span>{order.assignedCourierName}</span>
+                {(order.assignedCourierRatingCount ?? 0) > 0 &&
+                order.assignedCourierRating != null ? (
+                  <span className="courier-rating-inline tabular-nums">
+                    <Star size={11} fill="currentColor" />
+                    {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-normal text-muted-foreground">New courier</span>
+                )}
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Drop point</dt>
             <dd>{order.dropPoint || PILOT_SITE}</dd>
@@ -761,8 +891,13 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     deliveryType: order.deliveryType,
     deliveryWindow: order.deliveryWindow,
     requestedDeliveryTime: order.requestedDeliveryTime,
+    assignedCourierId: order.assignedCourierId,
     assignedCourierName: order.assignedCourierName,
     assignedCourierPhone: order.assignedCourierPhone,
     assignedCourierPhotoUrl: order.assignedCourierPhotoUrl,
+    assignedCourierRating: order.assignedCourierRating,
+    assignedCourierRatingCount: order.assignedCourierRatingCount,
+    courierRating: order.courierRating,
+    courierRatingComment: order.courierRatingComment,
   };
 }

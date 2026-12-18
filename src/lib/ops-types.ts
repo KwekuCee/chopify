@@ -79,10 +79,15 @@ export type ConnectedOrder = {
   assignedCourierName: string | null;
   assignedCourierPhone: string | null;
   assignedCourierPhotoUrl?: string | null;
+  assignedCourierRating?: number | null;
+  assignedCourierRatingCount?: number;
   failedHandoverAttempts: number;
   customerEmailRegistered?: boolean;
   customerRating?: number | null;
   ratingComment?: string;
+  courierRating?: number | null;
+  courierRatingComment?: string;
+  courierRatedAt?: string;
   commissionBpsSnapshot?: number;
   createdAt: string;
   deliveredAt?: string;
@@ -130,11 +135,28 @@ export type CourierSecurityBondStatus =
 export type CourierBondEntry = {
   id: string;
   courierId: string;
-  kind: "deposit_submitted" | "bond_confirmed" | "bond_slashed" | "bond_refunded";
+  kind:
+    | "deposit_submitted"
+    | "bond_confirmed"
+    | "bond_slashed"
+    | "bond_refunded"
+    | "service_charge_deducted";
   amountPesewas: number;
   balanceAfterPesewas: number;
   reference: string;
   note: string;
+  createdAt: string;
+};
+
+export type CourierRatingRecord = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  courierId: string;
+  customerAccountId: string | null;
+  customerName: string;
+  rating: number;
+  comment: string;
   createdAt: string;
 };
 
@@ -157,6 +179,10 @@ export type RegisteredDispatchCourier = {
   guarantorPhone?: string;
   preferredZone: string;
   profilePhotoUrl?: string | null;
+  isOnline?: boolean;
+  lastOnlineAt?: string;
+  ratingAverage?: number | null;
+  ratingCount?: number;
   status: "active" | "pending" | "suspended";
   source: "signup" | "admin";
   updatedAt: string;
@@ -345,6 +371,9 @@ export type CourierSecuritySnapshot = {
 export type CourierPortalData = {
   authenticated: boolean;
   courierStatus?: "active" | "pending" | "suspended";
+  isOnline?: boolean;
+  ratingAverage?: number | null;
+  ratingCount?: number;
   courierSecurity?: CourierSecuritySnapshot;
   creditBalancePesewas?: number;
   creditLedger?: CourierCreditLedgerEntry[];

@@ -1,10 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { resolveSupabaseAdminEnv } from "./supabase-admin.server";
 
-export type KorapayPaymentPurpose =
-  | "vendor_commission"
-  | "courier_bond"
-  | "courier_credit_topup";
+export type KorapayPaymentPurpose = "vendor_commission" | "courier_bond" | "courier_credit_topup";
 
 type CheckoutInput = {
   accountId: string;
@@ -57,14 +54,15 @@ async function callPaymentRpc<T>(name: string, args: Record<string, unknown>): P
     }
   }
   if (!response.ok) {
-    const message = isRecord(responseBody) && typeof responseBody["message"] === "string"
-      ? responseBody["message"]
-      : `Supabase RPC ${name} failed with status ${response.status}.`;
+    const message =
+      isRecord(responseBody) && typeof responseBody["message"] === "string"
+        ? responseBody["message"]
+        : `Supabase RPC ${name} failed with status ${response.status}.`;
     const lowerMessage = message.toLowerCase();
     if (
       (isRecord(responseBody) && responseBody["code"] === "PGRST202") ||
       lowerMessage.includes("could not find the function") ||
-      lowerMessage.includes("function public.") && lowerMessage.includes("does not exist")
+      (lowerMessage.includes("function public.") && lowerMessage.includes("does not exist"))
     ) {
       throw new Error(
         "KoraPay payment procedures are missing. Apply supabase/korapay-payments-upgrade.sql in the Supabase SQL Editor.",
@@ -235,8 +233,7 @@ export async function applyKorapayWebhook(input: {
         ? input.data["reference"]
         : "";
   if (!merchantReference) throw new Error("KoraPay webhook is missing a payment reference.");
-  const status =
-    typeof input.data["status"] === "string" ? input.data["status"].toLowerCase() : "";
+  const status = typeof input.data["status"] === "string" ? input.data["status"].toLowerCase() : "";
   const currency =
     typeof input.data["currency"] === "string" ? input.data["currency"].toUpperCase() : "";
   const amount = Number(input.data["amount"]);

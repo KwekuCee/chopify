@@ -32,11 +32,19 @@ import {
   type VendorMenuMode,
   type WeekdayKey,
 } from "./catalog";
-import { isTimeInBreakWindow, outsideBreakDeliveryFeePesewas } from "./money";
+import {
+  aggregateCourierRating,
+  deductBondServiceCharge,
+  isCourierBondEligible,
+  isCourierEligibleForDispatchAlert,
+  isTimeInBreakWindow,
+  outsideBreakDeliveryFeePesewas,
+} from "./money";
 import {
   getSupabaseAdminClient,
   hasSupabaseAdminConfig,
   isSupabaseMissingTableError,
+  resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
 import {
   createKorapayCheckout,
@@ -60,6 +68,7 @@ import type {
   CourierCreditLedgerEntry,
   CourierLivenessStatus,
   CourierPortalData,
+  CourierRatingRecord,
   CourierSecurityBondStatus,
   CourierSecuritySnapshot,
   FinancialAdjustment,
@@ -103,6 +112,8 @@ type CourierSecurityRecord = {
   probationCompletedDrops: number;
   probationLimitDrops: number;
   probationGraduated: boolean;
+  isOnline?: boolean;
+  lastOnlineAt?: string;
 };
 
 type OpsDatabase = {
@@ -117,6 +128,7 @@ type OpsDatabase = {
   extraCouriers: RegisteredDispatchCourier[];
   courierSecurity: Record<string, CourierSecurityRecord>;
   courierBondLedger: CourierBondEntry[];
+  courierRatings: CourierRatingRecord[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
   financialAdjustments: FinancialAdjustment[];
   customMenuItems: MenuItemRow[];
@@ -209,6 +221,7 @@ function defaultOpsDatabase(): OpsDatabase {
     extraCouriers: [],
     courierSecurity: {},
     courierBondLedger: [],
+    courierRatings: [],
     vendorSettlements: {},
     financialAdjustments: [],
     customMenuItems: [],
@@ -254,6 +267,7 @@ function readOpsDb(): OpsDatabase {
             ? parsed.courierSecurity
             : {},
         courierBondLedger: Array.isArray(parsed.courierBondLedger) ? parsed.courierBondLedger : [],
+        courierRatings: Array.isArray(parsed.courierRatings) ? parsed.courierRatings : [],
         vendorSettlements:
           parsed.vendorSettlements && typeof parsed.vendorSettlements === "object"
             ? parsed.vendorSettlements
@@ -444,6 +458,12 @@ async function syncCourierStateFromSupabase(
     if (!courier.account_id) continue;
     db.partnerStatuses[courier.account_id] = toCourierStatus(courier.status, "pending");
     const existing = db.courierSecurity[courier.account_id];
+    const rawCourier = courier as unknown as Record<string, unknown>;
+    const persistedOnline =
+      typeof rawCourier["is_online"] === "boolean" ? rawCourier["is_online"] : undefined;
+    const persistedLastOnline =
+      typeof rawCourier["last_online_at"] === "string" ? rawCourier["last_online_at"] : undefined;
+    const lastOnlineAt = persistedLastOnline ?? existing?.lastOnlineAt;
     db.courierSecurity[courier.account_id] = {
       livenessStatus:
         courier.liveness_status === "submitted" ||
@@ -466,7 +486,111 @@ async function syncCourierStateFromSupabase(
         existing?.probationLimitDrops ??
         db.settings.courierProbationDropsLimit,
       probationGraduated: courier.probation_graduated ?? existing?.probationGraduated ?? false,
+      isOnline: persistedOnline ?? existing?.isOnline ?? false,
+      ...(lastOnlineAt ? { lastOnlineAt } : {}),
     };
+  }
+}
+
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = error.code ?? "";
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    code === "PGRST204" ||
+    code === "42703" ||
+    (msg.includes("column") && (msg.includes("does not exist") || msg.includes("schema cache")))
+  );
+}
+
+async function loadCourierRatings(db: OpsDatabase): Promise<void> {
+  if (!hasSupabaseAdminConfig()) return;
+  const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+  if (!url || !serviceRoleKey) return;
+  try {
+    const headers = new Headers({
+      apikey: serviceRoleKey,
+      Accept: "application/json",
+    });
+    if (!serviceRoleKey.startsWith("sb_secret_")) {
+      headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+    }
+    const res = await fetch(
+      `${url}/rest/v1/courier_ratings?select=id,order_id,order_number,courier_id,customer_account_id,customer_name,rating,comment,created_at&order=created_at.desc&limit=1000`,
+      { headers },
+    );
+    if (!res.ok) return;
+    const rows = (await res.json()) as unknown;
+    if (!Array.isArray(rows)) return;
+    const mapped: CourierRatingRecord[] = [];
+    for (const row of rows) {
+      if (!isRecord(row)) continue;
+      const ratingNum = Number(row["rating"]);
+      if (!Number.isFinite(ratingNum) || ratingNum < 1 || ratingNum > 5) continue;
+      mapped.push({
+        id: String(row["id"] ?? ""),
+        orderId: String(row["order_id"] ?? ""),
+        orderNumber: String(row["order_number"] ?? ""),
+        courierId: String(row["courier_id"] ?? ""),
+        customerAccountId:
+          typeof row["customer_account_id"] === "string" ? row["customer_account_id"] : null,
+        customerName: String(row["customer_name"] ?? ""),
+        rating: Math.round(ratingNum),
+        comment: String(row["comment"] ?? ""),
+        createdAt: String(row["created_at"] ?? new Date().toISOString()),
+      });
+    }
+    const byOrder = new Map<string, CourierRatingRecord>();
+    for (const item of mapped) {
+      if (item.orderId) byOrder.set(item.orderId, item);
+    }
+    for (const local of db.courierRatings) {
+      if (local.orderId && !byOrder.has(local.orderId)) {
+        byOrder.set(local.orderId, local);
+      }
+    }
+    db.courierRatings = Array.from(byOrder.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+  } catch {
+    // Gracefully fall back to local cache before v4 SQL migration is applied
+  }
+}
+
+async function persistCourierRatingToSupabase(record: CourierRatingRecord): Promise<void> {
+  if (!hasSupabaseAdminConfig()) return;
+  const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+  if (!url || !serviceRoleKey) return;
+  const headers = new Headers({
+    apikey: serviceRoleKey,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Prefer: "return=minimal",
+  });
+  if (!serviceRoleKey.startsWith("sb_secret_")) {
+    headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+  }
+  const res = await fetch(`${url}/rest/v1/courier_ratings`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      order_id: record.orderId,
+      order_number: record.orderNumber,
+      courier_id: record.courierId,
+      customer_account_id: record.customerAccountId,
+      customer_name: record.customerName,
+      rating: record.rating,
+      comment: record.comment,
+      created_at: record.createdAt,
+    }),
+  });
+  if (res.ok || res.status === 404) return;
+  const text = await res.text();
+  if (res.status === 409 || text.includes("23505")) {
+    throw new Error("You have already rated the courier for this delivery.");
+  }
+  if (text.includes("PGRST205") || text.includes("42P01") || text.includes("courier_ratings")) {
+    return;
   }
 }
 
@@ -501,6 +625,11 @@ async function persistCourierState(
     preferred_zone: profile?.preferredZone ?? "Parliament House",
     updated_at: new Date().toISOString(),
   };
+  const payloadWithOnline = {
+    ...payload,
+    is_online: Boolean(security.isOnline),
+    last_online_at: security.lastOnlineAt ?? null,
+  } as typeof payload;
   const { data: existing, error: lookupError } = await client
     .from("couriers")
     .select("id")
@@ -514,16 +643,34 @@ async function persistCourierState(
   }
 
   if (existing) {
-    const { error } = await client.from("couriers").update(payload).eq("id", existing.id);
+    const { error } = await client.from("couriers").update(payloadWithOnline).eq("id", existing.id);
+    if (error && isMissingColumnError(error)) {
+      const retry = await client.from("couriers").update(payload).eq("id", existing.id);
+      if (retry.error) {
+        throw new Error(retry.error.message || "Could not save courier approval state.");
+      }
+      return;
+    }
     if (error) throw new Error(error.message || "Could not save courier approval state.");
     return;
   }
 
   const { error } = await client.from("couriers").insert({
     account_id: courierId,
-    ...payload,
+    ...payloadWithOnline,
     credit_balance_pesewas: 0,
   });
+  if (error && isMissingColumnError(error)) {
+    const retry = await client.from("couriers").insert({
+      account_id: courierId,
+      ...payload,
+      credit_balance_pesewas: 0,
+    });
+    if (retry.error) {
+      throw new Error(retry.error.message || "Could not create persistent courier state.");
+    }
+    return;
+  }
   if (error) throw new Error(error.message || "Could not create persistent courier state.");
 }
 
@@ -613,6 +760,7 @@ function getCourierSecurityRecord(
     Boolean(existing?.probationGraduated ?? extra?.probationGraduated) ||
     probationCompletedDrops >= probationLimitDrops;
 
+  const lastOnlineAt = existing?.lastOnlineAt ?? extra?.lastOnlineAt;
   return {
     livenessStatus: derivedLiveness,
     securityBondPesewas: existing?.securityBondPesewas ?? extra?.securityBondPesewas ?? 0,
@@ -621,6 +769,8 @@ function getCourierSecurityRecord(
     probationCompletedDrops,
     probationLimitDrops,
     probationGraduated,
+    isOnline: Boolean(existing?.isOnline ?? extra?.isOnline ?? false),
+    ...(lastOnlineAt ? { lastOnlineAt } : {}),
   };
 }
 
@@ -628,10 +778,11 @@ function hasValidCourierBond(
   db: OpsDatabase,
   sec: Pick<CourierSecurityRecord, "securityBondStatus" | "securityBondPesewas">,
 ): boolean {
-  if (db.settings.courierRequiredBondPesewas <= 0) return true;
-  return (
-    sec.securityBondStatus === "posted" &&
-    sec.securityBondPesewas >= db.settings.courierRequiredBondPesewas
+  return isCourierBondEligible(
+    sec.securityBondStatus,
+    sec.securityBondPesewas,
+    db.settings.courierRequiredBondPesewas,
+    db.settings.serviceChargePesewas,
   );
 }
 
@@ -640,13 +791,15 @@ function canReceiveCourierOrderAlert(
   courier: RegisteredDispatchCourier,
   order: ConnectedOrder,
 ): boolean {
-  if (courier.status !== "active" || !courier.phone || !hasValidCourierBond(db, courier)) {
-    return false;
-  }
-  return (
-    order.deliveryType !== "office" ||
-    getCourierSecurityRecord(db, courier.id, courier).probationGraduated
-  );
+  const sec = getCourierSecurityRecord(db, courier.id, courier);
+  return isCourierEligibleForDispatchAlert({
+    status: courier.status,
+    phone: courier.phone,
+    isOnline: Boolean(courier.isOnline ?? sec.isOnline),
+    bondEligible: hasValidCourierBond(db, courier),
+    isOfficeDelivery: order.deliveryType === "office",
+    probationGraduated: sec.probationGraduated,
+  });
 }
 
 function getCourierActiveRunOrders(db: OpsDatabase, courierId: string): ConnectedOrder[] {
@@ -668,6 +821,7 @@ function getMergedCouriers(
     )
     .map<RegisteredDispatchCourier>((a) => {
       const sec = getCourierSecurityRecord(db, a.id);
+      const ratingStats = aggregateCourierRating(db.courierRatings, a.id);
       return {
         id: a.id,
         fullName: a.fullName || "Registered Courier",
@@ -691,6 +845,10 @@ function getMergedCouriers(
           : {}),
         preferredZone: a.courierProfile?.preferredZone ?? "Parliament House",
         profilePhotoUrl: sanitizeCourierPhotoUrl(a.courierProfile?.profilePhotoUrl) ?? null,
+        isOnline: Boolean(sec.isOnline),
+        ...(sec.lastOnlineAt ? { lastOnlineAt: sec.lastOnlineAt } : {}),
+        ratingAverage: ratingStats.average,
+        ratingCount: ratingStats.count,
         status: toCourierStatus(db.partnerStatuses[a.id], "pending"),
         source: "signup",
         updatedAt: a.updatedAt,
@@ -699,6 +857,7 @@ function getMergedCouriers(
 
   const extra = db.extraCouriers.map((c) => {
     const sec = getCourierSecurityRecord(db, c.id, c);
+    const ratingStats = aggregateCourierRating(db.courierRatings, c.id);
     return {
       ...c,
       livenessStatus: sec.livenessStatus,
@@ -708,6 +867,10 @@ function getMergedCouriers(
       probationCompletedDrops: sec.probationCompletedDrops,
       probationLimitDrops: sec.probationLimitDrops,
       probationGraduated: sec.probationGraduated,
+      isOnline: Boolean(sec.isOnline),
+      ...(sec.lastOnlineAt ? { lastOnlineAt: sec.lastOnlineAt } : {}),
+      ratingAverage: ratingStats.average,
+      ratingCount: ratingStats.count,
       status: toCourierStatus(db.partnerStatuses[c.id], c.status),
     };
   });
@@ -1169,15 +1332,27 @@ function getCourierPhotoUrlForId(
 function attachCourierPhotos(
   orders: ConnectedOrder[],
   accounts: AccountProfile[],
+  ratings: CourierRatingRecord[] = [],
 ): ConnectedOrder[] {
+  const ratingByOrder = new Map(ratings.map((r) => [r.orderId, r]));
   return orders.map((order) => {
     const resolved =
       getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
       sanitizeCourierPhotoUrl(order.assignedCourierPhotoUrl) ??
       null;
+    const stats = aggregateCourierRating(ratings, order.assignedCourierId);
+    const orderCourierRating = ratingByOrder.get(order.id);
+    const courierRating = order.courierRating ?? orderCourierRating?.rating ?? null;
+    const courierRatingComment = order.courierRatingComment ?? orderCourierRating?.comment ?? "";
+    const courierRatedAt = order.courierRatedAt ?? orderCourierRating?.createdAt;
     return {
       ...order,
       assignedCourierPhotoUrl: resolved,
+      assignedCourierRating: stats.average,
+      assignedCourierRatingCount: stats.count,
+      courierRating,
+      ...(courierRatingComment ? { courierRatingComment } : {}),
+      ...(courierRatedAt ? { courierRatedAt } : {}),
     };
   });
 }
@@ -1188,7 +1363,7 @@ export async function getMyConnectedOrders(
   const caller = await getAccountFromToken(token);
   if (!caller) return [];
   const db = readOpsDb();
-  await loadLiveOrders(db);
+  await Promise.all([loadLiveOrders(db), loadCourierRatings(db)]);
   const accounts = await listRegisteredAccountsInternal();
   const matching =
     caller.role === "admin"
@@ -1200,7 +1375,7 @@ export async function getMyConnectedOrders(
               caller.account?.phone &&
               order.customerPhone === caller.account.phone),
         );
-  return attachCourierPhotos(matching, accounts);
+  return attachCourierPhotos(matching, accounts, db.courierRatings);
 }
 
 export async function cancelCustomerConnectedOrder(
@@ -1296,6 +1471,98 @@ export async function rateCustomerConnectedOrder(
   await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
   return order;
+}
+
+export async function rateOrderCourier(
+  token: string | null | undefined,
+  input: { orderId?: string; orderNumber?: string; rating: number; comment?: string },
+): Promise<{
+  order: ConnectedOrder;
+  ratingRecord: CourierRatingRecord;
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller) {
+    throw new Error("Sign in to rate your courier.");
+  }
+  const stars = Math.round(Number(input.rating));
+  if (!Number.isFinite(stars) || stars < 1 || stars > 5) {
+    throw new Error("Select a courier rating between 1 and 5 stars.");
+  }
+  const db = readOpsDb();
+  await Promise.all([loadLiveOrders(db), loadCourierRatings(db)]);
+  const order = db.orders.find(
+    (o) =>
+      (input.orderId && o.id === input.orderId) ||
+      (input.orderNumber && o.orderNumber === input.orderNumber),
+  );
+  if (!order) {
+    throw new Error("Order not found.");
+  }
+  const isOwner =
+    caller.role === "admin" ||
+    (caller.account?.id && order.customerAccountId === caller.account.id) ||
+    (!order.customerAccountId &&
+      caller.account?.phone &&
+      order.customerPhone === caller.account.phone);
+  if (!isOwner) {
+    throw new Error("You can only rate couriers on your own orders.");
+  }
+  if (order.status !== "delivered") {
+    throw new Error("You can rate your courier after the delivery is completed.");
+  }
+  if (!order.assignedCourierId || order.assignedCourierId === "admin") {
+    throw new Error("No courier was assigned to this delivery.");
+  }
+  if (
+    order.courierRating != null ||
+    db.courierRatings.some((existing) => existing.orderId === order.id)
+  ) {
+    throw new Error("You have already rated the courier for this delivery.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const comment = (input.comment ?? "").trim().slice(0, 240);
+  const ratingRecord: CourierRatingRecord = {
+    id: `crat-${randomUUID().slice(0, 10)}`,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    courierId: order.assignedCourierId,
+    customerAccountId: caller.account?.id ?? order.customerAccountId ?? null,
+    customerName: caller.account?.fullName || order.customerName || "Customer",
+    rating: stars,
+    comment,
+    createdAt: nowIso,
+  };
+
+  await persistCourierRatingToSupabase(ratingRecord);
+  db.courierRatings.unshift(ratingRecord);
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  order.courierRating = stars;
+  order.courierRatingComment = comment;
+  order.courierRatedAt = nowIso;
+  order.updatedAt = nowIso;
+  const stats = aggregateCourierRating(db.courierRatings, order.assignedCourierId);
+  order.assignedCourierRating = stats.average;
+  order.assignedCourierRatingCount = stats.count;
+
+  appendAudit(
+    db,
+    caller.account?.fullName || "Customer",
+    order.orderNumber,
+    `Courier rated ${stars}/5`,
+    `${order.assignedCourierName || order.assignedCourierId} · ${comment || "Delivery rating submitted."} (Avg ${stats.average ?? stars}/5 from ${stats.count}).`,
+  );
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+  return {
+    order,
+    ratingRecord,
+    ratingAverage: stats.average,
+    ratingCount: stats.count,
+  };
 }
 
 export async function submitCustomerMomoReference(
@@ -1516,6 +1783,7 @@ export async function getCourierPortalData(
   const accounts = await listRegisteredAccountsInternal();
   await Promise.all([
     loadLiveOrders(db),
+    loadCourierRatings(db),
     syncCourierStateFromSupabase(
       db,
       accounts,
@@ -1536,6 +1804,9 @@ export async function getCourierPortalData(
   }
 
   let courierStatus: "active" | "pending" | "suspended" = "active";
+  let isOnline = false;
+  let ratingAverage: number | null = null;
+  let ratingCount = 0;
   let courierSecurity: CourierSecuritySnapshot | undefined;
   let creditBalancePesewas: number | undefined;
   let creditLedger: CourierCreditLedgerEntry[] | undefined;
@@ -1545,6 +1816,10 @@ export async function getCourierPortalData(
     const match = getMergedCouriers(db, accounts).find((c) => c.id === claims.sub);
     courierStatus = match?.status ?? "pending";
     const sec = getCourierSecurityRecord(db, claims.sub, match);
+    isOnline = Boolean(sec.isOnline);
+    const myRating = aggregateCourierRating(db.courierRatings, claims.sub);
+    ratingAverage = myRating.average;
+    ratingCount = myRating.count;
     const activeClaimedCount = getCourierActiveRunOrders(db, claims.sub).length;
     courierSecurity = {
       livenessStatus: sec.livenessStatus,
@@ -1636,6 +1911,9 @@ export async function getCourierPortalData(
     return {
       authenticated: true,
       courierStatus,
+      isOnline,
+      ratingAverage,
+      ratingCount,
       ...(courierSecurity ? { courierSecurity } : {}),
       ...paymentData,
       settings: db.settings,
@@ -1681,14 +1959,59 @@ export async function getCourierPortalData(
   return {
     authenticated: true,
     courierStatus,
+    isOnline,
+    ratingAverage,
+    ratingCount,
     ...(courierSecurity ? { courierSecurity } : {}),
     ...paymentData,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors,
-    orders: attachCourierPhotos(courierOrders, accounts),
+    orders: attachCourierPhotos(courierOrders, accounts, db.courierRatings),
     smsAlerts: courierSmsAlerts,
   };
+}
+
+export async function setCourierOnlineStatus(
+  token: string | null | undefined,
+  input: { isOnline: boolean },
+): Promise<{ isOnline: boolean; lastOnlineAt?: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to change your online availability.");
+  }
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  await syncCourierStateFromSupabase(db, accounts, [caller.account.id]);
+  const nextOnline = Boolean(input.isOnline);
+  const sec = getCourierSecurityRecord(db, caller.account.id);
+  if (nextOnline) {
+    assertCourierApproved(db, accounts, caller);
+    if (!hasValidCourierBond(db, sec)) {
+      throw new Error(
+        `Top up your refundable Security Bond (min GH¢${((db.settings.serviceChargePesewas || COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS) / 100).toFixed(2)}) before going online.`,
+      );
+    }
+  }
+  const nowIso = new Date().toISOString();
+  const lastOnlineAt = nextOnline ? nowIso : sec.lastOnlineAt;
+  db.courierSecurity[caller.account.id] = {
+    ...sec,
+    isOnline: nextOnline,
+    ...(lastOnlineAt ? { lastOnlineAt } : {}),
+  };
+  await persistCourierState(db, caller.account.id, caller.account);
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    caller.account.id,
+    nextOnline ? "Courier went online" : "Courier went offline",
+    nextOnline
+      ? "Marked online to receive ready-for-delivery SMS alerts."
+      : "Marked offline; SMS delivery alerts paused until online again.",
+  );
+  writeOpsDb(db);
+  return { isOnline: nextOnline, ...(lastOnlineAt ? { lastOnlineAt } : {}) };
 }
 
 export async function claimCourierOrder(
@@ -1886,28 +2209,72 @@ async function completeDeliveredOrderForCourier(
     sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ??
     updatedOrder.assignedCourierPhotoUrl ??
     null;
-  const deliveryChargeSettled = Boolean(
-    !wasDelivered &&
-    courierId &&
-    courierId !== "admin" &&
-    isRegisteredCourier &&
-    hasSupabaseAdminConfig(),
+  const chargePesewas = Math.max(
+    0,
+    db.settings.serviceChargePesewas || COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
   );
-  if (deliveryChargeSettled && courierId) {
-    await settleCourierDeliveryCharge({
-      orderId: updatedOrder.id,
-      expectedUpdatedAt: previousUpdatedAt,
-      orderData: serializeOrder(updatedOrder),
-      courierAccountId: courierId,
-      chargePesewas: COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
-    });
-  } else if (!wasDelivered && courierId && courierId !== "admin" && isRegisteredCourier) {
-    appendLocalCourierCreditEntry(db, courierId, {
-      entryType: "delivery_settle",
-      amountPesewas: -COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
-      referenceId: updatedOrder.orderNumber,
-      reason: `Delivery service charge settled for ${updatedOrder.orderNumber}.`,
-    });
+  let supabaseHandledOrderUpdate = false;
+  let serviceChargeRecorded = false;
+  if (!wasDelivered && courierId && courierId !== "admin" && isRegisteredCourier) {
+    const sec = getCourierSecurityRecord(db, courierId);
+    if (hasSupabaseAdminConfig()) {
+      const rpcRes = await settleCourierDeliveryCharge({
+        orderId: updatedOrder.id,
+        expectedUpdatedAt: previousUpdatedAt,
+        orderData: serializeOrder(updatedOrder),
+        courierAccountId: courierId,
+        chargePesewas,
+      });
+      supabaseHandledOrderUpdate = true;
+      serviceChargeRecorded = !(isRecord(rpcRes) && rpcRes["alreadyDelivered"] === true);
+      if (isRecord(rpcRes)) {
+        const nextBond =
+          typeof rpcRes["bondBalancePesewas"] === "number"
+            ? rpcRes["bondBalancePesewas"]
+            : sec.securityBondPesewas;
+        const nextStatusRaw = rpcRes["bondStatus"];
+        const nextStatus = courierBondStatuses.has(nextStatusRaw as CourierSecurityBondStatus)
+          ? (nextStatusRaw as CourierSecurityBondStatus)
+          : nextBond < chargePesewas
+            ? "unpaid"
+            : sec.securityBondStatus;
+        db.courierSecurity[courierId] = {
+          ...sec,
+          securityBondPesewas: nextBond,
+          securityBondStatus: nextStatus,
+        };
+      }
+    } else if (chargePesewas > 0) {
+      const bondRef = `delivery:${updatedOrder.orderNumber}`;
+      const alreadyDeducted = db.courierBondLedger.some(
+        (entry) =>
+          entry.courierId === courierId &&
+          entry.kind === "service_charge_deducted" &&
+          (entry.reference === bondRef || entry.reference === `delivery:${updatedOrder.id}`),
+      );
+      if (!alreadyDeducted) {
+        const { deductedPesewas, nextBalancePesewas, depletedBelowCharge } =
+          deductBondServiceCharge(sec.securityBondPesewas, chargePesewas);
+        db.courierSecurity[courierId] = {
+          ...sec,
+          securityBondPesewas: nextBalancePesewas,
+          securityBondStatus: depletedBelowCharge ? "unpaid" : sec.securityBondStatus,
+        };
+        if (deductedPesewas > 0) {
+          db.courierBondLedger.unshift({
+            id: `bond-${randomUUID().slice(0, 8)}`,
+            courierId,
+            kind: "service_charge_deducted",
+            amountPesewas: -deductedPesewas,
+            balanceAfterPesewas: nextBalancePesewas,
+            reference: bondRef,
+            note: `GH¢${(deductedPesewas / 100).toFixed(2)} service charge deducted from Security Bond for ${updatedOrder.orderNumber}.`,
+            createdAt: completedAt,
+          });
+          serviceChargeRecorded = true;
+        }
+      }
+    }
   }
   Object.assign(order, updatedOrder);
 
@@ -1949,11 +2316,11 @@ async function completeDeliveredOrderForCourier(
     auditTitle,
     auditDetail,
   );
-  if (!deliveryChargeSettled) {
+  if (!supabaseHandledOrderUpdate) {
     await updateLiveOrder(order, previousUpdatedAt);
   }
   writeOpsDb(db);
-  return deliveryChargeSettled;
+  return serviceChargeRecorded;
 }
 
 export async function markCourierOrderDelivered(
@@ -2172,7 +2539,8 @@ function normalizeCourierBondEntry(value: unknown, accountId: string): CourierBo
     kind !== "deposit_submitted" &&
     kind !== "bond_confirmed" &&
     kind !== "bond_slashed" &&
-    kind !== "bond_refunded"
+    kind !== "bond_refunded" &&
+    kind !== "service_charge_deducted"
   ) {
     throw new Error("Courier bond ledger contains an unsupported entry type.");
   }
@@ -2270,12 +2638,13 @@ export async function getVendorPortalData(
   const db = readOpsDb();
   const claims = verifySessionToken(token);
   const accounts = await listRegisteredAccountsInternal();
-  await loadLiveOrders(db);
+  await Promise.all([loadLiveOrders(db), loadCourierRatings(db)]);
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
   const orders = isVendorOrAdmin
     ? attachCourierPhotos(
         db.orders.filter((o) => claims?.role === "admin" || o.vendorId === claims.sub),
         accounts,
+        db.courierRatings,
       ).map((o) => ({
         ...o,
         customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
@@ -2444,13 +2813,14 @@ export async function getAdminDashboardData(
     listSupportTicketsForAdmin(token),
     listAccountDeletionRequests(db),
     loadLiveOrders(db),
+    loadCourierRatings(db),
     syncCourierStateFromSupabase(db, accounts),
   ]).then(([tickets, deletions]) => [tickets, deletions] as const);
   const notifyStatus = getNotifyConfigStatus();
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints,
-    orders: attachCourierPhotos(db.orders, accounts),
+    orders: attachCourierPhotos(db.orders, accounts, db.courierRatings),
     smsAlerts: db.smsAlerts,
     auditLog: db.auditLog,
     incidents: db.incidents,
@@ -2713,8 +3083,18 @@ export async function broadcastCourierSms(
   await loadLiveOrders(db);
   const accounts = await listRegisteredAccountsInternal();
   await syncCourierStateFromSupabase(db, accounts);
-  const activeCouriers = getMergedCouriers(db, accounts).filter(
-    (c) => c.status === "active" && Boolean(c.phone) && hasValidCourierBond(db, c),
+  const targetOrder = input.orderId ? db.orders.find((o) => o.id === input.orderId) : undefined;
+  if (input.orderId && !targetOrder) throw new Error("Order not found.");
+
+  const activeCouriers = getMergedCouriers(db, accounts).filter((c) =>
+    targetOrder
+      ? canReceiveCourierOrderAlert(db, c, targetOrder)
+      : isCourierEligibleForDispatchAlert({
+          status: c.status,
+          phone: c.phone,
+          isOnline: Boolean(c.isOnline),
+          bondEligible: hasValidCourierBond(db, c),
+        }),
   );
   const courierPhones = activeCouriers.map((c) => c.phone);
 
@@ -2722,9 +3102,8 @@ export async function broadcastCourierSms(
   let title = "Coordinator Courier Broadcast";
   let message = input.customMessage?.trim() || "";
 
-  if (input.orderId) {
-    const order = db.orders.find((o) => o.id === input.orderId);
-    if (!order) throw new Error("Order not found.");
+  if (targetOrder) {
+    const order = targetOrder;
     orderNumber = order.orderNumber;
     title = `Re-broadcast · ${order.orderNumber}`;
     message =
@@ -2923,6 +3302,7 @@ export function addDispatchCourierPhone(
     probationLimitDrops: db.settings.courierProbationDropsLimit,
     probationGraduated: false,
     preferredZone: input.preferredZone?.trim() || "Parliament House · All gates",
+    isOnline: false,
     status: "active",
     source: "admin",
     updatedAt: new Date().toISOString(),
@@ -2935,6 +3315,7 @@ export function addDispatchCourierPhone(
     probationCompletedDrops: 0,
     probationLimitDrops: db.settings.courierProbationDropsLimit,
     probationGraduated: false,
+    isOnline: false,
   };
   db.extraCouriers.unshift(courier);
   appendAudit(

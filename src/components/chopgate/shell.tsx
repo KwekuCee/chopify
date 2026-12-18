@@ -892,22 +892,63 @@ export function Shell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
         ) : isCourierPath ? (
-          <nav className="mobile-nav" aria-label="Courier mobile navigation">
+          <nav className="mobile-nav mobile-nav-customer" aria-label="Courier mobile navigation">
             {isSignedInCourier ? (
               COURIER_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
+                const active = courierTab === item.key;
                 return (
-                  <button key={item.key} type="button" onClick={() => setCourierTab(item.key)}>
-                    <Icon size={18} />
-                    {item.shortLabel}
-                  </button>
+                  <motion.div
+                    key={item.key}
+                    layout
+                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                    className={`mobile-nav-slot ${active ? "active" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      aria-label={item.shortLabel}
+                      aria-current={active ? "page" : undefined}
+                      className={`mobile-nav-item ${active ? "active" : ""}`}
+                      onClick={() => setCourierTab(item.key)}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="courier-mobile-nav-pill"
+                          className="mobile-nav-circle"
+                          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                        />
+                      )}
+                      <span className="mobile-nav-icon-slot">
+                        <Icon size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                      </span>
+                      <AnimatePresence initial={false} mode="popLayout">
+                        {active && (
+                          <motion.span
+                            key={`courier-${item.key}-label`}
+                            initial={{ opacity: 0, x: -6 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -6 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            className="mobile-nav-text"
+                          >
+                            {item.shortLabel}
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </button>
+                  </motion.div>
                 );
               })
             ) : (
-              <Link to="/">
-                <Home size={18} />
-                Home
-              </Link>
+              <div className="mobile-nav-slot active">
+                <Link to="/" aria-label="Home" className="mobile-nav-item active">
+                  <span className="mobile-nav-circle" />
+                  <span className="mobile-nav-icon-slot">
+                    <Home size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                  </span>
+                  <span className="mobile-nav-text">Home</span>
+                </Link>
+              </div>
             )}
           </nav>
         ) : isVendorPath ? (

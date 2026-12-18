@@ -23,8 +23,10 @@ import {
   manageCourierSecurity,
   markCourierOrderDelivered,
   placeConnectedOrderAndNotify,
+  rateOrderCourier,
   requestAccountDeletion,
   reviewAccountDeletion,
+  setCourierOnlineStatus,
   submitCourierIdentityVerification,
   updateAdminSupportTicket,
   updatePartnerManagement,
@@ -551,14 +553,76 @@ describe("Comprehensive Upgrade v3 features", () => {
     });
 
     const portalAfterDelivery = await getCourierPortalData(courierSession.token);
-    expect(portalAfterDelivery.creditBalancePesewas).toBe(1350);
+    expect(portalAfterDelivery.courierSecurity?.securityBondPesewas).toBe(1350);
+    expect(portalAfterDelivery.courierSecurity?.securityBondStatus).toBe("posted");
     expect(
-      portalAfterDelivery.creditLedger?.some(
+      portalAfterDelivery.courierSecurity?.bondLedger.some(
         (entry) =>
-          entry.entryType === "delivery_settle" &&
+          entry.kind === "service_charge_deducted" &&
           entry.amountPesewas === -150 &&
-          entry.referenceId === placed.order.orderNumber,
+          entry.reference === `delivery:${placed.order.orderNumber}`,
       ),
     ).toBe(true);
+    // Courier Credit remains untouched
+    expect(portalAfterDelivery.creditBalancePesewas).toBe(1500);
+
+    // Toggle online persists across reads
+    await setCourierOnlineStatus(courierSession.token, { isOnline: true });
+    const portalOnline = await getCourierPortalData(courierSession.token);
+    expect(portalOnline.isOnline).toBe(true);
+    const adminView = await getAdminDashboardData(adminSession.token);
+    const adminCourier = adminView.couriers.find((c) => c.id === courierSession.account!.id);
+    expect(adminCourier?.isOnline).toBe(true);
+
+    // Customer rates courier once for first delivered order; duplicate rating is rejected
+    const firstRating = await rateOrderCourier(custSession.token, {
+      orderId: placed.order.id,
+      rating: 5,
+      comment: "Fast gate handover!",
+    });
+    expect(firstRating.ratingRecord.rating).toBe(5);
+    await expect(
+      rateOrderCourier(custSession.token, {
+        orderId: placed.order.id,
+        rating: 2,
+      }),
+    ).rejects.toThrow();
+
+    // Second delivered order can also be rated independently and averages the courier's rating (5 & 3 -> 4.0)
+    const second = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "cash",
+      notes: "",
+      deliveryType: "handover_point",
+    });
+    await updateVendorConnectedOrder(vendorSession.token, {
+      orderId: second.order.id,
+      status: "ready",
+    });
+    await claimCourierOrder(courierSession.token, second.order.id);
+    await advanceCourierOrderStatus(courierSession.token, {
+      orderId: second.order.id,
+      status: "picked_up",
+    });
+    await markCourierOrderDelivered(courierSession.token, {
+      orderId: second.order.id,
+    });
+    await rateOrderCourier(custSession.token, {
+      orderId: second.order.id,
+      rating: 3,
+      comment: "Good service",
+    });
+
+    const portalRated = await getCourierPortalData(courierSession.token);
+    expect(portalRated.ratingAverage).toBe(4);
+    expect(portalRated.ratingCount).toBe(2);
+    expect(portalRated.courierSecurity?.securityBondPesewas).toBe(1200);
+
+    const customerOrders = await getMyConnectedOrders(custSession.token);
+    const secondOrderView = customerOrders.find((o) => o.id === second.order.id);
+    expect(secondOrderView?.courierRating).toBe(3);
+    expect(secondOrderView?.assignedCourierRating).toBe(4);
+    expect(secondOrderView?.assignedCourierRatingCount).toBe(2);
   });
 });

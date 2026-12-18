@@ -22,6 +22,7 @@ import {
   manageCourierSecurity,
   markCourierOrderDelivered,
   placeConnectedOrderAndNotify,
+  setCourierOnlineStatus,
   submitCourierIdentityVerification,
   updateAdminSettings,
   updatePartnerManagement,
@@ -381,7 +382,25 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
       },
     });
 
-    // 4. Vendor marks order "ready" -> MUST dispatch READY FOR DELIVERY SMS to Courier A ONLY (skipping pending Courier B)
+    // 4. Offline courier MUST NOT receive ready-for-delivery SMS until marked Online
+    const offlineOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 1 }],
+      paymentMode: "cash",
+      notes: "Offline check",
+      deliveryType: "handover_point",
+    });
+    const smsCountBeforeOfflineReady = smsPayloads.length;
+    await updateVendorConnectedOrder(vendorSession.token, {
+      orderId: offlineOrder.order.id,
+      status: "ready",
+    });
+    expect(smsPayloads.slice(smsCountBeforeOfflineReady).length).toBe(0);
+
+    // Toggle Courier A Online -> now marking placed ready dispatches SMS to Courier A ONLY (skipping pending Courier B)
+    const onlineState = await setCourierOnlineStatus(courierTempA.token, { isOnline: true });
+    expect(onlineState.isOnline).toBe(true);
+
     const smsCountBeforeReady = smsPayloads.length;
     await updateVendorConnectedOrder(vendorSession.token, {
       orderId: placed.order.id,
@@ -472,6 +491,8 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
 
   it("charges GH¢5.00 for 12–1 PM break orders and recalculates pooled outside-break fees (8 -> 7 -> 6 GHS)", async () => {
     snapshotFiles();
+    const adminSession = await signInAsTestAdmin();
+    updateAdminSettings(adminSession.token, { deliveryFeePesewas: 500 });
     const suffix = String(Date.now()).slice(-7);
 
     const vPhone = `56${suffix}`;

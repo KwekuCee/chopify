@@ -40,9 +40,10 @@ import {
   MessageSquareText,
   UserX,
   Mail,
+  Star,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { commission, money } from "@/lib/money";
+import { commission, isCourierBondEligible, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
@@ -1857,10 +1858,12 @@ function AdminDashboard() {
                     (o) => o.assignedCourierId === c.id && o.status === "delivered",
                   ).length;
                   const isBusy = securityBusyCourierId === c.id;
-                  const bondOk =
-                    settings.courierRequiredBondPesewas <= 0 ||
-                    (c.securityBondStatus === "posted" &&
-                      c.securityBondPesewas >= settings.courierRequiredBondPesewas);
+                  const bondOk = isCourierBondEligible(
+                    c.securityBondStatus,
+                    c.securityBondPesewas,
+                    settings.courierRequiredBondPesewas,
+                    settings.serviceChargePesewas,
+                  );
                   return (
                     <article className="ops-order space-y-3" key={c.id}>
                       <div className="section-heading">
@@ -1873,8 +1876,16 @@ function AdminDashboard() {
                             />
                           )}
                           <div>
-                            <h3>
-                              {c.fullName} <span className="small muted">({c.source})</span>
+                            <h3 className="flex flex-wrap items-center gap-2">
+                              <span>
+                                {c.fullName} <span className="small muted">({c.source})</span>
+                              </span>
+                              {(c.ratingCount ?? 0) > 0 && c.ratingAverage != null && (
+                                <span className="courier-rating-inline text-xs tabular-nums">
+                                  <Star size={12} fill="currentColor" />
+                                  {c.ratingAverage.toFixed(1)} ({c.ratingCount})
+                                </span>
+                              )}
                             </h3>
                             <p className="small muted">
                               Phone: <strong>{c.phone || "No phone"}</strong> · Vehicle:{" "}
@@ -1884,9 +1895,12 @@ function AdminDashboard() {
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
+                          <span className={c.isOnline ? "status-pill tone-ready" : "subtle-tag"}>
+                            {c.isOnline ? "ONLINE" : "OFFLINE"}
+                          </span>
                           <span className="status-pill">{c.status.toUpperCase()}</span>
                           <span className="subtle-tag">
-                            IDENTITY CHECK: {c.livenessStatus.replace("_", " ").toUpperCase()}
+                            IDENTITY CHECK: {c.livenessStatus.replaceAll("_", " ").toUpperCase()}
                           </span>
                           <span className="subtle-tag">
                             {c.probationGraduated
@@ -2189,7 +2203,7 @@ function AdminDashboard() {
                         <td>
                           <strong>{courierName}</strong>
                         </td>
-                        <td className="text-xs uppercase">{entry.kind.replace("_", " ")}</td>
+                        <td className="text-xs uppercase">{entry.kind.replaceAll("_", " ")}</td>
                         <td>{money(entry.amountPesewas)}</td>
                         <td>
                           <strong>{money(entry.balanceAfterPesewas)}</strong>
@@ -2493,10 +2507,12 @@ function AdminDashboard() {
                 .filter((c) => c.status === "pending")
                 .map((c) => {
                   const isBusy = securityBusyCourierId === c.id;
-                  const bondOk =
-                    settings.courierRequiredBondPesewas <= 0 ||
-                    (c.securityBondStatus === "posted" &&
-                      c.securityBondPesewas >= settings.courierRequiredBondPesewas);
+                  const bondOk = isCourierBondEligible(
+                    c.securityBondStatus,
+                    c.securityBondPesewas,
+                    settings.courierRequiredBondPesewas,
+                    settings.serviceChargePesewas,
+                  );
                   return (
                     <div className="ops-order space-y-3" key={c.id}>
                       <div className="flex flex-wrap items-start justify-between gap-3">

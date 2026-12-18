@@ -12,9 +12,10 @@ const envKeys = [
   "SUPABASE_URL",
   "SUPABASE_SERVICE_ROLE_KEY",
 ] as const;
-const originalEnv = Object.fromEntries(
-  envKeys.map((key) => [key, process.env[key]]),
-) as Record<(typeof envKeys)[number], string | undefined>;
+const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]])) as Record<
+  (typeof envKeys)[number],
+  string | undefined
+>;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -87,8 +88,9 @@ describe("KoraPay payment integration", () => {
     expect(isValidKorapaySignature(data, signature)).toBe(true);
     expect(isValidKorapaySignature({ ...data, amount: 15 }, signature)).toBe(false);
 
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
     );
     vi.stubGlobal("fetch", fetchMock);
     await applyKorapayWebhook({ event: "charge.success", data });

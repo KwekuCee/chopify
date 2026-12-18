@@ -15,16 +15,10 @@ export const Route = createFileRoute("/api/korapay/webhook")({
         } catch {
           return Response.json({ error: "Invalid JSON payload." }, { status: 400 });
         }
-        if (
-          !isRecord(body) ||
-          !isRecord(body["data"]) ||
-          typeof body["event"] !== "string"
-        ) {
+        if (!isRecord(body) || !isRecord(body["data"]) || typeof body["event"] !== "string") {
           return Response.json({ error: "Invalid KoraPay webhook payload." }, { status: 400 });
         }
-        if (
-          !isValidKorapaySignature(body["data"], request.headers.get("x-korapay-signature"))
-        ) {
+        if (!isValidKorapaySignature(body["data"], request.headers.get("x-korapay-signature"))) {
           return Response.json({ error: "Invalid KoraPay signature." }, { status: 401 });
         }
         if (body["event"] !== "charge.success" && body["event"] !== "charge.failed") {
