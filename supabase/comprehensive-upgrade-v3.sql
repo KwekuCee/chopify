@@ -45,6 +45,7 @@ BEGIN
     IF v_constraint_name IS NOT NULL THEN
       EXECUTE format('ALTER TABLE public.order_items DROP CONSTRAINT %I', v_constraint_name);
     END IF;
+    ALTER TABLE public.order_items DROP CONSTRAINT IF EXISTS order_items_order_id_fkey;
     ALTER TABLE public.order_items
       ADD CONSTRAINT order_items_order_id_fkey
       FOREIGN KEY (order_id) REFERENCES public.orders(id) ON DELETE CASCADE;
@@ -64,6 +65,7 @@ BEGIN
     IF v_constraint_name IS NOT NULL THEN
       EXECUTE format('ALTER TABLE public.order_status_history DROP CONSTRAINT %I', v_constraint_name);
     END IF;
+    ALTER TABLE public.order_status_history DROP CONSTRAINT IF EXISTS order_status_history_order_id_fkey;
     ALTER TABLE public.order_status_history
       ADD CONSTRAINT order_status_history_order_id_fkey
       FOREIGN KEY (order_id) REFERENCES public.orders(id) ON DELETE CASCADE;
@@ -83,6 +85,7 @@ BEGIN
     IF v_constraint_name IS NOT NULL THEN
       EXECUTE format('ALTER TABLE public.order_ratings DROP CONSTRAINT %I', v_constraint_name);
     END IF;
+    ALTER TABLE public.order_ratings DROP CONSTRAINT IF EXISTS order_ratings_order_id_fkey;
     ALTER TABLE public.order_ratings
       ADD CONSTRAINT order_ratings_order_id_fkey
       FOREIGN KEY (order_id) REFERENCES public.orders(id) ON DELETE CASCADE;
@@ -90,6 +93,12 @@ BEGIN
 
   -- support_tickets -> orders (ON DELETE SET NULL so tickets remain intact if order is wiped)
   IF to_regclass('public.orders') IS NOT NULL AND to_regclass('public.support_tickets') IS NOT NULL THEN
+    ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS order_id uuid;
+    UPDATE public.support_tickets st
+    SET order_id = NULL
+    WHERE st.order_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM public.orders o WHERE o.id = st.order_id);
+
     SELECT tc.constraint_name INTO v_constraint_name
     FROM information_schema.table_constraints tc
     JOIN information_schema.key_column_usage kcu
@@ -102,35 +111,66 @@ BEGIN
     IF v_constraint_name IS NOT NULL THEN
       EXECUTE format('ALTER TABLE public.support_tickets DROP CONSTRAINT %I', v_constraint_name);
     END IF;
+    ALTER TABLE public.support_tickets DROP CONSTRAINT IF EXISTS support_tickets_order_id_fkey;
     ALTER TABLE public.support_tickets
       ADD CONSTRAINT support_tickets_order_id_fkey
       FOREIGN KEY (order_id) REFERENCES public.orders(id) ON DELETE SET NULL;
+  END IF;
+
+  IF to_regclass('public.portal_accounts') IS NOT NULL THEN
+    ALTER TABLE public.portal_accounts ADD COLUMN IF NOT EXISTS auth_user_id uuid;
+  END IF;
+
+  IF to_regclass('public.vendors') IS NOT NULL THEN
+    ALTER TABLE public.vendors ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
   END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.is_ops_admin()
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
-  SELECT
-    auth.role() = 'service_role'
-    OR EXISTS (
+DECLARE
+  v_uid uuid := auth.uid();
+  v_is_admin boolean := false;
+BEGIN
+  IF auth.role() = 'service_role' THEN
+    RETURN true;
+  END IF;
+
+  IF v_uid IS NULL THEN
+    RETURN false;
+  END IF;
+
+  IF to_regclass('public.portal_accounts') IS NOT NULL THEN
+    SELECT EXISTS (
       SELECT 1
       FROM public.portal_accounts pa
-      WHERE (pa.auth_user_id = auth.uid() OR pa.id = auth.uid())
+      WHERE (pa.auth_user_id = v_uid OR pa.id = v_uid)
         AND pa.role = 'admin'
-    )
-    OR (
-      to_regclass('public.user_roles') IS NOT NULL
-      AND EXISTS (
-        SELECT 1
-        FROM public.user_roles ur
-        WHERE ur.user_id = auth.uid()
-          AND ur.role = 'admin'
-      )
-    );
+    ) INTO v_is_admin;
+    IF v_is_admin THEN
+      RETURN true;
+    END IF;
+  END IF;
+
+  IF to_regclass('public.user_roles') IS NOT NULL THEN
+    SELECT EXISTS (
+      SELECT 1
+      FROM public.user_roles ur
+      WHERE ur.user_id = v_uid
+        AND ur.role = 'admin'
+    ) INTO v_is_admin;
+    IF v_is_admin THEN
+      RETURN true;
+    END IF;
+  END IF;
+
+  RETURN false;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.admin_hard_delete_order(
@@ -233,6 +273,65 @@ CREATE TABLE IF NOT EXISTS public.account_deletion_requests (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Upgrade pre-existing account_deletion_requests rows/columns cleanly if table already existed
+DO $$
+DECLARE
+  v_con record;
+BEGIN
+  IF to_regclass('public.account_deletion_requests') IS NOT NULL THEN
+    FOR v_con IN
+      SELECT conname
+      FROM pg_constraint
+      WHERE conrelid = 'public.account_deletion_requests'::regclass
+        AND contype = 'c'
+    LOOP
+      EXECUTE format('ALTER TABLE public.account_deletion_requests DROP CONSTRAINT IF EXISTS %I', v_con.conname);
+    END LOOP;
+  END IF;
+END $$;
+
+ALTER TABLE public.account_deletion_requests ALTER COLUMN user_id DROP NOT NULL;
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS account_id text;
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS user_id uuid;
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'customer';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS user_full_name text NOT NULL DEFAULT 'Chopify User';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS user_phone text NOT NULL DEFAULT '';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS user_email text NOT NULL DEFAULT '';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS registered_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT '';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'pending';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS admin_notes text NOT NULL DEFAULT '';
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS reviewed_by text;
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.account_deletion_requests ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+UPDATE public.account_deletion_requests
+SET
+  account_id = COALESCE(NULLIF(account_id, ''), user_id::text, id::text),
+  role = CASE
+    WHEN role IN ('customer', 'vendor', 'courier') THEN role
+    ELSE 'customer'
+  END,
+  status = CASE
+    WHEN status IN ('pending', 'approved', 'rejected') THEN status
+    WHEN status = 'completed' THEN 'approved'
+    ELSE 'pending'
+  END
+WHERE account_id IS NULL
+   OR account_id = ''
+   OR role NOT IN ('customer', 'vendor', 'courier')
+   OR status NOT IN ('pending', 'approved', 'rejected');
+
+ALTER TABLE public.account_deletion_requests ALTER COLUMN account_id SET NOT NULL;
+ALTER TABLE public.account_deletion_requests ALTER COLUMN status SET DEFAULT 'pending';
+ALTER TABLE public.account_deletion_requests
+  ADD CONSTRAINT account_deletion_requests_role_check
+  CHECK (role IN ('customer', 'vendor', 'courier'));
+ALTER TABLE public.account_deletion_requests
+  ADD CONSTRAINT account_deletion_requests_status_check
+  CHECK (status IN ('pending', 'approved', 'rejected'));
+
 CREATE INDEX IF NOT EXISTS idx_account_deletion_requests_status
   ON public.account_deletion_requests (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_account_deletion_requests_account
@@ -246,7 +345,7 @@ CREATE POLICY "deletion_requests_select_own_or_admin"
   FOR SELECT
   USING (
     public.is_ops_admin()
-    OR account_id = auth.uid()::text
+    OR account_id::text = auth.uid()::text
     OR user_id = auth.uid()
   );
 
@@ -332,7 +431,8 @@ BEGIN
         phone = v_scrub_phone,
         email = '',
         updated_at = now()
-      WHERE account_id = v_req.account_id;
+      WHERE account_id::text = v_req.account_id
+         OR id::text = v_req.account_id;
     END IF;
 
     IF to_regclass('public.vendors') IS NOT NULL THEN
@@ -341,16 +441,20 @@ BEGIN
         is_open = false,
         billing_status = 'paused',
         updated_at = now()
-      WHERE id = v_req.account_id;
+      WHERE id::text = v_req.account_id;
     END IF;
 
     IF to_regclass('public.profiles') IS NOT NULL AND v_req.user_id IS NOT NULL THEN
-      UPDATE public.profiles
-      SET
-        full_name = 'Deleted Account',
-        phone = v_scrub_phone,
-        updated_at = now()
-      WHERE id = v_req.user_id;
+      BEGIN
+        UPDATE public.profiles
+        SET
+          full_name = 'Deleted Account',
+          phone = v_scrub_phone,
+          updated_at = now()
+        WHERE id = v_req.user_id;
+      EXCEPTION WHEN undefined_column THEN
+        NULL;
+      END;
     END IF;
   END IF;
 
@@ -405,20 +509,53 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
 );
 
 -- Upgrade pre-existing support_tickets rows/columns cleanly if table already existed
+DO $$
+DECLARE
+  v_con record;
+BEGIN
+  IF to_regclass('public.support_tickets') IS NOT NULL THEN
+    FOR v_con IN
+      SELECT conname
+      FROM pg_constraint
+      WHERE conrelid = 'public.support_tickets'::regclass
+        AND contype = 'c'
+    LOOP
+      EXECUTE format('ALTER TABLE public.support_tickets DROP CONSTRAINT IF EXISTS %I', v_con.conname);
+    END LOOP;
+  END IF;
+END $$;
+
 ALTER TABLE public.support_tickets ALTER COLUMN user_id DROP NOT NULL;
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS ticket_number text;
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS account_id text;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS user_id uuid;
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS sender_role text NOT NULL DEFAULT 'customer';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS sender_name text NOT NULL DEFAULT 'Chopify User';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS sender_phone text NOT NULL DEFAULT '';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS sender_email text NOT NULL DEFAULT '';
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'general';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS target_inbox text NOT NULL DEFAULT 'support@chopify.shop';
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS order_id uuid;
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS order_number text NOT NULL DEFAULT '';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT '';
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS message text NOT NULL DEFAULT '';
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS photo_url text;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'open';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS admin_notes text NOT NULL DEFAULT '';
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS resend_message_id text;
+ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE public.support_tickets ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE public.support_tickets ALTER COLUMN description SET DEFAULT '';
+ALTER TABLE public.support_tickets ALTER COLUMN category SET DEFAULT 'general';
+ALTER TABLE public.support_tickets ALTER COLUMN status SET DEFAULT 'open';
+ALTER TABLE public.support_tickets
+  ADD CONSTRAINT support_tickets_category_check
+  CHECK (category IN ('customer', 'vendor', 'courier', 'general', 'payment', 'missing_item', 'wrong_order', 'food_safety', 'late_run', 'other'));
+ALTER TABLE public.support_tickets
+  ADD CONSTRAINT support_tickets_status_check
+  CHECK (status IN ('open', 'in_progress', 'investigating', 'resolved', 'closed'));
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_support_tickets_ticket_number
   ON public.support_tickets (ticket_number) WHERE ticket_number IS NOT NULL;
@@ -434,7 +571,7 @@ CREATE POLICY "support_tickets_select_own_or_admin"
   USING (
     public.is_ops_admin()
     OR user_id = auth.uid()
-    OR account_id = auth.uid()::text
+    OR account_id::text = auth.uid()::text
   );
 
 DROP POLICY IF EXISTS "support_tickets_insert_authenticated_or_service" ON public.support_tickets;
@@ -456,6 +593,25 @@ CREATE POLICY "support_tickets_admin_update"
 -- ============================================================================
 -- 4. COURIER BOND & WORKING CREDIT WALLET UNIFICATION
 -- ============================================================================
+-- Ensure public.couriers has required account & wallet columns before RPC / backfill
+DO $$
+BEGIN
+  IF to_regclass('public.couriers') IS NOT NULL THEN
+    ALTER TABLE public.couriers
+      ADD COLUMN IF NOT EXISTS account_id uuid,
+      ADD COLUMN IF NOT EXISTS user_id uuid,
+      ADD COLUMN IF NOT EXISTS full_name text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'pending',
+      ADD COLUMN IF NOT EXISTS credit_balance_pesewas integer NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS security_bond_pesewas integer NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS security_bond_status text NOT NULL DEFAULT 'unpaid',
+      ADD COLUMN IF NOT EXISTS security_bond_reference text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+  END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION public.admin_credit_courier_bond_to_wallet(
   p_courier_account_id text,
   p_amount_pesewas integer DEFAULT 1500
@@ -468,47 +624,85 @@ AS $$
 DECLARE
   v_seed_amount integer := GREATEST(1500, COALESCE(p_amount_pesewas, 1500));
   v_ref text := 'BOND_SEED_' || p_courier_account_id;
+  v_account_uuid uuid;
+  v_courier_id uuid;
   v_current_balance integer := 0;
   v_next_balance integer := 0;
   v_already_seeded boolean := false;
+  v_full_name text := 'Registered Courier';
+  v_phone text := '';
+  v_email text := '';
 BEGIN
   IF NOT public.is_ops_admin() THEN
     RAISE EXCEPTION 'Only an authorized Chopify Admin can credit a courier bond to wallet.';
   END IF;
 
-  IF to_regclass('public.couriers') IS NOT NULL THEN
-    SELECT COALESCE(credit_balance_pesewas, 0)
-    INTO v_current_balance
-    FROM public.couriers
-    WHERE account_id = p_courier_account_id
-    FOR UPDATE;
+  IF to_regclass('public.couriers') IS NULL THEN
+    RAISE EXCEPTION 'public.couriers table is missing.';
+  END IF;
 
-    IF NOT FOUND THEN
-      INSERT INTO public.couriers (
-        account_id,
-        status,
-        security_bond_pesewas,
-        security_bond_status,
-        credit_balance_pesewas,
-        updated_at
-      )
-      VALUES (
-        p_courier_account_id,
-        'active',
-        v_seed_amount,
-        'posted',
-        0,
-        now()
-      );
-      v_current_balance := 0;
+  BEGIN
+    v_account_uuid := NULLIF(trim(p_courier_account_id), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    v_account_uuid := NULL;
+  END;
+
+  SELECT id, COALESCE(credit_balance_pesewas, 0)
+  INTO v_courier_id, v_current_balance
+  FROM public.couriers
+  WHERE account_id::text = p_courier_account_id
+     OR id::text = p_courier_account_id
+  ORDER BY CASE WHEN account_id::text = p_courier_account_id THEN 0 ELSE 1 END
+  LIMIT 1
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    IF v_account_uuid IS NULL THEN
+      RAISE EXCEPTION 'Invalid courier account ID: %', p_courier_account_id;
     END IF;
+
+    IF to_regclass('public.portal_accounts') IS NOT NULL THEN
+      SELECT
+        COALESCE(NULLIF(full_name, ''), 'Registered Courier'),
+        COALESCE(phone, ''),
+        COALESCE(email, '')
+      INTO v_full_name, v_phone, v_email
+      FROM public.portal_accounts
+      WHERE id = v_account_uuid
+      LIMIT 1;
+    END IF;
+
+    INSERT INTO public.couriers (
+      account_id,
+      full_name,
+      phone,
+      email,
+      status,
+      security_bond_pesewas,
+      security_bond_status,
+      credit_balance_pesewas,
+      updated_at
+    )
+    VALUES (
+      v_account_uuid,
+      COALESCE(v_full_name, 'Registered Courier'),
+      COALESCE(v_phone, ''),
+      COALESCE(v_email, ''),
+      'active',
+      v_seed_amount,
+      'posted',
+      0,
+      now()
+    )
+    RETURNING id INTO v_courier_id;
+    v_current_balance := 0;
   END IF;
 
   IF to_regclass('public.courier_credit_ledger') IS NOT NULL THEN
     SELECT EXISTS (
       SELECT 1
       FROM public.courier_credit_ledger
-      WHERE courier_id = p_courier_account_id
+      WHERE courier_id = v_courier_id
         AND reference_id = v_ref
     ) INTO v_already_seeded;
 
@@ -521,7 +715,7 @@ BEGIN
         security_bond_pesewas = GREATEST(COALESCE(security_bond_pesewas, 0), v_seed_amount),
         security_bond_status = 'posted',
         updated_at = now()
-      WHERE account_id = p_courier_account_id;
+      WHERE id = v_courier_id;
 
       INSERT INTO public.courier_credit_ledger (
         courier_id,
@@ -533,7 +727,7 @@ BEGIN
         created_at
       )
       VALUES (
-        p_courier_account_id,
+        v_courier_id,
         'admin_adjustment',
         v_seed_amount,
         v_next_balance,
@@ -548,12 +742,13 @@ BEGIN
         security_bond_pesewas = GREATEST(COALESCE(security_bond_pesewas, 0), v_seed_amount),
         security_bond_status = 'posted',
         updated_at = now()
-      WHERE account_id = p_courier_account_id;
+      WHERE id = v_courier_id;
     END IF;
   END IF;
 
   RETURN jsonb_build_object(
     'ok', true,
+    'courier_id', v_courier_id,
     'courier_account_id', p_courier_account_id,
     'already_seeded', v_already_seeded,
     'credited_pesewas', CASE WHEN v_already_seeded THEN 0 ELSE v_seed_amount END,
@@ -572,27 +767,29 @@ BEGIN
   IF to_regclass('public.couriers') IS NOT NULL
      AND to_regclass('public.courier_credit_ledger') IS NOT NULL THEN
     FOR v_rec IN
-      SELECT c.account_id, COALESCE(c.security_bond_pesewas, 1500) AS bond_amt, COALESCE(c.credit_balance_pesewas, 0) AS bal
+      SELECT
+        c.id AS courier_row_id,
+        COALESCE(c.account_id::text, c.id::text) AS account_ref,
+        COALESCE(c.security_bond_pesewas, 1500) AS bond_amt
       FROM public.couriers c
-      WHERE c.account_id IS NOT NULL
-        AND c.security_bond_status = 'posted'
+      WHERE c.security_bond_status = 'posted'
         AND COALESCE(c.credit_balance_pesewas, 0) = 0
         AND NOT EXISTS (
-          SELECT 1 FROM public.courier_credit_ledger l WHERE l.courier_id = c.account_id
+          SELECT 1 FROM public.courier_credit_ledger l WHERE l.courier_id = c.id
         )
     LOOP
-      v_ref := 'BOND_SEED_' || v_rec.account_id;
+      v_ref := 'BOND_SEED_' || v_rec.account_ref;
       v_next_bal := GREATEST(1500, v_rec.bond_amt);
 
       UPDATE public.couriers
       SET credit_balance_pesewas = v_next_bal, updated_at = now()
-      WHERE account_id = v_rec.account_id;
+      WHERE id = v_rec.courier_row_id;
 
       INSERT INTO public.courier_credit_ledger (
         courier_id, entry_type, amount_pesewas, balance_after_pesewas, reference_id, reason, created_at
       )
       VALUES (
-        v_rec.account_id,
+        v_rec.courier_row_id,
         'admin_adjustment',
         v_next_bal,
         v_next_bal,

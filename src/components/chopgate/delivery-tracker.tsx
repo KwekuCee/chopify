@@ -160,7 +160,7 @@ export function resolveOrderThumb(
   if (matchedItem?.image_key) {
     return resolveDishImage(matchedItem.image_key);
   }
-  return order.vendorId ? vendorImage(order.vendorId) ?? null : null;
+  return order.vendorId ? (vendorImage(order.vendorId) ?? null) : null;
 }
 
 export function buildTrackingTimeline(order: TrackingOrderView) {

@@ -125,6 +125,8 @@ export function matchesDishSearch(
   query = "",
   category = "",
 ): boolean {
-  return (!category || item.category === category) &&
-    `${item.name} ${vendorName} ${item.category}`.toLowerCase().includes(query.trim().toLowerCase());
+  return (
+    (!category || item.category === category) &&
+    `${item.name} ${vendorName} ${item.category}`.toLowerCase().includes(query.trim().toLowerCase())
+  );
 }

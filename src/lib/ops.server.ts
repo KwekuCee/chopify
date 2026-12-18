@@ -4493,40 +4493,40 @@ async function syncSupabaseCourierBondToWallet(
   }
 
   try {
-    const { data: existingEntry } = await client
-      .from("courier_credit_ledger")
-      .select("id")
-      .eq("courier_id", courierId)
-      .eq("reference_id", seedRef)
-      .maybeSingle();
-    if (existingEntry) return false;
-
     const { data: courierRow } = await client
       .from("couriers")
       .select("id, credit_balance_pesewas")
       .eq("account_id", courierId)
       .maybeSingle();
 
-    const currentBalance =
-      courierRow && typeof courierRow.credit_balance_pesewas === "number"
-        ? courierRow.credit_balance_pesewas
-        : 0;
-    const nextBalance = currentBalance + seedAmount;
-
-    if (courierRow) {
-      await client
-        .from("couriers")
-        .update({
-          credit_balance_pesewas: nextBalance,
-          security_bond_pesewas: seedAmount,
-          security_bond_status: "posted",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("account_id", courierId);
+    if (!courierRow?.id) {
+      return false;
     }
 
+    const { data: existingEntry } = await client
+      .from("courier_credit_ledger")
+      .select("id")
+      .eq("courier_id", courierRow.id)
+      .eq("reference_id", seedRef)
+      .maybeSingle();
+    if (existingEntry) return false;
+
+    const currentBalance =
+      typeof courierRow.credit_balance_pesewas === "number" ? courierRow.credit_balance_pesewas : 0;
+    const nextBalance = currentBalance + seedAmount;
+
+    await client
+      .from("couriers")
+      .update({
+        credit_balance_pesewas: nextBalance,
+        security_bond_pesewas: seedAmount,
+        security_bond_status: "posted",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", courierRow.id);
+
     await client.from("courier_credit_ledger").insert({
-      courier_id: courierId,
+      courier_id: courierRow.id,
       entry_type: "admin_adjustment",
       amount_pesewas: seedAmount,
       balance_after_pesewas: nextBalance,
