@@ -1530,9 +1530,22 @@ export async function signInWithPassword(input: {
     );
   }
 
+  if (
+    matchingRole.every(
+      (candidate) => candidate.phone.startsWith("DEL_") || candidate.fullName === "Deleted Account",
+    )
+  ) {
+    throw new Error(
+      "This account has been deleted. Contact support@chopify.shop if you need help.",
+    );
+  }
+
   const verifiedAccount = matchingRole.find(
     (candidate) =>
-      Boolean(candidate.passwordHash) && verifySecret(input.password, candidate.passwordHash!),
+      !candidate.phone.startsWith("DEL_") &&
+      candidate.fullName !== "Deleted Account" &&
+      Boolean(candidate.passwordHash) &&
+      verifySecret(input.password, candidate.passwordHash!),
   );
 
   if (!verifiedAccount) {
@@ -1608,7 +1621,14 @@ export async function getAccountFromToken(token: string | null | undefined): Pro
     return { role: "admin", adminUsername: "admin" };
   }
   const account = await findAccountByIdInStore(claims.sub);
-  if (!account || account.role !== claims.role) return null;
+  if (
+    !account ||
+    account.role !== claims.role ||
+    account.phone.startsWith("DEL_") ||
+    account.fullName === "Deleted Account"
+  ) {
+    return null;
+  }
   return { role: account.role, account: toPublicAccount(account) };
 }
 
@@ -1621,8 +1641,8 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const DEFAULT_RESEND_FROM_EMAIL = "Chopify <welcome@shopify.shop>";
-const DEFAULT_PUBLIC_APP_URL = "https://shopify.shop";
+const DEFAULT_RESEND_FROM_EMAIL = "Chopify <welcome@chopify.shop>";
+const DEFAULT_PUBLIC_APP_URL = "https://chopify.shop";
 
 function resolveResendConfig() {
   const apiKey = cleanEnvSecret(process.env["RESEND_API_KEY"]);
@@ -1630,7 +1650,7 @@ function resolveResendConfig() {
   return { apiKey, fromEmail };
 }
 
-function resolvePublicAppUrl(): string {
+export function resolvePublicAppUrl(): string {
   const configured = process.env["PUBLIC_APP_URL"]?.trim() || DEFAULT_PUBLIC_APP_URL;
   try {
     const url = new URL(configured);
@@ -1894,11 +1914,66 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
   }
 }
 
+export async function deidentifyAccountInStore(accountId: string): Promise<boolean> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || String(existing.role) === "admin") {
+    return false;
+  }
+  const scrubPhone = `DEL_${accountId.replace(/-/g, "").slice(0, 10)}`;
+  const nowIso = new Date().toISOString();
+  await saveAccountToStore({
+    ...existing,
+    fullName: "Deleted Account",
+    fullNameLocked: true,
+    phone: scrubPhone,
+    email: "",
+    passwordHash: null,
+    passwordSet: false,
+    profileCompleted: false,
+    onboardingStatus: "temporary",
+    updatedAt: nowIso,
+  });
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    try {
+      await supabase
+        .from("couriers")
+        .update({
+          status: "suspended",
+          full_name: "Deleted Account",
+          phone: scrubPhone,
+          email: "",
+          updated_at: nowIso,
+        })
+        .eq("account_id", accountId);
+    } catch {
+      // Optional partner table cleanup
+    }
+    try {
+      await supabase
+        .from("vendors")
+        .update({
+          is_open: false,
+          billing_status: "paused",
+          updated_at: nowIso,
+        })
+        .eq("id", accountId);
+    } catch {
+      // Optional partner table cleanup
+    }
+  }
+  return true;
+}
+
 export async function sendTransactionalEmail(input: {
-  to: string;
+  to: string | string[];
   subject: string;
   html: string;
   text: string;
+  from?: string;
+  bcc?: string | string[];
+  replyTo?: string;
 }): Promise<{
   sent: boolean;
   channel: "resend" | "preview";
@@ -1906,18 +1981,32 @@ export async function sendTransactionalEmail(input: {
   emailId?: string;
   message: string;
 }> {
-  const recipient = input.to.trim().toLowerCase();
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const rawRecipients = Array.isArray(input.to) ? input.to : [input.to];
+  const recipients = rawRecipients
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => emailPattern.test(entry));
+  if (recipients.length === 0) {
     throw new Error("No valid registered email address is on file for this recipient.");
   }
+  const primaryRecipient = recipients[0]!;
+
+  const bccList = (Array.isArray(input.bcc) ? input.bcc : input.bcc ? [input.bcc] : [])
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => emailPattern.test(entry) && !recipients.includes(entry));
+
+  const replyToClean =
+    input.replyTo && emailPattern.test(input.replyTo.trim().toLowerCase())
+      ? input.replyTo.trim().toLowerCase()
+      : undefined;
 
   const resend = resolveResendConfig();
   if (!resend.apiKey) {
     return {
       sent: false,
       channel: "preview",
-      to: recipient,
-      message: `RESEND_API_KEY is not configured yet. Ticket prepared for ${recipient} — add RESEND_API_KEY in Secrets to deliver live emails.`,
+      to: primaryRecipient,
+      message: `RESEND_API_KEY is not configured yet. Email prepared for ${recipients.join(", ")} — add RESEND_API_KEY in Secrets to deliver live emails.`,
     };
   }
 
@@ -1928,8 +2017,10 @@ export async function sendTransactionalEmail(input: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: resend.fromEmail,
-      to: [recipient],
+      from: input.from?.trim() || resend.fromEmail,
+      to: recipients,
+      ...(bccList.length > 0 ? { bcc: bccList } : {}),
+      ...(replyToClean ? { reply_to: replyToClean } : {}),
       subject: input.subject,
       html: input.html,
       text: input.text,
@@ -1959,9 +2050,9 @@ export async function sendTransactionalEmail(input: {
   return {
     sent: true,
     channel: "resend",
-    to: recipient,
+    to: primaryRecipient,
     ...(payload?.id ? { emailId: payload.id } : {}),
-    message: `Ticket sent to ${recipient} via Resend.`,
+    message: `Email sent to ${recipients.join(", ")} via Resend.`,
   };
 }
 

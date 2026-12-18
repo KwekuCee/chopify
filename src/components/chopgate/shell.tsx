@@ -31,10 +31,13 @@ import {
   UtensilsCrossed,
   LogIn,
   UserPlus,
+  MessageSquareText,
+  UserX,
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
 import { BrandLogo } from "./brand-logo";
+import { ContactSupportModal } from "./contact-support-modal";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,6 +79,8 @@ const ADMIN_NAV_GROUPS: Array<{
     items: [
       { key: "ledger", label: "Finances & ledger", icon: ReceiptText },
       { key: "approvals", label: "Approvals & incidents", icon: ClipboardCheck },
+      { key: "tickets", label: "Support Tickets", icon: MessageSquareText },
+      { key: "deletions", label: "Account Deletions", icon: UserX },
       { key: "audit", label: "Audit trail & KPI", icon: FileSpreadsheet },
       { key: "settings", label: "Maintenance & SMS", icon: SlidersHorizontal },
     ],
@@ -121,6 +126,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     setCourierTab,
     vendorTab,
     setVendorTab,
+    openSupportModal,
   } = useChopGate();
   const navigate = useNavigate();
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
@@ -429,6 +435,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </div>
                 <button
                   type="button"
+                  className="support-link w-full justify-start"
+                  onClick={() => openSupportModal("courier")}
+                >
+                  <Headphones size={17} />
+                  Contact Support
+                </button>
+                <button
+                  type="button"
                   className="outline-button w-full"
                   onClick={async () => {
                     await signOutSession();
@@ -487,6 +501,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     Manage shop profile <ArrowUpRight size={14} />
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="support-link w-full justify-start"
+                  onClick={() => openSupportModal("vendor")}
+                >
+                  <Headphones size={17} />
+                  Contact Support
+                </button>
                 <button
                   type="button"
                   className="outline-button w-full"
@@ -548,12 +570,20 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     How {BRAND_NAME} works <ArrowUpRight size={15} />
                   </Link>
                 </div>
-                <Link className="support-link" to="/help">
-                  <Headphones size={19} />
-                  Need a hand?
+                <button
+                  type="button"
+                  className="support-link w-full justify-between"
+                  onClick={() => openSupportModal("customer")}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Headphones size={19} />
+                    Contact Support
+                  </span>
                   <ArrowUpRight size={15} />
-                </Link>
+                </button>
                 <div className="sidebar-legal-links">
+                  <Link to="/help">Help FAQ</Link>
+                  <span aria-hidden="true">·</span>
                   <Link to="/privacy">Privacy</Link>
                   <span aria-hidden="true">·</span>
                   <Link to="/terms">Terms</Link>
@@ -822,6 +852,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     : "Good food. Fair prices. A better lunch break."}
             </span>
             <nav aria-label="Legal" className="footer-legal-links">
+              <button
+                type="button"
+                className="text-button p-0 text-xs font-medium"
+                onClick={() =>
+                  openSupportModal(isVendorPath ? "vendor" : isCourierPath ? "courier" : "customer")
+                }
+              >
+                Contact Support
+              </button>
+              <span aria-hidden="true">·</span>
               <Link to="/privacy">Privacy Policy</Link>
               <span aria-hidden="true">·</span>
               <Link to="/terms">Terms of Service</Link>
@@ -940,6 +980,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </nav>
         )}
         <AuthDialog />
+        <ContactSupportModal />
       </div>
     </MotionConfig>
   );

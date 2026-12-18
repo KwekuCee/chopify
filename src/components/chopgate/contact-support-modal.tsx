@@ -1,0 +1,303 @@
+import { useEffect, useState } from "react";
+import { CheckCircle2, Headphones, Mail, Send } from "lucide-react";
+import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { submitSupportTicketFn } from "@/lib/ops.functions";
+import type { SupportTicketCategory } from "@/lib/ops-types";
+import { useChopGate } from "./provider";
+
+const QUICK_TOPICS: Array<{ label: string; subject: string; category?: SupportTicketCategory }> = [
+  { label: "Order Issue", subject: "Help with an active lunch order", category: "customer" },
+  {
+    label: "Payout & Settlement",
+    subject: "Payout, bond, or settlement inquiry",
+    category: "payment",
+  },
+  { label: "Account Update", subject: "Account verification or profile update" },
+];
+
+function departmentEmailForCategory(category: SupportTicketCategory): string {
+  if (category === "vendor") return "vendor@chopify.shop";
+  if (category === "courier") return "courier@chopify.shop";
+  return "support@chopify.shop";
+}
+
+export function ContactSupportModal() {
+  const {
+    supportOpen,
+    setSupportOpen,
+    supportDefaultCategory,
+    supportDefaultOrderNumber,
+    account,
+    user,
+    activeRole,
+  } = useChopGate();
+
+  const resolvedDefaultCategory: SupportTicketCategory =
+    supportDefaultCategory ??
+    (account?.role === "vendor" || activeRole === "vendor"
+      ? "vendor"
+      : account?.role === "courier" || activeRole === "courier"
+        ? "courier"
+        : "customer");
+
+  const [category, setCategory] = useState<SupportTicketCategory>(resolvedDefaultCategory);
+  const [senderName, setSenderName] = useState("");
+  const [senderPhone, setSenderPhone] = useState("");
+  const [senderEmail, setSenderEmail] = useState("");
+  const [orderNumber, setOrderNumber] = useState("");
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedTicket, setSubmittedTicket] = useState<{
+    ticketNumber: string;
+    targetInbox: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (supportOpen) {
+      setCategory(resolvedDefaultCategory);
+      setSenderName(account?.fullName || "");
+      setSenderPhone(account?.phone || "");
+      setSenderEmail(account?.email || user?.email || "");
+      setOrderNumber(supportDefaultOrderNumber || "");
+      setSubmittedTicket(null);
+    }
+  }, [supportOpen, resolvedDefaultCategory, account, user, supportDefaultOrderNumber]);
+
+  const targetInbox = departmentEmailForCategory(category);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = senderEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast.error("Enter a valid email address so we can reply to your ticket.");
+      return;
+    }
+    if (subject.trim().length < 3) {
+      toast.error("Enter a short subject line.");
+      return;
+    }
+    if (message.trim().length < 10) {
+      toast.error("Please include at least 10 characters explaining how we can help.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await submitSupportTicketFn({
+        data: {
+          senderName: senderName.trim(),
+          senderPhone: senderPhone.trim(),
+          senderEmail: cleanEmail,
+          category,
+          subject: subject.trim(),
+          message: message.trim(),
+          ...(orderNumber.trim() ? { orderNumber: orderNumber.trim() } : {}),
+        },
+      });
+      setSubmittedTicket({
+        ticketNumber: res.ticket.ticketNumber,
+        targetInbox: res.ticket.targetInbox,
+      });
+      setSubject("");
+      setMessage("");
+      toast.success(res.message);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not send support ticket.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={supportOpen} onOpenChange={setSupportOpen}>
+      <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[88dvh] overflow-y-auto rounded-2xl p-4 sm:max-w-lg sm:p-6">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-lg">
+            <Headphones size={19} className="text-primary" />
+            Contact Chopify Support
+          </DialogTitle>
+          <DialogDescription>
+            Tickets route straight to our department desk ({targetInbox}) and operations team.
+          </DialogDescription>
+        </DialogHeader>
+
+        {submittedTicket ? (
+          <div className="space-y-4 py-3">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-2">
+              <div className="flex items-center gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
+                <CheckCircle2 size={18} />
+                Ticket {submittedTicket.ticketNumber} received
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Your message was dispatched to <strong>{submittedTicket.targetInbox}</strong> with a
+                copy to coordinator operations. We’ll reply to your email address shortly.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => setSubmittedTicket(null)}
+              >
+                Send another ticket
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => setSupportOpen(false)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form className="space-y-3.5" onSubmit={(e) => void handleSubmit(e)}>
+            <div>
+              <span className="auth-phone-label block mb-1.5">Quick topics</span>
+              <div className="flex flex-wrap gap-2">
+                {QUICK_TOPICS.map((topic) => (
+                  <button
+                    key={topic.label}
+                    type="button"
+                    className="outline-button text-xs py-1.5 px-3"
+                    onClick={() => {
+                      setSubject(topic.subject);
+                      if (topic.category && !supportDefaultCategory) {
+                        setCategory(topic.category);
+                      }
+                    }}
+                  >
+                    {topic.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="auth-phone-label" htmlFor="support-category">
+                  Department / Category
+                </label>
+                <select
+                  id="support-category"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as SupportTicketCategory)}
+                >
+                  <option value="customer">Customer Orders &amp; Delivery</option>
+                  <option value="vendor">Vendor Kitchen Partner</option>
+                  <option value="courier">Courier Dispatch &amp; Bond</option>
+                  <option value="payment">MoMo / KoraPay / Billing</option>
+                  <option value="general">General / Legal / Privacy</option>
+                </select>
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="support-order">
+                  Order reference (optional)
+                </label>
+                <input
+                  id="support-order"
+                  className="auth-text-input mt-1"
+                  placeholder="e.g. CHP-1042"
+                  value={orderNumber}
+                  onChange={(e) => setOrderNumber(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="auth-phone-label" htmlFor="support-name">
+                  Your name
+                </label>
+                <input
+                  id="support-name"
+                  className="auth-text-input mt-1"
+                  placeholder="Full name"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="support-phone">
+                  Phone number
+                </label>
+                <input
+                  id="support-phone"
+                  className="auth-text-input mt-1"
+                  placeholder="024 000 0000"
+                  value={senderPhone}
+                  onChange={(e) => setSenderPhone(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="auth-phone-label" htmlFor="support-email">
+                Reply-to email address *
+              </label>
+              <input
+                id="support-email"
+                type="email"
+                required
+                className="auth-text-input mt-1"
+                placeholder="you@example.com"
+                value={senderEmail}
+                onChange={(e) => setSenderEmail(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="auth-phone-label" htmlFor="support-subject">
+                Subject *
+              </label>
+              <input
+                id="support-subject"
+                required
+                className="auth-text-input mt-1"
+                placeholder="Briefly summarize your request"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="auth-phone-label" htmlFor="support-message">
+                Details *
+              </label>
+              <textarea
+                id="support-message"
+                required
+                rows={4}
+                maxLength={2000}
+                className="mt-1 w-full rounded-xl border border-border bg-background p-3 text-sm"
+                placeholder="Tell us what happened, any order reference, or what update you need..."
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Mail size={13} />
+                Routes to <strong>{targetInbox}</strong>
+              </span>
+              <button type="submit" className="primary-button" disabled={submitting}>
+                <Send size={15} />
+                {submitting ? "Sending ticket..." : "Send support ticket"}
+              </button>
+            </div>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

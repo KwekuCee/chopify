@@ -12,6 +12,7 @@ import type {
 } from "@/lib/auth-types";
 import { setMemoryAuthToken } from "@/lib/auth-memory";
 import { getMyAccountFn, signOutSessionFn } from "@/lib/auth.functions";
+import type { SupportTicketCategory } from "@/lib/ops-types";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
 export type AuthDialogMode = "signin" | "register";
@@ -24,6 +25,8 @@ export type AdminTab =
   | "couriers"
   | "ledger"
   | "approvals"
+  | "tickets"
+  | "deletions"
   | "audit"
   | "settings";
 
@@ -87,6 +90,11 @@ type Store = {
   setCourierTab: (tab: CourierTab) => void;
   vendorTab: VendorTab;
   setVendorTab: (tab: VendorTab) => void;
+  supportOpen: boolean;
+  setSupportOpen: (open: boolean) => void;
+  supportDefaultCategory: SupportTicketCategory | undefined;
+  supportDefaultOrderNumber: string;
+  openSupportModal: (defaultCategory?: SupportTicketCategory, defaultOrderNumber?: string) => void;
 };
 
 const Context = createContext<Store | null>(null);
@@ -105,6 +113,11 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [adminTab, setAdminTab] = useState<AdminTab>("board");
   const [courierTab, setCourierTab] = useState<CourierTab>("runs");
   const [vendorTab, setVendorTab] = useState<VendorTab>("orders");
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportDefaultCategory, setSupportDefaultCategory] = useState<
+    SupportTicketCategory | undefined
+  >(undefined);
+  const [supportDefaultOrderNumber, setSupportDefaultOrderNumber] = useState("");
   const loaded = useRef(false);
 
   useEffect(() => {
@@ -123,6 +136,12 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     setAuthRole(role);
     setAuthMode(mode);
     setAuthOpen(true);
+  };
+
+  const openSupportModal = (defaultCategory?: SupportTicketCategory, defaultOrderNumber = "") => {
+    setSupportDefaultCategory(defaultCategory);
+    setSupportDefaultOrderNumber(defaultOrderNumber);
+    setSupportOpen(true);
   };
 
   const applyAuthSession = (payload: AuthSessionPayload) => {
@@ -328,6 +347,11 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         setCourierTab,
         vendorTab,
         setVendorTab,
+        supportOpen,
+        setSupportOpen,
+        supportDefaultCategory,
+        supportDefaultOrderNumber,
+        openSupportModal,
       }}
     >
       {children}

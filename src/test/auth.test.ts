@@ -84,7 +84,7 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
 
     expect(getResendEmailStatus()).toEqual({
       configured: true,
-      fromEmail: "Chopify <welcome@shopify.shop>",
+      fromEmail: "Chopify <welcome@chopify.shop>",
     });
   });
 
@@ -162,7 +162,7 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(sentBody.subject).toContain("Chopify");
     expect(sentBody.html).toContain("Kwame &lt;Test&gt; Mensah");
     expect(sentBody.html).not.toContain("Kwame <Test> Mensah");
-    expect(sentBody.html).toContain("https://shopify.shop/account");
+    expect(sentBody.html).toContain("https://chopify.shop/account");
     expect(sentBody.html).not.toContain("registration email has been confirmed");
 
     const repeatedSave = await saveAccountOnboarding(activeSession.token, {
@@ -270,10 +270,10 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     });
     expect(roleEmails[1]?.to).toEqual([vendorEmail]);
     expect(roleEmails[1]?.subject).toContain("Vendor Kitchen Partner");
-    expect(roleEmails[1]?.html).toContain("https://shopify.shop/vendor");
+    expect(roleEmails[1]?.html).toContain("https://chopify.shop/vendor");
     expect(roleEmails[2]?.to).toEqual([courierEmail]);
     expect(roleEmails[2]?.subject).toContain("Courier Dispatch Partner");
-    expect(roleEmails[2]?.html).toContain("https://shopify.shop/courier");
+    expect(roleEmails[2]?.html).toContain("https://chopify.shop/courier");
 
     // Cross-role sign-in attempts must be rejected
     await expect(

@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BRAND_NAME, pageHead } from "@/lib/catalog";
-import { useState } from "react";
-import { supabase } from "@/lib/supabase-client";
-import { useChopGate } from "@/components/chopgate/provider";
+import { Headphones, Send } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useChopGate } from "@/components/chopgate/provider";
+import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { submitSupportTicketFn } from "@/lib/ops.functions";
+
 export const Route = createFileRoute("/help")({
   head: () =>
     pageHead(
@@ -12,10 +14,27 @@ export const Route = createFileRoute("/help")({
     ),
   component: Help,
 });
+
 function Help() {
-  const { user } = useChopGate();
-  const [category, setCategory] = useState("payment");
+  const { account, user, openSupportModal } = useChopGate();
+  const [category, setCategory] = useState("customer");
+  const [senderName, setSenderName] = useState(account?.fullName ?? "");
+  const [senderPhone, setSenderPhone] = useState(account?.phone ?? "");
+  const [senderEmail, setSenderEmail] = useState(account?.email ?? user?.email ?? "");
+  const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (account) {
+      setSenderName((prev) => prev || account.fullName);
+      setSenderPhone((prev) => prev || account.phone);
+      setSenderEmail((prev) => prev || account.email);
+    } else if (user?.email) {
+      setSenderEmail((prev) => prev || user.email || "");
+    }
+  }, [account, user]);
+
   return (
     <div className="simple-page">
       <span className="eyebrow">WE’RE HERE TO MAKE LUNCH EASY</span>
@@ -45,7 +64,7 @@ function Help() {
           ],
           [
             "How can I contact support?",
-            "A verified support number and WhatsApp service will be added before live launch. Please do not send payment to any sample kitchen.",
+            "Submit a support ticket below or click Contact Support from any portal — tickets route to support@chopify.shop, vendor@chopify.shop, or courier@chopify.shop.",
           ],
         ].map(([q, a]) => (
           <details key={q}>
@@ -55,52 +74,86 @@ function Help() {
         ))}
       </div>
       <section className="checkout-section">
-        <h2>Submit a support ticket</h2>
+        <div className="section-heading">
+          <h2>Submit a support ticket</h2>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => openSupportModal("customer")}
+          >
+            <Headphones size={15} />
+            Open quick support modal
+          </button>
+        </div>
         <div className="ops-form">
           <select value={category} onChange={(event) => setCategory(event.target.value)}>
-            <option value="missing_item">Missing item</option>
-            <option value="wrong_order">Wrong order</option>
-            <option value="food_safety">Food safety</option>
-            <option value="late_run">Late run</option>
-            <option value="payment">Payment</option>
-            <option value="other">Other</option>
+            <option value="customer">Customer Orders &amp; Delivery</option>
+            <option value="vendor">Vendor Kitchen Partner</option>
+            <option value="courier">Courier Dispatch &amp; Bond</option>
+            <option value="payment">Payment / MoMo / KoraPay</option>
+            <option value="general">General</option>
           </select>
+          <input
+            placeholder="Your name"
+            value={senderName}
+            onChange={(event) => setSenderName(event.target.value)}
+          />
+          <input
+            placeholder="Phone (e.g. 024 000 0000)"
+            value={senderPhone}
+            onChange={(event) => setSenderPhone(event.target.value)}
+          />
+          <input
+            type="email"
+            placeholder="Reply email address *"
+            value={senderEmail}
+            onChange={(event) => setSenderEmail(event.target.value)}
+          />
+          <input
+            placeholder="Subject *"
+            value={subject}
+            onChange={(event) => setSubject(event.target.value)}
+          />
           <textarea
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            maxLength={1000}
-            placeholder="Tell us what happened"
+            maxLength={2000}
+            placeholder="Tell us what happened (at least 10 characters)"
           />
-          <input type="file" accept="image/*" aria-label="Photo evidence" />
         </div>
         <div className="ops-actions">
           <button
             type="button"
             className="primary-button"
-            disabled={!user || !description.trim()}
+            disabled={
+              submitting || !senderEmail.trim() || !subject.trim() || description.trim().length < 10
+            }
             onClick={async () => {
-              const { error } = await supabase.from("support_tickets").insert({
-                user_id: user!.id,
-                category,
-                description: description.trim(),
-              });
-              if (error) toast.error(error.message);
-              else {
+              setSubmitting(true);
+              try {
+                const res = await submitSupportTicketFn({
+                  data: {
+                    senderName: senderName.trim(),
+                    senderPhone: senderPhone.trim(),
+                    senderEmail: senderEmail.trim(),
+                    category,
+                    subject: subject.trim(),
+                    message: description.trim(),
+                  },
+                });
+                setSubject("");
                 setDescription("");
-                toast.success("Support ticket submitted.");
+                toast.success(res.message);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Could not submit ticket.");
+              } finally {
+                setSubmitting(false);
               }
             }}
           >
-            Submit ticket
+            <Send size={15} />
+            {submitting ? "Sending..." : "Submit ticket"}
           </button>
-          <a
-            className="outline-button"
-            href={`https://wa.me/233000000000?text=${encodeURIComponent("Chopify support")}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            WhatsApp support
-          </a>
         </div>
       </section>
     </div>

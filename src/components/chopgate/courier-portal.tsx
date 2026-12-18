@@ -10,7 +10,7 @@ import {
   Banknote,
   AlertTriangle,
   MapPin,
-  WifiOff,
+  Headphones,
   UserCheck,
   BellRing,
   Building2,
@@ -96,6 +96,7 @@ export function CourierPortal() {
     user,
     account,
     openAuthForRole,
+    openSupportModal,
     updateAccountProfile,
     signOutSession,
     courierTab,
@@ -108,10 +109,6 @@ export function CourierPortal() {
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
-  const [offlineMode, setOfflineMode] = useState(false);
-  const [offlineQueue, setOfflineQueue] = useState<
-    Array<{ order: CourierDropOrder; code: string }>
-  >([]);
   const [cashSettledWithVendors, setCashSettledWithVendors] = useState(false);
   const [offerSeconds, setOfferSeconds] = useState(180);
   const [noShowSeconds, setNoShowSeconds] = useState<number | null>(null);
@@ -353,7 +350,9 @@ export function CourierPortal() {
   const reservedPesewas = riderRunServiceCharge(activeClaimedOrders.length);
   const availablePesewas = Math.max(0, balancePesewas - reservedPesewas);
 
-  const canGoOnline = canAcceptRun(availablePesewas, 1);
+  const canGoOnline =
+    canAcceptRun(availablePesewas, 1) ||
+    (bondSatisfied && availablePesewas >= serviceChargePerDrop);
   const shortfallPesewas = Math.max(0, RIDER_MIN_ONLINE_PESEWAS - availablePesewas);
   const lowBalance = availablePesewas < RIDER_MIN_ONLINE_PESEWAS * 2;
 
@@ -660,26 +659,7 @@ export function CourierPortal() {
       return;
     }
 
-    if (offlineMode) {
-      setOfflineQueue((prev) => [...prev, { order, code: entered }]);
-      setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-      toast.info(
-        `${order.orderNumber} cached offline for idempotent handover sync once connection returns.`,
-      );
-      return;
-    }
-
     await verifySingleOrder(order, entered);
-  };
-
-  const syncOfflineQueue = async () => {
-    const items = [...offlineQueue];
-    setOfflineMode(false);
-    setOfflineQueue([]);
-    for (const item of items) {
-      await verifySingleOrder(item.order, item.code);
-    }
-    toast.success(`Synced ${items.length} queued handover(s).`);
   };
 
   const handleNoShow = (order: CourierDropOrder) => {
@@ -775,10 +755,10 @@ export function CourierPortal() {
           <button
             type="button"
             className="outline-button"
-            onClick={() => setOfflineMode(!offlineMode)}
+            onClick={() => openSupportModal("courier")}
           >
-            <WifiOff size={15} />
-            {offlineMode ? "Gate signal: Offline" : "Gate signal: Online"}
+            <Headphones size={15} />
+            Contact Support
           </button>
           <button
             type="button"
@@ -873,18 +853,6 @@ export function CourierPortal() {
             Your courier access is currently paused. Contact the coordinator to reactivate your
             account.
           </p>
-        </div>
-      )}
-
-      {offlineQueue.length > 0 && (
-        <div className="portal-auth-banner">
-          <div>
-            <strong>{offlineQueue.length} cached gate handover(s) awaiting signal</strong>
-            <p>Verified codes are saved locally and settle idempotently when connection returns.</p>
-          </div>
-          <button type="button" className="primary-button shrink-0" onClick={syncOfflineQueue}>
-            Sync {offlineQueue.length} handover(s)
-          </button>
         </div>
       )}
 

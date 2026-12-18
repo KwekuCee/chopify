@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, Bike, Scale, Store, Utensils } from "lucide-react";
+import { ArrowRight, Bike, Headphones, Scale, Store, Utensils } from "lucide-react";
 import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { useChopGate } from "@/components/chopgate/provider";
 import {
   DELIVERY_FEE_PESEWAS,
   RIDER_CASH_CAP_PESEWAS,
@@ -19,6 +20,7 @@ export const Route = createFileRoute("/terms")({
 });
 
 function TermsOfServicePage() {
+  const { openSupportModal } = useChopGate();
   return (
     <div className="simple-page legal-page">
       <header className="legal-header">
@@ -211,12 +213,20 @@ function TermsOfServicePage() {
           </p>
         </div>
         <div className="ops-actions flex-wrap">
-          <Link to="/privacy" className="primary-button">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => openSupportModal("general")}
+          >
+            <Headphones size={16} />
+            Contact Support
+          </button>
+          <Link to="/privacy" className="outline-button">
             Read Privacy Policy
             <ArrowRight size={16} />
           </Link>
           <Link to="/help" className="outline-button">
-            Help &amp; Support
+            Help &amp; FAQ
           </Link>
           <Link to="/" className="outline-button">
             Back to Kitchens

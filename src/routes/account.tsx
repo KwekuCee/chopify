@@ -14,6 +14,9 @@ import {
   MailCheck,
   Navigation,
   Camera,
+  Headphones,
+  Trash2,
+  AlertTriangle,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
@@ -23,8 +26,10 @@ import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functi
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import {
+  getMyAccountDeletionRequestFn,
   getMyConnectedOrdersFn,
   getPublicOpsConfigFn,
+  requestAccountDeletionFn,
   uploadCustomerProfilePhotoFn,
 } from "@/lib/ops.functions";
 import { supabase } from "@/lib/supabase-client";
@@ -41,12 +46,27 @@ export const Route = createFileRoute("/account")({
 });
 
 function Account() {
-  const { user, account, activeRole, openAuthForRole, updateAccountProfile, signOutSession } =
-    useChopGate();
+  const {
+    user,
+    account,
+    activeRole,
+    openAuthForRole,
+    openSupportModal,
+    updateAccountProfile,
+    signOutSession,
+  } = useChopGate();
 
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
     queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 10_000,
+  });
+
+  const canRequestDeletion = Boolean(account && activeRole !== "admin");
+  const { data: deletionRequest, refetch: refetchDeletion } = useQuery({
+    queryKey: ["my-account-deletion-request", account?.id],
+    queryFn: () => getMyAccountDeletionRequestFn(),
+    enabled: canRequestDeletion,
     staleTime: 10_000,
   });
 
@@ -74,6 +94,9 @@ function Account() {
   const [saving, setSaving] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
   const [welcomeNotice, setWelcomeNotice] = useState<WelcomeEmailResult | null>(null);
+  const [deletionReason, setDeletionReason] = useState("");
+  const [deletionConfirmChecked, setDeletionConfirmChecked] = useState(false);
+  const [submittingDeletion, setSubmittingDeletion] = useState(false);
 
   useEffect(() => {
     if (account) {
@@ -226,6 +249,14 @@ function Account() {
             <Clock3 size={14} />
             12:30 PM handover
           </span>
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => openSupportModal("customer")}
+          >
+            <Headphones size={15} />
+            Contact Support
+          </button>
           <Link to="/orders" className="outline-button">
             My orders <ArrowRight size={15} />
           </Link>
@@ -597,10 +628,113 @@ function Account() {
         </section>
       )}
 
-      <Link to="/help" className="back-link">
-        Have a question? Get help
-        <ArrowRight size={17} />
-      </Link>
+      {canRequestDeletion && (
+        <section className="checkout-section border-destructive/25">
+          <div className="section-heading">
+            <h2>
+              <AlertTriangle size={18} className="inline mr-2 text-destructive" />
+              Account deletion request
+            </h2>
+            <span className="subtle-tag">
+              {deletionRequest ? deletionRequest.status.toUpperCase() : "PERMANENT REMOVAL"}
+            </span>
+          </div>
+          {deletionRequest && deletionRequest.status === "pending" ? (
+            <div className="preview-alert my-2">
+              <strong>Deletion request pending Coordinator review</strong>
+              <p>
+                Submitted on {new Date(deletionRequest.createdAt).toLocaleString()} — Reason:{" "}
+                <em>{deletionRequest.reason}</em>. Our operations team has been alerted and will
+                complete your review shortly.
+              </p>
+            </div>
+          ) : (
+            <>
+              {deletionRequest && deletionRequest.status === "rejected" && (
+                <div className="checkout-info my-2">
+                  <span>
+                    Previous request was rejected
+                    {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : "."} You may
+                    submit a new request below or contact support.
+                  </span>
+                </div>
+              )}
+              <p className="small muted mb-3">
+                Submit a formal request to permanently de-identify and delete your Chopify account.
+                Coordinator Operations receives an immediate alert and clears your personal
+                credentials upon approval.
+              </p>
+              <textarea
+                rows={3}
+                maxLength={1000}
+                className="w-full rounded-xl border border-border bg-background p-3 text-sm"
+                placeholder="Tell us why you would like your account deleted..."
+                value={deletionReason}
+                onChange={(e) => setDeletionReason(e.target.value)}
+              />
+              <label className="consent-line mt-3">
+                <input
+                  type="checkbox"
+                  checked={deletionConfirmChecked}
+                  onChange={(e) => setDeletionConfirmChecked(e.target.checked)}
+                />
+                <span>
+                  I understand this permanently removes my sign-in access once approved by Admin.
+                </span>
+              </label>
+              <div className="ops-actions mt-3 flex-wrap">
+                <button
+                  type="button"
+                  className="danger-button"
+                  disabled={
+                    submittingDeletion ||
+                    !deletionConfirmChecked ||
+                    deletionReason.trim().length < 5
+                  }
+                  onClick={async () => {
+                    setSubmittingDeletion(true);
+                    try {
+                      await requestAccountDeletionFn({
+                        data: { reason: deletionReason.trim() },
+                      });
+                      setDeletionReason("");
+                      setDeletionConfirmChecked(false);
+                      await refetchDeletion();
+                      toast.success(
+                        "Account deletion request submitted. Operations has been notified.",
+                      );
+                    } catch (err) {
+                      toast.error(
+                        err instanceof Error ? err.message : "Could not submit deletion request.",
+                      );
+                    } finally {
+                      setSubmittingDeletion(false);
+                    }
+                  }}
+                >
+                  <Trash2 size={15} />
+                  {submittingDeletion ? "Submitting request..." : "Request Account Deletion"}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      <div className="ops-actions flex-wrap">
+        <button
+          type="button"
+          className="outline-button"
+          onClick={() => openSupportModal("customer")}
+        >
+          <Headphones size={16} />
+          Contact Support Desk
+        </button>
+        <Link to="/help" className="back-link">
+          Have a question? Get help
+          <ArrowRight size={17} />
+        </Link>
+      </div>
     </div>
   );
 }

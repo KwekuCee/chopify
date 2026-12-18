@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   X,
+  Headphones,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -64,7 +65,7 @@ export const Route = createFileRoute("/")({
 
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
-  const { user, account, add } = useChopGate();
+  const { user, account, add, openSupportModal } = useChopGate();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const routerNavigate = useRouterNavigate();
@@ -319,6 +320,14 @@ function Home() {
             <span>
               <Clock3 size={16} /> Scheduled lunch drops
             </span>
+            <button
+              type="button"
+              className="text-button inline-flex items-center gap-1.5 text-xs font-semibold p-0"
+              onClick={() => openSupportModal("customer")}
+            >
+              <Headphones size={15} />
+              Contact Support
+            </button>
           </div>
 
           {todayDishes.length > 0 && (

@@ -6,10 +6,12 @@ import { supabase as publicSupabase } from "@/lib/supabase-client";
 import type { Database, Json } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
+  deidentifyAccountInStore,
   getAccountFromToken,
   getNotifyConfigStatus,
   listRegisteredAccountsInternal,
   normalizeGhanaPhone,
+  resolvePublicAppUrl,
   sanitizeCourierPhotoUrl,
   sendNotifySmsBatch,
   sendTransactionalEmail,
@@ -18,6 +20,7 @@ import {
   setVendorAccountMenuMode,
   verifySessionToken,
 } from "./auth.server";
+import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
 import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
@@ -47,6 +50,8 @@ import {
   upsertVendorCommissionStatement,
 } from "./korapay.server";
 import type {
+  AccountDeletionRequestRecord,
+  AccountDeletionStatus,
   AdminDashboardData,
   AdminFinanceSummary,
   ConnectedOrder,
@@ -67,6 +72,8 @@ import type {
   RegisteredDispatchCourier,
   RegisteredVendorSummary,
   SmsDispatchAlert,
+  SupportTicketRecord,
+  SupportTicketStatus,
   VendorBillingSettlement,
   VendorCommissionStatement,
   VendorPortalData,
@@ -116,6 +123,8 @@ type OpsDatabase = {
   menuItemOverrides: Record<string, MenuItemOverride>;
   vendorMenuModes: Record<string, VendorMenuMode>;
   menuItemDays: Record<string, WeekdayKey[]>;
+  courierCreditLedgers: Record<string, CourierCreditLedgerEntry[]>;
+  accountDeletionRequests: AccountDeletionRequestRecord[];
 };
 
 const DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -206,6 +215,8 @@ function defaultOpsDatabase(): OpsDatabase {
     menuItemOverrides: {},
     vendorMenuModes: {},
     menuItemDays: {},
+    courierCreditLedgers: {},
+    accountDeletionRequests: [],
   };
 }
 
@@ -261,6 +272,13 @@ function readOpsDb(): OpsDatabase {
             : {},
         menuItemDays:
           parsed.menuItemDays && typeof parsed.menuItemDays === "object" ? parsed.menuItemDays : {},
+        courierCreditLedgers:
+          parsed.courierCreditLedgers && typeof parsed.courierCreditLedgers === "object"
+            ? parsed.courierCreditLedgers
+            : {},
+        accountDeletionRequests: Array.isArray(parsed.accountDeletionRequests)
+          ? parsed.accountDeletionRequests
+          : [],
       };
       return memoryOpsDb;
     }
@@ -644,7 +662,10 @@ function getMergedCouriers(
   accounts: AccountProfile[],
 ): RegisteredDispatchCourier[] {
   const authCouriers = accounts
-    .filter((a) => a.role === "courier")
+    .filter(
+      (a) =>
+        a.role === "courier" && !a.phone.startsWith("DEL_") && a.fullName !== "Deleted Account",
+    )
     .map<RegisteredDispatchCourier>((a) => {
       const sec = getCourierSecurityRecord(db, a.id);
       return {
@@ -697,7 +718,9 @@ function getMergedCouriers(
 
 function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): RegisteredVendorSummary[] {
   return accounts
-    .filter((a) => a.role === "vendor")
+    .filter(
+      (a) => a.role === "vendor" && !a.phone.startsWith("DEL_") && a.fullName !== "Deleted Account",
+    )
     .map<RegisteredVendorSummary>((a) => ({
       id: a.id,
       name: a.vendorProfile?.shopName || a.fullName || "New Partner Kitchen",
@@ -724,7 +747,10 @@ function getRegisteredCustomers(
   accounts: AccountProfile[],
 ): RegisteredCustomerSummary[] {
   return accounts
-    .filter((a) => a.role === "customer")
+    .filter(
+      (a) =>
+        a.role === "customer" && !a.phone.startsWith("DEL_") && a.fullName !== "Deleted Account",
+    )
     .map((a) => {
       const custOrders = db.orders.filter(
         (o) =>
@@ -1550,15 +1576,52 @@ export async function getCourierPortalData(
       ) {
         throw new Error("Supabase returned an invalid Courier Credit or bond ledger.");
       }
-      creditBalancePesewas = numberField(
-        walletValue["balancePesewas"],
-        "Courier Credit balance",
-      );
+      creditBalancePesewas = numberField(walletValue["balancePesewas"], "Courier Credit balance");
       creditLedger = walletValue["entries"].map((entry) => normalizeCourierCreditEntry(entry));
+      if (
+        hasValidCourierBond(db, courierSecurity) &&
+        creditBalancePesewas === 0 &&
+        creditLedger.length === 0
+      ) {
+        const seeded = await syncSupabaseCourierBondToWallet(
+          claims.sub,
+          courierSecurity.securityBondPesewas || db.settings.courierRequiredBondPesewas,
+        );
+        if (seeded) {
+          const refreshedWallet = await getCourierCreditWallet(claims.sub);
+          if (isRecord(refreshedWallet) && Array.isArray(refreshedWallet["entries"])) {
+            creditBalancePesewas = numberField(
+              refreshedWallet["balancePesewas"],
+              "Courier Credit balance",
+            );
+            creditLedger = refreshedWallet["entries"].map((entry) =>
+              normalizeCourierCreditEntry(entry),
+            );
+          }
+        }
+      }
       courierSecurity = {
         ...courierSecurity,
         bondLedger: bondValue.map((entry) => normalizeCourierBondEntry(entry, claims.sub)),
       };
+    } else {
+      if (
+        hasValidCourierBond(db, courierSecurity) &&
+        !db.courierCreditLedgers[claims.sub]?.length
+      ) {
+        ensureLocalCourierCreditSeeded(
+          db,
+          claims.sub,
+          courierSecurity.securityBondPesewas || db.settings.courierRequiredBondPesewas,
+        );
+        writeOpsDb(db);
+      }
+      const localEntries = db.courierCreditLedgers[claims.sub] ?? [];
+      creditLedger = localEntries;
+      creditBalancePesewas = Math.max(
+        0,
+        localEntries.reduce((sum, entry) => sum + entry.amountPesewas, 0),
+      );
     }
   }
 
@@ -1825,10 +1888,10 @@ async function completeDeliveredOrderForCourier(
     null;
   const deliveryChargeSettled = Boolean(
     !wasDelivered &&
-      courierId &&
-      courierId !== "admin" &&
-      isRegisteredCourier &&
-      hasSupabaseAdminConfig(),
+    courierId &&
+    courierId !== "admin" &&
+    isRegisteredCourier &&
+    hasSupabaseAdminConfig(),
   );
   if (deliveryChargeSettled && courierId) {
     await settleCourierDeliveryCharge({
@@ -1837,6 +1900,13 @@ async function completeDeliveredOrderForCourier(
       orderData: serializeOrder(updatedOrder),
       courierAccountId: courierId,
       chargePesewas: COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
+    });
+  } else if (!wasDelivered && courierId && courierId !== "admin" && isRegisteredCourier) {
+    appendLocalCourierCreditEntry(db, courierId, {
+      entryType: "delivery_settle",
+      amountPesewas: -COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
+      referenceId: updatedOrder.orderNumber,
+      reason: `Delivery service charge settled for ${updatedOrder.orderNumber}.`,
     });
   }
   Object.assign(order, updatedOrder);
@@ -2164,7 +2234,7 @@ function buildVendorCommissionStatement(
     0,
   );
   const amountDuePesewas = deliveredOrders.reduce(
-    (total, order) => total + Math.round(Math.max(0, order.foodTotalPesewas) * 800 / 10_000),
+    (total, order) => total + Math.round((Math.max(0, order.foodTotalPesewas) * 800) / 10_000),
     0,
   );
   return {
@@ -2236,7 +2306,10 @@ export async function beginVendorCommissionPayment(
   const db = readOpsDb();
   await loadLiveOrders(db);
   const statement = await getCurrentVendorCommissionStatement(db.orders, caller.account.id);
-  if (statement.amountDuePesewas <= 0 || !["issued", "grace", "overdue"].includes(statement.status)) {
+  if (
+    statement.amountDuePesewas <= 0 ||
+    !["issued", "grace", "overdue"].includes(statement.status)
+  ) {
     throw new Error("This weekly commission statement is not currently payable.");
   }
 
@@ -2245,10 +2318,7 @@ export async function beginVendorCommissionPayment(
       caller.account.id,
       statement.periodStart,
     );
-    if (
-      isRecord(rawStatement) &&
-      typeof rawStatement["payment_reference"] === "string"
-    ) {
+    if (isRecord(rawStatement) && typeof rawStatement["payment_reference"] === "string") {
       const pending = await getKorapayPaymentStatus(
         caller.account.id,
         rawStatement["payment_reference"],
@@ -2370,7 +2440,12 @@ export async function getAdminDashboardData(
   requireAdmin(token);
   const db = readOpsDb();
   const accounts = await listRegisteredAccountsInternal();
-  await Promise.all([loadLiveOrders(db), syncCourierStateFromSupabase(db, accounts)]);
+  const [supportTickets, accountDeletionRequests] = await Promise.all([
+    listSupportTicketsForAdmin(token),
+    listAccountDeletionRequests(db),
+    loadLiveOrders(db),
+    syncCourierStateFromSupabase(db, accounts),
+  ]).then(([tickets, deletions]) => [tickets, deletions] as const);
   const notifyStatus = getNotifyConfigStatus();
   return {
     settings: db.settings,
@@ -2379,6 +2454,8 @@ export async function getAdminDashboardData(
     smsAlerts: db.smsAlerts,
     auditLog: db.auditLog,
     incidents: db.incidents,
+    supportTickets,
+    accountDeletionRequests,
     vendors: getMergedVendors(db, accounts),
     couriers: getMergedCouriers(db, accounts),
     courierBondLedger: db.courierBondLedger,
@@ -4229,17 +4306,21 @@ export async function manageCourierSecurity(
       note: input.note?.trim() || `Refundable bond confirmed by Admin for ${courierName}.`,
       createdAt: new Date().toISOString(),
     });
+    ensureLocalCourierCreditSeeded(db, input.courierId, amount);
+    if (hasSupabaseAdminConfig()) {
+      await syncSupabaseCourierBondToWallet(input.courierId, amount);
+    }
     appendAudit(
       db,
       "Admin",
       nextSec.securityBondReference,
       "Courier Security Bond confirmed",
-      `${courierName}: GH¢${(amount / 100).toFixed(2)} held.`,
+      `${courierName}: GH¢${(amount / 100).toFixed(2)} held & credited as starting courier credit.`,
     );
     if (courierPhone) {
       await sendNotifySmsBatch({
         recipients: [courierPhone],
-        message: `Chopify: Your GH¢${(amount / 100).toFixed(2)} refundable Security Bond is confirmed! You can now receive Ready-for-Delivery alerts and claim runs.`,
+        message: `Chopify: Your GH¢${(amount / 100).toFixed(2)} refundable Security Bond is confirmed and credited to your working wallet! You can now go online and claim runs.`,
         senderId: db.settings.notifySenderId,
       });
     }
@@ -4339,4 +4420,477 @@ export async function manageCourierSecurity(
   }
   writeOpsDb(db);
   return { ok: true };
+}
+
+function appendLocalCourierCreditEntry(
+  db: OpsDatabase,
+  courierId: string,
+  entry: {
+    entryType: CourierCreditLedgerEntry["entryType"];
+    amountPesewas: number;
+    referenceId: string;
+    reason: string;
+  },
+): CourierCreditLedgerEntry {
+  const current = db.courierCreditLedgers[courierId] ?? [];
+  const currentBalance = Math.max(
+    0,
+    current.reduce((sum, item) => sum + item.amountPesewas, 0),
+  );
+  const nextBalance = Math.max(0, currentBalance + entry.amountPesewas);
+  const created: CourierCreditLedgerEntry = {
+    id: `led-${randomUUID().slice(0, 8)}`,
+    entryType: entry.entryType,
+    amountPesewas: entry.amountPesewas,
+    balanceAfterPesewas: nextBalance,
+    referenceId: entry.referenceId,
+    reason: entry.reason,
+    createdAt: new Date().toISOString(),
+  };
+  db.courierCreditLedgers[courierId] = [created, ...current];
+  return created;
+}
+
+function ensureLocalCourierCreditSeeded(
+  db: OpsDatabase,
+  courierId: string,
+  bondAmountPesewas: number,
+): boolean {
+  const seedRef = `BOND_SEED_${courierId}`;
+  const current = db.courierCreditLedgers[courierId] ?? [];
+  if (current.some((item) => item.referenceId === seedRef)) {
+    return false;
+  }
+  const seedAmount = Math.max(1500, Math.round(bondAmountPesewas || 1500));
+  appendLocalCourierCreditEntry(db, courierId, {
+    entryType: "admin_adjustment",
+    amountPesewas: seedAmount,
+    referenceId: seedRef,
+    reason: "Initial GH¢15.00 security deposit credited as starting courier working credit.",
+  });
+  return true;
+}
+
+async function syncSupabaseCourierBondToWallet(
+  courierId: string,
+  bondAmountPesewas: number,
+): Promise<boolean> {
+  const client = getSupabaseAdminClient();
+  if (!client) return false;
+  const seedAmount = Math.max(1500, Math.round(bondAmountPesewas || 1500));
+  const seedRef = `BOND_SEED_${courierId}`;
+
+  try {
+    const rpcRes = await client.rpc("admin_credit_courier_bond_to_wallet", {
+      p_courier_account_id: courierId,
+      p_amount_pesewas: seedAmount,
+    });
+    if (!rpcRes.error) {
+      return true;
+    }
+  } catch {
+    // Fall back to direct table update if RPC isn't deployed yet
+  }
+
+  try {
+    const { data: existingEntry } = await client
+      .from("courier_credit_ledger")
+      .select("id")
+      .eq("courier_id", courierId)
+      .eq("reference_id", seedRef)
+      .maybeSingle();
+    if (existingEntry) return false;
+
+    const { data: courierRow } = await client
+      .from("couriers")
+      .select("id, credit_balance_pesewas")
+      .eq("account_id", courierId)
+      .maybeSingle();
+
+    const currentBalance =
+      courierRow && typeof courierRow.credit_balance_pesewas === "number"
+        ? courierRow.credit_balance_pesewas
+        : 0;
+    const nextBalance = currentBalance + seedAmount;
+
+    if (courierRow) {
+      await client
+        .from("couriers")
+        .update({
+          credit_balance_pesewas: nextBalance,
+          security_bond_pesewas: seedAmount,
+          security_bond_status: "posted",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("account_id", courierId);
+    }
+
+    await client.from("courier_credit_ledger").insert({
+      courier_id: courierId,
+      entry_type: "admin_adjustment",
+      amount_pesewas: seedAmount,
+      balance_after_pesewas: nextBalance,
+      reference_id: seedRef,
+      reason: "Initial GH¢15.00 security deposit credited as starting courier working credit.",
+      created_at: new Date().toISOString(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function hardDeleteOrder(
+  token: string | null | undefined,
+  orderId: string,
+): Promise<{ ok: true; deletedOrderNumber: string }> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const target = db.orders.find((order) => order.id === orderId);
+  if (!target) {
+    throw new Error("Order not found or already deleted.");
+  }
+
+  const client = getPersistentOperationsClient();
+  if (client) {
+    try {
+      await client.rpc("admin_hard_delete_order", {
+        p_order_id: target.id,
+        p_order_number: target.orderNumber,
+      });
+    } catch {
+      // RPC optional if SQL upgrade isn't applied yet
+    }
+
+    const { error } = await client.from("chopgate_live_orders").delete().eq("id", target.id);
+    if (error) {
+      throw liveOrderPersistenceError(error);
+    }
+    try {
+      await client.from("preview_orders").delete().eq("order_number", target.orderNumber);
+    } catch {
+      // optional cleanup
+    }
+  }
+
+  db.orders = db.orders.filter((order) => order.id !== target.id);
+  db.smsAlerts = db.smsAlerts.filter((alert) => alert.orderId !== target.id);
+  appendAudit(
+    db,
+    "Admin",
+    target.orderNumber,
+    "Order permanently deleted",
+    `Admin permanently wiped order ${target.orderNumber} (${target.vendorName}) from all portals.`,
+  );
+  writeOpsDb(db);
+  return { ok: true, deletedOrderNumber: target.orderNumber };
+}
+
+function mapRowToDeletionRequest(row: Record<string, unknown>): AccountDeletionRequestRecord {
+  const createdAt =
+    typeof row["created_at"] === "string" && row["created_at"]
+      ? row["created_at"]
+      : new Date().toISOString();
+  const updatedAt =
+    typeof row["updated_at"] === "string" && row["updated_at"] ? row["updated_at"] : createdAt;
+  const roleRaw = String(row["role"] ?? "customer");
+  const role: "customer" | "vendor" | "courier" =
+    roleRaw === "vendor" || roleRaw === "courier" ? roleRaw : "customer";
+  const statusRaw = String(row["status"] ?? "pending");
+  const status: AccountDeletionStatus =
+    statusRaw === "approved" || statusRaw === "rejected" ? statusRaw : "pending";
+
+  return {
+    id: String(row["id"] ?? randomUUID()),
+    accountId: String(row["account_id"] ?? row["user_id"] ?? ""),
+    role,
+    userFullName:
+      typeof row["user_full_name"] === "string" && row["user_full_name"]
+        ? row["user_full_name"]
+        : "Chopify User",
+    userPhone: typeof row["user_phone"] === "string" ? row["user_phone"] : "",
+    userEmail: typeof row["user_email"] === "string" ? row["user_email"] : "",
+    registeredAt:
+      typeof row["registered_at"] === "string" && row["registered_at"]
+        ? row["registered_at"]
+        : createdAt,
+    reason: typeof row["reason"] === "string" ? row["reason"] : "",
+    status,
+    adminNotes: typeof row["admin_notes"] === "string" ? row["admin_notes"] : "",
+    reviewedBy: typeof row["reviewed_by"] === "string" ? row["reviewed_by"] : null,
+    reviewedAt: typeof row["reviewed_at"] === "string" ? row["reviewed_at"] : null,
+    createdAt,
+    updatedAt,
+  };
+}
+
+async function listAccountDeletionRequests(
+  db: OpsDatabase,
+): Promise<AccountDeletionRequestRecord[]> {
+  const local = [...db.accountDeletionRequests];
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return local.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+  try {
+    const { data, error } = await supabase
+      .from("account_deletion_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (error || !data) {
+      return local.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    const merged = new Map<string, AccountDeletionRequestRecord>();
+    for (const row of data) {
+      const mapped = mapRowToDeletionRequest(row as Record<string, unknown>);
+      merged.set(mapped.id, mapped);
+    }
+    for (const item of local) {
+      if (!merged.has(item.id)) merged.set(item.id, item);
+    }
+    return Array.from(merged.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch {
+    return local.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+}
+
+export async function getMyAccountDeletionRequest(
+  token: string | null | undefined,
+): Promise<AccountDeletionRequestRecord | null> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role === "admin" || !caller.account) {
+    return null;
+  }
+  const db = readOpsDb();
+  const all = await listAccountDeletionRequests(db);
+  return all.find((req) => req.accountId === caller.account!.id) ?? null;
+}
+
+export async function requestAccountDeletion(
+  token: string | null | undefined,
+  input: { reason: string },
+): Promise<AccountDeletionRequestRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role === "admin" || !caller.account) {
+    throw new Error("Sign in to your customer, vendor, or courier account to submit this request.");
+  }
+
+  const account = caller.account;
+  const role: "customer" | "vendor" | "courier" =
+    account.role === "vendor" || account.role === "courier" ? account.role : "customer";
+  const reason = input.reason.trim().slice(0, 1000);
+  if (reason.length < 5) {
+    throw new Error(
+      "Please briefly explain why you want your account deleted (at least 5 characters).",
+    );
+  }
+
+  const db = readOpsDb();
+  const existing = (await listAccountDeletionRequests(db)).find(
+    (item) => item.accountId === account.id && item.status === "pending",
+  );
+  if (existing) {
+    return existing;
+  }
+
+  const nowIso = new Date().toISOString();
+  const requestRecord: AccountDeletionRequestRecord = {
+    id: randomUUID(),
+    accountId: account.id,
+    role,
+    userFullName: account.fullName || "Registered User",
+    userPhone: account.phone || "",
+    userEmail: account.email || "",
+    registeredAt: account.updatedAt || nowIso,
+    reason,
+    status: "pending",
+    adminNotes: "",
+    reviewedBy: null,
+    reviewedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    try {
+      await supabase.from("account_deletion_requests").insert({
+        id: requestRecord.id,
+        account_id: requestRecord.accountId,
+        user_id: null,
+        role: requestRecord.role,
+        user_full_name: requestRecord.userFullName,
+        user_phone: requestRecord.userPhone,
+        user_email: requestRecord.userEmail,
+        registered_at: requestRecord.registeredAt,
+        reason: requestRecord.reason,
+        status: "pending",
+        admin_notes: "",
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+    } catch {
+      // Safe fallback to local ops db if migration hasn't been applied yet
+    }
+  }
+
+  db.accountDeletionRequests = [
+    requestRecord,
+    ...db.accountDeletionRequests.filter((item) => item.id !== requestRecord.id),
+  ];
+  appendAudit(
+    db,
+    account.fullName || account.phone || "Account Holder",
+    account.id.slice(0, 8).toUpperCase(),
+    "Account deletion requested",
+    `Role: ${role}. Reason: ${reason}`,
+  );
+  writeOpsDb(db);
+
+  const adminReviewUrl = `${resolvePublicAppUrl()}/admin?tab=deletions`;
+  const subject = `[Action Required] Account Deletion Requested by ${requestRecord.userFullName} (${requestRecord.userPhone || "No phone"})`;
+  const safeName = escapeTicketHtml(requestRecord.userFullName);
+  const safePhone = escapeTicketHtml(requestRecord.userPhone || "Not provided");
+  const safeEmail = escapeTicketHtml(requestRecord.userEmail || "Not provided");
+  const safeReason = escapeTicketHtml(requestRecord.reason).replace(/\n/g, "<br />");
+  const safeReviewUrl = escapeTicketHtml(adminReviewUrl);
+
+  try {
+    await sendTransactionalEmail({
+      from: "Chopify Alerts <support@chopify.shop>",
+      to: ["chopifygh@gmail.com", "support@chopify.shop"],
+      subject,
+      html: `
+        <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #eadfd9;border-radius:12px;">
+          <h2 style="color:#9e2a2b;margin-top:0;">Account Deletion Request Submitted</h2>
+          <p>A user has requested permanent deletion and de-identification of their Chopify account:</p>
+          <ul>
+            <li><strong>Account ID:</strong> ${escapeTicketHtml(requestRecord.accountId)}</li>
+            <li><strong>Role:</strong> ${escapeTicketHtml(role.toUpperCase())}</li>
+            <li><strong>Name:</strong> ${safeName}</li>
+            <li><strong>Phone:</strong> ${safePhone}</li>
+            <li><strong>Email:</strong> ${safeEmail}</li>
+            <li><strong>Requested at:</strong> ${escapeTicketHtml(nowIso)}</li>
+          </ul>
+          <p><strong>Reason provided:</strong><br />${safeReason}</p>
+          <p style="margin-top:20px;">
+            <a href="${safeReviewUrl}" style="display:inline-block;padding:10px 18px;background:#9e2a2b;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">
+              Review in Admin Console
+            </a>
+          </p>
+        </div>
+      `,
+      text: `Account Deletion Requested\nAccount ID: ${requestRecord.accountId}\nRole: ${role}\nName: ${requestRecord.userFullName}\nPhone: ${requestRecord.userPhone || "Not provided"}\nEmail: ${requestRecord.userEmail || "Not provided"}\nReason: ${requestRecord.reason}\nReview link: ${adminReviewUrl}`,
+    });
+  } catch {
+    // Request remains recorded in DB even if Resend isn't configured in preview
+  }
+
+  return requestRecord;
+}
+
+export async function reviewAccountDeletion(
+  token: string | null | undefined,
+  input: {
+    requestId: string;
+    decision: "approved" | "rejected";
+    adminNotes?: string | undefined;
+  },
+): Promise<AccountDeletionRequestRecord> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const all = await listAccountDeletionRequests(db);
+  const target = all.find((item) => item.id === input.requestId);
+  if (!target) {
+    throw new Error("Account deletion request not found.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const notes = (input.adminNotes ?? "").trim().slice(0, 1000);
+  const updated: AccountDeletionRequestRecord = {
+    ...target,
+    status: input.decision,
+    adminNotes: notes,
+    reviewedBy: "admin",
+    reviewedAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (input.decision === "approved") {
+    await deidentifyAccountInStore(target.accountId);
+    if (target.role === "courier") {
+      db.partnerStatuses[target.accountId] = "suspended";
+    } else if (target.role === "vendor") {
+      db.partnerStatuses[target.accountId] = "paused";
+      db.vendorSettlements[target.accountId] = {
+        vendorId: target.accountId,
+        status: "paused",
+        note: "Vendor account deleted and de-identified by Admin.",
+        updatedAt: nowIso,
+      };
+    }
+  }
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    try {
+      const rpcRes = await supabase.rpc("admin_review_account_deletion", {
+        p_request_id: input.requestId,
+        p_decision: input.decision,
+        p_admin_notes: notes,
+      });
+      if (rpcRes.error) {
+        await supabase
+          .from("account_deletion_requests")
+          .update({
+            status: input.decision,
+            admin_notes: notes,
+            reviewed_by: "admin",
+            reviewed_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq("id", input.requestId);
+      }
+    } catch {
+      // Safe fallback to local ops store
+    }
+  }
+
+  db.accountDeletionRequests = [
+    updated,
+    ...db.accountDeletionRequests.filter((item) => item.id !== updated.id),
+  ];
+  appendAudit(
+    db,
+    "Admin",
+    target.accountId.slice(0, 8).toUpperCase(),
+    `Account deletion ${input.decision}`,
+    `${target.userFullName} (${target.role}) deletion request ${input.decision}.${notes ? ` Note: ${notes}` : ""}`,
+  );
+  writeOpsDb(db);
+  return updated;
+}
+
+export async function updateAdminSupportTicket(
+  token: string | null | undefined,
+  input: {
+    ticketId: string;
+    status: SupportTicketStatus;
+    adminNotes?: string | undefined;
+  },
+): Promise<SupportTicketRecord> {
+  requireAdmin(token);
+  const updated = await updateSupportTicketAdmin(token, input);
+  const db = readOpsDb();
+  appendAudit(
+    db,
+    "Admin",
+    updated.ticketNumber,
+    `Support ticket ${updated.status}`,
+    `${updated.category.toUpperCase()} (${updated.targetInbox}) — ${updated.subject}`,
+  );
+  writeOpsDb(db);
+  return updated;
 }

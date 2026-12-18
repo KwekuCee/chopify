@@ -37,12 +37,25 @@ import {
   Ban,
   Camera,
   CreditCard,
+  MessageSquareText,
+  UserX,
+  Mail,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { commission, money } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
-import { useChopGate } from "@/components/chopgate/provider";
+import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   checkMnotifySenderStatusFn,
   checkMnotifySmsBalanceFn,
@@ -61,12 +74,15 @@ import {
   createAdminIncidentFn,
   deleteHandoverPointFn,
   getAdminDashboardDataFn,
+  hardDeleteOrderFn,
   manageCourierSecurityFn,
   resetDemoOrdersFn,
   resolveAdminIncidentFn,
+  reviewAccountDeletionFn,
   testMnotifySmsFn,
   updateAdminOrderFn,
   updateAdminSettingsFn,
+  updateAdminSupportTicketFn,
   updatePartnerManagementFn,
   updateVendorSettlementFn,
   upsertHandoverPointFn,
@@ -77,6 +93,8 @@ import type {
   FinancialAdjustment,
   HandoverPoint,
   SmsDispatchAlert,
+  SupportTicketCategory,
+  SupportTicketStatus,
   VendorBillingSettlement,
 } from "@/lib/ops-types";
 import { toast } from "sonner";
@@ -475,6 +493,45 @@ function AdminDashboard() {
   const [adminNotificationEmailDraft, setAdminNotificationEmailDraft] = useState("");
   const [adminNotificationPhoneDraft, setAdminNotificationPhoneDraft] = useState("");
 
+  // Hard delete order, support tickets & account deletions state
+  const [orderToDelete, setOrderToDelete] = useState<{
+    id: string;
+    orderNumber: string;
+    vendorName: string;
+  } | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState(false);
+  const [ticketCategoryFilter, setTicketCategoryFilter] = useState<"all" | SupportTicketCategory>(
+    "all",
+  );
+  const [ticketStatusDraft, setTicketStatusDraft] = useState<Record<string, SupportTicketStatus>>(
+    {},
+  );
+  const [ticketNotesDraft, setTicketNotesDraft] = useState<Record<string, string>>({});
+  const [savingTicketId, setSavingTicketId] = useState<string | null>(null);
+  const [deletionNotesDraft, setDeletionNotesDraft] = useState<Record<string, string>>({});
+  const [reviewingDeletionId, setReviewingDeletionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    const validTabs = new Set<AdminTab>([
+      "board",
+      "dispatch",
+      "handover",
+      "vendors",
+      "couriers",
+      "ledger",
+      "approvals",
+      "tickets",
+      "deletions",
+      "audit",
+      "settings",
+    ]);
+    if (tabParam && validTabs.has(tabParam as AdminTab)) {
+      setAdminTab(tabParam as AdminTab);
+    }
+  }, [setAdminTab]);
+
   useEffect(() => {
     if (!adminData?.settings) return;
     setCutoffDraft(adminData.settings.cutoffLabel);
@@ -540,6 +597,8 @@ function AdminDashboard() {
     smsAlerts,
     auditLog,
     incidents,
+    supportTickets,
+    accountDeletionRequests,
     vendors,
     couriers,
     courierBondLedger,
@@ -550,6 +609,29 @@ function AdminDashboard() {
     notifyConfigured,
     notifyEndpoint,
   } = adminData;
+
+  const pendingDeletionRequests = accountDeletionRequests.filter((r) => r.status === "pending");
+  const openSupportTickets = supportTickets.filter(
+    (t) => t.status === "open" || t.status === "in_progress",
+  );
+  const filteredSupportTickets = supportTickets.filter(
+    (t) => ticketCategoryFilter === "all" || t.category === ticketCategoryFilter,
+  );
+
+  const handleConfirmHardDeleteOrder = async () => {
+    if (!orderToDelete) return;
+    setDeletingOrder(true);
+    try {
+      const res = await hardDeleteOrderFn({ data: { orderId: orderToDelete.id } });
+      await refreshAll();
+      toast.success(`Order ${res.deletedOrderNumber} permanently wiped across all portals.`);
+      setOrderToDelete(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete order.");
+    } finally {
+      setDeletingOrder(false);
+    }
+  };
 
   const runCourierSecurityAction = async (
     payload: Parameters<typeof manageCourierSecurityFn>[0]["data"],
@@ -700,9 +782,13 @@ function AdminDashboard() {
                       ? "Finances & commission ledger"
                       : adminTab === "approvals"
                         ? "Approvals, customers & incidents"
-                        : adminTab === "audit"
-                          ? "Audit trail & KPI reports"
-                          : "Maintenance & mNotify BMS settings"
+                        : adminTab === "tickets"
+                          ? "Support tickets & inbox routing"
+                          : adminTab === "deletions"
+                            ? "Account deletion requests"
+                            : adminTab === "audit"
+                              ? "Audit trail & KPI reports"
+                              : "Maintenance & mNotify BMS settings"
         }
         description="Live oversight of orders, partner finances, dispatch alerts, handover points and platform health."
       >
@@ -729,9 +815,32 @@ function AdminDashboard() {
         <p>
           {finances.ongoingOrders} ongoing order(s) · {finances.awaitingMomoOrders} awaiting MoMo ·{" "}
           {finances.unclaimedOrders} unclaimed · {finances.cancelledOrLockedOrders} locked/cancelled
-          · {activePointsCount} active handover point(s).
+          · {activePointsCount} active handover point(s) · {openSupportTickets.length} open support
+          ticket(s) · {pendingDeletionRequests.length} pending deletion request(s).
         </p>
       </div>
+
+      {pendingDeletionRequests.length > 0 && adminTab !== "deletions" && (
+        <div className="portal-auth-banner border-destructive/40 bg-destructive/5" role="alert">
+          <div>
+            <strong>
+              <UserX size={15} className="inline mr-1.5 text-destructive" />
+              {pendingDeletionRequests.length} account deletion request(s) awaiting Admin review
+            </strong>
+            <p>
+              {pendingDeletionRequests.map((r) => `${r.userFullName} (${r.role})`).join(", ")}{" "}
+              requested account removal.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="primary-button shrink-0"
+            onClick={() => setAdminTab("deletions")}
+          >
+            Review deletions ({pendingDeletionRequests.length})
+          </button>
+        </div>
+      )}
 
       {pendingCouriers.length > 0 && (
         <div className="portal-auth-banner border-amber-500/50 bg-amber-50/60" role="alert">
@@ -972,6 +1081,20 @@ function AdminDashboard() {
                       >
                         Manage
                       </button>
+                      <button
+                        type="button"
+                        className="outline-button text-destructive border-destructive/30 hover:bg-destructive/10 text-xs py-1 px-2"
+                        aria-label={`Delete order ${o.orderNumber}`}
+                        onClick={() =>
+                          setOrderToDelete({
+                            id: o.id,
+                            orderNumber: o.orderNumber,
+                            vendorName: o.vendorName,
+                          })
+                        }
+                      >
+                        <Trash2 size={13} /> Delete Order
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1012,6 +1135,20 @@ function AdminDashboard() {
                           Unlock handover
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="outline-button text-destructive border-destructive/30 hover:bg-destructive/10 text-xs py-1 px-2"
+                        aria-label={`Delete order ${o.orderNumber}`}
+                        onClick={() =>
+                          setOrderToDelete({
+                            id: o.id,
+                            orderNumber: o.orderNumber,
+                            vendorName: o.vendorName,
+                          })
+                        }
+                      >
+                        <Trash2 size={13} /> Delete Order
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1031,7 +1168,23 @@ function AdminDashboard() {
                       {money(o.foodTotalPesewas + o.deliveryFeePesewas)}
                       {o.customerRating ? ` · ★ ${o.customerRating}/5` : ""}
                     </p>
-                    <span className="status-pill">{o.status.toUpperCase()}</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="status-pill">{o.status.toUpperCase()}</span>
+                      <button
+                        type="button"
+                        className="outline-button text-destructive border-destructive/30 hover:bg-destructive/10 text-xs py-1 px-2"
+                        aria-label={`Delete order ${o.orderNumber}`}
+                        onClick={() =>
+                          setOrderToDelete({
+                            id: o.id,
+                            orderNumber: o.orderNumber,
+                            vendorName: o.vendorName,
+                          })
+                        }
+                      >
+                        <Trash2 size={13} /> Delete Order
+                      </button>
+                    </div>
                   </div>
                 ))}
             </div>
@@ -1431,6 +1584,20 @@ function AdminDashboard() {
                       }}
                     >
                       <BellRing size={14} /> Re-send courier SMS
+                    </button>
+                    <button
+                      type="button"
+                      className="outline-button text-destructive border-destructive/30 hover:bg-destructive/10 shrink-0"
+                      aria-label={`Delete order ${o.orderNumber}`}
+                      onClick={() =>
+                        setOrderToDelete({
+                          id: o.id,
+                          orderNumber: o.orderNumber,
+                          vendorName: o.vendorName,
+                        })
+                      }
+                    >
+                      <Trash2 size={14} /> Delete Order
                     </button>
                   </div>
                 </article>
@@ -2634,6 +2801,273 @@ function AdminDashboard() {
         </>
       )}
 
+      {adminTab === "tickets" && (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>
+              <MessageSquareText size={18} className="inline mr-2 text-primary" />
+              Multi-department support tickets ({filteredSupportTickets.length})
+            </h2>
+            <span className="subtle-tag">RESEND + CHOPIFYGH@GMAIL.COM BCC</span>
+          </div>
+          <p className="small muted mb-3">
+            Tickets route to <code>support@chopify.shop</code> (Customer/General/Payment),{" "}
+            <code>vendor@chopify.shop</code> (Vendors), and <code>courier@chopify.shop</code>{" "}
+            (Couriers), with automatic BCC forwarding to <code>chopifygh@gmail.com</code>.
+          </p>
+
+          <div className="category-chips mb-4">
+            {(
+              [
+                { id: "all", label: `All (${supportTickets.length})` },
+                {
+                  id: "customer",
+                  label: `Customer (${supportTickets.filter((t) => t.category === "customer").length})`,
+                },
+                {
+                  id: "vendor",
+                  label: `Vendor (${supportTickets.filter((t) => t.category === "vendor").length})`,
+                },
+                {
+                  id: "courier",
+                  label: `Courier (${supportTickets.filter((t) => t.category === "courier").length})`,
+                },
+                {
+                  id: "payment",
+                  label: `Payment (${supportTickets.filter((t) => t.category === "payment").length})`,
+                },
+                {
+                  id: "general",
+                  label: `General (${supportTickets.filter((t) => t.category === "general").length})`,
+                },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className={ticketCategoryFilter === chip.id ? "selected" : ""}
+                onClick={() => setTicketCategoryFilter(chip.id)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredSupportTickets.length === 0 ? (
+            <p className="small muted">No support tickets match this department filter.</p>
+          ) : (
+            <div className="space-y-3">
+              {filteredSupportTickets.map((t) => {
+                const draftStatus = ticketStatusDraft[t.id] ?? t.status;
+                const draftNotes = ticketNotesDraft[t.id] ?? t.adminNotes;
+                return (
+                  <article className="ops-order space-y-2.5" key={t.id}>
+                    <div className="section-heading">
+                      <div>
+                        <h3>
+                          {t.ticketNumber} · {t.subject}
+                        </h3>
+                        <p className="small muted">
+                          From <strong>{t.senderName}</strong> ({t.senderRole.toUpperCase()}) ·{" "}
+                          {t.senderEmail}
+                          {t.senderPhone ? ` · ${t.senderPhone}` : ""}
+                          {t.orderNumber ? ` · Order ${t.orderNumber}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="subtle-tag">
+                          <Mail size={11} className="inline mr-1" />
+                          {t.targetInbox}
+                        </span>
+                        <span className="status-pill">
+                          {t.status.replace("_", " ").toUpperCase()}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="small whitespace-pre-line rounded-lg border border-border/70 bg-background/60 p-3">
+                      {t.message}
+                    </p>
+                    <div className="ops-form">
+                      <select
+                        aria-label={`Status for ${t.ticketNumber}`}
+                        value={draftStatus}
+                        onChange={(e) =>
+                          setTicketStatusDraft((prev) => ({
+                            ...prev,
+                            [t.id]: e.target.value as SupportTicketStatus,
+                          }))
+                        }
+                      >
+                        <option value="open">Open</option>
+                        <option value="in_progress">In progress</option>
+                        <option value="resolved">Resolved</option>
+                        <option value="closed">Closed</option>
+                      </select>
+                      <input
+                        placeholder="Internal admin resolution notes..."
+                        value={draftNotes}
+                        onChange={(e) =>
+                          setTicketNotesDraft((prev) => ({ ...prev, [t.id]: e.target.value }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="primary-button shrink-0"
+                        disabled={savingTicketId === t.id}
+                        onClick={async () => {
+                          setSavingTicketId(t.id);
+                          try {
+                            await updateAdminSupportTicketFn({
+                              data: {
+                                ticketId: t.id,
+                                status: draftStatus,
+                                adminNotes: draftNotes,
+                              },
+                            });
+                            await refreshAll();
+                            toast.success(`Support ticket ${t.ticketNumber} updated.`);
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error ? err.message : "Could not update ticket.",
+                            );
+                          } finally {
+                            setSavingTicketId(null);
+                          }
+                        }}
+                      >
+                        {savingTicketId === t.id ? "Saving..." : "Save ticket"}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {adminTab === "deletions" && (
+        <section className="checkout-section">
+          <div className="section-heading">
+            <h2>
+              <UserX size={18} className="inline mr-2 text-destructive" />
+              Account deletion &amp; de-identification queue ({accountDeletionRequests.length})
+            </h2>
+            <span className="subtle-tag">{pendingDeletionRequests.length} PENDING REVIEW</span>
+          </div>
+          <p className="small muted mb-3">
+            Approving a request immediately scrubs the user’s personal credentials, blocks sign-in,
+            and pauses/suspends any linked vendor kitchen or courier dispatch access.
+          </p>
+
+          {accountDeletionRequests.length === 0 ? (
+            <p className="small muted">No account deletion requests have been submitted yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {accountDeletionRequests.map((req) => {
+                const draftNotes = deletionNotesDraft[req.id] ?? req.adminNotes;
+                return (
+                  <article className="ops-order space-y-2.5" key={req.id}>
+                    <div className="section-heading">
+                      <div>
+                        <h3>
+                          {req.userFullName} · {req.role.toUpperCase()}
+                        </h3>
+                        <p className="small muted">
+                          Tel: {req.userPhone || "—"} · Email: {req.userEmail || "—"} · Registered:{" "}
+                          {new Date(req.registeredAt).toLocaleDateString()} · Requested:{" "}
+                          {new Date(req.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <span className="status-pill">{req.status.toUpperCase()}</span>
+                    </div>
+                    <p className="small rounded-lg border border-border/70 bg-background/60 p-3">
+                      <strong>Reason:</strong> {req.reason}
+                    </p>
+                    {req.status === "pending" ? (
+                      <div className="ops-form">
+                        <input
+                          placeholder="Optional Admin review notes..."
+                          value={draftNotes}
+                          onChange={(e) =>
+                            setDeletionNotesDraft((prev) => ({
+                              ...prev,
+                              [req.id]: e.target.value,
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="danger-button shrink-0"
+                          disabled={reviewingDeletionId === req.id}
+                          onClick={async () => {
+                            setReviewingDeletionId(req.id);
+                            try {
+                              await reviewAccountDeletionFn({
+                                data: {
+                                  requestId: req.id,
+                                  decision: "approved",
+                                  adminNotes: draftNotes,
+                                },
+                              });
+                              await refreshAll();
+                              toast.success(
+                                `Approved deletion & de-identified ${req.userFullName}.`,
+                              );
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error ? err.message : "Could not approve deletion.",
+                              );
+                            } finally {
+                              setReviewingDeletionId(null);
+                            }
+                          }}
+                        >
+                          <Trash2 size={14} /> Approve Deletion
+                        </button>
+                        <button
+                          type="button"
+                          className="outline-button shrink-0"
+                          disabled={reviewingDeletionId === req.id}
+                          onClick={async () => {
+                            setReviewingDeletionId(req.id);
+                            try {
+                              await reviewAccountDeletionFn({
+                                data: {
+                                  requestId: req.id,
+                                  decision: "rejected",
+                                  adminNotes: draftNotes,
+                                },
+                              });
+                              await refreshAll();
+                              toast.info(`Rejected deletion request for ${req.userFullName}.`);
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error ? err.message : "Could not reject request.",
+                              );
+                            } finally {
+                              setReviewingDeletionId(null);
+                            }
+                          }}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      req.adminNotes && (
+                        <p className="small muted">
+                          <strong>Admin note:</strong> {req.adminNotes}
+                        </p>
+                      )
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {adminTab === "audit" && (
         <section className="checkout-section">
           <div className="section-heading">
@@ -3152,6 +3586,39 @@ function AdminDashboard() {
           </section>
         </>
       )}
+
+      <AlertDialog
+        open={Boolean(orderToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingOrder) setOrderToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Permanently wipe order #{orderToDelete?.orderNumber}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This cannot be undone. Order <strong>{orderToDelete?.orderNumber}</strong> (
+              {orderToDelete?.vendorName}) and its dispatch alerts will be permanently removed
+              across Admin, Vendor, Courier, and Customer views.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingOrder}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={deletingOrder}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleConfirmHardDeleteOrder();
+              }}
+            >
+              {deletingOrder ? "Deleting..." : "Permanently wipe order"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

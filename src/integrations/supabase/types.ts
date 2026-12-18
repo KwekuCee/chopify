@@ -786,29 +786,127 @@ export type Database = {
       };
       support_tickets: {
         Row: {
+          account_id?: string | null;
+          admin_notes?: string;
           category: string;
           created_at: string;
           description: string;
           id: string;
+          message?: string;
           order_id: string | null;
+          order_number?: string;
           photo_url: string | null;
+          resend_message_id?: string | null;
+          sender_email?: string;
+          sender_name?: string;
+          sender_phone?: string;
+          sender_role?: string;
           status: string;
-          user_id: string;
+          subject?: string;
+          target_inbox?: string;
+          ticket_number?: string;
+          updated_at?: string;
+          user_id: string | null;
         };
         ComputedFields: never;
         Insert: {
+          account_id?: string | null;
+          admin_notes?: string;
           category: string;
           created_at?: string;
           description: string;
           id?: string;
+          message?: string;
           order_id?: string | null;
+          order_number?: string;
           photo_url?: string | null;
+          resend_message_id?: string | null;
+          sender_email?: string;
+          sender_name?: string;
+          sender_phone?: string;
+          sender_role?: string;
           status?: string;
-          user_id: string;
+          subject?: string;
+          target_inbox?: string;
+          ticket_number?: string;
+          updated_at?: string;
+          user_id?: string | null;
         };
         Update: {
+          admin_notes?: string;
           status?: string;
+          updated_at?: string;
         };
+        Relationships: [];
+      };
+      account_deletion_requests: {
+        Row: {
+          account_id: string;
+          admin_notes: string;
+          created_at: string;
+          id: string;
+          reason: string;
+          registered_at: string;
+          reviewed_at: string | null;
+          reviewed_by: string | null;
+          role: string;
+          status: string;
+          updated_at: string;
+          user_email: string;
+          user_full_name: string;
+          user_id: string | null;
+          user_phone: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_id: string;
+          admin_notes?: string;
+          created_at?: string;
+          id?: string;
+          reason: string;
+          registered_at?: string;
+          reviewed_at?: string | null;
+          reviewed_by?: string | null;
+          role?: string;
+          status?: string;
+          updated_at?: string;
+          user_email?: string;
+          user_full_name?: string;
+          user_id?: string | null;
+          user_phone?: string;
+        };
+        Update: {
+          admin_notes?: string;
+          reviewed_at?: string | null;
+          reviewed_by?: string | null;
+          status?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      courier_credit_ledger: {
+        Row: {
+          amount_pesewas: number;
+          balance_after_pesewas: number;
+          courier_id: string;
+          created_at: string;
+          entry_type: string;
+          id: string;
+          reason: string;
+          reference_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          amount_pesewas: number;
+          balance_after_pesewas: number;
+          courier_id: string;
+          created_at?: string;
+          entry_type: string;
+          id?: string;
+          reason?: string;
+          reference_id?: string;
+        };
+        Update: never;
         Relationships: [];
       };
     };
@@ -816,6 +914,18 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      admin_credit_courier_bond_to_wallet: {
+        Args: { p_amount_pesewas?: number; p_courier_account_id: string };
+        Returns: Json;
+      };
+      admin_hard_delete_order: {
+        Args: { p_order_id?: string; p_order_number?: string };
+        Returns: Json;
+      };
+      admin_review_account_deletion: {
+        Args: { p_admin_notes?: string; p_decision: string; p_request_id: string };
+        Returns: Json;
+      };
       place_preview_order: {
         Args: { p_items: Json; p_notes: string; p_payment_mode: string };
         Returns: {

@@ -28,11 +28,11 @@ Add these variables in the Vercel project settings:
 
 ```sh
 RESEND_API_KEY=
-RESEND_FROM_EMAIL="Chopify <welcome@shopify.shop>"
-PUBLIC_APP_URL=https://shopify.shop
+RESEND_FROM_EMAIL="Chopify <welcome@chopify.shop>"
+PUBLIC_APP_URL=https://chopify.shop
 ```
 
-Verify `shopify.shop` in Resend and add the DNS records Resend displays at the
+Verify `chopify.shop` in Resend and add the DNS records Resend displays at the
 domain's DNS provider. Hosting the website on Vercel does not by itself authorize
 Resend to send from the domain. Keep `RESEND_API_KEY` server-only and never
 prefix it with `VITE_`.

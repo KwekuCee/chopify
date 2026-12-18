@@ -7,4 +7,4 @@
 - Keep generated food asset pointers in src/assets and use their CDN URLs; use semantic colour tokens in styles.css.
 
 - Use @lovable.dev/vite-tanstack-config for Vite configuration; it owns framework plugins and the deployable Worker output, preventing generic Node builds from missing the publishing artifact.
-- Send onboarding and operational email through Resend from server-only code, using the verified shopify.shop sender; the founder chose Resend and Vercel, and RESEND_API_KEY must never reach browser bundles.
+- Send onboarding and operational email through Resend from server-only code, using the verified chopify.shop sender; the founder chose Resend and Vercel, and RESEND_API_KEY must never reach browser bundles.

@@ -214,7 +214,13 @@ export type VendorCommissionStatement = {
 
 export type CourierCreditLedgerEntry = {
   id: string;
-  entryType: "topup" | "run_reserve" | "delivery_settle" | "reserve_release" | "refund_debit" | "admin_adjustment";
+  entryType:
+    | "topup"
+    | "run_reserve"
+    | "delivery_settle"
+    | "reserve_release"
+    | "refund_debit"
+    | "admin_adjustment";
   amountPesewas: number;
   balanceAfterPesewas: number;
   referenceId: string;
@@ -258,6 +264,49 @@ export type PublicOpsConfig = {
   outsideBreakFeePesewas?: number;
 };
 
+export type SupportTicketCategory = "customer" | "vendor" | "courier" | "general" | "payment";
+
+export type SupportTicketStatus = "open" | "in_progress" | "resolved" | "closed";
+
+export type SupportTicketRecord = {
+  id: string;
+  ticketNumber: string;
+  accountId: string | null;
+  senderRole: "customer" | "vendor" | "courier" | "admin" | "guest";
+  senderName: string;
+  senderPhone: string;
+  senderEmail: string;
+  category: SupportTicketCategory;
+  targetInbox: string;
+  orderNumber: string;
+  subject: string;
+  message: string;
+  status: SupportTicketStatus;
+  adminNotes: string;
+  resendMessageId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AccountDeletionStatus = "pending" | "approved" | "rejected";
+
+export type AccountDeletionRequestRecord = {
+  id: string;
+  accountId: string;
+  role: "customer" | "vendor" | "courier";
+  userFullName: string;
+  userPhone: string;
+  userEmail: string;
+  registeredAt: string;
+  reason: string;
+  status: AccountDeletionStatus;
+  adminNotes: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AdminDashboardData = {
   settings: OpsSettings;
   handoverPoints: HandoverPoint[];
@@ -265,6 +314,8 @@ export type AdminDashboardData = {
   smsAlerts: SmsDispatchAlert[];
   auditLog: OpsAuditEntry[];
   incidents: OpsIncident[];
+  supportTickets: SupportTicketRecord[];
+  accountDeletionRequests: AccountDeletionRequestRecord[];
   vendors: RegisteredVendorSummary[];
   couriers: RegisteredDispatchCourier[];
   courierBondLedger: CourierBondEntry[];

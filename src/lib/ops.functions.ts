@@ -6,6 +6,7 @@ import type {
   ConnectedOrderStatus,
   FinancialAdjustment,
   OpsSettings,
+  SupportTicketStatus,
   VendorBillingSettlement,
 } from "./ops-types";
 
@@ -179,11 +180,12 @@ export const getVendorPortalDataFn = createServerFn({ method: "GET" }).handler(a
   return getVendorPortalData(extractBearerToken());
 });
 
-export const beginVendorCommissionPaymentFn = createServerFn({ method: "POST" })
-  .handler(async () => {
+export const beginVendorCommissionPaymentFn = createServerFn({ method: "POST" }).handler(
+  async () => {
     const { beginVendorCommissionPayment } = await import("./ops.server");
     return beginVendorCommissionPayment(extractBearerToken());
-  });
+  },
+);
 
 export const updateVendorConnectedOrderFn = createServerFn({ method: "POST" })
   .inputValidator(
@@ -403,3 +405,63 @@ export const resetDemoOrdersFn = createServerFn({ method: "POST" }).handler(asyn
   const { resetDemoOrders } = await import("./ops.server");
   return resetDemoOrders(extractBearerToken());
 });
+
+export const hardDeleteOrderFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string }) => data)
+  .handler(async ({ data }) => {
+    const { hardDeleteOrder } = await import("./ops.server");
+    return hardDeleteOrder(extractBearerToken(), data.orderId);
+  });
+
+export const getMyAccountDeletionRequestFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getMyAccountDeletionRequest } = await import("./ops.server");
+  return getMyAccountDeletionRequest(extractBearerToken());
+});
+
+export const requestAccountDeletionFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { reason: string }) => data)
+  .handler(async ({ data }) => {
+    const { requestAccountDeletion } = await import("./ops.server");
+    return requestAccountDeletion(extractBearerToken(), data);
+  });
+
+export const reviewAccountDeletionFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      requestId: string;
+      decision: "approved" | "rejected";
+      adminNotes?: string | undefined;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { reviewAccountDeletion } = await import("./ops.server");
+    return reviewAccountDeletion(extractBearerToken(), data);
+  });
+
+export const submitSupportTicketFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      senderName?: string | undefined;
+      senderPhone?: string | undefined;
+      senderEmail: string;
+      category: string;
+      subject: string;
+      message: string;
+      orderNumber?: string | undefined;
+      orderId?: string | undefined;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { submitSupportTicket } = await import("./support.server");
+    return submitSupportTicket(extractBearerToken(), data);
+  });
+
+export const updateAdminSupportTicketFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { ticketId: string; status: SupportTicketStatus; adminNotes?: string | undefined }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { updateAdminSupportTicket } = await import("./ops.server");
+    return updateAdminSupportTicket(extractBearerToken(), data);
+  });

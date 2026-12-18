@@ -25,6 +25,7 @@ import {
   BellRing,
   Volume2,
   VolumeX,
+  Headphones,
 } from "lucide-react";
 import {
   ALL_WEEKDAYS,
@@ -183,6 +184,7 @@ function VendorPortal() {
     user,
     account,
     openAuthForRole,
+    openSupportModal,
     updateAccountProfile,
     signOutSession,
     vendorTab: tab,
@@ -935,6 +937,14 @@ function VendorPortal() {
         description="Your prep counts, drop-bag labels, kitchen status and weekly commission in one clear workspace."
       >
         <div className="ops-controls">
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => openSupportModal("vendor")}
+          >
+            <Headphones size={15} />
+            Contact Support
+          </button>
           <button
             type="button"
             className="outline-button"

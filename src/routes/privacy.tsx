@@ -1,7 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, CreditCard, Database, FileCheck2, Lock, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  CreditCard,
+  Database,
+  FileCheck2,
+  Headphones,
+  Lock,
+  ShieldCheck,
+} from "lucide-react";
 import { BRAND_NAME, pageHead } from "@/lib/catalog";
 import { RIDER_CASH_CAP_PESEWAS, money } from "@/lib/money";
+import { useChopGate } from "@/components/chopgate/provider";
 
 export const Route = createFileRoute("/privacy")({
   head: () =>
@@ -74,6 +83,7 @@ const PRIVACY_SECTIONS = [
 ];
 
 function PrivacyPolicyPage() {
+  const { openSupportModal } = useChopGate();
   return (
     <div className="simple-page legal-page">
       <header className="legal-header">
@@ -119,12 +129,17 @@ function PrivacyPolicyPage() {
           </p>
         </div>
         <div className="ops-actions flex-wrap">
-          <Link to="/help" className="primary-button">
-            Contact Help Desk
-            <ArrowRight size={16} />
-          </Link>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => openSupportModal("general")}
+          >
+            <Headphones size={16} />
+            Contact Support
+          </button>
           <Link to="/account" className="outline-button">
             My Account &amp; Data Export
+            <ArrowRight size={16} />
           </Link>
           <Link to="/terms" className="outline-button">
             Read Terms of Service
