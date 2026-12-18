@@ -14,23 +14,34 @@ import {
 } from "@/lib/auth.server";
 import {
   advanceCourierOrderStatus,
+  beginCustomerOrderKorapay,
   claimCourierOrder,
   createVendorMenuItem,
   getAdminDashboardData,
   getCourierPortalData,
   getMyAccountDeletionRequest,
   getMyConnectedOrders,
+  getPublicOpsConfig,
+  getSyncedCatalog,
+  getVendorPortalData,
   manageCourierSecurity,
   markCourierOrderDelivered,
+  notifyVendorAfterKorapayOrderPaid,
   placeConnectedOrderAndNotify,
   rateOrderCourier,
+  rateOrderVendor,
   requestAccountDeletion,
+  requestVendorPayout,
+  resolveAdminVendorPayout,
   reviewAccountDeletion,
   setCourierOnlineStatus,
   submitCourierIdentityVerification,
+  submitCustomerMomoReference,
+  updateAdminOrder,
   updateAdminSupportTicket,
   updatePartnerManagement,
   updateVendorConnectedOrder,
+  updateVendorPayoutMode,
   hardDeleteOrder,
 } from "@/lib/ops.server";
 import {
@@ -550,6 +561,7 @@ describe("Comprehensive Upgrade v3 features", () => {
     });
     await markCourierOrderDelivered(courierSession.token, {
       orderId: placed.order.id,
+      code: placed.order.handoverCode,
     });
 
     const portalAfterDelivery = await getCourierPortalData(courierSession.token);
@@ -607,6 +619,7 @@ describe("Comprehensive Upgrade v3 features", () => {
     });
     await markCourierOrderDelivered(courierSession.token, {
       orderId: second.order.id,
+      code: second.order.handoverCode,
     });
     await rateOrderCourier(custSession.token, {
       orderId: second.order.id,
@@ -624,5 +637,403 @@ describe("Comprehensive Upgrade v3 features", () => {
     expect(secondOrderView?.courierRating).toBe(3);
     expect(secondOrderView?.assignedCourierRating).toBe(4);
     expect(secondOrderView?.assignedCourierRatingCount).toBe(2);
+  });
+
+  it("enforces mandatory delivery proof, holds KoraPay orders until verified, and aggregates kitchen & dish ratings", async () => {
+    snapshotFiles();
+    const { smsPayloads } = setupMockResendAndMnotify();
+    const adminSession = await signInAsTestAdmin();
+    const suffix = `41${String(Date.now()).slice(-5)}`;
+    const { vendorSession, custSession, dish } = await registerCustomerAndVendor(
+      suffix,
+      smsPayloads,
+    );
+
+    const rPhone = `26${suffix}`;
+    await requestSmsOtp({ role: "courier", fullName: "Abena Proof Rider", phone: rPhone });
+    const rOtp = /\b(\d{6})\b/.exec(smsPayloads[smsPayloads.length - 1]!.message)![1]!;
+    const courierSession = await verifySmsOtp({
+      role: "courier",
+      fullName: "Abena Proof Rider",
+      phone: rPhone,
+      code: rOtp,
+    });
+    await saveAccountOnboarding(courierSession.token, {
+      email: `proofrider+${suffix}@example.com`,
+      newPassword: "RiderProof!12",
+      courierProfile: {
+        vehicleType: "motorbike",
+        plateNumber: "M-26-GR 4141",
+        ghanaCardId: "GHA-414141414-1",
+        momoNumber: `0${rPhone}`,
+        guarantorName: "Ama Guarantor",
+        guarantorPhone: "0201112222",
+        preferredZone: "Parliament House",
+        orientationAccepted: true,
+      },
+    });
+    await submitCourierIdentityVerification(courierSession.token);
+    await manageCourierSecurity(adminSession.token, {
+      courierId: courierSession.account!.id,
+      action: "verify_liveness",
+    });
+    await manageCourierSecurity(adminSession.token, {
+      courierId: courierSession.account!.id,
+      action: "confirm_bond",
+      amountPesewas: 1500,
+      reference: `BOND-${suffix}`,
+    });
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: courierSession.account!.id,
+      partnerKind: "courier",
+      status: "active",
+    });
+
+    // 1. Place KoraPay food-only order -> vendor SMS is held, status is awaiting_payment
+    const smsCountBefore = smsPayloads.length;
+    const korapayOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [{ id: dish.id, quantity: 2 }],
+      paymentMode: "momo",
+      paymentProvider: "korapay",
+      notes: "Extra shito",
+      deliveryType: "handover_point",
+    });
+    expect(korapayOrder.order.paymentProvider).toBe("korapay");
+    expect(korapayOrder.order.status).toBe("awaiting_payment");
+    expect(korapayOrder.order.momoConfirmed).toBe(false);
+    expect(smsPayloads.length).toBe(smsCountBefore);
+
+    // 2. Manual MoMo ref, vendor manual confirmation/accept, and admin manual confirmation are blocked
+    await expect(
+      submitCustomerMomoReference(custSession.token, {
+        orderId: korapayOrder.order.id,
+        reference: "MOMO-FAKE-1234",
+      }),
+    ).rejects.toThrow("KoraPay");
+    await expect(
+      updateVendorConnectedOrder(vendorSession.token, {
+        orderId: korapayOrder.order.id,
+        momoConfirmed: true,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      updateVendorConnectedOrder(vendorSession.token, {
+        orderId: korapayOrder.order.id,
+        status: "accepted",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      updateAdminOrder(adminSession.token, {
+        orderId: korapayOrder.order.id,
+        momoConfirmed: true,
+      }),
+    ).rejects.toThrow("webhook");
+
+    // 3. Starting KoraPay without KORAPAY_SECRET_KEY never fakes confirmation
+    await expect(
+      beginCustomerOrderKorapay(custSession.token, {
+        orderId: korapayOrder.order.id,
+        customerEmail: "diner@example.com",
+      }),
+    ).rejects.toThrow();
+
+    // 4. Signed webhook settlement unlocks order & sends vendor SMS
+    const webhookRes = await notifyVendorAfterKorapayOrderPaid(
+      korapayOrder.order.id,
+      `KPY-TEST-${suffix}`,
+    );
+    expect(webhookRes.notified).toBe(true);
+    expect(smsPayloads.length).toBeGreaterThan(smsCountBefore);
+
+    await updateVendorConnectedOrder(vendorSession.token, {
+      orderId: korapayOrder.order.id,
+      status: "ready",
+    });
+    await claimCourierOrder(courierSession.token, korapayOrder.order.id);
+    await advanceCourierOrderStatus(courierSession.token, {
+      orderId: korapayOrder.order.id,
+      status: "picked_up",
+    });
+
+    // 5. Delivering without PIN or photo is rejected; unsafe photo URL is rejected; valid photo succeeds
+    await expect(
+      markCourierOrderDelivered(courierSession.token, {
+        orderId: korapayOrder.order.id,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      markCourierOrderDelivered(courierSession.token, {
+        orderId: korapayOrder.order.id,
+        deliveryProofPhotoUrl: "javascript:alert(1)",
+      }),
+    ).rejects.toThrow();
+
+    const safeProofUrl =
+      "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+    const delivered = await markCourierOrderDelivered(courierSession.token, {
+      orderId: korapayOrder.order.id,
+      deliveryProofPhotoUrl: safeProofUrl,
+      deliveryProofNote: "Left with reception desk",
+    });
+    expect(delivered.order.status).toBe("delivered");
+    expect(delivered.order.deliveryProofMethod).toBe("photo");
+    expect(delivered.order.deliveryProofPhotoUrl).toBe(safeProofUrl);
+    expect(delivered.order.deliveryProofNote).toBe("Left with reception desk");
+
+    // 6. Customer rates kitchen + dish once; duplicate rating & invalid dish ID are rejected
+    await expect(
+      rateOrderVendor(custSession.token, {
+        orderId: korapayOrder.order.id,
+        rating: 5,
+        dishRatings: [{ menuItemId: "not-in-order", rating: 5 }],
+      }),
+    ).rejects.toThrow();
+
+    const rated = await rateOrderVendor(custSession.token, {
+      orderId: korapayOrder.order.id,
+      rating: 5,
+      comment: "Hot and well spiced!",
+      dishRatings: [{ menuItemId: dish.id, rating: 4 }],
+    });
+    expect(rated.ratingRecord.rating).toBe(5);
+
+    await expect(
+      rateOrderVendor(custSession.token, {
+        orderId: korapayOrder.order.id,
+        rating: 1,
+      }),
+    ).rejects.toThrow();
+
+    // 7. Public config, synced catalog, vendor portal, and admin dashboard reflect the rating
+    const publicOps = await getPublicOpsConfig();
+    expect(publicOps.vendorRatings?.[vendorSession.account!.id]?.average).toBe(5);
+    expect(publicOps.vendorRatings?.[vendorSession.account!.id]?.count).toBe(1);
+    expect(publicOps.dishRatings?.[dish.id]?.average).toBe(4);
+    expect(publicOps.dishRatings?.[dish.id]?.count).toBe(1);
+
+    const catalog = await getSyncedCatalog();
+    const vendorRow = catalog.vendors.find((v) => v.id === vendorSession.account!.id);
+    expect(vendorRow?.rating).toBe(5);
+    expect(vendorRow?.review_count).toBe(1);
+
+    const vendorPortal = await getVendorPortalData(vendorSession.token);
+    expect(vendorPortal.ratingAverage).toBe(5);
+    expect(vendorPortal.ratingCount).toBe(1);
+    expect(vendorPortal.recentReviews?.length).toBe(1);
+
+    const adminDash = await getAdminDashboardData(adminSession.token);
+    const adminVendor = adminDash.vendors.find((v) => v.id === vendorSession.account!.id);
+    expect(adminVendor?.ratingAverage).toBe(5);
+    expect(adminVendor?.ratingCount).toBe(1);
+  });
+
+  it("supports instant MoMo vs KoraPay next-day settlement with commission retained at source and platform-borne fees", async () => {
+    snapshotFiles();
+    const { smsPayloads } = setupMockResendAndMnotify();
+    const adminSession = await signInAsTestAdmin();
+    const suffixA = `61${String(Date.now()).slice(-5)}`;
+    const suffixB = `62${String(Date.now()).slice(-5)}`;
+
+    const { vendorSession: instantVendor, custSession } = await registerCustomerAndVendor(
+      suffixA,
+      smsPayloads,
+    );
+    const instantDish = await createVendorMenuItem(instantVendor.token, {
+      vendorId: instantVendor.account!.id,
+      name: `Waakye Special ${suffixA}`,
+      pricePesewas: 4000,
+    });
+
+    // 1. Switch vendor A to instant_momo; server ignores spoofed paymentProvider="korapay"
+    await updateVendorPayoutMode(instantVendor.token, {
+      vendorId: instantVendor.account!.id,
+      payoutMode: "instant_momo",
+      momoNetwork: "mtn",
+    });
+
+    const instantOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: instantVendor.account!.id,
+      items: [{ id: instantDish.id, quantity: 1 }],
+      paymentMode: "momo",
+      paymentProvider: "korapay",
+      notes: "",
+      deliveryType: "handover_point",
+    });
+    expect(instantOrder.order.paymentProvider).toBe("manual_momo");
+    expect(instantOrder.order.momoConfirmed).toBe(false);
+
+    // KoraPay checkout cannot be initialized for manual_momo orders
+    await expect(
+      beginCustomerOrderKorapay(custSession.token, {
+        orderId: instantOrder.order.id,
+        customerEmail: `customer+${suffixA}@example.com`,
+      }),
+    ).rejects.toThrow();
+
+    // Vendor cannot accept/advance an unpaid manual_momo order before confirming receipt
+    await expect(
+      updateVendorConnectedOrder(instantVendor.token, {
+        orderId: instantOrder.order.id,
+        status: "accepted",
+      }),
+    ).rejects.toThrow();
+
+    // Customer marks paid with optional blank reference, then updates with a real reference
+    const markedNoRef = await submitCustomerMomoReference(custSession.token, {
+      orderId: instantOrder.order.id,
+    });
+    expect(markedNoRef.customerMarkedPaidAt).toBeTruthy();
+    const markedWithRef = await submitCustomerMomoReference(custSession.token, {
+      orderId: instantOrder.order.id,
+      reference: `MOMO-INST-${suffixA}`,
+    });
+    expect(markedWithRef.reference).toBe(`MOMO-INST-${suffixA}`);
+
+    // Vendor confirms MoMo received and accepts the order
+    const confirmedInstant = await updateVendorConnectedOrder(instantVendor.token, {
+      orderId: instantOrder.order.id,
+      momoConfirmed: true,
+      status: "accepted",
+    });
+    expect(confirmedInstant.momoConfirmed).toBe(true);
+    expect(confirmedInstant.status).toBe("accepted");
+
+    // 2. Vendor B uses korapay_next_day at 10% (1000 bps)
+    const { vendorSession: koraVendor } = await registerCustomerAndVendor(suffixB, smsPayloads);
+    const koraDish = await createVendorMenuItem(koraVendor.token, {
+      vendorId: koraVendor.account!.id,
+      name: `Banku Platter ${suffixB}`,
+      pricePesewas: 10_000, // GH¢100.00
+    });
+    await updateVendorPayoutMode(koraVendor.token, {
+      vendorId: koraVendor.account!.id,
+      payoutMode: "korapay_next_day",
+      momoNetwork: "telecel",
+    });
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: koraVendor.account!.id,
+      partnerKind: "vendor",
+      commissionBps: 1000,
+    });
+
+    // Server ignores spoofed paymentProvider="manual_momo"
+    const koraOrder = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: koraVendor.account!.id,
+      items: [{ id: koraDish.id, quantity: 1 }],
+      paymentMode: "momo",
+      paymentProvider: "manual_momo",
+      notes: "",
+      deliveryType: "handover_point",
+    });
+    expect(koraOrder.order.paymentProvider).toBe("korapay");
+    expect(koraOrder.order.status).toBe("awaiting_payment");
+
+    // Verified KoraPay payment retains GH¢10.00 and credits GH¢90.00 idempotently
+    await notifyVendorAfterKorapayOrderPaid(koraOrder.order.id, `KPY-SPLIT-${suffixB}`);
+    await notifyVendorAfterKorapayOrderPaid(koraOrder.order.id, `KPY-SPLIT-${suffixB}`);
+
+    const portalToday = await getVendorPortalData(koraVendor.token);
+    expect(portalToday.payoutMode).toBe("korapay_next_day");
+    expect(portalToday.walletSummary?.pendingPesewas).toBe(9000);
+    expect(portalToday.walletSummary?.availablePesewas).toBe(0);
+    expect(portalToday.walletSummary?.totalCommissionRetainedPesewas).toBe(1000);
+    expect(portalToday.walletEntries?.filter((e) => e.entryType === "order_credit").length).toBe(1);
+
+    // Same-day withdrawal is rejected until next day
+    await expect(
+      requestVendorPayout(koraVendor.token, {
+        vendorId: koraVendor.account!.id,
+        momoNetwork: "telecel",
+      }),
+    ).rejects.toThrow("settles tomorrow");
+
+    // Advance order to delivered and verify weekly commission statement excludes KoraPay order (no double-charge)
+    await updateAdminOrder(adminSession.token, {
+      orderId: koraOrder.order.id,
+      status: "delivered",
+    });
+    const portalAfterDelivery = await getVendorPortalData(koraVendor.token);
+    expect(portalAfterDelivery.commissionStatement?.amountDuePesewas ?? 0).toBe(0);
+
+    // 3. Advance clock +25 hours so next-day settlement unlocks
+    const futureMs = Date.now() + 25 * 60 * 60 * 1000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(futureMs);
+    try {
+      // Another vendor cannot withdraw from koraVendor's wallet
+      await expect(
+        requestVendorPayout(instantVendor.token, {
+          vendorId: koraVendor.account!.id,
+          momoNetwork: "telecel",
+        }),
+      ).rejects.toThrow();
+
+      // Over-withdrawal rejected
+      await expect(
+        requestVendorPayout(koraVendor.token, {
+          vendorId: koraVendor.account!.id,
+          amountPesewas: 9001,
+          momoNetwork: "telecel",
+        }),
+      ).rejects.toThrow();
+
+      // Valid full withdrawal stays honestly "requested" (not auto-paid)
+      const payout1 = await requestVendorPayout(koraVendor.token, {
+        vendorId: koraVendor.account!.id,
+        momoNetwork: "telecel",
+      });
+      expect(payout1.amountPesewas).toBe(9000);
+      expect(payout1.status).toBe("requested");
+      expect(payout1.feeBorneBy).toBe("platform");
+
+      const portalAfterReq = await getVendorPortalData(koraVendor.token);
+      expect(portalAfterReq.walletSummary?.availablePesewas).toBe(0);
+
+      // Admin rejects payout -> GH¢90.00 refunded to available balance
+      const rejected = await resolveAdminVendorPayout(adminSession.token, {
+        payoutId: payout1.id,
+        action: "reject",
+        reason: "Temporary Telecel maintenance",
+      });
+      expect(rejected.status).toBe("cancelled");
+
+      const portalAfterRefund = await getVendorPortalData(koraVendor.token);
+      expect(portalAfterRefund.walletSummary?.availablePesewas).toBe(9000);
+
+      // Vendor re-requests full GH¢90.00; Admin marks paid with GH¢1.50 platform-borne transfer fee
+      const payout2 = await requestVendorPayout(koraVendor.token, {
+        vendorId: koraVendor.account!.id,
+        momoNetwork: "telecel",
+      });
+      const paid = await resolveAdminVendorPayout(adminSession.token, {
+        payoutId: payout2.id,
+        action: "mark_paid",
+        providerReference: `TRF-${suffixB}`,
+        transferFeePesewas: 150,
+      });
+      expect(paid.status).toBe("paid");
+      expect(paid.amountPesewas).toBe(9000);
+      expect(paid.platformTransferFeePesewas).toBe(150);
+
+      const portalAfterPaid = await getVendorPortalData(koraVendor.token);
+      expect(portalAfterPaid.walletSummary?.availablePesewas).toBe(0);
+      expect(portalAfterPaid.walletSummary?.totalWithdrawnPesewas).toBe(9000);
+      expect(portalAfterPaid.walletSummary?.totalEarnedNetPesewas).toBe(9000);
+
+      const adminAfterPaid = await getAdminDashboardData(adminSession.token);
+      expect(
+        adminAfterPaid.vendorWalletOverview?.totalRetainedCommissionPesewas ?? 0,
+      ).toBeGreaterThanOrEqual(1000);
+      expect(
+        adminAfterPaid.vendorWalletOverview?.totalPlatformTransferFeesPesewas ?? 0,
+      ).toBeGreaterThanOrEqual(150);
+      expect(adminAfterPaid.vendorWalletOverview?.netPlatformCommissionAfterFeesPesewas).toBe(
+        (adminAfterPaid.vendorWalletOverview?.totalRetainedCommissionPesewas ?? 0) -
+          (adminAfterPaid.vendorWalletOverview?.totalPlatformTransferFeesPesewas ?? 0),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

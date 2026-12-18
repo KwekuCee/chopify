@@ -1,11 +1,14 @@
+import { useState } from "react";
 import {
   Bike,
   Building2,
+  Camera,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock3,
   Copy,
+  KeyRound,
   MapPin,
   MessageCircle,
   Navigation,
@@ -17,9 +20,10 @@ import {
   Store,
   Utensils,
 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { PILOT_SITE, resolveDishImage, vendorImage, type MenuItem } from "@/lib/catalog";
-import { money } from "@/lib/money";
-import type { ConnectedOrder } from "@/lib/ops-types";
+import { isSafeDeliveryProofUrl, money } from "@/lib/money";
+import type { ConnectedOrder, DeliveryProofMethod, OrderPaymentProvider } from "@/lib/ops-types";
 import { toast } from "sonner";
 
 export type TrackingOrderView = {
@@ -32,6 +36,10 @@ export type TrackingOrderView = {
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
   paymentMode: string;
+  paymentProvider?: OrderPaymentProvider | undefined;
+  momoConfirmed?: boolean | undefined;
+  korapayReference?: string | undefined;
+  korapayPaidAt?: string | undefined;
   momoPaymentReference?: string | undefined;
   notes?: string;
   dropPoint: string;
@@ -48,8 +56,14 @@ export type TrackingOrderView = {
   assignedCourierPhotoUrl?: string | null | undefined;
   assignedCourierRating?: number | null | undefined;
   assignedCourierRatingCount?: number | undefined;
+  deliveryProofMethod?: DeliveryProofMethod | null | undefined;
+  deliveryProofPhotoUrl?: string | null | undefined;
+  deliveryProofNote?: string | undefined;
   courierRating?: number | null | undefined;
   courierRatingComment?: string | undefined;
+  vendorRating?: number | null | undefined;
+  vendorRatingComment?: string | undefined;
+  dishRatings?: Record<string, number> | undefined;
 };
 
 export type TrackingStageMeta = {
@@ -123,11 +137,85 @@ export function getTrackingMeta(status: string): TrackingStageMeta {
       return {
         step: 0,
         percent: 18,
-        shortLabel: status === "awaiting_payment" ? "MoMo pending" : "Sent",
-        statusTitle: status === "awaiting_payment" ? "Awaiting MoMo check" : "Order received",
+        shortLabel: status === "awaiting_payment" ? "Awaiting payment" : "Sent",
+        statusTitle: status === "awaiting_payment" ? "Awaiting food payment" : "Order received",
         badgeTone: "active",
       };
   }
+}
+
+export function ProofOfDeliveryBadge({
+  method,
+  photoUrl,
+  note,
+  orderNumber,
+  compact = false,
+}: {
+  method?: DeliveryProofMethod | null | undefined;
+  photoUrl?: string | null | undefined;
+  note?: string | undefined;
+  orderNumber: string;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!method) return null;
+
+  const safePhotoUrl = photoUrl && isSafeDeliveryProofUrl(photoUrl) ? photoUrl : null;
+
+  if (method === "pin") {
+    return (
+      <span className="cg-proof-pill tone-pin">
+        <KeyRound size={12} aria-hidden="true" />
+        PIN verified
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <span className="cg-proof-pill tone-photo">
+        <Camera size={12} aria-hidden="true" />
+        Photo proof
+      </span>
+      {safePhotoUrl && !compact && (
+        <>
+          <button
+            type="button"
+            className="cg-proof-thumb"
+            onClick={() => setOpen(true)}
+            aria-label={`View delivery proof photo for order ${orderNumber}`}
+          >
+            <img
+              src={safePhotoUrl}
+              alt={`Delivery proof for ${orderNumber}`}
+              referrerPolicy="no-referrer"
+            />
+          </button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent className="max-w-lg">
+              <DialogTitle>Delivery proof · #{orderNumber}</DialogTitle>
+              <DialogDescription>
+                {note?.trim()
+                  ? note.trim()
+                  : "Photo captured by your courier at handover instead of a 4-digit PIN."}
+              </DialogDescription>
+              <div className="overflow-hidden rounded-xl border border-border bg-muted/30">
+                <img
+                  src={safePhotoUrl}
+                  alt={`Delivery proof photo for order ${orderNumber}`}
+                  className="max-h-[65vh] w-full object-contain"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+              {note?.trim() && (
+                <p className="text-xs text-muted-foreground">Courier note: “{note.trim()}”</p>
+              )}
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
+    </span>
+  );
 }
 
 function formatShortTime(iso: string, offsetMinutes = 0): string {
@@ -188,7 +276,13 @@ export function buildTrackingTimeline(order: TrackingOrderView) {
       time: formatShortTime(order.createdAt, 0),
       date: baseDate,
       text: `Order placed with ${order.vendorName} (${
-        order.paymentMode === "momo" ? "MoMo to kitchen" : "Cash on delivery"
+        order.paymentProvider === "korapay"
+          ? order.momoConfirmed
+            ? "KoraPay verified"
+            : "KoraPay food checkout"
+          : order.paymentMode === "momo"
+            ? "MoMo to kitchen"
+            : "Cash on delivery"
       }).`,
       done: true,
     },
@@ -248,7 +342,9 @@ export function buildTrackingTimeline(order: TrackingOrderView) {
     time: reachedAtGate ? formatShortTime(order.updatedAt || order.createdAt, 26) : "Pending",
     date: reachedAtGate ? formatShortDate(order.updatedAt || order.createdAt) : "Est. handover",
     text: reachedDelivered
-      ? `Package delivered at ${order.dropPoint}. Handover code ${order.handoverCode} verified.`
+      ? order.deliveryProofMethod === "photo"
+        ? `Package delivered at ${order.dropPoint}. Delivery photo proof recorded.`
+        : `Package delivered at ${order.dropPoint}. Handover code ${order.handoverCode} verified.`
       : reachedAtGate
         ? `${courierLabel} arrived at ${order.dropPoint}. Show code ${order.handoverCode}.`
         : `Scheduled handover at ${order.dropPoint} (${order.requestedDeliveryTime || "12:30 PM"}).`,
@@ -830,9 +926,34 @@ export function DeliveryDetailsPanel({
             <dt>Total</dt>
             <dd className="tabular-nums">
               {money(totalPesewas)} (
-              {order.paymentMode === "momo" ? "MoMo + cash delivery" : "Cash at delivery"})
+              {order.paymentProvider === "korapay"
+                ? order.momoConfirmed
+                  ? "KoraPay verified + cash delivery"
+                  : "KoraPay pending + cash delivery"
+                : order.paymentMode === "momo"
+                  ? "MoMo + cash delivery"
+                  : "Cash at delivery"}
+              )
             </dd>
           </div>
+          {order.status === "delivered" && order.deliveryProofMethod && (
+            <div>
+              <dt>Proof of delivery</dt>
+              <dd className="flex flex-col items-end gap-1">
+                <ProofOfDeliveryBadge
+                  method={order.deliveryProofMethod}
+                  photoUrl={order.deliveryProofPhotoUrl}
+                  note={order.deliveryProofNote}
+                  orderNumber={order.orderNumber}
+                />
+                {order.deliveryProofNote?.trim() && order.deliveryProofMethod === "photo" && (
+                  <span className="text-[11px] font-normal text-muted-foreground">
+                    “{order.deliveryProofNote.trim()}”
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
           {order.notes && (
             <div>
               <dt>Kitchen note</dt>
@@ -882,6 +1003,11 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     foodTotalPesewas: order.foodTotalPesewas,
     deliveryFeePesewas: order.deliveryFeePesewas,
     paymentMode: order.paymentMode,
+    paymentProvider: order.paymentProvider,
+    momoConfirmed: order.momoConfirmed,
+    korapayReference: order.korapayReference,
+    korapayPaidAt: order.korapayPaidAt,
+    momoPaymentReference: order.momoPaymentReference,
     notes: order.notes,
     dropPoint: order.dropPoint,
     handoverCode: order.handoverCode,
@@ -897,7 +1023,13 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     assignedCourierPhotoUrl: order.assignedCourierPhotoUrl,
     assignedCourierRating: order.assignedCourierRating,
     assignedCourierRatingCount: order.assignedCourierRatingCount,
+    deliveryProofMethod: order.deliveryProofMethod,
+    deliveryProofPhotoUrl: order.deliveryProofPhotoUrl,
+    deliveryProofNote: order.deliveryProofNote,
     courierRating: order.courierRating,
     courierRatingComment: order.courierRatingComment,
+    vendorRating: order.vendorRating,
+    vendorRatingComment: order.vendorRatingComment,
+    dishRatings: order.dishRatings,
   };
 }

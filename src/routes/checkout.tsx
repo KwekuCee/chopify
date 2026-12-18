@@ -4,14 +4,17 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  Smartphone,
+  CreditCard,
   Banknote,
+  Smartphone,
+  Copy,
   ShieldCheck,
   CheckCircle2,
   MapPin,
   Building2,
   BellRing,
   Clock3,
+  AlertCircle,
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
@@ -35,11 +38,12 @@ import {
   type DeliveryWindow,
 } from "@/lib/money";
 import {
+  beginCustomerOrderKorapayFn,
   getPublicOpsConfigFn,
   placeConnectedOrderAndNotifyFn,
   submitCustomerMomoReferenceFn,
 } from "@/lib/ops.functions";
-import type { SmsDispatchAlert } from "@/lib/ops-types";
+import type { OrderPaymentProvider, SmsDispatchAlert } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { z } from "zod";
 
@@ -108,17 +112,27 @@ function Checkout() {
   const [deliveryContactPhone, setDeliveryContactPhone] = useState(account?.phone ?? "");
 
   const [mode, setMode] = useState<"momo" | "cash">("momo");
+  const [korapayEmail, setKorapayEmail] = useState(account?.email ?? user?.email ?? "");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
+  const [placedPaymentProvider, setPlacedPaymentProvider] = useState<OrderPaymentProvider>("cash");
+  const [placedVendorMomo, setPlacedVendorMomo] = useState("");
+  const [placedVendorMomoName, setPlacedVendorMomoName] = useState("");
+  const [momoRefInput, setMomoRefInput] = useState("");
+  const [markedPaidAt, setMarkedPaidAt] = useState<string | null>(null);
+  const [korapayError, setKorapayError] = useState<string | null>(null);
+  const [korapayRedirecting, setKorapayRedirecting] = useState(false);
   const [smsDispatchInfo, setSmsDispatchInfo] = useState<SmsDispatchAlert | null>(null);
-  const [momoReference, setMomoReference] = useState("");
-  const [momoReferenceSubmitted, setMomoReferenceSubmitted] = useState(false);
   const [consent, setConsent] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
   const vendorId = cart[0]?.vendor_id ?? "";
+  const selectedVendorSummary = publicOps?.extraVendors.find((v) => v.id === vendorId);
+  const vendorPayoutMode = selectedVendorSummary?.payoutMode ?? "korapay_next_day";
+  const isInstantMomoVendor = vendorPayoutMode === "instant_momo";
   const vendorName =
-    catalog?.vendors.find((v) => v.id === vendorId)?.name ?? "your selected kitchen";
-  const vendorMomo = getVendorMomoNumber(vendorId);
+    selectedVendorSummary?.name ??
+    catalog?.vendors.find((v) => v.id === vendorId)?.name ??
+    "your selected kitchen";
   const isSignedIn = account?.role === "customer" || (!account && Boolean(user));
   const isWrongRole = Boolean(account && account.role !== "customer");
 
@@ -135,11 +149,18 @@ function Checkout() {
     if (account?.customerPreferences?.savedOfficeAddress && !officeAddress) {
       setOfficeAddress(account.customerPreferences.savedOfficeAddress);
     }
+    const accountEmail = account?.email ?? user?.email ?? "";
+    if (accountEmail && !korapayEmail) {
+      setKorapayEmail(accountEmail);
+    }
   }, [
     account?.phone,
+    account?.email,
+    user?.email,
     account?.customerPreferences?.savedOfficeAddress,
     deliveryContactPhone,
     officeAddress,
+    korapayEmail,
   ]);
 
   const selectedHandover =
@@ -161,6 +182,17 @@ function Checkout() {
         );
       }
 
+      const resolvedEmail = (korapayEmail || account?.email || user?.email || "").trim();
+      if (
+        mode === "momo" &&
+        !isInstantMomoVendor &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)
+      ) {
+        throw new Error("Enter a valid receipt email address to pay via KoraPay.");
+      }
+
+      const requestedProvider: OrderPaymentProvider =
+        mode === "cash" ? "cash" : isInstantMomoVendor ? "manual_momo" : "korapay";
       const connectedRes = await placeConnectedOrderAndNotifyFn({
         data: {
           vendorId,
@@ -171,6 +203,7 @@ function Checkout() {
             price_pesewas: i.price_pesewas,
           })),
           paymentMode: mode,
+          paymentProvider: requestedProvider,
           notes,
           deliveryType,
           deliveryWindow,
@@ -202,14 +235,55 @@ function Checkout() {
         created_at: connectedRes.order.createdAt,
       };
 
+      const paymentProvider: OrderPaymentProvider =
+        connectedRes.order.paymentProvider ?? requestedProvider;
+      let checkoutUrl: string | null = null;
+      let initError: string | null = null;
+      if (paymentProvider === "korapay") {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+          initError = "Enter a valid receipt email below to open KoraPay checkout.";
+        } else {
+          try {
+            const checkout = await beginCustomerOrderKorapayFn({
+              data: { orderId: resolvedOrder.id, customerEmail: resolvedEmail },
+            });
+            checkoutUrl = checkout.checkoutUrl;
+          } catch (err) {
+            initError =
+              err instanceof Error
+                ? err.message
+                : "Could not start KoraPay checkout right now. You can retry below.";
+          }
+        }
+      }
+
       return {
         order: resolvedOrder,
+        paymentProvider,
+        vendorMomo: selectedVendorSummary?.momoNumber || getVendorMomoNumber(vendorId),
+        vendorMomoName: selectedVendorSummary?.momoAccountName || vendorName,
         smsAlert: connectedRes.smsAlert,
+        checkoutUrl,
+        initError,
       };
     },
-    onSuccess: ({ order: placedOrder, smsAlert }) => {
+    onSuccess: ({
+      order: placedOrder,
+      paymentProvider,
+      vendorMomo,
+      vendorMomoName,
+      smsAlert,
+      checkoutUrl,
+      initError,
+    }) => {
       setOrder(placedOrder);
+      setPlacedPaymentProvider(paymentProvider);
+      setPlacedVendorMomo(vendorMomo);
+      setPlacedVendorMomoName(vendorMomoName);
+      setMarkedPaidAt(null);
+      setMomoRefInput("");
       setSmsDispatchInfo(smsAlert);
+      setKorapayError(initError);
       clear();
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["connected-orders"] });
@@ -217,6 +291,27 @@ function Checkout() {
       void qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
+
+      if (paymentProvider === "korapay") {
+        if (checkoutUrl) {
+          setKorapayRedirecting(true);
+          toast.success(`Order ${placedOrder.order_number} saved. Redirecting to KoraPay…`);
+          window.location.assign(checkoutUrl);
+          return;
+        }
+        toast.warning(
+          `Order ${placedOrder.order_number} saved as awaiting payment. Complete KoraPay checkout to alert the kitchen.`,
+        );
+        return;
+      }
+
+      if (paymentProvider === "manual_momo") {
+        toast.success(
+          `Order ${placedOrder.order_number} placed. Send MoMo to the vendor and tap “I have paid”.`,
+        );
+        return;
+      }
+
       toast.success(`Order ${placedOrder.order_number} placed. The kitchen has been notified.`);
       if (smsAlert.channel !== "notify") {
         toast.warning(
@@ -228,43 +323,95 @@ function Checkout() {
       toast.error(error instanceof Error ? error.message : "Could not place order."),
   });
 
-  const momoReferenceMutation = useMutation({
+  const retryKorapayMutation = useMutation({
     mutationFn: async () => {
-      if (!order) throw new Error("Place the order before submitting a payment reference.");
-      return submitCustomerMomoReferenceFn({
-        data: { orderId: order.id, reference: momoReference },
+      if (!order) throw new Error("Place the order before starting KoraPay checkout.");
+      const resolvedEmail = (korapayEmail || account?.email || user?.email || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+        throw new Error("Enter a valid receipt email address to pay via KoraPay.");
+      }
+      return beginCustomerOrderKorapayFn({
+        data: { orderId: order.id, customerEmail: resolvedEmail },
       });
     },
-    onSuccess: ({ reference }) => {
-      setMomoReference(reference);
-      setMomoReferenceSubmitted(true);
-      toast.success("Payment reference sent to the vendor for confirmation.");
-      void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-      void qc.invalidateQueries({ queryKey: ["connected-orders"] });
+    onSuccess: (checkout) => {
+      setKorapayError(null);
+      setKorapayRedirecting(true);
+      toast.success("Redirecting to KoraPay checkout…");
+      window.location.assign(checkout.checkoutUrl);
     },
-    onError: (error) =>
-      toast.error(
-        error instanceof Error ? error.message : "Could not submit the payment reference.",
-      ),
+    onError: (error) => {
+      const message =
+        error instanceof Error ? error.message : "Could not start KoraPay checkout right now.";
+      setKorapayError(message);
+      toast.error(message);
+    },
+  });
+
+  const markDirectMomoPaidMutation = useMutation({
+    mutationFn: async () => {
+      if (!order) throw new Error("Order not found.");
+      const trimmedRef = momoRefInput.trim();
+      return submitCustomerMomoReferenceFn({
+        data: trimmedRef ? { orderId: order.id, reference: trimmedRef } : { orderId: order.id },
+      });
+    },
+    onSuccess: (res) => {
+      setMarkedPaidAt(res.customerMarkedPaidAt);
+      void qc.invalidateQueries({ queryKey: ["connected-orders"] });
+      void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+      toast.success("Marked as paid. The vendor will confirm receipt and start preparing.");
+    },
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not mark order as paid."),
   });
 
   if (order) {
     const totalPesewas = order.food_total_pesewas + order.delivery_fee_pesewas;
     const confirmedVendor =
       catalog?.vendors.find((v) => v.id === order.vendor_id)?.name ?? vendorName;
+    const isAwaitingKorapay =
+      placedPaymentProvider === "korapay" && order.status === "awaiting_payment";
+    const isAwaitingDirectMomo =
+      placedPaymentProvider === "manual_momo" && order.status === "awaiting_payment";
     return (
       <div className="simple-page confirmation">
         <span className="confirmation-icon">
-          <CheckCircle2 size={42} />
+          {isAwaitingKorapay ? (
+            <CreditCard size={42} />
+          ) : isAwaitingDirectMomo && !markedPaidAt ? (
+            <Smartphone size={42} />
+          ) : (
+            <CheckCircle2 size={42} />
+          )}
         </span>
-        <span className="eyebrow">ORDER SAVED · KITCHEN NOTIFIED</span>
-        <h1>Your lunch order is placed.</h1>
+        <span className="eyebrow">
+          {isAwaitingKorapay
+            ? "ORDER SAVED · AWAITING KORAPAY PAYMENT"
+            : isAwaitingDirectMomo
+              ? markedPaidAt
+                ? "MARKED PAID · AWAITING VENDOR CONFIRMATION"
+                : "ORDER SAVED · SEND MOMO TO VENDOR"
+              : "ORDER SAVED · KITCHEN NOTIFIED"}
+        </span>
+        <h1>
+          {isAwaitingKorapay
+            ? "Complete payment to alert the kitchen."
+            : isAwaitingDirectMomo
+              ? markedPaidAt
+                ? "Payment marked — waiting on kitchen."
+                : "Send MoMo to the vendor & mark paid."
+              : "Your lunch order is placed."}
+        </h1>
         <p>
-          The kitchen has received your order. Eligible couriers are alerted when it is marked ready
-          for pickup.
+          {isAwaitingKorapay
+            ? "Your order is saved, and the kitchen will be alerted automatically as soon as KoraPay verifies your food payment. Delivery stays cash to your courier."
+            : isAwaitingDirectMomo
+              ? `Send the food subtotal directly to ${confirmedVendor}'s MoMo number below and tap “I have paid”. Once ${confirmedVendor} confirms receipt, they will prepare your meal.`
+              : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
         </p>
 
-        {smsDispatchInfo && (
+        {smsDispatchInfo && !isAwaitingKorapay && (
           <div className="checkout-info w-full max-w-xl text-left">
             <BellRing size={19} />
             <span>
@@ -276,49 +423,119 @@ function Checkout() {
           </div>
         )}
 
-        {order.payment_mode === "momo" ? (
+        {isAwaitingKorapay ? (
           <div className="pay-vendor-card">
-            <span className="eyebrow">PAY THE VENDOR DIRECTLY</span>
-            <h2>{vendorMomo}</h2>
-            <button
-              className="outline-button"
-              onClick={async () => {
-                await navigator.clipboard?.writeText(vendorMomo.replace(/\s/g, ""));
-                toast.success("Vendor MoMo number copied.");
-              }}
-            >
-              Copy MoMo number
-            </button>
+            <span className="eyebrow">VERIFIED KORAPAY CHECKOUT · FOOD ONLY</span>
+            <h2 className="tabular-nums">{money(order.food_total_pesewas)}</h2>
             <p>
-              Send {money(order.food_total_pesewas)} with reference{" "}
-              <strong>{order.order_number}</strong>.
+              Pay with Mobile Money or card on KoraPay for order{" "}
+              <strong>{order.order_number}</strong>. Delivery fee{" "}
+              <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
+              cash to the courier at handover.
             </p>
-            <label className="sr-only" htmlFor="momo-payment-reference">
-              MoMo transaction reference
-            </label>
-            <input
-              id="momo-payment-reference"
-              className="auth-text-input mt-2"
-              value={momoReference}
-              onChange={(event) => {
-                setMomoReference(event.target.value);
-                setMomoReferenceSubmitted(false);
-              }}
-              placeholder="Enter your MoMo transaction reference"
-              maxLength={80}
-              disabled={momoReferenceSubmitted}
-            />
+            {korapayError && (
+              <div className="preview-alert mt-3 text-left">
+                <strong className="inline-flex items-center gap-1.5">
+                  <AlertCircle size={15} />
+                  Payment checkout could not open
+                </strong>
+                <p>{korapayError}</p>
+              </div>
+            )}
+            {!account?.email && !user?.email && (
+              <div className="mt-3 text-left">
+                <label className="auth-phone-label" htmlFor="retry-korapay-email">
+                  Receipt email (required for KoraPay)
+                </label>
+                <input
+                  id="retry-korapay-email"
+                  type="email"
+                  className="auth-text-input mt-1"
+                  value={korapayEmail}
+                  onChange={(event) => setKorapayEmail(event.target.value)}
+                  placeholder="you@example.com"
+                />
+              </div>
+            )}
             <button
-              className={momoReferenceSubmitted ? "primary-button" : "outline-button"}
-              disabled={momoReferenceSubmitted || momoReferenceMutation.isPending}
-              onClick={() => momoReferenceMutation.mutate()}
+              type="button"
+              className="primary-button mt-3"
+              disabled={retryKorapayMutation.isPending || korapayRedirecting}
+              onClick={() => retryKorapayMutation.mutate()}
             >
-              {momoReferenceSubmitted
-                ? "Reference sent · Awaiting vendor confirmation"
-                : momoReferenceMutation.isPending
-                  ? "Sending reference…"
-                  : "Submit payment reference"}
+              <CreditCard size={17} />
+              {korapayRedirecting
+                ? "Redirecting to KoraPay…"
+                : retryKorapayMutation.isPending
+                  ? "Opening KoraPay…"
+                  : `Pay ${money(order.food_total_pesewas)} with KoraPay`}
             </button>
+          </div>
+        ) : isAwaitingDirectMomo ? (
+          <div className="pay-vendor-card">
+            <span className="eyebrow">INSTANT MOMO · DIRECT TO KITCHEN</span>
+            <h2 className="tabular-nums">{money(order.food_total_pesewas)}</h2>
+            <p>
+              Send{" "}
+              <strong className="tabular-nums">{money(order.food_total_pesewas)}</strong> (food
+              only) to <strong>{placedVendorMomo || "vendor MoMo number"}</strong>
+              {placedVendorMomoName ? ` (${placedVendorMomoName})` : ""} using reference{" "}
+              <strong>{order.order_number}</strong>. Delivery fee{" "}
+              <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
+              cash to the courier.
+            </p>
+            {placedVendorMomo && (
+              <div className="mt-2 flex justify-center">
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(placedVendorMomo);
+                      toast.success("Vendor MoMo number copied.");
+                    } catch {
+                      toast.info(`MoMo number: ${placedVendorMomo}`);
+                    }
+                  }}
+                >
+                  <Copy size={14} /> Copy {placedVendorMomo}
+                </button>
+              </div>
+            )}
+            {markedPaidAt ? (
+              <div className="checkout-info mt-3 text-left">
+                <CheckCircle2 size={18} />
+                <span>
+                  <strong>Marked as paid.</strong> {confirmedVendor} has been notified to confirm
+                  receipt on their MoMo and begin preparing your meal.
+                </span>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2 text-left">
+                <label className="auth-phone-label" htmlFor="direct-momo-ref">
+                  MoMo transaction ID / reference (optional)
+                </label>
+                <input
+                  id="direct-momo-ref"
+                  className="auth-text-input"
+                  maxLength={80}
+                  placeholder="e.g. 2418920341"
+                  value={momoRefInput}
+                  onChange={(e) => setMomoRefInput(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="primary-button w-full"
+                  disabled={markDirectMomoPaidMutation.isPending}
+                  onClick={() => markDirectMomoPaidMutation.mutate()}
+                >
+                  <CheckCircle2 size={17} />
+                  {markDirectMomoPaidMutation.isPending
+                    ? "Marking as paid…"
+                    : "I have paid — mark as paid"}
+                </button>
+              </div>
+            )}
           </div>
         ) : null}
         <div className="confirmation-card">
@@ -333,8 +550,12 @@ function Checkout() {
           </p>
           <span>
             Food {money(order.food_total_pesewas)} (
-            {order.payment_mode === "momo" ? `MoMo to ${vendorMomo}` : "Cash to courier"}) ·
-            Delivery {money(order.delivery_fee_pesewas)} cash to courier · Total{" "}
+            {placedPaymentProvider === "korapay"
+              ? "KoraPay verified checkout"
+              : placedPaymentProvider === "manual_momo"
+                ? "Instant MoMo to vendor"
+                : "Cash to courier"}
+            ) · Delivery {money(order.delivery_fee_pesewas)} cash to courier · Total{" "}
             {money(totalPesewas)}
           </span>
         </div>
@@ -349,6 +570,8 @@ function Checkout() {
               foodTotalPesewas: order.food_total_pesewas,
               deliveryFeePesewas: order.delivery_fee_pesewas,
               paymentMode: order.payment_mode,
+              paymentProvider: placedPaymentProvider,
+              momoConfirmed: false,
               dropPoint: order.drop_point,
               handoverCode: order.handover_code,
               status: order.status,
@@ -569,12 +792,32 @@ function Checkout() {
             className={`payment-choice ${mode === "momo" ? "selected" : ""}`}
             onClick={() => setMode("momo")}
           >
-            <Smartphone size={22} />
+            {isInstantMomoVendor ? <Smartphone size={22} /> : <CreditCard size={22} />}
             <span>
-              <strong>MoMo, directly to {vendorName}</strong>
+              <strong className="inline-flex flex-wrap items-center gap-2">
+                {isInstantMomoVendor
+                  ? `Instant MoMo to ${vendorName}`
+                  : "Pay food via KoraPay (MoMo / Card)"}
+                <span className="subtle-tag">
+                  {isInstantMomoVendor ? "Direct to kitchen" : "Verified"}
+                </span>
+              </strong>
               <small>
-                Send food {money(subtotal)} to {vendorMomo} with your order reference. Delivery{" "}
-                {money(deliveryFeePesewas)} is cash to the courier.
+                {isInstantMomoVendor ? (
+                  <>
+                    Send food subtotal <span className="tabular-nums">{money(subtotal)}</span>{" "}
+                    directly to {vendorName}’s MoMo number, then mark it as paid. Delivery{" "}
+                    <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
+                    your courier at handover.
+                  </>
+                ) : (
+                  <>
+                    Pay food subtotal <span className="tabular-nums">{money(subtotal)}</span>{" "}
+                    securely via KoraPay (Mobile Money or card). Delivery{" "}
+                    <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
+                    your courier at handover.
+                  </>
+                )}
               </small>
             </span>
             <span className="radio-dot" />
@@ -596,11 +839,27 @@ function Checkout() {
             </span>
             <span className="radio-dot" />
           </button>
+          {mode === "momo" && !isInstantMomoVendor && !account?.email && !user?.email && (
+            <div className="mt-3">
+              <label className="auth-phone-label" htmlFor="checkout-korapay-email">
+                Receipt email (required for KoraPay)
+              </label>
+              <input
+                id="checkout-korapay-email"
+                type="email"
+                className="auth-text-input mt-1.5"
+                placeholder="you@example.com"
+                value={korapayEmail}
+                onChange={(event) => setKorapayEmail(event.target.value)}
+              />
+            </div>
+          )}
           <div className="checkout-info">
             <ShieldCheck size={19} />
             <span>
-              {BRAND_NAME} never collects your food or delivery money. Registered couriers receive
-              an instant SMS dispatch alert as soon as your order is placed.
+              {isInstantMomoVendor
+                ? `${vendorName} accepts instant MoMo transfers directly. After placing your order, send ${money(subtotal)} to their MoMo number and mark it paid — the kitchen confirms receipt and starts preparing.`
+                : `${BRAND_NAME} verifies KoraPay food payments automatically before alerting ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
             </span>
           </div>
         </section>
@@ -621,10 +880,19 @@ function Checkout() {
         </section>
 
         <div className="preview-alert">
-          <strong>Instant courier SMS dispatch.</strong>
+          <strong>
+            {mode === "momo"
+              ? isInstantMomoVendor
+                ? "Instant MoMo directly to the kitchen."
+                : "Verified checkout & smart dispatch."
+              : "Direct kitchen confirmation."}
+          </strong>
           <p>
-            Confirming this order dispatches a live alert to registered couriers with your chosen{" "}
-            {deliveryType === "office" ? "office floor and contact number" : "handover point"}.
+            {mode === "momo"
+              ? isInstantMomoVendor
+                ? `We show ${vendorName}'s MoMo number right after you place your order. Send ${money(subtotal)} for food, tap “I have paid”, and the kitchen confirms receipt before cooking.`
+                : `We open KoraPay for the ${money(subtotal)} food subtotal only. Once payment is verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
+              : `Your order goes straight to ${vendorName}. Online couriers are alerted when the kitchen marks it ready, and you share your 4-digit PIN (or photo fallback) at ${deliveryType === "office" ? "your office" : "the handover point"}.`}
           </p>
         </div>
 
@@ -659,13 +927,19 @@ function Checkout() {
           }}
         >
           {mutation.isPending
-            ? "Placing order & alerting couriers…"
+            ? mode === "momo" && !isInstantMomoVendor
+              ? "Saving order & opening KoraPay…"
+              : "Placing order…"
             : maintenanceMode
               ? "Paused for maintenance"
               : !slotOpen
                 ? "Slot closed"
                 : isSignedIn
-                  ? "Place lunch order"
+                  ? mode === "momo"
+                    ? isInstantMomoVendor
+                      ? `Place order & pay ${money(subtotal)} via MoMo`
+                      : `Continue to KoraPay · ${money(subtotal)}`
+                    : "Place cash order"
                   : isWrongRole
                     ? "Switch to Customer account to order"
                     : "Sign in to place lunch order"}

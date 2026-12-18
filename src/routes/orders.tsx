@@ -10,15 +10,23 @@ import {
   MessageCircle,
   RotateCcw,
   Bike,
+  CreditCard,
+  Smartphone,
+  Copy,
+  CheckCircle2,
+  Utensils,
 } from "lucide-react";
-import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
+import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
+import { money } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import {
+  beginCustomerOrderKorapayFn,
   cancelCustomerConnectedOrderFn,
   getMyConnectedOrdersFn,
-  rateCustomerConnectedOrderFn,
+  getPublicOpsConfigFn,
   rateOrderCourierFn,
+  rateOrderVendorFn,
   submitCustomerMomoReferenceFn,
 } from "@/lib/ops.functions";
 import {
@@ -59,8 +67,12 @@ function Orders() {
   const isWrongRole = Boolean(account && account.role !== "customer");
   const queryClient = useQueryClient();
 
-  const [rating, setRating] = useState<Record<string, number>>({});
-  const [commentDraft, setCommentDraft] = useState<Record<string, string>>({});
+  const [vendorRatingDraft, setVendorRatingDraft] = useState<Record<string, number>>({});
+  const [vendorCommentDraft, setVendorCommentDraft] = useState<Record<string, string>>({});
+  const [dishRatingDraft, setDishRatingDraft] = useState<Record<string, Record<string, number>>>(
+    {},
+  );
+  const [submittingVendorRatingId, setSubmittingVendorRatingId] = useState<string | null>(null);
   const [courierRatingDraft, setCourierRatingDraft] = useState<Record<string, number>>({});
   const [courierCommentDraft, setCourierCommentDraft] = useState<Record<string, string>>({});
   const [submittingCourierRatingId, setSubmittingCourierRatingId] = useState<string | null>(null);
@@ -68,6 +80,7 @@ function Orders() {
   const [searchQuery, setSearchQuery] = useState(routeSearch.q ?? "");
   const [selectedOrderNumber, setSelectedOrderNumber] = useState<string>(routeSearch.order ?? "");
   const [momoReferenceDrafts, setMomoReferenceDrafts] = useState<Record<string, string>>({});
+  const [korapayEmailDrafts, setKorapayEmailDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (routeSearch.order) setSelectedOrderNumber(routeSearch.order);
@@ -78,6 +91,11 @@ function Orders() {
   }, [routeSearch.q]);
 
   const { data: catalog } = useQuery(catalogOptions);
+  const { data: publicOps } = useQuery({
+    queryKey: ["public-ops-config"],
+    queryFn: () => getPublicOpsConfigFn(),
+    staleTime: 15_000,
+  });
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: isCustomerSession,
@@ -121,6 +139,10 @@ function Orders() {
         foodTotalPesewas: o.food_total_pesewas,
         deliveryFeePesewas: connected?.deliveryFeePesewas ?? o.delivery_fee_pesewas,
         paymentMode: o.payment_mode,
+        paymentProvider: connected?.paymentProvider,
+        momoConfirmed: connected?.momoConfirmed,
+        korapayReference: connected?.korapayReference,
+        korapayPaidAt: connected?.korapayPaidAt,
         momoPaymentReference: connected?.momoPaymentReference,
         notes: o.notes,
         dropPoint: connected?.dropPoint || o.drop_point || PILOT_SITE,
@@ -137,8 +159,14 @@ function Orders() {
         assignedCourierPhotoUrl: connected?.assignedCourierPhotoUrl,
         assignedCourierRating: connected?.assignedCourierRating,
         assignedCourierRatingCount: connected?.assignedCourierRatingCount,
+        deliveryProofMethod: connected?.deliveryProofMethod,
+        deliveryProofPhotoUrl: connected?.deliveryProofPhotoUrl,
+        deliveryProofNote: connected?.deliveryProofNote,
         courierRating: connected?.courierRating,
         courierRatingComment: connected?.courierRatingComment,
+        vendorRating: connected?.vendorRating,
+        vendorRatingComment: connected?.vendorRatingComment,
+        dishRatings: connected?.dishRatings,
       });
     }
 
@@ -154,6 +182,10 @@ function Orders() {
           foodTotalPesewas: co.foodTotalPesewas,
           deliveryFeePesewas: co.deliveryFeePesewas,
           paymentMode: co.paymentMode,
+          paymentProvider: co.paymentProvider,
+          momoConfirmed: co.momoConfirmed,
+          korapayReference: co.korapayReference,
+          korapayPaidAt: co.korapayPaidAt,
           momoPaymentReference: co.momoPaymentReference,
           notes: co.notes,
           dropPoint: co.dropPoint || PILOT_SITE,
@@ -170,8 +202,14 @@ function Orders() {
           assignedCourierPhotoUrl: co.assignedCourierPhotoUrl,
           assignedCourierRating: co.assignedCourierRating,
           assignedCourierRatingCount: co.assignedCourierRatingCount,
+          deliveryProofMethod: co.deliveryProofMethod,
+          deliveryProofPhotoUrl: co.deliveryProofPhotoUrl,
+          deliveryProofNote: co.deliveryProofNote,
           courierRating: co.courierRating,
           courierRatingComment: co.courierRatingComment,
+          vendorRating: co.vendorRating,
+          vendorRatingComment: co.vendorRatingComment,
+          dishRatings: co.dishRatings,
         });
       }
     }
@@ -223,6 +261,10 @@ function Orders() {
       o.courierRating == null,
   );
   const promptCourierOrder = unratedCourierOrders[0] ?? null;
+  const unratedVendorOrders = mergedOrders.filter(
+    (o) => o.status === "delivered" && o.vendorRating == null,
+  );
+  const promptVendorOrder = !promptCourierOrder ? (unratedVendorOrders[0] ?? null) : null;
 
   const focusedOrder = selectedOrderNumber
     ? (visibleOrders.find((o) => o.orderNumber === selectedOrderNumber) ??
@@ -233,9 +275,6 @@ function Orders() {
   const focusedConnected = focusedOrder
     ? connectedByNumber.get(focusedOrder.orderNumber)
     : undefined;
-  const focusedRating = focusedOrder
-    ? (rating[focusedOrder.id] ?? focusedConnected?.customerRating ?? 0)
-    : 0;
 
   const toggleSelectOrder = (orderNumber: string) => {
     setSelectedOrderNumber((prev) => (prev === orderNumber ? "" : orderNumber));
@@ -272,19 +311,77 @@ function Orders() {
       setSubmittingCourierRatingId(null);
     }
   };
+  const submitVendorRating = async (order: TrackingOrderView) => {
+    const stars = vendorRatingDraft[order.id] ?? 0;
+    if (stars < 1 || stars > 5) {
+      toast.error("Select a kitchen rating from 1 to 5 stars first.");
+      return;
+    }
+    const connected = connectedByNumber.get(order.orderNumber);
+    const comment = (vendorCommentDraft[order.id] ?? "").trim();
+    const draftDishes = dishRatingDraft[order.id] ?? {};
+    const dishRatings = Object.entries(draftDishes)
+      .filter(([, score]) => Number.isInteger(score) && score >= 1 && score <= 5)
+      .map(([menuItemId, score]) => ({ menuItemId, rating: score }));
+    setSubmittingVendorRatingId(order.id);
+    try {
+      await rateOrderVendorFn({
+        data: {
+          orderId: connected?.id ?? order.id,
+          orderNumber: order.orderNumber,
+          rating: stars,
+          ...(comment ? { comment } : {}),
+          ...(dishRatings.length > 0 ? { dishRatings } : {}),
+        },
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+      ]);
+      toast.success(`Thanks — ${stars}-star kitchen rating saved.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save kitchen rating.");
+    } finally {
+      setSubmittingVendorRatingId(null);
+    }
+  };
+
+  const payKorapayMutation = useMutation({
+    mutationFn: async (input: { orderId: string; customerEmail?: string }) => {
+      const resolvedEmail = (input.customerEmail || account?.email || user?.email || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+        throw new Error("Enter a valid receipt email address to pay via KoraPay.");
+      }
+      return beginCustomerOrderKorapayFn({
+        data: { orderId: input.orderId, customerEmail: resolvedEmail },
+      });
+    },
+    onSuccess: (checkout) => {
+      toast.success("Redirecting to KoraPay checkout…");
+      window.location.assign(checkout.checkoutUrl);
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "Could not start KoraPay checkout."),
+  });
+
   const momoReferenceMutation = useMutation({
-    mutationFn: (input: { orderId: string; reference: string }) =>
+    mutationFn: (input: { orderId: string; reference?: string }) =>
       submitCustomerMomoReferenceFn({ data: input }),
     onSuccess: async ({ orderId, reference }) => {
-      setMomoReferenceDrafts((drafts) => ({ ...drafts, [orderId]: reference }));
+      if (reference) {
+        setMomoReferenceDrafts((drafts) => ({ ...drafts, [orderId]: reference }));
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
         queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
       ]);
-      toast.success("Payment reference sent to the vendor for confirmation.");
+      toast.success("Marked as paid. The vendor will confirm receipt and process your order.");
     },
     onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not submit payment reference."),
+      toast.error(error instanceof Error ? error.message : "Could not mark order as paid."),
   });
 
   return (
@@ -482,6 +579,119 @@ function Orders() {
             </section>
           )}
 
+          {/* Inline prompt for unrated kitchen/meal once courier rating is done */}
+          {promptVendorOrder && (
+            <section className="cg-rate-prompt" aria-label="Rate your recent kitchen">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="cg-details-icon" aria-hidden="true">
+                    <Utensils size={18} />
+                  </span>
+                  <div className="min-w-0">
+                    <strong className="block text-sm">
+                      How was your meal from {promptVendorOrder.vendorName}?
+                    </strong>
+                    <span className="block text-xs text-muted-foreground truncate">
+                      Order #{promptVendorOrder.orderNumber} · Rate the kitchen &amp; dishes
+                    </span>
+                  </div>
+                </div>
+                {unratedVendorOrders.length > 1 && (
+                  <span className="subtle-tag tabular-nums">
+                    +{unratedVendorOrders.length - 1} more to rate
+                  </span>
+                )}
+              </div>
+              <div className="cg-rate-prompt-controls">
+                <div className="rating-row" aria-label="Rate the kitchen from 1 to 5 stars">
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const selectedStars = vendorRatingDraft[promptVendorOrder.id] ?? 0;
+                    return (
+                      <button
+                        key={star}
+                        type="button"
+                        className={star <= selectedStars ? "selected" : ""}
+                        aria-label={`Rate kitchen ${star} out of 5 stars`}
+                        onClick={() =>
+                          setVendorRatingDraft((prev) => ({
+                            ...prev,
+                            [promptVendorOrder.id]: star,
+                          }))
+                        }
+                      >
+                        <Star size={19} fill={star <= selectedStars ? "currentColor" : "none"} />
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  className="auth-text-input flex-1 min-w-[180px]"
+                  aria-label="Optional kitchen review"
+                  placeholder="Optional review for other diners..."
+                  maxLength={280}
+                  value={vendorCommentDraft[promptVendorOrder.id] ?? ""}
+                  onChange={(e) =>
+                    setVendorCommentDraft((prev) => ({
+                      ...prev,
+                      [promptVendorOrder.id]: e.target.value,
+                    }))
+                  }
+                />
+                <button
+                  type="button"
+                  className="primary-button shrink-0"
+                  disabled={
+                    submittingVendorRatingId === promptVendorOrder.id ||
+                    (vendorRatingDraft[promptVendorOrder.id] ?? 0) < 1
+                  }
+                  onClick={() => void submitVendorRating(promptVendorOrder)}
+                >
+                  {submittingVendorRatingId === promptVendorOrder.id
+                    ? "Submitting..."
+                    : "Submit rating"}
+                </button>
+              </div>
+              {promptVendorOrder.items.length > 0 && (
+                <div className="mt-2.5 space-y-1.5 border-t border-border/70 pt-2.5">
+                  <span className="block text-[11px] font-semibold text-muted-foreground">
+                    Optional dish ratings
+                  </span>
+                  {Array.from(
+                    new Map(promptVendorOrder.items.map((item) => [item.id, item])).values(),
+                  ).map((item) => {
+                    const dishScore = dishRatingDraft[promptVendorOrder.id]?.[item.id] ?? 0;
+                    return (
+                      <div key={item.id} className="cg-dish-rate-row">
+                        <span className="truncate text-xs">{item.name}</span>
+                        <div className="rating-row compact" aria-label={`Rate ${item.name}`}>
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              className={star <= dishScore ? "selected" : ""}
+                              aria-label={`Rate ${item.name} ${star} out of 5 stars`}
+                              onClick={() =>
+                                setDishRatingDraft((prev) => ({
+                                  ...prev,
+                                  [promptVendorOrder.id]: {
+                                    ...(prev[promptVendorOrder.id] ?? {}),
+                                    [item.id]: star,
+                                  },
+                                }))
+                              }
+                            >
+                              <Star size={14} fill={star <= dishScore ? "currentColor" : "none"} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Clickable Active & Recent Deliveries (ABOVE tracking details) */}
           <section className="space-y-4">
             <div className="section-heading mb-1">
@@ -578,60 +788,146 @@ function Orders() {
                     <>
                       {focusedConnected?.paymentMode === "momo" &&
                         !focusedConnected.momoConfirmed &&
-                        !["cancelled", "delivered"].includes(focusedConnected.status) && (
+                        !["cancelled", "delivered"].includes(focusedConnected.status) &&
+                        (focusedConnected.paymentProvider === "korapay" ? (
                           <div className="cg-kv-card space-y-2">
                             <strong className="block text-xs">
-                              Confirm your direct MoMo payment
+                              Complete verified KoraPay food payment
                             </strong>
                             <p className="small">
-                              Send the food amount to the vendor, then submit the transaction
-                              reference. The vendor must still confirm receipt.
+                              Pay the food subtotal{" "}
+                              <span className="tabular-nums">
+                                {money(focusedConnected.foodTotalPesewas)}
+                              </span>{" "}
+                              via KoraPay (MoMo or card). The kitchen is alerted automatically once
+                              verified. Delivery stays cash to your courier.
                             </p>
-                            <input
-                              aria-label="MoMo transaction reference"
-                              placeholder="MoMo transaction reference"
-                              maxLength={80}
-                              value={
-                                momoReferenceDrafts[focusedConnected.id] ??
-                                focusedConnected.momoPaymentReference ??
-                                ""
-                              }
-                              onChange={(event) =>
-                                setMomoReferenceDrafts((drafts) => ({
-                                  ...drafts,
-                                  [focusedConnected.id]: event.target.value,
-                                }))
-                              }
-                            />
+                            {!account?.email && !user?.email && (
+                              <input
+                                type="email"
+                                aria-label="Receipt email for KoraPay"
+                                placeholder="Receipt email (e.g. you@example.com)"
+                                value={korapayEmailDrafts[focusedConnected.id] ?? ""}
+                                onChange={(event) =>
+                                  setKorapayEmailDrafts((drafts) => ({
+                                    ...drafts,
+                                    [focusedConnected.id]: event.target.value,
+                                  }))
+                                }
+                              />
+                            )}
                             <button
                               type="button"
-                              className="outline-button w-full"
-                              disabled={
-                                momoReferenceMutation.isPending ||
-                                !(
-                                  momoReferenceDrafts[focusedConnected.id] ??
-                                  focusedConnected.momoPaymentReference ??
-                                  ""
-                                ).trim()
-                              }
+                              className="primary-button w-full"
+                              disabled={payKorapayMutation.isPending}
                               onClick={() =>
-                                momoReferenceMutation.mutate({
+                                payKorapayMutation.mutate({
                                   orderId: focusedConnected.id,
-                                  reference:
-                                    momoReferenceDrafts[focusedConnected.id] ??
-                                    focusedConnected.momoPaymentReference ??
+                                  customerEmail:
+                                    korapayEmailDrafts[focusedConnected.id] ??
+                                    account?.email ??
+                                    user?.email ??
                                     "",
                                 })
                               }
                             >
-                              {momoReferenceMutation.isPending
-                                ? "Sending reference…"
-                                : focusedConnected.momoPaymentReference
-                                  ? "Update payment reference"
-                                  : "Submit payment reference"}
+                              <CreditCard size={15} />
+                              {payKorapayMutation.isPending
+                                ? "Opening KoraPay…"
+                                : `Pay ${money(focusedConnected.foodTotalPesewas)} with KoraPay`}
                             </button>
                           </div>
-                        )}
+                        ) : (
+                          (() => {
+                            const vendorInfo = publicOps?.extraVendors.find(
+                              (v) => v.id === focusedConnected.vendorId,
+                            );
+                            const vendorMomo =
+                              vendorInfo?.momoNumber ||
+                              getVendorMomoNumber(focusedConnected.vendorId);
+                            const alreadyMarked = Boolean(
+                              focusedConnected.customerMarkedPaidAt ||
+                                focusedConnected.momoPaymentReference,
+                            );
+                            return (
+                              <div className="cg-kv-card space-y-2">
+                                <strong className="flex items-center gap-1.5 text-xs">
+                                  <Smartphone size={14} />
+                                  {alreadyMarked
+                                    ? "Marked paid · awaiting vendor confirmation"
+                                    : "Send instant MoMo to the vendor"}
+                                </strong>
+                                <p className="small">
+                                  Send{" "}
+                                  <strong className="tabular-nums">
+                                    {money(focusedConnected.foodTotalPesewas)}
+                                  </strong>{" "}
+                                  to <strong>{vendorMomo || "vendor MoMo"}</strong>
+                                  {vendorInfo?.momoAccountName
+                                    ? ` (${vendorInfo.momoAccountName})`
+                                    : ""}
+                                  {alreadyMarked
+                                    ? ". The kitchen will confirm receipt and start preparing."
+                                    : ", then tap “I have paid” below."}
+                                </p>
+                                {vendorMomo && (
+                                  <button
+                                    type="button"
+                                    className="outline-button w-full"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(vendorMomo);
+                                        toast.success("Vendor MoMo number copied.");
+                                      } catch {
+                                        toast.info(`MoMo: ${vendorMomo}`);
+                                      }
+                                    }}
+                                  >
+                                    <Copy size={13} /> Copy {vendorMomo}
+                                  </button>
+                                )}
+                                <input
+                                  aria-label="Optional MoMo transaction reference"
+                                  placeholder="Optional MoMo transaction ID / reference"
+                                  maxLength={80}
+                                  value={
+                                    momoReferenceDrafts[focusedConnected.id] ??
+                                    focusedConnected.momoPaymentReference ??
+                                    ""
+                                  }
+                                  onChange={(event) =>
+                                    setMomoReferenceDrafts((drafts) => ({
+                                      ...drafts,
+                                      [focusedConnected.id]: event.target.value,
+                                    }))
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}
+                                  disabled={momoReferenceMutation.isPending}
+                                  onClick={() =>
+                                    momoReferenceMutation.mutate({
+                                      orderId: focusedConnected.id,
+                                      reference: (
+                                        momoReferenceDrafts[focusedConnected.id] ??
+                                        focusedConnected.momoPaymentReference ??
+                                        ""
+                                      ).trim() || undefined,
+                                    })
+                                  }
+                                >
+                                  <CheckCircle2 size={14} />
+                                  {momoReferenceMutation.isPending
+                                    ? "Saving…"
+                                    : alreadyMarked
+                                      ? "Update payment reference"
+                                      : "I have paid — mark as paid"}
+                                </button>
+                              </div>
+                            );
+                          })()
+                        ))}
                       {["preview", "placed", "awaiting_payment", "accepted"].includes(
                         focusedOrder.status,
                       ) && (
@@ -761,86 +1057,146 @@ function Orders() {
 
                       {focusedOrder.status === "delivered" && (
                         <div className="cg-kv-card space-y-2">
-                          <span className="block text-xs font-semibold">
-                            Rate your meal / order
-                          </span>
-                          <div className="rating-row" aria-label="Rate this order">
-                            {[1, 2, 3, 4, 5].map((star) => (
-                              <button
-                                type="button"
-                                key={star}
-                                className={star <= focusedRating ? "selected" : ""}
-                                onClick={async () => {
-                                  setRating((current) => ({ ...current, [focusedOrder.id]: star }));
-                                  try {
-                                    const ratingComment =
-                                      commentDraft[focusedOrder.id] ??
-                                      focusedConnected?.ratingComment;
-                                    await rateCustomerConnectedOrderFn({
-                                      data: {
-                                        orderId: focusedConnected?.id ?? focusedOrder.id,
-                                        orderNumber: focusedOrder.orderNumber,
-                                        rating: star,
-                                        ...(ratingComment !== undefined
-                                          ? { comment: ratingComment }
-                                          : {}),
-                                      },
-                                    });
-                                    await queryClient.invalidateQueries({
-                                      queryKey: ["connected-orders"],
-                                    });
-                                    toast.success(`Thanks — ${star}-star rating saved.`);
-                                  } catch {
-                                    toast.success(`Thanks — ${star}-star rating noted.`);
-                                  }
-                                }}
-                                aria-label={`${star} stars`}
-                              >
-                                <Star
-                                  size={19}
-                                  fill={star <= focusedRating ? "currentColor" : "none"}
-                                />
-                              </button>
-                            ))}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="block text-xs font-semibold">
+                              Rate kitchen &amp; dishes · {focusedOrder.vendorName}
+                            </span>
+                            {focusedOrder.vendorRating != null && (
+                              <span className="courier-rating-inline text-xs tabular-nums">
+                                <Star size={12} fill="currentColor" />
+                                {focusedOrder.vendorRating} / 5
+                              </span>
+                            )}
                           </div>
-                          {!focusedConnected?.ratingComment ? (
-                            <div className="ops-form mt-2">
-                              <input
-                                placeholder="Optional feedback for kitchen or courier..."
-                                value={commentDraft[focusedOrder.id] ?? ""}
-                                onChange={(e) =>
-                                  setCommentDraft((prev) => ({
-                                    ...prev,
-                                    [focusedOrder.id]: e.target.value,
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="outline-button shrink-0"
-                                onClick={async () => {
-                                  const stars = focusedRating || 5;
-                                  await rateCustomerConnectedOrderFn({
-                                    data: {
-                                      orderId: focusedConnected?.id ?? focusedOrder.id,
-                                      orderNumber: focusedOrder.orderNumber,
-                                      rating: stars,
-                                      comment: commentDraft[focusedOrder.id] ?? "",
-                                    },
-                                  });
-                                  await queryClient.invalidateQueries({
-                                    queryKey: ["connected-orders"],
-                                  });
-                                  toast.success("Feedback submitted.");
-                                }}
-                              >
-                                Save
-                              </button>
+                          {focusedOrder.vendorRating != null ? (
+                            <div className="space-y-1.5">
+                              <p className="small muted">
+                                You rated {focusedOrder.vendorName}{" "}
+                                <strong>{focusedOrder.vendorRating} star(s)</strong>.
+                                {focusedOrder.vendorRatingComment
+                                  ? ` “${focusedOrder.vendorRatingComment}”`
+                                  : ""}
+                              </p>
+                              {focusedOrder.dishRatings &&
+                                Object.keys(focusedOrder.dishRatings).length > 0 && (
+                                  <div className="space-y-1 pt-1">
+                                    {Array.from(
+                                      new Map(focusedOrder.items.map((i) => [i.id, i])).values(),
+                                    )
+                                      .filter((i) => focusedOrder.dishRatings?.[i.id] != null)
+                                      .map((item) => (
+                                        <div key={item.id} className="cg-dish-rate-row">
+                                          <span className="truncate text-xs text-muted-foreground">
+                                            {item.name}
+                                          </span>
+                                          <span className="courier-rating-inline text-[11px] tabular-nums">
+                                            <Star size={11} fill="currentColor" />
+                                            {focusedOrder.dishRatings?.[item.id]} / 5
+                                          </span>
+                                        </div>
+                                      ))}
+                                  </div>
+                                )}
                             </div>
                           ) : (
-                            <p className="small muted">
-                              Your feedback: “{focusedConnected.ratingComment}”
-                            </p>
+                            <>
+                              <div className="rating-row" aria-label="Rate this kitchen">
+                                {[1, 2, 3, 4, 5].map((star) => {
+                                  const draft = vendorRatingDraft[focusedOrder.id] ?? 0;
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={star}
+                                      className={star <= draft ? "selected" : ""}
+                                      onClick={() =>
+                                        setVendorRatingDraft((prev) => ({
+                                          ...prev,
+                                          [focusedOrder.id]: star,
+                                        }))
+                                      }
+                                      aria-label={`${star} kitchen stars`}
+                                    >
+                                      <Star
+                                        size={19}
+                                        fill={star <= draft ? "currentColor" : "none"}
+                                      />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {focusedOrder.items.length > 0 && (
+                                <div className="space-y-1.5 pt-1">
+                                  <span className="block text-[11px] font-semibold text-muted-foreground">
+                                    Optional: rate each dish
+                                  </span>
+                                  {Array.from(
+                                    new Map(focusedOrder.items.map((i) => [i.id, i])).values(),
+                                  ).map((item) => {
+                                    const dishScore =
+                                      dishRatingDraft[focusedOrder.id]?.[item.id] ?? 0;
+                                    return (
+                                      <div key={item.id} className="cg-dish-rate-row">
+                                        <span className="truncate text-xs">{item.name}</span>
+                                        <div
+                                          className="rating-row compact"
+                                          aria-label={`Rate ${item.name}`}
+                                        >
+                                          {[1, 2, 3, 4, 5].map((star) => (
+                                            <button
+                                              key={star}
+                                              type="button"
+                                              className={star <= dishScore ? "selected" : ""}
+                                              aria-label={`Rate ${item.name} ${star} stars`}
+                                              onClick={() =>
+                                                setDishRatingDraft((prev) => ({
+                                                  ...prev,
+                                                  [focusedOrder.id]: {
+                                                    ...(prev[focusedOrder.id] ?? {}),
+                                                    [item.id]: star,
+                                                  },
+                                                }))
+                                              }
+                                            >
+                                              <Star
+                                                size={14}
+                                                fill={star <= dishScore ? "currentColor" : "none"}
+                                              />
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              <div className="ops-form mt-2">
+                                <input
+                                  aria-label="Optional kitchen review"
+                                  placeholder="Share how the meal tasted..."
+                                  maxLength={280}
+                                  value={vendorCommentDraft[focusedOrder.id] ?? ""}
+                                  onChange={(e) =>
+                                    setVendorCommentDraft((prev) => ({
+                                      ...prev,
+                                      [focusedOrder.id]: e.target.value,
+                                    }))
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  className="outline-button shrink-0"
+                                  disabled={
+                                    submittingVendorRatingId === focusedOrder.id ||
+                                    (vendorRatingDraft[focusedOrder.id] ?? 0) < 1
+                                  }
+                                  onClick={() => void submitVendorRating(focusedOrder)}
+                                >
+                                  {submittingVendorRatingId === focusedOrder.id
+                                    ? "Saving..."
+                                    : "Submit"}
+                                </button>
+                              </div>
+                            </>
                           )}
                         </div>
                       )}

@@ -50,6 +50,73 @@ export type ConnectedOrderItem = {
   price_pesewas: number;
 };
 
+export type DeliveryProofMethod = "pin" | "photo";
+export type OrderPaymentProvider = "korapay" | "manual_momo" | "cash";
+export type VendorPayoutMode = "instant_momo" | "korapay_next_day";
+export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
+
+export type VendorWalletEntryType = "order_credit" | "payout_debit" | "payout_refund";
+
+export type VendorWalletEntry = {
+  id: string;
+  vendorId: string;
+  orderId?: string | null;
+  orderNumber: string;
+  payoutId?: string | null;
+  entryType: VendorWalletEntryType;
+  grossFoodPesewas: number;
+  commissionBps: number;
+  commissionPesewas: number;
+  netAmountPesewas: number;
+  platformFeePesewas: number;
+  settlesAt: string;
+  reference: string;
+  note: string;
+  createdAt: string;
+};
+
+export type VendorPayoutStatus = "requested" | "processing" | "paid" | "failed" | "cancelled";
+
+export type VendorPayoutRecord = {
+  id: string;
+  vendorId: string;
+  vendorName?: string;
+  reference: string;
+  providerReference: string;
+  amountPesewas: number;
+  platformTransferFeePesewas: number;
+  feeBorneBy: "platform";
+  destinationMomoNumber: string;
+  destinationMomoName: string;
+  destinationNetwork: MomoNetwork | "";
+  status: VendorPayoutStatus;
+  failureReason: string;
+  requestedAt: string;
+  processedAt?: string | null;
+  updatedAt: string;
+};
+
+export type VendorWalletSummaryView = {
+  availablePesewas: number;
+  pendingPesewas: number;
+  totalGrossFoodPesewas: number;
+  totalEarnedNetPesewas: number;
+  totalCommissionRetainedPesewas: number;
+  totalWithdrawnPesewas: number;
+  totalPlatformFeesPesewas: number;
+  nextSettlementAt: string | null;
+};
+
+export type AdminVendorWalletOverview = {
+  totalRetainedCommissionPesewas: number;
+  totalVendorNetCreditedPesewas: number;
+  totalPlatformTransferFeesPesewas: number;
+  netPlatformCommissionAfterFeesPesewas: number;
+  totalPaidOutPesewas: number;
+  pendingPayoutsCount: number;
+  pendingPayoutsPesewas: number;
+};
+
 export type ConnectedOrder = {
   id: string;
   orderNumber: string;
@@ -69,8 +136,16 @@ export type ConnectedOrder = {
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
   paymentMode: "momo" | "cash";
+  paymentProvider?: OrderPaymentProvider;
+  korapayReference?: string;
+  korapayPaidAt?: string;
   momoConfirmed: boolean;
   momoPaymentReference?: string;
+  customerMarkedPaidAt?: string;
+  commissionPesewas?: number;
+  vendorNetPesewas?: number;
+  commissionDeductedAtSource?: boolean;
+  settlesAt?: string;
   vendorCashSettled?: boolean;
   notes: string;
   handoverCode: string;
@@ -82,12 +157,19 @@ export type ConnectedOrder = {
   assignedCourierRating?: number | null;
   assignedCourierRatingCount?: number;
   failedHandoverAttempts: number;
+  deliveryProofMethod?: DeliveryProofMethod | null;
+  deliveryProofPhotoUrl?: string | null;
+  deliveryProofNote?: string;
   customerEmailRegistered?: boolean;
   customerRating?: number | null;
   ratingComment?: string;
   courierRating?: number | null;
   courierRatingComment?: string;
   courierRatedAt?: string;
+  vendorRating?: number | null;
+  vendorRatingComment?: string;
+  vendorRatedAt?: string;
+  dishRatings?: Record<string, number>;
   commissionBpsSnapshot?: number;
   createdAt: string;
   deliveredAt?: string;
@@ -160,6 +242,47 @@ export type CourierRatingRecord = {
   createdAt: string;
 };
 
+export type VendorRatingRecord = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  vendorId: string;
+  customerAccountId: string | null;
+  customerName: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+};
+
+export type DishRatingRecord = {
+  id: string;
+  orderId: string;
+  vendorId: string;
+  menuItemId: string;
+  menuItemName: string;
+  rating: number;
+  createdAt: string;
+};
+
+export type PublicVendorReview = {
+  id: string;
+  customerName: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+};
+
+export type VendorRatingSummary = {
+  average: number;
+  count: number;
+  recentReviews: PublicVendorReview[];
+};
+
+export type DishRatingSummary = {
+  average: number;
+  count: number;
+};
+
 export type RegisteredDispatchCourier = {
   id: string;
   fullName: string;
@@ -194,6 +317,9 @@ export type RegisteredVendorSummary = {
   ownerName: string;
   phone: string;
   momoNumber: string;
+  momoAccountName?: string;
+  momoNetwork?: MomoNetwork | "";
+  payoutMode: VendorPayoutMode;
   cuisine: string;
   shopAddress: string;
   shopLat: number | null;
@@ -202,6 +328,8 @@ export type RegisteredVendorSummary = {
   hygieneCertNumber: string;
   hygieneCertExpiry: string;
   commissionBps: number;
+  ratingAverage?: number | null;
+  ratingCount?: number;
   status: "active" | "paused" | "pending";
   source: "seed" | "signup";
 };
@@ -286,6 +414,9 @@ export type PublicOpsConfig = {
   handoverPoints: HandoverPoint[];
   pausedVendorIds: string[];
   extraVendors: RegisteredVendorSummary[];
+  vendorRatings?: Record<string, VendorRatingSummary>;
+  dishRatings?: Record<string, DishRatingSummary>;
+  korapayConfigured?: boolean;
   outsideBreakOrdersToday?: number;
   outsideBreakFeePesewas?: number;
 };
@@ -347,6 +478,8 @@ export type AdminDashboardData = {
   courierBondLedger: CourierBondEntry[];
   customers: RegisteredCustomerSummary[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
+  vendorPayouts?: VendorPayoutRecord[];
+  vendorWalletOverview?: AdminVendorWalletOverview;
   financialAdjustments: FinancialAdjustment[];
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;
@@ -391,5 +524,13 @@ export type VendorPortalData = {
   vendors: RegisteredVendorSummary[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
   commissionStatement?: VendorCommissionStatement;
+  payoutMode?: VendorPayoutMode;
+  walletSummary?: VendorWalletSummaryView;
+  walletEntries?: VendorWalletEntry[];
+  payouts?: VendorPayoutRecord[];
+  korapayConfigured?: boolean;
+  ratingAverage?: number | null;
+  ratingCount?: number;
+  recentReviews?: PublicVendorReview[];
   orders: ConnectedOrder[];
 };

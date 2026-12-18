@@ -107,7 +107,7 @@ const VENDOR_NAV_ITEMS: Array<{
 }> = [
   { key: "orders", label: "Batch orders", shortLabel: "Orders", icon: ClipboardList },
   { key: "menu", label: "Menu & parity", shortLabel: "Menu", icon: UtensilsCrossed },
-  { key: "statements", label: "Commission statements", shortLabel: "Billing", icon: ReceiptText },
+  { key: "statements", label: "Payouts & billing", shortLabel: "Payouts", icon: ReceiptText },
   { key: "profile", label: "Shop profile & location", shortLabel: "Shop", icon: Store },
 ];
 

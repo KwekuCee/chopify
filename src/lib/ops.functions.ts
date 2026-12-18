@@ -5,9 +5,11 @@ import type { VendorMenuMode, WeekdayKey } from "./catalog";
 import type {
   ConnectedOrderStatus,
   FinancialAdjustment,
+  MomoNetwork,
   OpsSettings,
   SupportTicketStatus,
   VendorBillingSettlement,
+  VendorPayoutMode,
 } from "./ops-types";
 
 function extractBearerToken(): string | null {
@@ -33,6 +35,7 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       vendorId: string;
       items: Array<{ id: string; name?: string; quantity: number; price_pesewas?: number }>;
       paymentMode: "momo" | "cash";
+      paymentProvider?: "korapay" | "manual_momo" | "cash";
       notes: string;
       deliveryType: "handover_point" | "office";
       handoverPointId?: string | null;
@@ -80,8 +83,30 @@ export const rateOrderCourierFn = createServerFn({ method: "POST" })
     return rateOrderCourier(extractBearerToken(), data);
   });
 
+export const rateOrderVendorFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      orderId?: string;
+      orderNumber?: string;
+      rating: number;
+      comment?: string;
+      dishRatings?: Array<{ menuItemId: string; rating: number }>;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { rateOrderVendor } = await import("./ops.server");
+    return rateOrderVendor(extractBearerToken(), data);
+  });
+
+export const beginCustomerOrderKorapayFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; customerEmail?: string }) => data)
+  .handler(async ({ data }) => {
+    const { beginCustomerOrderKorapay } = await import("./ops.server");
+    return beginCustomerOrderKorapay(extractBearerToken(), data);
+  });
+
 export const submitCustomerMomoReferenceFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { orderId: string; reference: string }) => data)
+  .inputValidator((data: { orderId: string; reference?: string }) => data)
   .handler(async ({ data }) => {
     const { submitCustomerMomoReference } = await import("./ops.server");
     return submitCustomerMomoReference(extractBearerToken(), data);
@@ -121,10 +146,26 @@ export const verifyCourierHandoverFn = createServerFn({ method: "POST" })
   });
 
 export const markCourierOrderDeliveredFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { orderId: string }) => data)
+  .inputValidator(
+    (data: {
+      orderId: string;
+      code?: string;
+      deliveryProofPhotoUrl?: string;
+      deliveryProofNote?: string;
+    }) => data,
+  )
   .handler(async ({ data }) => {
     const { markCourierOrderDelivered } = await import("./ops.server");
     return markCourierOrderDelivered(extractBearerToken(), data);
+  });
+
+export const uploadDeliveryProofPhotoFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { orderId: string; fileName: string; contentType: string; base64Data: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { uploadDeliveryProofPhoto } = await import("./ops.server");
+    return uploadDeliveryProofPhoto(extractBearerToken(), data);
   });
 
 export const uploadCourierProfilePhotoFn = createServerFn({ method: "POST" })
@@ -202,6 +243,25 @@ export const beginVendorCommissionPaymentFn = createServerFn({ method: "POST" })
     return beginVendorCommissionPayment(extractBearerToken());
   },
 );
+
+export const updateVendorPayoutModeFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { vendorId: string; payoutMode: VendorPayoutMode; momoNetwork?: MomoNetwork | "" }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { updateVendorPayoutMode } = await import("./ops.server");
+    return updateVendorPayoutMode(extractBearerToken(), data);
+  });
+
+export const requestVendorPayoutFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { vendorId: string; amountPesewas?: number; momoNetwork: MomoNetwork }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { requestVendorPayout } = await import("./ops.server");
+    return requestVendorPayout(extractBearerToken(), data);
+  });
 
 export const updateVendorConnectedOrderFn = createServerFn({ method: "POST" })
   .inputValidator(
@@ -384,6 +444,21 @@ export const updateVendorSettlementFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { updateVendorSettlement } = await import("./ops.server");
     return updateVendorSettlement(extractBearerToken(), data);
+  });
+
+export const resolveAdminVendorPayoutFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      payoutId: string;
+      action: "mark_paid" | "reject";
+      providerReference?: string;
+      transferFeePesewas?: number;
+      reason?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { resolveAdminVendorPayout } = await import("./ops.server");
+    return resolveAdminVendorPayout(extractBearerToken(), data);
   });
 
 export const addFinancialAdjustmentFn = createServerFn({ method: "POST" })

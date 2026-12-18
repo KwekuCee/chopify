@@ -495,9 +495,9 @@ function Home() {
                       <div className="vendor-info">
                         <div className="vendor-name">
                           <h3>{v.name}</h3>
-                          <span className="rating">
-                            <Star size={13} fill="currentColor" />
-                            {v.rating}
+                          <span className="rating tabular-nums">
+                            <Star size={13} fill={v.review_count > 0 ? "currentColor" : "none"} />
+                            {v.review_count > 0 ? Number(v.rating).toFixed(1) : "New"}
                           </span>
                         </div>
                         <p>

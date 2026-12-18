@@ -21,6 +21,7 @@ import {
   getSyncedCatalog,
   manageCourierSecurity,
   markCourierOrderDelivered,
+  notifyVendorAfterKorapayOrderPaid,
   placeConnectedOrderAndNotify,
   setCourierOnlineStatus,
   submitCourierIdentityVerification,
@@ -343,6 +344,7 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
       deliveryType: "office",
       officeAddress: "Job 600, 4th Floor",
     });
+    await notifyVendorAfterKorapayOrderPaid(officeOrder.order.id, `KPY-OFF-${suffix}`);
     await updateVendorConnectedOrder(vendorSession.token, {
       orderId: officeOrder.order.id,
       status: "ready",
@@ -482,11 +484,13 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     expect(trackedOrder?.status).toBe("picked_up");
     expect(trackedOrder?.assignedCourierPhotoUrl).toBe(uploadedPhoto.photoUrl);
 
-    // Courier taps "Delivered"
+    // Courier taps "Delivered" with customer's 4-digit PIN
     const delivered = await markCourierOrderDelivered(courierTempA.token, {
       orderId: placed.order.id,
+      code: placed.order.handoverCode,
     });
     expect(delivered.order.status).toBe("delivered");
+    expect(delivered.order.deliveryProofMethod).toBe("pin");
   });
 
   it("charges GH¢5.00 for 12–1 PM break orders and recalculates pooled outside-break fees (8 -> 7 -> 6 GHS)", async () => {

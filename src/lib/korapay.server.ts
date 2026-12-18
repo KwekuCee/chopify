@@ -1,7 +1,19 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { resolveSupabaseAdminEnv } from "./supabase-admin.server";
+import { hasSupabaseAdminConfig, resolveSupabaseAdminEnv } from "./supabase-admin.server";
 
-export type KorapayPaymentPurpose = "vendor_commission" | "courier_bond" | "courier_credit_topup";
+export type KorapayPaymentPurpose =
+  "vendor_commission" | "courier_bond" | "courier_credit_topup" | "customer_order";
+
+export function isKorapayConfigured(): boolean {
+  return Boolean(process.env["KORAPAY_SECRET_KEY"]?.trim()) && hasSupabaseAdminConfig();
+}
+
+export function isKorapayAutoPayoutsEnabled(): boolean {
+  return (
+    isKorapayConfigured() &&
+    process.env["KORAPAY_PAYOUTS_ENABLED"]?.trim().toLowerCase() === "true"
+  );
+}
 
 type CheckoutInput = {
   accountId: string;
@@ -9,9 +21,12 @@ type CheckoutInput = {
   customerEmail: string;
   customerName: string;
   purpose: KorapayPaymentPurpose;
-  returnPath: "/vendor" | "/courier";
+  returnPath: string;
   vendorId?: string;
   periodStart?: string;
+  orderId?: string;
+  narration?: string;
+  channels?: Array<"mobile_money" | "card">;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,7 +80,7 @@ async function callPaymentRpc<T>(name: string, args: Record<string, unknown>): P
       (lowerMessage.includes("function public.") && lowerMessage.includes("does not exist"))
     ) {
       throw new Error(
-        "KoraPay payment procedures are missing. Apply supabase/korapay-payments-upgrade.sql in the Supabase SQL Editor.",
+        "KoraPay payment procedures are missing. Apply supabase/korapay-payments-upgrade.sql and supabase/trust-korapay-ratings-upgrade-v5.sql in the Supabase SQL Editor.",
       );
     }
     throw new Error(message);
@@ -135,15 +150,32 @@ export async function createKorapayCheckout(input: CheckoutInput): Promise<{
 
   const secretKey = getKorapaySecretKey();
   const appUrl = getPublicAppUrl();
+  const returnPath = input.returnPath.trim();
+  if (!returnPath.startsWith("/") || returnPath.startsWith("//")) {
+    throw new Error("Invalid KoraPay return path.");
+  }
   const reference = `CHOP${randomUUID().replace(/-/g, "").toUpperCase()}`;
-  await callPaymentRpc("chopgate_create_korapay_payment_intent", {
+  const intentArgs: Record<string, unknown> = {
     p_reference: reference,
     p_account_id: input.accountId,
     p_purpose: input.purpose,
     p_amount_pesewas: amountPesewas,
     p_vendor_id: input.vendorId ?? null,
     p_period_start: input.periodStart ?? null,
-  });
+  };
+  if (input.purpose === "customer_order") {
+    intentArgs["p_order_id"] = input.orderId ?? null;
+  }
+  await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+
+  const defaultNarration =
+    input.purpose === "vendor_commission"
+      ? "Weekly Chopify vendor commission"
+      : input.purpose === "courier_bond"
+        ? "Refundable Chopify courier security bond"
+        : input.purpose === "customer_order"
+          ? "Chopify customer lunch order"
+          : "Chopify courier credit top-up";
 
   const response = await fetch("https://api.korapay.com/merchant/api/v1/charges/initialize", {
     method: "POST",
@@ -155,15 +187,10 @@ export async function createKorapayCheckout(input: CheckoutInput): Promise<{
       amount: Number((amountPesewas / 100).toFixed(2)),
       currency: "GHS",
       reference,
-      redirect_url: `${appUrl}${input.returnPath}`,
+      redirect_url: `${appUrl}${returnPath}`,
       notification_url: `${appUrl}/api/korapay/webhook`,
-      narration:
-        input.purpose === "vendor_commission"
-          ? "Weekly Chopify vendor commission"
-          : input.purpose === "courier_bond"
-            ? "Refundable Chopify courier security bond"
-            : "Chopify courier credit top-up",
-      channels: ["mobile_money"],
+      narration: (input.narration?.trim() || defaultNarration).slice(0, 120),
+      channels: input.channels && input.channels.length > 0 ? input.channels : ["mobile_money"],
       merchant_bears_cost: true,
       customer: {
         email: customerEmail,
@@ -346,5 +373,155 @@ export async function getKorapayPaymentStatus(
   return callPaymentRpc("chopgate_get_korapay_payment_status", {
     p_account_id: accountId,
     p_reference: reference,
+  });
+}
+
+const KORAPAY_GHANA_MOMO_OPERATOR: Record<"mtn" | "telecel" | "airteltigo", string> = {
+  mtn: "mtn-gh",
+  telecel: "vod-gh",
+  airteltigo: "tgo-gh",
+};
+
+export async function disburseKorapayMobileMoney(input: {
+  reference: string;
+  amountPesewas: number;
+  mobileNumber: string;
+  network: "mtn" | "telecel" | "airteltigo";
+  customerName: string;
+  customerEmail: string;
+  narration: string;
+}): Promise<{
+  ok: true;
+  providerReference: string;
+  status: string;
+} | {
+  ok: false;
+  permanentFailure: boolean;
+  message: string;
+}> {
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+    return { ok: false, permanentFailure: true, message: "Invalid payout amount." };
+  }
+  const secretKey = getKorapaySecretKey();
+  const operator = KORAPAY_GHANA_MOMO_OPERATOR[input.network];
+  const response = await fetch("https://api.korapay.com/merchant/api/v1/transactions/disburse", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      reference: input.reference,
+      destination: {
+        type: "mobile_money",
+        amount: (amountPesewas / 100).toFixed(2),
+        currency: "GHS",
+        narration: input.narration.slice(0, 120),
+        mobile_money: {
+          operator,
+          mobile_number: input.mobileNumber,
+        },
+        customer: {
+          name: input.customerName.trim() || "Chopify Vendor",
+          email: input.customerEmail.trim().toLowerCase() || "payouts@chopify.shop",
+        },
+      },
+    }),
+  });
+  const responseText = await response.text();
+  let parsed: unknown = null;
+  try {
+    parsed = responseText ? (JSON.parse(responseText) as unknown) : null;
+  } catch {
+    return {
+      ok: false,
+      permanentFailure: false,
+      message: "KoraPay returned an unreadable disbursement response; payout left pending review.",
+    };
+  }
+  const record = isRecord(parsed) ? parsed : null;
+  const accepted =
+    record !== null && (record["status"] === true || record["status"] === "true");
+  if (!response.ok || !accepted) {
+    const message =
+      record && typeof record["message"] === "string"
+        ? record["message"]
+        : `KoraPay disbursement failed with status ${response.status}.`;
+    return {
+      ok: false,
+      permanentFailure: response.status >= 400 && response.status < 500 && record?.["status"] === false,
+      message,
+    };
+  }
+  const data = isRecord(record["data"]) ? record["data"] : null;
+  const providerReference =
+    typeof data?.["reference"] === "string" ? data["reference"] : input.reference;
+  const status = typeof data?.["status"] === "string" ? data["status"].toLowerCase() : "processing";
+  return { ok: true, providerReference, status };
+}
+
+export async function applyKorapayTransferWebhook(input: {
+  event: string;
+  data: Record<string, unknown>;
+}): Promise<unknown> {
+  const reference =
+    typeof input.data["reference"] === "string"
+      ? input.data["reference"]
+      : typeof input.data["payment_reference"] === "string"
+        ? input.data["payment_reference"]
+        : "";
+  const providerReference =
+    typeof input.data["transaction_reference"] === "string"
+      ? input.data["transaction_reference"]
+      : reference;
+  if (!reference) throw new Error("KoraPay transfer webhook is missing a reference.");
+  const status = typeof input.data["status"] === "string" ? input.data["status"].toLowerCase() : "";
+  const rawFee = Number(input.data["fee"]);
+  const feePesewas = Number.isFinite(rawFee) && rawFee > 0 ? Math.round(rawFee * 100) : 0;
+  const reason = typeof input.data["message"] === "string" ? input.data["message"] : "";
+  return callPaymentRpc("chopgate_process_korapay_transfer_webhook", {
+    p_reference: reference,
+    p_provider_reference: providerReference,
+    p_event: input.event,
+    p_data_status: status,
+    p_fee_pesewas: feePesewas,
+    p_reason: reason,
+  });
+}
+
+export async function requestVendorPayoutRpc(input: {
+  payoutId: string;
+  vendorId: string;
+  reference: string;
+  amountPesewas: number;
+  momoNumber: string;
+  momoName: string;
+  network: "" | "mtn" | "telecel" | "airteltigo";
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_request_vendor_payout", {
+    p_payout_id: input.payoutId,
+    p_vendor_id: input.vendorId,
+    p_reference: input.reference,
+    p_amount_pesewas: input.amountPesewas,
+    p_momo_number: input.momoNumber,
+    p_momo_name: input.momoName,
+    p_network: input.network,
+  });
+}
+
+export async function resolveVendorPayoutRpc(input: {
+  payoutId: string;
+  nextStatus: "processing" | "paid" | "failed" | "cancelled";
+  providerReference?: string;
+  transferFeePesewas?: number;
+  reason?: string;
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_resolve_vendor_payout", {
+    p_payout_id: input.payoutId,
+    p_next_status: input.nextStatus,
+    p_provider_reference: input.providerReference ?? "",
+    p_transfer_fee_pesewas: Math.max(0, Math.round(input.transferFeePesewas ?? 0)),
+    p_reason: input.reason ?? "",
   });
 }

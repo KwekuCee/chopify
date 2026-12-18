@@ -2,10 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   aggregateCourierRating,
+  aggregateDishRatings,
+  aggregateVendorRating,
+  computeKorapayVendorSplit,
+  computeNextDaySettlementIso,
   deductBondServiceCharge,
+  DELIVERY_PROOF_MAX_DATA_URL_CHARS,
   grossCourierDeliveryEarnings,
   isCourierBondEligible,
   isCourierEligibleForDispatchAlert,
+  isOrderCommissionDeductedAtSource,
+  isSafeDeliveryProofUrl,
+  normalizeMomoNetwork,
+  normalizeVendorPayoutMode,
+  resolveKorapayOrderCharge,
+  summarizeVendorWallet,
+  validateDeliveryProof,
 } from "../lib/money";
 
 test("isCourierBondEligible keeps courier active down to serviceChargePesewas", () => {
@@ -94,4 +106,233 @@ test("aggregateCourierRating rounds to 1 decimal and ignores out-of-range or oth
     ),
     { average: 4.3, count: 3 },
   );
+});
+
+test("isSafeDeliveryProofUrl allows https and bounded raster data URLs only", () => {
+  assert.equal(isSafeDeliveryProofUrl("https://cdn.example.com/proof.webp"), true);
+  assert.equal(isSafeDeliveryProofUrl("data:image/webp;base64,UklGRh4AAABXRUJQVlA4"), true);
+  assert.equal(isSafeDeliveryProofUrl("data:image/png;base64,iVBORw0KGgo="), true);
+  assert.equal(isSafeDeliveryProofUrl("data:image/svg+xml;base64,PHN2Zz4="), false);
+  assert.equal(isSafeDeliveryProofUrl("javascript:alert(1)"), false);
+  assert.equal(isSafeDeliveryProofUrl("http://insecure.example.com/a.jpg"), false);
+  assert.equal(isSafeDeliveryProofUrl(""), false);
+  assert.equal(
+    isSafeDeliveryProofUrl(
+      `data:image/webp;base64,${"A".repeat(DELIVERY_PROOF_MAX_DATA_URL_CHARS)}`,
+    ),
+    false,
+  );
+});
+
+test("validateDeliveryProof requires exact 4-digit PIN or safe fallback photo URL", () => {
+  assert.deepEqual(validateDeliveryProof({ expectedCode: "4821" }), {
+    ok: false,
+    reason: "missing",
+  });
+  assert.deepEqual(validateDeliveryProof({ expectedCode: "4821", code: "12" }), {
+    ok: false,
+    reason: "invalid_pin_format",
+  });
+  assert.deepEqual(validateDeliveryProof({ expectedCode: "4821", code: "9999" }), {
+    ok: false,
+    reason: "wrong_pin",
+  });
+  assert.deepEqual(validateDeliveryProof({ expectedCode: "4821", code: " 48-21 " }), {
+    ok: true,
+    method: "pin",
+    cleanCode: "4821",
+  });
+  assert.deepEqual(
+    validateDeliveryProof({ expectedCode: "4821", photoUrl: "javascript:void(0)" }),
+    { ok: false, reason: "invalid_photo" },
+  );
+  assert.deepEqual(
+    validateDeliveryProof({
+      expectedCode: "4821",
+      photoUrl: "https://storage.supabase.co/delivery-proofs/order-1.webp",
+    }),
+    {
+      ok: true,
+      method: "photo",
+      photoUrl: "https://storage.supabase.co/delivery-proofs/order-1.webp",
+    },
+  );
+});
+
+test("resolveKorapayOrderCharge collects food subtotal only and leaves delivery cash to courier", () => {
+  assert.deepEqual(
+    resolveKorapayOrderCharge({
+      foodTotalPesewas: 4500,
+      deliveryFeePesewas: 500,
+      paymentMode: "momo",
+      paymentProvider: "korapay",
+      momoConfirmed: false,
+      status: "awaiting_payment",
+    }),
+    { payable: true, chargePesewas: 4500, cashDueToCourierPesewas: 500 },
+  );
+  assert.equal(
+    resolveKorapayOrderCharge({
+      foodTotalPesewas: 4500,
+      deliveryFeePesewas: 500,
+      paymentMode: "cash",
+      momoConfirmed: true,
+      status: "placed",
+    }).payable,
+    false,
+  );
+  assert.equal(
+    resolveKorapayOrderCharge({
+      foodTotalPesewas: 4500,
+      deliveryFeePesewas: 500,
+      paymentMode: "momo",
+      paymentProvider: "korapay",
+      momoConfirmed: true,
+      status: "placed",
+    }).payable,
+    false,
+  );
+  assert.equal(
+    resolveKorapayOrderCharge({
+      foodTotalPesewas: 4500,
+      deliveryFeePesewas: 500,
+      paymentMode: "momo",
+      paymentProvider: "korapay",
+      momoConfirmed: false,
+      status: "cancelled",
+    }).payable,
+    false,
+  );
+});
+
+test("aggregateVendorRating and aggregateDishRatings compute 1-decimal averages", () => {
+  assert.deepEqual(aggregateVendorRating([], "v1"), { average: null, count: 0 });
+  assert.deepEqual(
+    aggregateVendorRating(
+      [
+        { vendorId: "v1", rating: 5 },
+        { vendorId: "v1", rating: 4 },
+        { vendorId: "v1", rating: 6 },
+        { vendorId: "v2", rating: 2 },
+      ],
+      "v1",
+    ),
+    { average: 4.5, count: 2 },
+  );
+  assert.deepEqual(
+    aggregateDishRatings([
+      { menuItemId: "d1", rating: 5 },
+      { menuItemId: "d1", rating: 4 },
+      { menuItemId: "d1", rating: 5 },
+      { menuItemId: "d2", rating: 3 },
+      { menuItemId: "d2", rating: -1 },
+    ]),
+    {
+      d1: { average: 4.7, count: 3 },
+      d2: { average: 3, count: 1 },
+    },
+  );
+});
+
+test("computeKorapayVendorSplit retains 10% or 8% and marks fees borne by platform", () => {
+  assert.deepEqual(computeKorapayVendorSplit(10_000, 1000), {
+    grossFoodPesewas: 10_000,
+    commissionBps: 1000,
+    commissionPesewas: 1000,
+    vendorNetPesewas: 9000,
+    feeBorneBy: "platform",
+  });
+  assert.deepEqual(computeKorapayVendorSplit(10_000, 800), {
+    grossFoodPesewas: 10_000,
+    commissionBps: 800,
+    commissionPesewas: 800,
+    vendorNetPesewas: 9200,
+    feeBorneBy: "platform",
+  });
+  // Rounding keeps commission + net === gross exactly
+  const odd = computeKorapayVendorSplit(3333, 800);
+  assert.equal(odd.commissionPesewas + odd.vendorNetPesewas, 3333);
+  assert.equal(odd.feeBorneBy, "platform");
+});
+
+test("computeNextDaySettlementIso returns next UTC midnight (Africa/Accra UTC+0)", () => {
+  assert.equal(
+    computeNextDaySettlementIso("2026-05-12T10:45:19.123Z"),
+    "2026-05-13T00:00:00.000Z",
+  );
+  assert.equal(
+    computeNextDaySettlementIso("2026-12-31T23:59:59.999Z"),
+    "2027-01-01T00:00:00.000Z",
+  );
+});
+
+test("summarizeVendorWallet separates pending vs available and never deducts platform fees from vendor balance", () => {
+  const summary = summarizeVendorWallet(
+    [
+      {
+        entryType: "order_credit",
+        grossFoodPesewas: 10_000,
+        commissionPesewas: 1000,
+        netAmountPesewas: 9000,
+        platformFeePesewas: 150,
+        settlesAt: "2026-05-12T00:00:00.000Z",
+      },
+      {
+        entryType: "order_credit",
+        grossFoodPesewas: 5000,
+        commissionPesewas: 500,
+        netAmountPesewas: 4500,
+        platformFeePesewas: 75,
+        settlesAt: "2026-05-13T00:00:00.000Z",
+      },
+      {
+        entryType: "payout_debit",
+        netAmountPesewas: -3000,
+        platformFeePesewas: 100,
+        settlesAt: "2026-05-12T09:00:00.000Z",
+      },
+      {
+        entryType: "payout_refund",
+        netAmountPesewas: 1000,
+        settlesAt: "2026-05-12T10:00:00.000Z",
+      },
+    ],
+    "2026-05-12T12:00:00.000Z",
+  );
+
+  assert.equal(summary.availablePesewas, 7000); // 9000 - 3000 + 1000 (fees never subtracted)
+  assert.equal(summary.pendingPesewas, 4500);
+  assert.equal(summary.totalGrossFoodPesewas, 15_000);
+  assert.equal(summary.totalEarnedNetPesewas, 13_500);
+  assert.equal(summary.totalCommissionRetainedPesewas, 1500);
+  assert.equal(summary.totalWithdrawnPesewas, 2000);
+  assert.equal(summary.totalPlatformFeesPesewas, 325);
+  assert.equal(summary.nextSettlementAt, "2026-05-13T00:00:00.000Z");
+});
+
+test("isOrderCommissionDeductedAtSource and payout normalizers prevent double-billing", () => {
+  assert.equal(isOrderCommissionDeductedAtSource({ commissionDeductedAtSource: true }), true);
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "korapay", momoConfirmed: true }),
+    true,
+  );
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "korapay", momoConfirmed: false }),
+    false,
+  );
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "manual_momo", momoConfirmed: true }),
+    false,
+  );
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "cash", momoConfirmed: true }),
+    false,
+  );
+  assert.equal(normalizeVendorPayoutMode("instant_momo"), "instant_momo");
+  assert.equal(normalizeVendorPayoutMode("korapay_next_day"), "korapay_next_day");
+  assert.equal(normalizeVendorPayoutMode("invalid"), "korapay_next_day");
+  assert.equal(normalizeMomoNetwork("mtn"), "mtn");
+  assert.equal(normalizeMomoNetwork("telecel"), "telecel");
+  assert.equal(normalizeMomoNetwork("airteltigo"), "airteltigo");
+  assert.equal(normalizeMomoNetwork("unknown"), "");
 });

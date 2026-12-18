@@ -21,7 +21,14 @@ import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
 import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 export const Route = createFileRoute("/vendors/$vendorId")({
   loader: async ({ context, params }) => {
-    const data = await context.queryClient.ensureQueryData(catalogOptions);
+    const [data] = await Promise.all([
+      context.queryClient.ensureQueryData(catalogOptions),
+      context.queryClient.ensureQueryData({
+        queryKey: ["public-ops-config"],
+        queryFn: () => getPublicOpsConfigFn(),
+        staleTime: 10_000,
+      }),
+    ]);
     if (!data.vendors.some((v) => v.id === params.vendorId)) throw notFound();
     return data.vendors.find((v) => v.id === params.vendorId);
   },
@@ -100,8 +107,10 @@ function Menu() {
           <p>{vendor.description}</p>
           <div className="menu-details">
             <span>
-              <Star size={16} />
-              {vendor.rating} ({vendor.review_count} ratings)
+              <Star size={16} fill={vendor.review_count > 0 ? "currentColor" : "none"} />
+              {vendor.review_count > 0
+                ? `${Number(vendor.rating).toFixed(1)} (${vendor.review_count} ${vendor.review_count === 1 ? "rating" : "ratings"})`
+                : "New kitchen"}
             </span>
             <span>
               <Clock3 size={16} />
@@ -144,7 +153,19 @@ function Menu() {
                   decoding="async"
                 />
                 <div>
-                  <span className="eyebrow">{item.category}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="eyebrow">{item.category}</span>
+                    {(() => {
+                      const dishStat = publicOps?.dishRatings?.[item.id];
+                      if (!dishStat || dishStat.count <= 0) return null;
+                      return (
+                        <span className="courier-rating-inline text-[11px] tabular-nums">
+                          <Star size={11} fill="currentColor" />
+                          {dishStat.average.toFixed(1)} ({dishStat.count})
+                        </span>
+                      );
+                    })()}
+                  </div>
                   <h3>{item.name}</h3>
                   <p>{item.description}</p>
                   <div className="menu-item-bottom">
@@ -168,6 +189,51 @@ function Menu() {
             ))
           )}
         </div>
+        {(() => {
+          const summary = publicOps?.vendorRatings?.[vendorId];
+          const reviews = summary?.recentReviews ?? [];
+          if (!summary || reviews.length === 0) return null;
+          return (
+            <section className="mt-8 space-y-3" aria-label="Recent customer reviews">
+              <div className="section-heading mb-1">
+                <div>
+                  <h2>Recent customer reviews</h2>
+                  <p className="tabular-nums">
+                    {summary.average.toFixed(1)} average from {summary.count} verified{" "}
+                    {summary.count === 1 ? "delivery" : "deliveries"}
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {reviews.map((review) => (
+                  <article key={review.id} className="cg-review-card">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-sm">{review.customerName}</strong>
+                      <span className="courier-rating-inline text-xs tabular-nums">
+                        <Star size={12} fill="currentColor" />
+                        {review.rating}.0
+                      </span>
+                    </div>
+                    {review.comment ? (
+                      <p className="mt-1.5 text-sm text-foreground/90">“{review.comment}”</p>
+                    ) : (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        Verified delivery rating
+                      </p>
+                    )}
+                    <span className="mt-2 block text-[11px] text-muted-foreground">
+                      {new Date(review.createdAt).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </span>
+                  </article>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
         <div className="home-preview-note">
           Shop-price guarantee. Orders go directly to this kitchen for today&apos;s lunch run.
         </div>

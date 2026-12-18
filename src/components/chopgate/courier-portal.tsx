@@ -60,11 +60,14 @@ import {
   markCourierOrderDeliveredFn,
   setCourierOnlineStatusFn,
   uploadCourierProfilePhotoFn,
+  uploadDeliveryProofPhotoFn,
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
+import type { DeliveryProofMethod, OrderPaymentProvider } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
 
@@ -83,6 +86,8 @@ type CourierDropOrder = {
   officeAddress: string;
   itemsSummary: string;
   paymentMode: "momo" | "cash";
+  paymentProvider?: OrderPaymentProvider | undefined;
+  momoConfirmed?: boolean | undefined;
   foodCashPesewas: number;
   deliveryFeePesewas: number;
   deliveryWindow: "break" | "outside_break";
@@ -92,6 +97,9 @@ type CourierDropOrder = {
   state: CourierOrderState;
   assignedCourierId: string | null;
   assignedCourierName: string | null;
+  deliveryProofMethod?: DeliveryProofMethod | null | undefined;
+  deliveryProofPhotoUrl?: string | null | undefined;
+  deliveryProofNote?: string | undefined;
   source: "connected";
 };
 
@@ -114,6 +122,10 @@ export function CourierPortal() {
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
+  const [proofModeByOrder, setProofModeByOrder] = useState<Record<string, "pin" | "photo">>({});
+  const [proofPhotoByOrder, setProofPhotoByOrder] = useState<Record<string, string>>({});
+  const [proofNoteByOrder, setProofNoteByOrder] = useState<Record<string, string>>({});
+  const [uploadingProofOrderId, setUploadingProofOrderId] = useState<string | null>(null);
   const [cashSettledWithVendors, setCashSettledWithVendors] = useState(false);
   const [offerSeconds, setOfferSeconds] = useState(0);
   const [noShowSeconds, setNoShowSeconds] = useState<number | null>(null);
@@ -281,6 +293,8 @@ export function CourierPortal() {
         officeAddress: o.officeAddress,
         itemsSummary: o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ") || "Lunch order",
         paymentMode: o.paymentMode,
+        paymentProvider: o.paymentProvider,
+        momoConfirmed: o.momoConfirmed,
         foodCashPesewas: o.paymentMode === "cash" ? o.foodTotalPesewas : 0,
         deliveryFeePesewas: o.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS,
         deliveryWindow: o.deliveryWindow ?? "break",
@@ -292,6 +306,9 @@ export function CourierPortal() {
           (o.status === "delivered" ? "delivered" : o.status === "locked" ? "locked" : "pending"),
         assignedCourierId: o.assignedCourierId,
         assignedCourierName: o.assignedCourierName,
+        deliveryProofMethod: o.deliveryProofMethod,
+        deliveryProofPhotoUrl: o.deliveryProofPhotoUrl,
+        deliveryProofNote: o.deliveryProofNote,
         source: "connected",
       };
     });
@@ -583,8 +600,8 @@ export function CourierPortal() {
       } else {
         toast.success(
           res.customerSmsSent
-            ? `${order.orderNumber} marked At Drop. Arrival SMS + code sent to customer!`
-            : `${order.orderNumber} marked At Drop. Tap Delivered once handed to customer.`,
+            ? `${order.orderNumber} marked At Drop. Arrival SMS + PIN sent to customer!`
+            : `${order.orderNumber} marked At Drop. Verify the 4-digit PIN or upload a delivery photo to complete.`,
         );
       }
     } catch (err) {
@@ -594,11 +611,45 @@ export function CourierPortal() {
     }
   };
 
-  const handleMarkDelivered = async (order: CourierDropOrder) => {
+  const handleUploadDeliveryProofPhoto = async (order: CourierDropOrder, file: File | null) => {
+    if (!file) return;
+    setUploadingProofOrderId(order.id);
+    try {
+      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 720, quality: 72 });
+      const uploaded = await uploadDeliveryProofPhotoFn({
+        data: {
+          orderId: order.id,
+          fileName: prepared.fileName,
+          contentType: prepared.contentType,
+          base64Data: prepared.base64Data,
+        },
+      });
+      setProofPhotoByOrder((prev) => ({ ...prev, [order.id]: uploaded.photoUrl }));
+      toast.success(`Delivery proof photo ready for ${order.orderNumber}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not upload delivery proof photo.");
+    } finally {
+      setUploadingProofOrderId(null);
+    }
+  };
+
+  const handleSubmitPhotoProofDelivery = async (order: CourierDropOrder) => {
     if (order.state !== "pending") return;
+    const photoUrl = proofPhotoByOrder[order.id];
+    if (!photoUrl) {
+      toast.error("Capture or upload a delivery proof photo first.");
+      return;
+    }
+    const note = (proofNoteByOrder[order.id] ?? "").trim();
     setBusyOrderId(order.id);
     try {
-      const result = await markCourierOrderDeliveredFn({ data: { orderId: order.id } });
+      const result = await markCourierOrderDeliveredFn({
+        data: {
+          orderId: order.id,
+          deliveryProofPhotoUrl: photoUrl,
+          ...(note ? { deliveryProofNote: note } : {}),
+        },
+      });
       setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
@@ -608,11 +659,11 @@ export function CourierPortal() {
       ]);
       toast.success(
         result.serviceChargeRecorded
-          ? `${order.orderNumber} delivered. ${money(serviceChargePerDrop)} deducted from Security Bond.`
-          : `${order.orderNumber} marked delivered.`,
+          ? `${order.orderNumber} delivered with photo proof. ${money(serviceChargePerDrop)} deducted from Security Bond.`
+          : `${order.orderNumber} marked delivered with photo proof.`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not mark order delivered.");
+      toast.error(err instanceof Error ? err.message : "Could not complete delivery with photo.");
     } finally {
       setBusyOrderId(null);
     }
@@ -1716,7 +1767,9 @@ export function CourierPortal() {
                         : "delivery fee"}
                       {order.paymentMode === "cash"
                         ? ` + ${money(order.foodCashPesewas)} vendor food cash`
-                        : " · food paid via MoMo"}
+                        : order.paymentProvider === "korapay"
+                          ? " · food paid via KoraPay"
+                          : " · food paid via MoMo"}
                       )
                     </p>
 
@@ -1734,94 +1787,218 @@ export function CourierPortal() {
                     ) : (
                       order.state === "pending" && (
                         <div className="space-y-3 mt-3">
-                          <div className="ops-actions flex-wrap">
-                            {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate" ? (
-                              <button
-                                type="button"
-                                className="primary-button"
-                                disabled={busyOrderId === order.id}
-                                onClick={() => handleStageTransition(order, "picked_up")}
-                              >
-                                <PackageCheck size={16} />
-                                {busyOrderId === order.id ? "Updating..." : "Package picked up"}
-                              </button>
-                            ) : (
-                              <>
+                          {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate" ? (
+                            <>
+                              <div className="ops-actions flex-wrap">
                                 <button
                                   type="button"
                                   className="primary-button"
                                   disabled={busyOrderId === order.id}
-                                  onClick={() => handleMarkDelivered(order)}
+                                  onClick={() => handleStageTransition(order, "picked_up")}
                                 >
-                                  <CheckCircle2 size={16} />
-                                  {busyOrderId === order.id ? "Completing..." : "Delivered"}
+                                  <PackageCheck size={16} />
+                                  {busyOrderId === order.id ? "Updating..." : "Package picked up"}
                                 </button>
+                              </div>
+                              <p className="small muted">
+                                Click Package picked up once you have collected the food from the
+                                kitchen.
+                              </p>
+                            </>
+                          ) : (
+                            <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                                  <ShieldCheck size={14} className="text-primary" />
+                                  Proof of delivery required
+                                </span>
                                 {order.liveStatus !== "at_gate" && (
                                   <button
                                     type="button"
-                                    className="outline-button"
+                                    className="outline-button text-xs py-1 px-2.5"
                                     disabled={busyOrderId === order.id}
                                     onClick={() => handleStageTransition(order, "at_gate")}
                                   >
-                                    <BellRing size={15} />
+                                    <BellRing size={14} />
                                     Arrived at drop (SMS customer)
                                   </button>
                                 )}
-                              </>
-                            )}
-                          </div>
+                              </div>
 
-                          <p className="small muted">
-                            {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate"
-                              ? "Click Package picked up once you have collected the food from the kitchen."
-                              : "Package picked up! Tap Delivered once you hand the meal to the customer (or verify their 4-digit code below)."}
-                          </p>
-
-                          {(order.liveStatus === "picked_up" || order.liveStatus === "at_gate") && (
-                            <div className="ops-form">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={4}
-                                aria-label={`4-digit handover code for ${order.orderNumber}`}
-                                placeholder="Optional 4-digit customer code"
-                                value={codeInputs[order.id] ?? ""}
-                                onChange={(e) =>
-                                  setCodeInputs((prev) => ({
-                                    ...prev,
-                                    [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="outline-button shrink-0"
-                                onClick={() => handleVerifyCode(order)}
+                              <div
+                                className="cg-proof-toggle"
+                                role="tablist"
+                                aria-label="Choose proof of delivery method"
                               >
-                                <KeyRound size={16} />
-                                Verify code
-                              </button>
-                              <button
-                                type="button"
-                                className="outline-button shrink-0"
-                                onClick={() => {
-                                  if (noShowSeconds === 0) handleNoShow(order);
-                                  else {
-                                    setNoShowSeconds(300);
-                                    toast.info(
-                                      "No-show countdown started. Make two calls before marking no-show.",
-                                    );
+                                <button
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={(proofModeByOrder[order.id] ?? "pin") === "pin"}
+                                  className={
+                                    (proofModeByOrder[order.id] ?? "pin") === "pin"
+                                      ? "selected"
+                                      : ""
                                   }
-                                }}
-                              >
-                                {noShowSeconds && noShowSeconds > 0
-                                  ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
-                                  : "No-show (5m)"}
-                              </button>
+                                  onClick={() =>
+                                    setProofModeByOrder((prev) => ({ ...prev, [order.id]: "pin" }))
+                                  }
+                                >
+                                  <KeyRound size={14} />
+                                  4-digit PIN
+                                </button>
+                                <button
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={proofModeByOrder[order.id] === "photo"}
+                                  className={
+                                    proofModeByOrder[order.id] === "photo" ? "selected" : ""
+                                  }
+                                  onClick={() =>
+                                    setProofModeByOrder((prev) => ({
+                                      ...prev,
+                                      [order.id]: "photo",
+                                    }))
+                                  }
+                                >
+                                  <Camera size={14} />
+                                  Delivery photo fallback
+                                </button>
+                              </div>
+
+                              {(proofModeByOrder[order.id] ?? "pin") === "pin" ? (
+                                <div className="ops-form">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    maxLength={4}
+                                    aria-label={`4-digit handover code for ${order.orderNumber}`}
+                                    placeholder="Enter customer's 4-digit PIN"
+                                    value={codeInputs[order.id] ?? ""}
+                                    onChange={(e) =>
+                                      setCodeInputs((prev) => ({
+                                        ...prev,
+                                        [order.id]: e.target.value.replace(/\D/g, "").slice(0, 4),
+                                      }))
+                                    }
+                                  />
+                                  <button
+                                    type="button"
+                                    className="primary-button shrink-0"
+                                    disabled={
+                                      busyOrderId === order.id ||
+                                      (codeInputs[order.id] ?? "").length !== 4
+                                    }
+                                    onClick={() => void handleVerifyCode(order)}
+                                  >
+                                    <KeyRound size={15} />
+                                    Verify PIN &amp; deliver
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="space-y-2.5">
+                                  <p className="small muted">
+                                    Use only if the customer is away or cannot read their PIN.
+                                    Capture a clear photo of the handover or drop-off desk.
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-3">
+                                    <label className="outline-button cursor-pointer text-xs">
+                                      <Camera size={14} />
+                                      {uploadingProofOrderId === order.id
+                                        ? "Compressing & uploading…"
+                                        : proofPhotoByOrder[order.id]
+                                          ? "Retake / replace photo"
+                                          : "Take or choose photo"}
+                                      <input
+                                        type="file"
+                                        accept="image/jpeg,image/png,image/webp"
+                                        capture="environment"
+                                        className="sr-only"
+                                        disabled={uploadingProofOrderId === order.id}
+                                        onChange={(e) => {
+                                          const picked = e.target.files?.[0] ?? null;
+                                          e.target.value = "";
+                                          void handleUploadDeliveryProofPhoto(order, picked);
+                                        }}
+                                      />
+                                    </label>
+                                    {proofPhotoByOrder[order.id] && (
+                                      <img
+                                        src={proofPhotoByOrder[order.id]}
+                                        alt={`Uploaded proof preview for ${order.orderNumber}`}
+                                        className="h-14 w-14 rounded-lg border border-border object-cover"
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="ops-form">
+                                    <input
+                                      type="text"
+                                      maxLength={180}
+                                      aria-label={`Optional delivery proof note for ${order.orderNumber}`}
+                                      placeholder="e.g. Left with receptionist at 4th floor"
+                                      value={proofNoteByOrder[order.id] ?? ""}
+                                      onChange={(e) =>
+                                        setProofNoteByOrder((prev) => ({
+                                          ...prev,
+                                          [order.id]: e.target.value,
+                                        }))
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      className="primary-button shrink-0"
+                                      disabled={
+                                        busyOrderId === order.id ||
+                                        uploadingProofOrderId === order.id ||
+                                        !proofPhotoByOrder[order.id]
+                                      }
+                                      onClick={() => void handleSubmitPhotoProofDelivery(order)}
+                                    >
+                                      <CheckCircle2 size={15} />
+                                      {busyOrderId === order.id
+                                        ? "Completing..."
+                                        : "Submit photo & deliver"}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/70">
+                                <span className="text-[11px] text-muted-foreground">
+                                  3 wrong PIN attempts lock handover for coordinator review.
+                                </span>
+                                <button
+                                  type="button"
+                                  className="outline-button text-xs py-1 px-2.5 shrink-0"
+                                  onClick={() => {
+                                    if (noShowSeconds === 0) handleNoShow(order);
+                                    else {
+                                      setNoShowSeconds(300);
+                                      toast.info(
+                                        "No-show countdown started. Make two calls before marking no-show.",
+                                      );
+                                    }
+                                  }}
+                                >
+                                  {noShowSeconds && noShowSeconds > 0
+                                    ? `No-show in ${Math.floor(noShowSeconds / 60)}:${String(noShowSeconds % 60).padStart(2, "0")}`
+                                    : "No-show (5m)"}
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
                       )
+                    )}
+
+                    {order.state === "delivered" && order.deliveryProofMethod && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <ProofOfDeliveryBadge
+                          method={order.deliveryProofMethod}
+                          photoUrl={order.deliveryProofPhotoUrl}
+                          note={order.deliveryProofNote}
+                          orderNumber={order.orderNumber}
+                        />
+                      </div>
                     )}
 
                     {usedAttempts > 0 && order.state === "pending" && (

@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { applyKorapayWebhook, isValidKorapaySignature } from "@/lib/korapay.server";
+import {
+  applyKorapayTransferWebhook,
+  applyKorapayWebhook,
+  isValidKorapaySignature,
+} from "@/lib/korapay.server";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -21,14 +25,76 @@ export const Route = createFileRoute("/api/korapay/webhook")({
         if (!isValidKorapaySignature(body["data"], request.headers.get("x-korapay-signature"))) {
           return Response.json({ error: "Invalid KoraPay signature." }, { status: 401 });
         }
-        if (body["event"] !== "charge.success" && body["event"] !== "charge.failed") {
+
+        const event = body["event"];
+        if (event === "transfer.success" || event === "transfer.failed") {
+          try {
+            const result = await applyKorapayTransferWebhook({
+              event,
+              data: body["data"],
+            });
+            if (isRecord(result) && result["ok"] === true && typeof result["reference"] === "string") {
+              try {
+                const { syncVendorPayoutWebhookLocal } = await import("@/lib/ops.server");
+                const rawFee = Number(body["data"]["fee"]);
+                const feePesewas =
+                  Number.isFinite(rawFee) && rawFee > 0 ? Math.round(rawFee * 100) : 0;
+                const providerRef =
+                  typeof body["data"]["transaction_reference"] === "string"
+                    ? body["data"]["transaction_reference"]
+                    : typeof body["data"]["reference"] === "string"
+                      ? body["data"]["reference"]
+                      : "";
+                const reason =
+                  typeof body["data"]["message"] === "string" ? body["data"]["message"] : "";
+                syncVendorPayoutWebhookLocal({
+                  reference: result["reference"],
+                  providerReference: providerRef,
+                  nextStatus: event === "transfer.success" ? "paid" : "failed",
+                  transferFeePesewas: feePesewas,
+                  reason,
+                });
+              } catch (syncError) {
+                console.error("[KoraPay] Local payout cache sync failed:", syncError);
+              }
+            }
+            return Response.json({ ok: true, result });
+          } catch (error) {
+            console.error("[KoraPay] Could not process signed transfer webhook:", error);
+            return Response.json(
+              { error: "Transfer event could not be processed." },
+              { status: 500 },
+            );
+          }
+        }
+
+        if (event !== "charge.success" && event !== "charge.failed") {
           return Response.json({ ok: true, ignored: true });
         }
         try {
           const result = await applyKorapayWebhook({
-            event: body["event"],
+            event,
             data: body["data"],
           });
+          if (
+            isRecord(result) &&
+            result["ok"] === true &&
+            result["duplicate"] !== true &&
+            result["status"] === "succeeded" &&
+            result["purpose"] === "customer_order" &&
+            typeof result["orderId"] === "string" &&
+            result["orderId"]
+          ) {
+            try {
+              const { notifyVendorAfterKorapayOrderPaid } = await import("@/lib/ops.server");
+              await notifyVendorAfterKorapayOrderPaid(
+                result["orderId"],
+                typeof result["reference"] === "string" ? result["reference"] : undefined,
+              );
+            } catch (notifyError) {
+              console.error("[KoraPay] Paid order vendor alert failed:", notifyError);
+            }
+          }
           return Response.json({ ok: true, result });
         } catch (error) {
           console.error("[KoraPay] Could not process signed webhook:", error);

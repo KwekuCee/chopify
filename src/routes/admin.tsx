@@ -43,10 +43,16 @@ import {
   Star,
 } from "lucide-react";
 import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { commission, isCourierBondEligible, money } from "@/lib/money";
+import {
+  commission,
+  isCourierBondEligible,
+  isOrderCommissionDeductedAtSource,
+  money,
+} from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -79,6 +85,7 @@ import {
   manageCourierSecurityFn,
   resetDemoOrdersFn,
   resolveAdminIncidentFn,
+  resolveAdminVendorPayoutFn,
   reviewAccountDeletionFn,
   testMnotifySmsFn,
   updateAdminOrderFn,
@@ -469,6 +476,12 @@ function AdminDashboard() {
   const [adjReason, setAdjReason] = useState("");
   const [savingAdj, setSavingAdj] = useState(false);
 
+  // KoraPay vendor payout resolution drafts
+  const [payoutRefDrafts, setPayoutRefDrafts] = useState<Record<string, string>>({});
+  const [payoutFeeDrafts, setPayoutFeeDrafts] = useState<Record<string, string>>({});
+  const [payoutReasonDrafts, setPayoutReasonDrafts] = useState<Record<string, string>>({});
+  const [busyPayoutId, setBusyPayoutId] = useState<string | null>(null);
+
   // New incident form
   const [incCategory, setIncCategory] = useState("Delivery delay");
   const [incSummary, setIncSummary] = useState("");
@@ -605,6 +618,8 @@ function AdminDashboard() {
     courierBondLedger,
     customers,
     vendorSettlements,
+    vendorPayouts = [],
+    vendorWalletOverview,
     financialAdjustments,
     finances,
     notifyConfigured,
@@ -690,8 +705,19 @@ function AdminDashboard() {
 
   const ledgerRows = vendors.map((v) => {
     const liveOrders = orders.filter((o) => o.vendorId === v.id && o.status !== "cancelled");
-    const foodValue = liveOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
-    const fee = commission(foodValue, v.commissionBps);
+    const billableOrders = liveOrders.filter((o) => !isOrderCommissionDeductedAtSource(o));
+    const korapayRetainedPesewas = liveOrders
+      .filter((o) => isOrderCommissionDeductedAtSource(o))
+      .reduce(
+        (s, o) =>
+          s + (o.commissionPesewas ?? commission(o.foodTotalPesewas, o.commissionBpsSnapshot ?? v.commissionBps)),
+        0,
+      );
+    const foodValue = billableOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
+    const fee = billableOrders.reduce(
+      (s, o) => s + commission(o.foodTotalPesewas, o.commissionBpsSnapshot ?? v.commissionBps),
+      0,
+    );
     const settlement = vendorSettlements[v.id];
     const statusLabel = settlement
       ? `${settlement.status.toUpperCase()} (${settlement.note})`
@@ -700,10 +726,11 @@ function AdminDashboard() {
         : v.status.toUpperCase();
     return {
       vendor: v,
-      ordersCount: liveOrders.length,
+      ordersCount: billableOrders.length,
       foodValue,
       rateBps: v.commissionBps,
       commissionPesewas: fee,
+      korapayRetainedPesewas,
       settlementStatus: settlement?.status ?? "accruing",
       status: statusLabel,
     };
@@ -1060,21 +1087,32 @@ function AdminDashboard() {
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       <span className="status-pill">{o.status}</span>
-                      {o.paymentMode === "momo" && !o.momoConfirmed && (
-                        <button
-                          type="button"
-                          className="primary-button text-xs py-1 px-2"
-                          onClick={async () => {
-                            await updateAdminOrderFn({
-                              data: { orderId: o.id, momoConfirmed: true },
-                            });
-                            await refreshAll();
-                            toast.success(`${o.orderNumber} MoMo confirmed.`);
-                          }}
-                        >
-                          Confirm MoMo
-                        </button>
+                      {o.deliveryProofMethod && (
+                        <ProofOfDeliveryBadge
+                          method={o.deliveryProofMethod}
+                          photoUrl={o.deliveryProofPhotoUrl}
+                          note={o.deliveryProofNote}
+                          orderNumber={o.orderNumber}
+                          compact
+                        />
                       )}
+                      {o.paymentMode === "momo" &&
+                        o.paymentProvider !== "korapay" &&
+                        !o.momoConfirmed && (
+                          <button
+                            type="button"
+                            className="primary-button text-xs py-1 px-2"
+                            onClick={async () => {
+                              await updateAdminOrderFn({
+                                data: { orderId: o.id, momoConfirmed: true },
+                              });
+                              await refreshAll();
+                              toast.success(`${o.orderNumber} MoMo confirmed.`);
+                            }}
+                          >
+                            Confirm MoMo
+                          </button>
+                        )}
                       <button
                         type="button"
                         className="outline-button text-xs py-1 px-2"
@@ -1497,14 +1535,30 @@ function AdminDashboard() {
                     </strong>{" "}
                     {o.dropPoint} · Code: <strong>{o.handoverCode}</strong> · Total{" "}
                     <strong>{money(o.foodTotalPesewas + o.deliveryFeePesewas)}</strong> (
-                    {o.paymentMode.toUpperCase()}
-                    {o.paymentMode === "momo"
+                    {o.paymentProvider === "korapay"
                       ? o.momoConfirmed
-                        ? " · Confirmed"
-                        : " · Unconfirmed"
-                      : ""}
+                        ? "KORAPAY · Verified"
+                        : "KORAPAY · Awaiting webhook"
+                      : `${o.paymentMode.toUpperCase()}${
+                          o.paymentMode === "momo"
+                            ? o.momoConfirmed
+                              ? " · Confirmed"
+                              : " · Unconfirmed"
+                            : ""
+                        }`}
                     )
                   </p>
+                  {o.deliveryProofMethod && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="small muted">Proof:</span>
+                      <ProofOfDeliveryBadge
+                        method={o.deliveryProofMethod}
+                        photoUrl={o.deliveryProofPhotoUrl}
+                        note={o.deliveryProofNote}
+                        orderNumber={o.orderNumber}
+                      />
+                    </div>
+                  )}
                   <div className="ops-form mt-3">
                     <select
                       aria-label={`Assign courier for ${o.orderNumber}`}
@@ -1558,21 +1612,27 @@ function AdminDashboard() {
                         </option>
                       ))}
                     </select>
-                    {o.paymentMode === "momo" && !o.momoConfirmed && (
-                      <button
-                        type="button"
-                        className="primary-button shrink-0"
-                        onClick={async () => {
-                          await updateAdminOrderFn({
-                            data: { orderId: o.id, momoConfirmed: true },
-                          });
-                          await refreshAll();
-                          toast.success(`MoMo confirmed for ${o.orderNumber}.`);
-                        }}
-                      >
-                        Confirm MoMo
-                      </button>
-                    )}
+                    {o.paymentMode === "momo" &&
+                      !o.momoConfirmed &&
+                      (o.paymentProvider === "korapay" ? (
+                        <span className="subtle-tag shrink-0 self-center">
+                          Verified via KoraPay webhook only
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="primary-button shrink-0"
+                          onClick={async () => {
+                            await updateAdminOrderFn({
+                              data: { orderId: o.id, momoConfirmed: true },
+                            });
+                            await refreshAll();
+                            toast.success(`MoMo confirmed for ${o.orderNumber}.`);
+                          }}
+                        >
+                          Confirm MoMo
+                        </button>
+                      ))}
                     <button
                       type="button"
                       className="outline-button shrink-0"
@@ -1682,11 +1742,23 @@ function AdminDashboard() {
                 <article className="ops-order" key={v.id}>
                   <div className="section-heading">
                     <div>
-                      <h3>
-                        {v.name} <span className="small muted">({v.source})</span>
+                      <h3 className="inline-flex flex-wrap items-center gap-2">
+                        <span>
+                          {v.name} <span className="small muted">({v.source})</span>
+                        </span>
+                        <span className="subtle-tag">
+                          {v.payoutMode === "instant_momo" ? "Instant MoMo" : "KoraPay next-day"}
+                        </span>
+                        {(v.ratingCount ?? 0) > 0 && v.ratingAverage != null && (
+                          <span className="courier-rating-inline text-xs tabular-nums">
+                            <Star size={12} fill="currentColor" />
+                            {v.ratingAverage.toFixed(1)} ({v.ratingCount})
+                          </span>
+                        )}
                       </h3>
                       <p className="small muted">
                         Owner: {v.ownerName} · Tel: {v.phone || "—"} · MoMo: {v.momoNumber || "—"}
+                        {v.momoNetwork ? ` (${v.momoNetwork.toUpperCase()})` : ""}
                       </p>
                     </div>
                     <span className="status-pill">{v.status.toUpperCase()}</span>
@@ -1716,6 +1788,7 @@ function AdminDashboard() {
                       }}
                       className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
                     >
+                      <option value={800}>8% (800 bps)</option>
                       <option value={1000}>10% (1000 bps)</option>
                       <option value={1200}>12% (1200 bps)</option>
                       <option value={1500}>15% (1500 bps)</option>
@@ -2265,8 +2338,224 @@ function AdminDashboard() {
           <section className="checkout-section">
             <div className="section-heading">
               <h2>
+                <CreditCard size={18} className="inline mr-2 text-primary" />
+                KoraPay vendor payouts &amp; platform fee ledger
+              </h2>
+              <span className="subtle-tag">
+                {vendorWalletOverview?.pendingPayoutsCount ?? 0} PENDING
+              </span>
+            </div>
+            <p className="small muted mb-4">
+              KoraPay automatically deducts each vendor’s commission percentage (8%–15%) at source
+              and unlocks their full net share the next day. All gateway &amp; transfer fees are
+              charged strictly against Chopify’s retained commission — never subtracted from a
+              vendor’s payout.
+            </p>
+            <div className="metric-grid mb-4">
+              <div className="metric-card">
+                <span>Commission retained (KoraPay)</span>
+                <b className="tabular-nums">
+                  {money(vendorWalletOverview?.totalRetainedCommissionPesewas ?? 0)}
+                </b>
+                <p>Deducted at source across KoraPay food orders</p>
+              </div>
+              <div className="metric-card">
+                <span>Platform-borne transfer fees</span>
+                <b className="tabular-nums">
+                  {money(vendorWalletOverview?.totalPlatformTransferFeesPesewas ?? 0)}
+                </b>
+                <p>Absorbed by Chopify from retained commission</p>
+              </div>
+              <div className="metric-card">
+                <span>Net commission after transfer fees</span>
+                <b className="tabular-nums">
+                  {money(vendorWalletOverview?.netPlatformCommissionAfterFeesPesewas ?? 0)}
+                </b>
+                <p>Retained commission minus recorded payout fees</p>
+              </div>
+              <div className="metric-card">
+                <span>Pending vendor payouts</span>
+                <b className="tabular-nums">
+                  {money(vendorWalletOverview?.pendingPayoutsPesewas ?? 0)}
+                </b>
+                <p>
+                  {vendorWalletOverview?.pendingPayoutsCount ?? 0} request(s) · Paid out{" "}
+                  {money(vendorWalletOverview?.totalPaidOutPesewas ?? 0)}
+                </p>
+              </div>
+            </div>
+            {vendorPayouts.length === 0 ? (
+              <p className="small muted">No vendor KoraPay withdrawal requests yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {vendorPayouts.map((payout) => {
+                  const isOpen = payout.status === "requested" || payout.status === "processing";
+                  const isBusy = busyPayoutId === payout.id;
+                  return (
+                    <article className="ops-order" key={payout.id}>
+                      <div className="section-heading">
+                        <div>
+                          <h3 className="text-sm font-bold">
+                            {payout.vendorName || payout.vendorId} ·{" "}
+                            <span className="tabular-nums">{money(payout.amountPesewas)}</span>
+                          </h3>
+                          <p className="small muted">
+                            Ref <span className="font-mono">{payout.reference}</span> · To{" "}
+                            <strong>{payout.destinationMomoNumber}</strong>
+                            {payout.destinationMomoName ? ` (${payout.destinationMomoName})` : ""}
+                            {payout.destinationNetwork
+                              ? ` · ${payout.destinationNetwork.toUpperCase()}`
+                              : ""}
+                          </p>
+                        </div>
+                        <span className="status-pill">{payout.status.toUpperCase()}</span>
+                      </div>
+                      {isOpen ? (
+                        <div className="mt-3 space-y-2">
+                          <div className="grid gap-2 md:grid-cols-3">
+                            <input
+                              aria-label={`Transfer reference for ${payout.reference}`}
+                              placeholder="KoraPay / transfer ref"
+                              value={payoutRefDrafts[payout.id] ?? payout.providerReference ?? ""}
+                              onChange={(e) =>
+                                setPayoutRefDrafts((prev) => ({
+                                  ...prev,
+                                  [payout.id]: e.target.value,
+                                }))
+                              }
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              aria-label={`Platform transfer fee for ${payout.reference}`}
+                              placeholder="Transfer fee GH¢ (platform cost)"
+                              value={payoutFeeDrafts[payout.id] ?? ""}
+                              onChange={(e) =>
+                                setPayoutFeeDrafts((prev) => ({
+                                  ...prev,
+                                  [payout.id]: e.target.value,
+                                }))
+                              }
+                            />
+                            <input
+                              aria-label={`Rejection reason for ${payout.reference}`}
+                              placeholder="Reason if rejecting (optional)"
+                              value={payoutReasonDrafts[payout.id] ?? ""}
+                              onChange={(e) =>
+                                setPayoutReasonDrafts((prev) => ({
+                                  ...prev,
+                                  [payout.id]: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="ops-actions">
+                            <button
+                              type="button"
+                              className="primary-button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                const feeRaw = (payoutFeeDrafts[payout.id] ?? "").trim();
+                                const feePesewas = feeRaw ? Math.round(Number(feeRaw) * 100) : 0;
+                                if (!Number.isSafeInteger(feePesewas) || feePesewas < 0) {
+                                  toast.error("Enter a valid transfer fee in GH¢ (0 or more).");
+                                  return;
+                                }
+                                setBusyPayoutId(payout.id);
+                                try {
+                                  await resolveAdminVendorPayoutFn({
+                                    data: {
+                                      payoutId: payout.id,
+                                      action: "mark_paid",
+                                      providerReference: (
+                                        payoutRefDrafts[payout.id] ?? payout.providerReference ?? ""
+                                      ).trim(),
+                                      transferFeePesewas: feePesewas,
+                                    },
+                                  });
+                                  await refreshAll();
+                                  toast.success(
+                                    `Payout ${payout.reference} marked paid (${money(payout.amountPesewas)} full share to vendor).`,
+                                  );
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Could not mark payout paid.",
+                                  );
+                                } finally {
+                                  setBusyPayoutId(null);
+                                }
+                              }}
+                            >
+                              <CheckCircle2 size={14} />
+                              {isBusy
+                                ? "Updating…"
+                                : `Mark paid (${money(payout.amountPesewas)})`}
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusyPayoutId(payout.id);
+                                try {
+                                  await resolveAdminVendorPayoutFn({
+                                    data: {
+                                      payoutId: payout.id,
+                                      action: "reject",
+                                      reason: (payoutReasonDrafts[payout.id] ?? "").trim(),
+                                    },
+                                  });
+                                  await refreshAll();
+                                  toast.info(
+                                    `Payout ${payout.reference} rejected — ${money(payout.amountPesewas)} returned to vendor wallet.`,
+                                  );
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error ? err.message : "Could not reject payout.",
+                                  );
+                                } finally {
+                                  setBusyPayoutId(null);
+                                }
+                              }}
+                            >
+                              <RotateCcw size={14} /> Reject &amp; refund
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="small muted mt-2">
+                          {payout.status === "paid" ? (
+                            <>
+                              Vendor received full{" "}
+                              <strong className="tabular-nums">{money(payout.amountPesewas)}</strong>
+                              {payout.providerReference
+                                ? ` · Provider ref: ${payout.providerReference}`
+                                : ""}
+                              {" · "}Platform-borne transfer fee:{" "}
+                              <span className="tabular-nums">
+                                {money(payout.platformTransferFeePesewas)}
+                              </span>
+                            </>
+                          ) : (
+                            payout.failureReason || "Funds returned to vendor wallet."
+                          )}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
                 <ReceiptText size={18} className="inline mr-2 text-primary" />
-                Vendor commission ledger (10%–15%)
+                Vendor weekly commission ledger (8%–15% · Cash &amp; Instant MoMo)
               </h2>
               <button
                 type="button"
@@ -2285,16 +2574,17 @@ function AdminDashboard() {
               </button>
             </div>
             <p className="small muted mb-4">
-              Mark vendor weekly settlements as Paid, Grace, or Paused, and verify ledger accuracy.
+              Weekly invoices cover Cash and Instant MoMo orders only (KoraPay commission is already
+              retained at source above).
             </p>
             <table className="ops-table">
               <thead>
                 <tr>
                   <th>Vendor</th>
-                  <th>Orders</th>
+                  <th>Billable orders</th>
                   <th>Food subtotal</th>
                   <th>Rate</th>
-                  <th>Commission</th>
+                  <th>Invoice due</th>
                   <th>Billing status</th>
                   <th>Settlement control</th>
                 </tr>
@@ -2304,6 +2594,14 @@ function AdminDashboard() {
                   <tr key={row.vendor.id}>
                     <td>
                       <strong>{row.vendor.name}</strong>
+                      <span className="block text-[11px] muted">
+                        {row.vendor.payoutMode === "instant_momo"
+                          ? "Instant MoMo"
+                          : "KoraPay next-day"}
+                        {row.korapayRetainedPesewas > 0
+                          ? ` · ${money(row.korapayRetainedPesewas)} already retained via KoraPay`
+                          : ""}
+                      </span>
                     </td>
                     <td>{row.ordersCount}</td>
                     <td>{money(row.foodValue)}</td>

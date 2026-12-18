@@ -18,6 +18,7 @@ import {
   setCourierAccountProfilePhoto,
   setCustomerAccountProfilePhoto,
   setVendorAccountMenuMode,
+  setVendorAccountPayoutMode,
   verifySessionToken,
 } from "./auth.server";
 import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
@@ -34,11 +35,23 @@ import {
 } from "./catalog";
 import {
   aggregateCourierRating,
+  aggregateDishRatings,
+  aggregateVendorRating,
+  computeKorapayVendorSplit,
+  computeNextDaySettlementIso,
   deductBondServiceCharge,
   isCourierBondEligible,
   isCourierEligibleForDispatchAlert,
+  isOrderCommissionDeductedAtSource,
+  isSafeDeliveryProofUrl,
   isTimeInBreakWindow,
+  MIN_VENDOR_PAYOUT_PESEWAS,
+  normalizeMomoNetwork,
+  normalizeVendorPayoutMode,
   outsideBreakDeliveryFeePesewas,
+  resolveKorapayOrderCharge,
+  summarizeVendorWallet,
+  validateDeliveryProof,
 } from "./money";
 import {
   getSupabaseAdminClient,
@@ -48,11 +61,16 @@ import {
 } from "./supabase-admin.server";
 import {
   createKorapayCheckout,
+  disburseKorapayMobileMoney,
   getCourierBondLedger,
   getCourierCreditWallet,
   getKorapayPaymentStatus,
   getVendorCommissionStatement,
   getVendorOpenCommissionStatement,
+  isKorapayAutoPayoutsEnabled,
+  isKorapayConfigured,
+  requestVendorPayoutRpc,
+  resolveVendorPayoutRpc,
   setVendorSettlementStatus,
   settleCourierDeliveryCharge,
   upsertVendorCommissionStatement,
@@ -62,6 +80,7 @@ import type {
   AccountDeletionStatus,
   AdminDashboardData,
   AdminFinanceSummary,
+  AdminVendorWalletOverview,
   ConnectedOrder,
   ConnectedOrderStatus,
   CourierBondEntry,
@@ -71,12 +90,18 @@ import type {
   CourierRatingRecord,
   CourierSecurityBondStatus,
   CourierSecuritySnapshot,
+  DeliveryProofMethod,
+  DishRatingRecord,
+  DishRatingSummary,
   FinancialAdjustment,
   HandoverPoint,
+  MomoNetwork,
   OpsAuditEntry,
   OpsIncident,
   OpsSettings,
+  OrderPaymentProvider,
   PublicOpsConfig,
+  PublicVendorReview,
   RegisteredCustomerSummary,
   RegisteredDispatchCourier,
   RegisteredVendorSummary,
@@ -85,7 +110,12 @@ import type {
   SupportTicketStatus,
   VendorBillingSettlement,
   VendorCommissionStatement,
+  VendorPayoutMode,
+  VendorPayoutRecord,
   VendorPortalData,
+  VendorRatingRecord,
+  VendorRatingSummary,
+  VendorWalletEntry,
 } from "./ops-types";
 
 type VendorRow = Database["public"]["Tables"]["vendors"]["Row"];
@@ -102,6 +132,7 @@ const DEMO_VENDOR_IDS = new Set(["efua", "waakye", "mama", "grill"]);
 const COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS = 150;
 const MENU_IMAGES_BUCKET = "menu-images";
 const COURIER_AVATARS_BUCKET = "courier-avatars";
+const DELIVERY_PROOFS_BUCKET = "delivery-proofs";
 const VALID_WEEKDAY_SET = new Set<WeekdayKey>(ALL_WEEKDAYS);
 
 type CourierSecurityRecord = {
@@ -129,7 +160,12 @@ type OpsDatabase = {
   courierSecurity: Record<string, CourierSecurityRecord>;
   courierBondLedger: CourierBondEntry[];
   courierRatings: CourierRatingRecord[];
+  vendorRatings: VendorRatingRecord[];
+  dishRatings: DishRatingRecord[];
   vendorSettlements: Record<string, VendorBillingSettlement>;
+  vendorPayoutModes: Record<string, VendorPayoutMode>;
+  vendorWalletEntries: VendorWalletEntry[];
+  vendorPayouts: VendorPayoutRecord[];
   financialAdjustments: FinancialAdjustment[];
   customMenuItems: MenuItemRow[];
   menuItemOverrides: Record<string, MenuItemOverride>;
@@ -222,7 +258,12 @@ function defaultOpsDatabase(): OpsDatabase {
     courierSecurity: {},
     courierBondLedger: [],
     courierRatings: [],
+    vendorRatings: [],
+    dishRatings: [],
     vendorSettlements: {},
+    vendorPayoutModes: {},
+    vendorWalletEntries: [],
+    vendorPayouts: [],
     financialAdjustments: [],
     customMenuItems: [],
     menuItemOverrides: {},
@@ -268,10 +309,20 @@ function readOpsDb(): OpsDatabase {
             : {},
         courierBondLedger: Array.isArray(parsed.courierBondLedger) ? parsed.courierBondLedger : [],
         courierRatings: Array.isArray(parsed.courierRatings) ? parsed.courierRatings : [],
+        vendorRatings: Array.isArray(parsed.vendorRatings) ? parsed.vendorRatings : [],
+        dishRatings: Array.isArray(parsed.dishRatings) ? parsed.dishRatings : [],
         vendorSettlements:
           parsed.vendorSettlements && typeof parsed.vendorSettlements === "object"
             ? parsed.vendorSettlements
             : {},
+        vendorPayoutModes:
+          parsed.vendorPayoutModes && typeof parsed.vendorPayoutModes === "object"
+            ? parsed.vendorPayoutModes
+            : {},
+        vendorWalletEntries: Array.isArray(parsed.vendorWalletEntries)
+          ? parsed.vendorWalletEntries
+          : [],
+        vendorPayouts: Array.isArray(parsed.vendorPayouts) ? parsed.vendorPayouts : [],
         financialAdjustments: Array.isArray(parsed.financialAdjustments)
           ? parsed.financialAdjustments
           : [],
@@ -594,6 +645,398 @@ async function persistCourierRatingToSupabase(record: CourierRatingRecord): Prom
   }
 }
 
+async function loadVendorAndDishRatings(db: OpsDatabase): Promise<void> {
+  if (!hasSupabaseAdminConfig()) return;
+  const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+  if (!url || !serviceRoleKey) return;
+  const headers = new Headers({
+    apikey: serviceRoleKey,
+    Accept: "application/json",
+  });
+  if (!serviceRoleKey.startsWith("sb_secret_")) {
+    headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+  }
+  try {
+    const [vRes, dRes] = await Promise.all([
+      fetch(
+        `${url}/rest/v1/vendor_ratings?select=id,order_id,order_number,vendor_id,customer_account_id,customer_name,rating,comment,created_at&order=created_at.desc&limit=1000`,
+        { headers },
+      ),
+      fetch(
+        `${url}/rest/v1/dish_ratings?select=id,order_id,vendor_id,menu_item_id,menu_item_name,rating,created_at&order=created_at.desc&limit=2000`,
+        { headers },
+      ),
+    ]);
+    if (vRes.ok) {
+      const rows = (await vRes.json()) as unknown;
+      if (Array.isArray(rows)) {
+        const byOrder = new Map<string, VendorRatingRecord>();
+        for (const row of rows) {
+          if (!isRecord(row)) continue;
+          const rNum = Number(row["rating"]);
+          if (!Number.isFinite(rNum) || rNum < 1 || rNum > 5) continue;
+          const orderId = String(row["order_id"] ?? "");
+          if (!orderId) continue;
+          byOrder.set(orderId, {
+            id: String(row["id"] ?? ""),
+            orderId,
+            orderNumber: String(row["order_number"] ?? ""),
+            vendorId: String(row["vendor_id"] ?? ""),
+            customerAccountId:
+              typeof row["customer_account_id"] === "string" ? row["customer_account_id"] : null,
+            customerName: String(row["customer_name"] ?? ""),
+            rating: Math.round(rNum),
+            comment: String(row["comment"] ?? ""),
+            createdAt: String(row["created_at"] ?? new Date().toISOString()),
+          });
+        }
+        for (const local of db.vendorRatings) {
+          if (local.orderId && !byOrder.has(local.orderId)) {
+            byOrder.set(local.orderId, local);
+          }
+        }
+        db.vendorRatings = Array.from(byOrder.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        );
+      }
+    }
+    if (dRes.ok) {
+      const rows = (await dRes.json()) as unknown;
+      if (Array.isArray(rows)) {
+        const byKey = new Map<string, DishRatingRecord>();
+        for (const row of rows) {
+          if (!isRecord(row)) continue;
+          const rNum = Number(row["rating"]);
+          if (!Number.isFinite(rNum) || rNum < 1 || rNum > 5) continue;
+          const orderId = String(row["order_id"] ?? "");
+          const menuItemId = String(row["menu_item_id"] ?? "");
+          if (!orderId || !menuItemId) continue;
+          byKey.set(`${orderId}:${menuItemId}`, {
+            id: String(row["id"] ?? ""),
+            orderId,
+            vendorId: String(row["vendor_id"] ?? ""),
+            menuItemId,
+            menuItemName: String(row["menu_item_name"] ?? ""),
+            rating: Math.round(rNum),
+            createdAt: String(row["created_at"] ?? new Date().toISOString()),
+          });
+        }
+        for (const local of db.dishRatings) {
+          const key = `${local.orderId}:${local.menuItemId}`;
+          if (local.orderId && local.menuItemId && !byKey.has(key)) {
+            byKey.set(key, local);
+          }
+        }
+        db.dishRatings = Array.from(byKey.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        );
+      }
+    }
+  } catch {
+    // Gracefully fall back to local cache before v5 SQL migration is applied
+  }
+}
+
+async function loadVendorWalletAndPayouts(db: OpsDatabase, vendorId?: string): Promise<void> {
+  if (!hasSupabaseAdminConfig()) return;
+  const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+  if (!url || !serviceRoleKey) return;
+  try {
+    const headers = new Headers({
+      apikey: serviceRoleKey,
+      Accept: "application/json",
+    });
+    if (!serviceRoleKey.startsWith("sb_secret_")) {
+      headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+    }
+    const vendorFilter = vendorId ? `&vendor_id=eq.${encodeURIComponent(vendorId)}` : "";
+    const [eRes, pRes] = await Promise.all([
+      fetch(
+        `${url}/rest/v1/vendor_wallet_entries?select=id,vendor_id,order_id,order_number,payout_id,entry_type,gross_food_pesewas,commission_bps,commission_pesewas,net_amount_pesewas,platform_fee_pesewas,settles_at,reference,note,created_at${vendorFilter}&order=created_at.desc&limit=1000`,
+        { headers },
+      ),
+      fetch(
+        `${url}/rest/v1/vendor_payouts?select=id,vendor_id,reference,provider_reference,amount_pesewas,platform_transfer_fee_pesewas,fee_borne_by,destination_momo_number,destination_momo_name,destination_network,status,failure_reason,requested_at,processed_at,updated_at${vendorFilter}&order=requested_at.desc&limit=500`,
+        { headers },
+      ),
+    ]);
+    if (eRes.ok) {
+      const rows = (await eRes.json()) as unknown;
+      if (Array.isArray(rows)) {
+        const mapped = new Map<string, VendorWalletEntry>();
+        for (const row of rows) {
+          if (!isRecord(row)) continue;
+          const id = String(row["id"] ?? "");
+          const entryVendorId = String(row["vendor_id"] ?? "");
+          const entryType = String(row["entry_type"] ?? "");
+          if (
+            !id ||
+            !entryVendorId ||
+            (entryType !== "order_credit" &&
+              entryType !== "payout_debit" &&
+              entryType !== "payout_refund")
+          ) {
+            continue;
+          }
+          mapped.set(id, {
+            id,
+            vendorId: entryVendorId,
+            orderId: typeof row["order_id"] === "string" ? row["order_id"] : null,
+            orderNumber: String(row["order_number"] ?? ""),
+            payoutId: typeof row["payout_id"] === "string" ? row["payout_id"] : null,
+            entryType,
+            grossFoodPesewas: Math.round(Number(row["gross_food_pesewas"] ?? 0)),
+            commissionBps: Math.round(Number(row["commission_bps"] ?? 0)),
+            commissionPesewas: Math.round(Number(row["commission_pesewas"] ?? 0)),
+            netAmountPesewas: Math.round(Number(row["net_amount_pesewas"] ?? 0)),
+            platformFeePesewas: Math.round(Number(row["platform_fee_pesewas"] ?? 0)),
+            settlesAt: String(row["settles_at"] ?? new Date().toISOString()),
+            reference: String(row["reference"] ?? ""),
+            note: String(row["note"] ?? ""),
+            createdAt: String(row["created_at"] ?? new Date().toISOString()),
+          });
+        }
+        for (const local of db.vendorWalletEntries) {
+          if ((!vendorId || local.vendorId !== vendorId) && !mapped.has(local.id)) {
+            mapped.set(local.id, local);
+          }
+        }
+        db.vendorWalletEntries = Array.from(mapped.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        );
+      }
+    }
+    if (pRes.ok) {
+      const rows = (await pRes.json()) as unknown;
+      if (Array.isArray(rows)) {
+        const mapped = new Map<string, VendorPayoutRecord>();
+        for (const row of rows) {
+          if (!isRecord(row)) continue;
+          const id = String(row["id"] ?? "");
+          const pVendorId = String(row["vendor_id"] ?? "");
+          const status = String(row["status"] ?? "requested");
+          if (
+            !id ||
+            !pVendorId ||
+            !["requested", "processing", "paid", "failed", "cancelled"].includes(status)
+          ) {
+            continue;
+          }
+          mapped.set(id, {
+            id,
+            vendorId: pVendorId,
+            reference: String(row["reference"] ?? ""),
+            providerReference: String(row["provider_reference"] ?? ""),
+            amountPesewas: Math.round(Number(row["amount_pesewas"] ?? 0)),
+            platformTransferFeePesewas: Math.round(
+              Number(row["platform_transfer_fee_pesewas"] ?? 0),
+            ),
+            feeBorneBy: "platform",
+            destinationMomoNumber: String(row["destination_momo_number"] ?? ""),
+            destinationMomoName: String(row["destination_momo_name"] ?? ""),
+            destinationNetwork: normalizeMomoNetwork(row["destination_network"]),
+            status: status as VendorPayoutRecord["status"],
+            failureReason: String(row["failure_reason"] ?? ""),
+            requestedAt: String(row["requested_at"] ?? new Date().toISOString()),
+            processedAt: typeof row["processed_at"] === "string" ? row["processed_at"] : null,
+            updatedAt: String(row["updated_at"] ?? new Date().toISOString()),
+          });
+        }
+        for (const local of db.vendorPayouts) {
+          if ((!vendorId || local.vendorId !== vendorId) && !mapped.has(local.id)) {
+            mapped.set(local.id, local);
+          }
+        }
+        db.vendorPayouts = Array.from(mapped.values()).sort((a, b) =>
+          b.requestedAt.localeCompare(a.requestedAt),
+        );
+      }
+    }
+  } catch {
+    // Gracefully fall back to local cache before v5 SQL wallet tables are applied
+  }
+}
+
+function creditVendorWalletForKorapayOrderLocal(
+  db: OpsDatabase,
+  order: ConnectedOrder,
+  paidAtIso: string,
+  rateBps: number,
+  reference: string,
+): { commissionPesewas: number; vendorNetPesewas: number; settlesAt: string } {
+  const split = computeKorapayVendorSplit(order.foodTotalPesewas, rateBps);
+  const settlesAt = order.settlesAt || computeNextDaySettlementIso(paidAtIso);
+  const alreadyCredited = db.vendorWalletEntries.some(
+    (entry) =>
+      entry.vendorId === order.vendorId &&
+      entry.orderId === order.id &&
+      entry.entryType === "order_credit",
+  );
+  if (!alreadyCredited) {
+    db.vendorWalletEntries.unshift({
+      id: `vw-${randomUUID().replace(/-/g, "")}`,
+      vendorId: order.vendorId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      payoutId: null,
+      entryType: "order_credit",
+      grossFoodPesewas: split.grossFoodPesewas,
+      commissionBps: split.commissionBps,
+      commissionPesewas: split.commissionPesewas,
+      netAmountPesewas: split.vendorNetPesewas,
+      platformFeePesewas: 0,
+      settlesAt,
+      reference,
+      note: `KoraPay food order ${order.orderNumber} (${(split.commissionBps / 100).toFixed(0)}% commission retained; fees borne by platform)`,
+      createdAt: paidAtIso,
+    });
+  }
+  return {
+    commissionPesewas: split.commissionPesewas,
+    vendorNetPesewas: split.vendorNetPesewas,
+    settlesAt,
+  };
+}
+
+function computeAdminVendorWalletOverview(db: OpsDatabase): AdminVendorWalletOverview {
+  let totalRetainedCommissionPesewas = 0;
+  let totalVendorNetCreditedPesewas = 0;
+  for (const entry of db.vendorWalletEntries) {
+    if (entry.entryType === "order_credit") {
+      totalRetainedCommissionPesewas += Math.max(0, entry.commissionPesewas);
+      totalVendorNetCreditedPesewas += Math.max(0, entry.netAmountPesewas);
+    }
+  }
+  let totalPlatformTransferFeesPesewas = 0;
+  let totalPaidOutPesewas = 0;
+  let pendingPayoutsCount = 0;
+  let pendingPayoutsPesewas = 0;
+  for (const payout of db.vendorPayouts) {
+    if (payout.status === "paid") {
+      totalPaidOutPesewas += Math.max(0, payout.amountPesewas);
+      totalPlatformTransferFeesPesewas += Math.max(0, payout.platformTransferFeePesewas);
+    } else if (payout.status === "requested" || payout.status === "processing") {
+      pendingPayoutsCount += 1;
+      pendingPayoutsPesewas += Math.max(0, payout.amountPesewas);
+    }
+  }
+  return {
+    totalRetainedCommissionPesewas,
+    totalVendorNetCreditedPesewas,
+    totalPlatformTransferFeesPesewas,
+    netPlatformCommissionAfterFeesPesewas:
+      totalRetainedCommissionPesewas - totalPlatformTransferFeesPesewas,
+    totalPaidOutPesewas,
+    pendingPayoutsCount,
+    pendingPayoutsPesewas,
+  };
+}
+
+async function persistVendorAndDishRatingsToSupabase(
+  vendorRecord: VendorRatingRecord,
+  dishRecords: DishRatingRecord[],
+): Promise<void> {
+  if (!hasSupabaseAdminConfig()) return;
+  const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+  if (!url || !serviceRoleKey) return;
+  const headers = new Headers({
+    apikey: serviceRoleKey,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Prefer: "return=minimal",
+  });
+  if (!serviceRoleKey.startsWith("sb_secret_")) {
+    headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+  }
+  const vRes = await fetch(`${url}/rest/v1/vendor_ratings`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      order_id: vendorRecord.orderId,
+      order_number: vendorRecord.orderNumber,
+      vendor_id: vendorRecord.vendorId,
+      customer_account_id: vendorRecord.customerAccountId,
+      customer_name: vendorRecord.customerName,
+      rating: vendorRecord.rating,
+      comment: vendorRecord.comment,
+      created_at: vendorRecord.createdAt,
+    }),
+  });
+  if (!vRes.ok && vRes.status !== 404) {
+    const text = await vRes.text();
+    if (vRes.status === 409 || text.includes("23505")) {
+      throw new Error("You have already rated this kitchen for this order.");
+    }
+    if (text.includes("PGRST205") || text.includes("42P01") || text.includes("vendor_ratings")) {
+      return;
+    }
+  }
+  if (dishRecords.length > 0) {
+    const dRes = await fetch(`${url}/rest/v1/dish_ratings`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(
+        dishRecords.map((d) => ({
+          order_id: d.orderId,
+          vendor_id: d.vendorId,
+          menu_item_id: d.menuItemId,
+          menu_item_name: d.menuItemName,
+          rating: d.rating,
+          created_at: d.createdAt,
+        })),
+      ),
+    });
+    if (!dRes.ok && dRes.status !== 404 && dRes.status !== 409) {
+      const text = await dRes.text();
+      if (text.includes("PGRST205") || text.includes("42P01") || text.includes("dish_ratings")) {
+        return;
+      }
+    }
+  }
+}
+
+function formatReviewerName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "Customer";
+  if (parts.length === 1) return parts[0]!;
+  return `${parts[0]!} ${parts[parts.length - 1]!.charAt(0).toUpperCase()}.`;
+}
+
+function buildPublicRatingSummaries(db: OpsDatabase): {
+  vendorRatings: Record<string, VendorRatingSummary>;
+  dishRatings: Record<string, DishRatingSummary>;
+} {
+  const byVendor = new Map<string, VendorRatingRecord[]>();
+  for (const rec of db.vendorRatings) {
+    if (!rec.vendorId) continue;
+    const list = byVendor.get(rec.vendorId);
+    if (list) list.push(rec);
+    else byVendor.set(rec.vendorId, [rec]);
+  }
+  const vendorRatings: Record<string, VendorRatingSummary> = {};
+  for (const [vendorId, list] of byVendor.entries()) {
+    const stats = aggregateVendorRating(list, vendorId);
+    if (stats.average == null || stats.count === 0) continue;
+    const sorted = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const recentReviews: PublicVendorReview[] = sorted.slice(0, 8).map((r) => ({
+      id: r.id,
+      customerName: formatReviewerName(r.customerName),
+      rating: r.rating,
+      comment: r.comment,
+      createdAt: r.createdAt,
+    }));
+    vendorRatings[vendorId] = {
+      average: stats.average,
+      count: stats.count,
+      recentReviews,
+    };
+  }
+  return {
+    vendorRatings,
+    dishRatings: aggregateDishRatings(db.dishRatings),
+  };
+}
+
 async function persistCourierState(
   db: OpsDatabase,
   courierId: string,
@@ -884,25 +1327,35 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
     .filter(
       (a) => a.role === "vendor" && !a.phone.startsWith("DEL_") && a.fullName !== "Deleted Account",
     )
-    .map<RegisteredVendorSummary>((a) => ({
-      id: a.id,
-      name: a.vendorProfile?.shopName || a.fullName || "New Partner Kitchen",
-      ownerName: a.fullName || "Vendor Owner",
-      phone: a.phone,
-      momoNumber: a.vendorProfile?.momoNumber || a.phone,
-      cuisine: a.vendorProfile?.cuisine || "Ghanaian local",
-      shopAddress: a.vendorProfile?.shopAddress || "Location pending",
-      shopLat: a.vendorProfile?.shopLat ?? null,
-      shopLng: a.vendorProfile?.shopLng ?? null,
-      menuMode: a.vendorProfile?.menuMode ?? "daily",
-      hygieneCertNumber: a.vendorProfile?.hygieneCertNumber || "Pending",
-      hygieneCertExpiry: a.vendorProfile?.hygieneCertExpiry || "",
-      commissionBps: db.vendorRatesBps[a.id] ?? 800,
-      status:
-        (db.partnerStatuses[a.id] as "active" | "paused" | "pending") ??
-        (a.profileCompleted ? "active" : "pending"),
-      source: "signup",
-    }));
+    .map<RegisteredVendorSummary>((a) => {
+      const ratingStats = aggregateVendorRating(db.vendorRatings, a.id);
+      return {
+        id: a.id,
+        name: a.vendorProfile?.shopName || a.fullName || "New Partner Kitchen",
+        ownerName: a.fullName || "Vendor Owner",
+        phone: a.phone,
+        momoNumber: a.vendorProfile?.momoNumber || a.phone,
+        momoAccountName: a.vendorProfile?.momoAccountName || a.fullName || "",
+        momoNetwork: normalizeMomoNetwork(a.vendorProfile?.momoNetwork),
+        payoutMode: normalizeVendorPayoutMode(
+          db.vendorPayoutModes[a.id] ?? a.vendorProfile?.payoutMode,
+        ),
+        cuisine: a.vendorProfile?.cuisine || "Ghanaian local",
+        shopAddress: a.vendorProfile?.shopAddress || "Location pending",
+        shopLat: a.vendorProfile?.shopLat ?? null,
+        shopLng: a.vendorProfile?.shopLng ?? null,
+        menuMode: a.vendorProfile?.menuMode ?? "daily",
+        hygieneCertNumber: a.vendorProfile?.hygieneCertNumber || "Pending",
+        hygieneCertExpiry: a.vendorProfile?.hygieneCertExpiry || "",
+        commissionBps: db.vendorRatesBps[a.id] ?? 800,
+        ratingAverage: ratingStats.average,
+        ratingCount: ratingStats.count,
+        status:
+          (db.partnerStatuses[a.id] as "active" | "paused" | "pending") ??
+          (a.profileCompleted ? "active" : "pending"),
+        source: "signup",
+      };
+    });
 }
 
 function getRegisteredCustomers(
@@ -1034,15 +1487,19 @@ function recalculateTodayOutsideBreakFees(db: OpsDatabase, now = new Date()): nu
 
 export async function getPublicOpsConfig(): Promise<PublicOpsConfig> {
   const db = readOpsDb();
-  await loadLiveOrders(db);
+  await Promise.all([loadLiveOrders(db), loadVendorAndDishRatings(db)]);
   const accounts = await listRegisteredAccountsInternal();
   const vendors = getMergedVendors(db, accounts);
   const outsideBreakOrdersToday = getTodayOutsideBreakOrders(db).length;
+  const { vendorRatings, dishRatings } = buildPublicRatingSummaries(db);
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((hp) => hp.active),
     pausedVendorIds: vendors.filter((v) => v.status !== "active").map((v) => v.id),
     extraVendors: vendors.filter((v) => v.source === "signup" && v.status === "active"),
+    vendorRatings,
+    dishRatings,
+    korapayConfigured: isKorapayConfigured(),
     outsideBreakOrdersToday,
     outsideBreakFeePesewas: outsideBreakDeliveryFeePesewas(outsideBreakOrdersToday + 1),
   };
@@ -1054,6 +1511,7 @@ export async function placeConnectedOrderAndNotify(
     vendorId: string;
     items: Array<{ id: string; name?: string; quantity: number; price_pesewas?: number }>;
     paymentMode: "momo" | "cash";
+    paymentProvider?: OrderPaymentProvider;
     notes: string;
     deliveryType: "handover_point" | "office";
     handoverPointId?: string | null;
@@ -1244,6 +1702,12 @@ export async function placeConnectedOrderAndNotify(
     foodTotalPesewas,
     deliveryFeePesewas: orderDeliveryFeePesewas,
     paymentMode: input.paymentMode,
+    paymentProvider:
+      input.paymentMode === "cash"
+        ? "cash"
+        : (vendorMatch?.payoutMode ?? "korapay_next_day") === "instant_momo"
+          ? "manual_momo"
+          : "korapay",
     momoConfirmed: input.paymentMode === "cash",
     vendorCashSettled: input.paymentMode === "momo",
     notes: input.notes.slice(0, 140),
@@ -1288,32 +1752,51 @@ export async function placeConnectedOrderAndNotify(
     deliveryWindow === "outside_break" ? ` Requested time: ${requestedDeliveryTime}.` : "";
   const smsMessage = `Chopify: New order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Total GH¢${(order.foodTotalPesewas / 100).toFixed(2)}.${windowPart} Open the Vendor Portal to accept and prepare.`;
 
-  const smsRes = await sendNotifySmsBatch({
-    recipients: vendor?.phone ? [vendor.phone] : [],
-    message: smsMessage,
-    senderId: db.settings.notifySenderId,
-  });
-
-  const smsAlert = buildSmsDispatchAlert({
-    orderId: order.id,
-    orderNumber: order.orderNumber,
-    title: `New Order · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"}${deliveryWindow === "outside_break" ? " · Outside Break" : ""})`,
-    message: smsMessage,
-    res: smsRes,
-    createdAt: order.createdAt,
-  });
-
-  db.smsAlerts.unshift(smsAlert);
-  if (db.smsAlerts.length > 150) {
-    db.smsAlerts = db.smsAlerts.slice(0, 150);
+  let smsAlert: SmsDispatchAlert;
+  if (order.paymentProvider === "korapay" && !order.momoConfirmed) {
+    smsAlert = {
+      id: `sms-${randomUUID().slice(0, 8)}`,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      title: `Awaiting KoraPay · ${order.orderNumber}`,
+      message: "Kitchen SMS will be sent automatically as soon as KoraPay confirms food payment.",
+      recipientCount: 0,
+      recipientsMasked: [],
+      channel: "preview",
+      providerMessage: "Waiting for verified KoraPay food payment before alerting kitchen.",
+      createdAt: order.createdAt,
+    };
+  } else {
+    const smsRes = await sendNotifySmsBatch({
+      recipients: vendor?.phone ? [vendor.phone] : [],
+      message: smsMessage,
+      senderId: db.settings.notifySenderId,
+    });
+    smsAlert = buildSmsDispatchAlert({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      title: `New Order · ${order.orderNumber} (${order.deliveryType === "office" ? "Office Drop" : "Handover Point"}${deliveryWindow === "outside_break" ? " · Outside Break" : ""})`,
+      message: smsMessage,
+      res: smsRes,
+      createdAt: order.createdAt,
+    });
+    db.smsAlerts.unshift(smsAlert);
+    if (db.smsAlerts.length > 150) {
+      db.smsAlerts = db.smsAlerts.slice(0, 150);
+    }
   }
+
+  const smsAuditNote =
+    order.paymentProvider === "korapay" && !order.momoConfirmed
+      ? "vendor SMS held awaiting KoraPay payment"
+      : `vendor SMS ${smsAlert.channel === "notify" ? "sent" : "not confirmed"} (${smsAlert.recipientCount} recipient(s))`;
 
   appendAudit(
     db,
     customerName,
     order.orderNumber,
     `Order placed (${order.deliveryType === "office" ? "Office delivery" : "Handover point"}${deliveryWindow === "outside_break" ? " · Outside break" : ""})`,
-    `${order.dropPoint} · Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)} · vendor SMS ${smsRes.channel === "notify" ? "sent" : "not confirmed"} (${smsRes.recipientCount} recipient(s)).`,
+    `${order.dropPoint} · Fee GH¢${(order.deliveryFeePesewas / 100).toFixed(2)} · ${smsAuditNote}.`,
   );
 
   writeOpsDb(db);
@@ -1333,8 +1816,17 @@ function attachCourierPhotos(
   orders: ConnectedOrder[],
   accounts: AccountProfile[],
   ratings: CourierRatingRecord[] = [],
+  vendorRatings: VendorRatingRecord[] = [],
+  dishRatings: DishRatingRecord[] = [],
 ): ConnectedOrder[] {
   const ratingByOrder = new Map(ratings.map((r) => [r.orderId, r]));
+  const vendorRatingByOrder = new Map(vendorRatings.map((r) => [r.orderId, r]));
+  const dishRatingsByOrder = new Map<string, Record<string, number>>();
+  for (const dr of dishRatings) {
+    const existing = dishRatingsByOrder.get(dr.orderId) ?? {};
+    existing[dr.menuItemId] = dr.rating;
+    dishRatingsByOrder.set(dr.orderId, existing);
+  }
   return orders.map((order) => {
     const resolved =
       getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
@@ -1345,6 +1837,14 @@ function attachCourierPhotos(
     const courierRating = order.courierRating ?? orderCourierRating?.rating ?? null;
     const courierRatingComment = order.courierRatingComment ?? orderCourierRating?.comment ?? "";
     const courierRatedAt = order.courierRatedAt ?? orderCourierRating?.createdAt;
+    const orderVendorRating = vendorRatingByOrder.get(order.id);
+    const vendorRating = order.vendorRating ?? orderVendorRating?.rating ?? null;
+    const vendorRatingComment = order.vendorRatingComment ?? orderVendorRating?.comment ?? "";
+    const vendorRatedAt = order.vendorRatedAt ?? orderVendorRating?.createdAt;
+    const orderDishRatings = order.dishRatings ?? dishRatingsByOrder.get(order.id);
+    const safeProofPhoto = isSafeDeliveryProofUrl(order.deliveryProofPhotoUrl)
+      ? order.deliveryProofPhotoUrl!.trim()
+      : null;
     return {
       ...order,
       assignedCourierPhotoUrl: resolved,
@@ -1353,6 +1853,15 @@ function attachCourierPhotos(
       courierRating,
       ...(courierRatingComment ? { courierRatingComment } : {}),
       ...(courierRatedAt ? { courierRatedAt } : {}),
+      vendorRating,
+      ...(vendorRatingComment ? { vendorRatingComment } : {}),
+      ...(vendorRatedAt ? { vendorRatedAt } : {}),
+      ...(orderDishRatings && Object.keys(orderDishRatings).length > 0
+        ? { dishRatings: orderDishRatings }
+        : {}),
+      ...(safeProofPhoto
+        ? { deliveryProofPhotoUrl: safeProofPhoto }
+        : { deliveryProofPhotoUrl: null }),
     };
   });
 }
@@ -1363,7 +1872,7 @@ export async function getMyConnectedOrders(
   const caller = await getAccountFromToken(token);
   if (!caller) return [];
   const db = readOpsDb();
-  await Promise.all([loadLiveOrders(db), loadCourierRatings(db)]);
+  await Promise.all([loadLiveOrders(db), loadCourierRatings(db), loadVendorAndDishRatings(db)]);
   const accounts = await listRegisteredAccountsInternal();
   const matching =
     caller.role === "admin"
@@ -1375,7 +1884,13 @@ export async function getMyConnectedOrders(
               caller.account?.phone &&
               order.customerPhone === caller.account.phone),
         );
-  return attachCourierPhotos(matching, accounts, db.courierRatings);
+  return attachCourierPhotos(
+    matching,
+    accounts,
+    db.courierRatings,
+    db.vendorRatings,
+    db.dishRatings,
+  );
 }
 
 export async function cancelCustomerConnectedOrder(
@@ -1565,17 +2080,294 @@ export async function rateOrderCourier(
   };
 }
 
+export async function rateOrderVendor(
+  token: string | null | undefined,
+  input: {
+    orderId?: string;
+    orderNumber?: string;
+    rating: number;
+    comment?: string;
+    dishRatings?: Array<{ menuItemId: string; rating: number }>;
+  },
+): Promise<{
+  order: ConnectedOrder;
+  ratingRecord: VendorRatingRecord;
+  dishRecords: DishRatingRecord[];
+  ratingAverage: number | null;
+  ratingCount: number;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller) {
+    throw new Error("Sign in to rate this kitchen.");
+  }
+  const stars = Math.round(Number(input.rating));
+  if (!Number.isFinite(stars) || stars < 1 || stars > 5) {
+    throw new Error("Select a kitchen rating between 1 and 5 stars.");
+  }
+  const db = readOpsDb();
+  await Promise.all([loadLiveOrders(db), loadVendorAndDishRatings(db)]);
+  const order = db.orders.find(
+    (o) =>
+      (input.orderId && o.id === input.orderId) ||
+      (input.orderNumber && o.orderNumber === input.orderNumber),
+  );
+  if (!order) throw new Error("Order not found.");
+  const isOwner =
+    caller.role === "admin" ||
+    (caller.account?.id && order.customerAccountId === caller.account.id) ||
+    (!order.customerAccountId &&
+      caller.account?.phone &&
+      order.customerPhone === caller.account.phone);
+  if (!isOwner) {
+    throw new Error("You can only rate kitchens on your own orders.");
+  }
+  if (order.status !== "delivered") {
+    throw new Error("You can rate the kitchen and dishes after your delivery is completed.");
+  }
+  if (
+    order.vendorRating != null ||
+    db.vendorRatings.some((existing) => existing.orderId === order.id)
+  ) {
+    throw new Error("You have already rated this kitchen for this order.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const comment = (input.comment ?? "").trim().slice(0, 280);
+  const ratingRecord: VendorRatingRecord = {
+    id: `vrat-${randomUUID().slice(0, 10)}`,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    vendorId: order.vendorId,
+    customerAccountId: caller.account?.id ?? order.customerAccountId ?? null,
+    customerName: caller.account?.fullName || order.customerName || "Customer",
+    rating: stars,
+    comment,
+    createdAt: nowIso,
+  };
+
+  const orderedItemsById = new Map(order.items.map((item) => [item.id, item]));
+  const dishMap: Record<string, number> = {};
+  const dishRecords: DishRatingRecord[] = [];
+  for (const entry of input.dishRatings ?? []) {
+    const item = orderedItemsById.get(entry.menuItemId);
+    if (!item) {
+      throw new Error("You can only rate dishes that were part of this order.");
+    }
+    if (dishMap[item.id] !== undefined) continue;
+    const dStars = Math.round(Number(entry.rating));
+    if (!Number.isFinite(dStars) || dStars < 1 || dStars > 5) {
+      throw new Error("Dish ratings must be between 1 and 5 stars.");
+    }
+    dishMap[item.id] = dStars;
+    dishRecords.push({
+      id: `drat-${randomUUID().slice(0, 10)}`,
+      orderId: order.id,
+      vendorId: order.vendorId,
+      menuItemId: item.id,
+      menuItemName: item.name,
+      rating: dStars,
+      createdAt: nowIso,
+    });
+  }
+
+  await persistVendorAndDishRatingsToSupabase(ratingRecord, dishRecords);
+  db.vendorRatings.unshift(ratingRecord);
+  if (dishRecords.length > 0) {
+    db.dishRatings.unshift(...dishRecords);
+  }
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  order.vendorRating = stars;
+  order.vendorRatingComment = comment;
+  order.vendorRatedAt = nowIso;
+  order.customerRating = stars;
+  if (comment) order.ratingComment = comment.slice(0, 200);
+  if (Object.keys(dishMap).length > 0) {
+    order.dishRatings = dishMap;
+  }
+  order.updatedAt = nowIso;
+
+  const stats = aggregateVendorRating(db.vendorRatings, order.vendorId);
+  appendAudit(
+    db,
+    caller.account?.fullName || "Customer",
+    order.orderNumber,
+    `Kitchen rated ${stars}/5`,
+    `${order.vendorName}${dishRecords.length > 0 ? ` · ${dishRecords.length} dish rating(s)` : ""}${comment ? ` · ${comment}` : ""} (Avg ${stats.average ?? stars}/5 from ${stats.count}).`,
+  );
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+  return {
+    order,
+    ratingRecord,
+    dishRecords,
+    ratingAverage: stats.average,
+    ratingCount: stats.count,
+  };
+}
+
+export async function beginCustomerOrderKorapay(
+  token: string | null | undefined,
+  input: { orderId: string; customerEmail?: string },
+): Promise<{
+  reference: string;
+  checkoutUrl: string;
+  chargePesewas: number;
+  cashDueToCourierPesewas: number;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "customer" || !caller.account) {
+    throw new Error("Sign in as the customer who placed this order to pay via KoraPay.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((candidate) => candidate.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  const isOwner =
+    order.customerAccountId === caller.account.id ||
+    (!order.customerAccountId && order.customerPhone === caller.account.phone);
+  if (!isOwner) {
+    throw new Error("You can only pay for your own order.");
+  }
+
+  if (order.paymentProvider === "manual_momo") {
+    throw new Error(
+      "This kitchen receives payment instantly via direct MoMo. Pay their MoMo number and mark the order as paid.",
+    );
+  }
+  const charge = resolveKorapayOrderCharge(order);
+  if (!charge.payable) {
+    throw new Error(charge.reason);
+  }
+
+  const resolvedEmail = (input.customerEmail?.trim() || caller.account.email || "").toLowerCase();
+  if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+    throw new Error("Enter a valid email address before starting KoraPay checkout.");
+  }
+
+  const checkout = await createKorapayCheckout({
+    accountId: caller.account.id,
+    amountPesewas: charge.chargePesewas,
+    customerEmail: resolvedEmail,
+    customerName: caller.account.fullName || order.customerName || "Chopify Customer",
+    purpose: "customer_order",
+    orderId: order.id,
+    vendorId: order.vendorId,
+    returnPath: `/orders?order=${encodeURIComponent(order.orderNumber)}`,
+    narration: `Chopify food order ${order.orderNumber} (${order.vendorName})`,
+    channels: ["mobile_money", "card"],
+  });
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  order.paymentProvider = "korapay";
+  order.korapayReference = checkout.reference;
+  order.updatedAt = new Date().toISOString();
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+
+  return {
+    reference: checkout.reference,
+    checkoutUrl: checkout.checkoutUrl,
+    chargePesewas: charge.chargePesewas,
+    cashDueToCourierPesewas: charge.cashDueToCourierPesewas,
+  };
+}
+
+export async function notifyVendorAfterKorapayOrderPaid(
+  orderId: string,
+  reference?: string,
+): Promise<{ notified: boolean }> {
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((candidate) => candidate.id === orderId);
+  if (!order) return { notified: false };
+
+  const nowIso = new Date().toISOString();
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  const resolvedRef = reference || order.korapayReference || "ref";
+  const rateBps = order.commissionBpsSnapshot ?? db.vendorRatesBps[order.vendorId] ?? 800;
+  const paidAtIso = order.korapayPaidAt ?? nowIso;
+  let mutated = false;
+  if (!order.momoConfirmed) {
+    order.momoConfirmed = true;
+    order.vendorCashSettled = true;
+    order.paymentProvider = "korapay";
+    order.korapayPaidAt = paidAtIso;
+    if (reference) order.korapayReference = reference;
+    if (order.status === "awaiting_payment") {
+      order.status = "placed";
+    }
+    order.updatedAt = nowIso;
+    mutated = true;
+  }
+
+  const walletCredit = creditVendorWalletForKorapayOrderLocal(
+    db,
+    order,
+    paidAtIso,
+    rateBps,
+    resolvedRef,
+  );
+  if (
+    order.commissionDeductedAtSource !== true ||
+    order.commissionPesewas !== walletCredit.commissionPesewas ||
+    order.vendorNetPesewas !== walletCredit.vendorNetPesewas ||
+    !order.settlesAt
+  ) {
+    order.commissionBpsSnapshot = rateBps;
+    order.commissionPesewas = walletCredit.commissionPesewas;
+    order.vendorNetPesewas = walletCredit.vendorNetPesewas;
+    order.commissionDeductedAtSource = true;
+    order.settlesAt = walletCredit.settlesAt;
+    order.updatedAt = nowIso;
+    mutated = true;
+  }
+
+  const accounts = await listRegisteredAccountsInternal();
+  const vendor = getMergedVendors(db, accounts).find((v) => v.id === order.vendorId);
+  const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
+  const smsMessage = `Chopify: PAID order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Food GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified via KoraPay. Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} settles tomorrow. Open the Vendor Portal to accept and prepare.`;
+  const smsRes = await sendNotifySmsBatch({
+    recipients: vendor?.phone ? [vendor.phone] : [],
+    message: smsMessage,
+    senderId: db.settings.notifySenderId,
+  });
+  const smsAlert = buildSmsDispatchAlert({
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    title: `Paid Order · ${order.orderNumber} (KoraPay Verified)`,
+    message: smsMessage,
+    res: smsRes,
+    createdAt: nowIso,
+  });
+  db.smsAlerts.unshift(smsAlert);
+  if (db.smsAlerts.length > 150) db.smsAlerts = db.smsAlerts.slice(0, 150);
+
+  appendAudit(
+    db,
+    "KoraPay Webhook",
+    order.orderNumber,
+    "KoraPay food payment verified",
+    `GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified (${resolvedRef}). Commission GH¢${(walletCredit.commissionPesewas / 100).toFixed(2)} (${(rateBps / 100).toFixed(0)}%) retained; vendor net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} settles next day.`,
+  );
+  if (mutated && !hasSupabaseAdminConfig()) {
+    await updateLiveOrder(order, previousUpdatedAt);
+  }
+  writeOpsDb(db);
+  return { notified: true };
+}
+
 export async function submitCustomerMomoReference(
   token: string | null | undefined,
-  input: { orderId: string; reference: string },
-): Promise<{ orderId: string; reference: string }> {
+  input: { orderId: string; reference?: string },
+): Promise<{ orderId: string; reference: string; customerMarkedPaidAt: string }> {
   const caller = await getAccountFromToken(token);
   if (!caller || caller.role !== "customer" || !caller.account) {
     throw new Error("Sign in as the customer who placed this order.");
   }
-  const reference = input.reference.trim().replace(/\s+/g, " ");
-  if (reference.length < 4 || reference.length > 80) {
-    throw new Error("Enter a valid MoMo transaction reference (4–80 characters).");
+  const reference = (input.reference ?? "").trim().replace(/\s+/g, " ");
+  if (reference.length > 0 && (reference.length < 2 || reference.length > 80)) {
+    throw new Error("Enter a valid MoMo transaction reference (2–80 characters), or leave it blank.");
   }
   const db = readOpsDb();
   await loadLiveOrders(db);
@@ -1585,23 +2377,41 @@ export async function submitCustomerMomoReference(
     order.customerAccountId === caller.account.id ||
     (!order.customerAccountId &&
       Boolean(caller.account.phone && order.customerPhone === caller.account.phone));
-  if (!isOwner) throw new Error("You can only submit a reference for your own order.");
+  if (!isOwner) throw new Error("You can only mark your own order as paid.");
   if (order.paymentMode !== "momo") {
     throw new Error("This order is not using direct MoMo payment.");
   }
+  if (order.paymentProvider === "korapay") {
+    throw new Error("This order uses verified KoraPay checkout. Tap Pay now with KoraPay instead.");
+  }
   if (order.status === "cancelled" || order.status === "delivered") {
-    throw new Error("This order can no longer accept a payment reference.");
+    throw new Error("This order can no longer accept a payment update.");
   }
   if (order.momoConfirmed) {
     throw new Error("The vendor has already confirmed payment for this order.");
   }
 
+  const nowIso = new Date().toISOString();
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
-  order.momoPaymentReference = reference;
-  order.updatedAt = new Date().toISOString();
+  if (reference) {
+    order.momoPaymentReference = reference;
+  }
+  order.customerMarkedPaidAt = order.customerMarkedPaidAt ?? nowIso;
+  order.updatedAt = nowIso;
+  appendAudit(
+    db,
+    caller.account.fullName || order.customerName,
+    order.orderNumber,
+    "Customer marked direct MoMo paid",
+    reference ? `Submitted MoMo reference: ${reference}. Awaiting vendor confirmation.` : "Marked paid without transaction reference. Awaiting vendor confirmation.",
+  );
   await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
-  return { orderId: order.id, reference };
+  return {
+    orderId: order.id,
+    reference: order.momoPaymentReference ?? "",
+    customerMarkedPaidAt: order.customerMarkedPaidAt,
+  };
 }
 
 function assertCourierApproved(
@@ -2183,15 +2993,27 @@ async function completeDeliveredOrderForCourier(
   caller: NonNullable<Awaited<ReturnType<typeof getAccountFromToken>>>,
   auditTitle: string,
   auditDetail: string,
+  proof?: { method: DeliveryProofMethod; photoUrl?: string | null; note?: string },
 ): Promise<boolean> {
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const wasDelivered = order.status === "delivered";
   const completedAt = new Date().toISOString();
+  const safeProofPhoto =
+    proof?.method === "photo" && isSafeDeliveryProofUrl(proof.photoUrl)
+      ? proof.photoUrl!.trim()
+      : null;
   const updatedOrder: ConnectedOrder = {
     ...order,
     status: "delivered",
     deliveredAt: order.deliveredAt ?? (wasDelivered ? previousUpdatedAt : completedAt),
     updatedAt: completedAt,
+    ...(proof
+      ? {
+          deliveryProofMethod: proof.method,
+          deliveryProofPhotoUrl: safeProofPhoto ?? order.deliveryProofPhotoUrl ?? null,
+          deliveryProofNote: (proof.note ?? "").trim().slice(0, 180),
+        }
+      : {}),
     ...(!order.assignedCourierId
       ? {
           assignedCourierId: caller.account?.id ?? "admin",
@@ -2325,7 +3147,12 @@ async function completeDeliveredOrderForCourier(
 
 export async function markCourierOrderDelivered(
   token: string | null | undefined,
-  input: { orderId: string },
+  input: {
+    orderId: string;
+    code?: string;
+    deliveryProofPhotoUrl?: string;
+    deliveryProofNote?: string;
+  },
 ): Promise<{ order: ConnectedOrder; serviceChargeRecorded: boolean }> {
   const caller = await getAccountFromToken(token);
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
@@ -2358,13 +3185,74 @@ export async function markCourierOrderDelivered(
     throw new Error("Tap Package picked up first before marking this order delivered.");
   }
 
+  let proof: { method: DeliveryProofMethod; photoUrl?: string | null; note?: string } | undefined;
+  let auditTitle = "Order marked delivered";
+  let auditDetail = `Delivered at ${order.dropPoint}.`;
+
+  if (order.status !== "delivered") {
+    const validation = validateDeliveryProof({
+      expectedCode: order.handoverCode,
+      code: input.code ?? null,
+      photoUrl: input.deliveryProofPhotoUrl ?? null,
+    });
+    if (!validation.ok) {
+      if (validation.reason === "wrong_pin") {
+        const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+        order.failedHandoverAttempts += 1;
+        order.updatedAt = new Date().toISOString();
+        const locked = order.failedHandoverAttempts >= 3;
+        if (locked) {
+          order.status = "locked";
+          appendAudit(
+            db,
+            caller.account?.fullName || "Courier",
+            order.orderNumber,
+            "Handover locked after 3 failed codes",
+            "Coordinator alerted for manual customer verification.",
+          );
+        }
+        await updateLiveOrder(order, previousUpdatedAt);
+        writeOpsDb(db);
+        const attemptsLeft = Math.max(0, 3 - order.failedHandoverAttempts);
+        throw new Error(
+          locked
+            ? "3 wrong handover PIN attempts. Delivery is now locked for coordinator review."
+            : `Wrong 4-digit handover PIN. ${attemptsLeft} attempt(s) left before lockout.`,
+        );
+      }
+      if (caller.role === "courier") {
+        if (validation.reason === "invalid_pin_format") {
+          throw new Error("Enter all 4 digits of the customer's handover PIN.");
+        }
+        if (validation.reason === "invalid_photo") {
+          throw new Error(
+            "Upload a valid delivery photo (JPG, PNG, or WebP) as proof of delivery.",
+          );
+        }
+        throw new Error(
+          "Proof of delivery required: enter the customer's 4-digit handover PIN or upload a delivery photo.",
+        );
+      }
+    } else if (validation.method === "pin") {
+      proof = { method: "pin" };
+      auditTitle = "Handover verified & delivered (PIN)";
+      auditDetail = `4-digit PIN verified at ${order.dropPoint}.`;
+    } else {
+      const note = (input.deliveryProofNote ?? "").trim().slice(0, 180);
+      proof = { method: "photo", photoUrl: validation.photoUrl, note };
+      auditTitle = "Delivered with photo proof";
+      auditDetail = `Delivery photo uploaded at ${order.dropPoint}${note ? ` · ${note}` : ""}.`;
+    }
+  }
+
   const serviceChargeRecorded = await completeDeliveredOrderForCourier(
     db,
     accounts,
     order,
     caller,
-    "Order marked delivered by courier",
-    `Delivered at ${order.dropPoint}.`,
+    auditTitle,
+    auditDetail,
+    proof,
   );
   return { order, serviceChargeRecorded };
 }
@@ -2410,8 +3298,9 @@ export async function verifyCourierHandover(
       accounts,
       order,
       caller,
-      "Handover verified & delivered",
+      "Handover verified & delivered (PIN)",
       `4-digit code verified at ${order.dropPoint}.`,
+      { method: "pin" },
     );
     return { ok: true, locked: false, attemptsLeft: 3, order, serviceChargeRecorded };
   }
@@ -2588,12 +3477,15 @@ function buildVendorCommissionStatement(
   orders: ConnectedOrder[],
   vendorId: string,
   now: Date,
+  vendorRateBps = 800,
 ): VendorCommissionStatement {
   const window = getVendorStatementWindow(now);
   const periodStartMs = Date.parse(`${window.periodStart}T00:00:00.000Z`);
   const periodEndMs = Date.parse(window.issuedAt);
+  // Exclude KoraPay-settled orders whose commission was already retained automatically at source
   const deliveredOrders = orders.filter((order) => {
     if (order.vendorId !== vendorId || order.status !== "delivered") return false;
+    if (isOrderCommissionDeductedAtSource(order)) return false;
     const deliveredAt = Date.parse(order.deliveredAt || order.updatedAt || order.createdAt);
     return deliveredAt >= periodStartMs && deliveredAt <= periodEndMs;
   });
@@ -2601,16 +3493,16 @@ function buildVendorCommissionStatement(
     (total, order) => total + Math.max(0, Math.round(order.foodTotalPesewas)),
     0,
   );
-  const amountDuePesewas = deliveredOrders.reduce(
-    (total, order) => total + Math.round((Math.max(0, order.foodTotalPesewas) * 800) / 10_000),
-    0,
-  );
+  const amountDuePesewas = deliveredOrders.reduce((total, order) => {
+    const rate = order.commissionBpsSnapshot ?? vendorRateBps;
+    return total + Math.round((Math.max(0, order.foodTotalPesewas) * rate) / 10_000);
+  }, 0);
   return {
     periodStart: window.periodStart,
     periodEnd: window.periodEnd,
     orderCount: deliveredOrders.length,
     foodSubtotalPesewas,
-    commissionBps: 800,
+    commissionBps: vendorRateBps,
     amountDuePesewas,
     status: amountDuePesewas === 0 && window.status === "overdue" ? "issued" : window.status,
     issuedAt: window.issuedAt,
@@ -2622,8 +3514,9 @@ function buildVendorCommissionStatement(
 async function getCurrentVendorCommissionStatement(
   orders: ConnectedOrder[],
   vendorId: string,
+  vendorRateBps = 800,
 ): Promise<VendorCommissionStatement> {
-  const statement = buildVendorCommissionStatement(orders, vendorId, new Date());
+  const statement = buildVendorCommissionStatement(orders, vendorId, new Date(), vendorRateBps);
   if (!hasSupabaseAdminConfig()) return statement;
   const persisted = await upsertVendorCommissionStatement({ vendorId, ...statement });
   const openStatement = await getVendorOpenCommissionStatement(vendorId);
@@ -2638,13 +3531,23 @@ export async function getVendorPortalData(
   const db = readOpsDb();
   const claims = verifySessionToken(token);
   const accounts = await listRegisteredAccountsInternal();
-  await Promise.all([loadLiveOrders(db), loadCourierRatings(db)]);
+  await Promise.all([
+    loadLiveOrders(db),
+    loadCourierRatings(db),
+    loadVendorAndDishRatings(db),
+    claims?.role === "vendor" ? loadVendorWalletAndPayouts(db, claims.sub) : Promise.resolve(),
+  ]);
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
+  const mergedVendors = getMergedVendors(db, accounts);
+  const myVendor =
+    claims?.role === "vendor" ? mergedVendors.find((v) => v.id === claims.sub) : undefined;
   const orders = isVendorOrAdmin
     ? attachCourierPhotos(
         db.orders.filter((o) => claims?.role === "admin" || o.vendorId === claims.sub),
         accounts,
         db.courierRatings,
+        db.vendorRatings,
+        db.dishRatings,
       ).map((o) => ({
         ...o,
         customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
@@ -2652,15 +3555,45 @@ export async function getVendorPortalData(
     : [];
   const commissionStatement =
     claims?.role === "vendor"
-      ? await getCurrentVendorCommissionStatement(db.orders, claims.sub)
+      ? await getCurrentVendorCommissionStatement(
+          db.orders,
+          claims.sub,
+          myVendor?.commissionBps ?? db.vendorRatesBps[claims.sub] ?? 800,
+        )
       : undefined;
+  const ratingSummaries = buildPublicRatingSummaries(db);
+  const myRatingSummary =
+    claims?.role === "vendor" ? ratingSummaries.vendorRatings[claims.sub] : undefined;
+  const myWalletEntries =
+    claims?.role === "vendor"
+      ? db.vendorWalletEntries
+          .filter((entry) => entry.vendorId === claims.sub)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      : [];
+  const myPayouts =
+    claims?.role === "vendor"
+      ? db.vendorPayouts
+          .filter((payout) => payout.vendorId === claims.sub)
+          .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+      : [];
+  const walletSummary =
+    claims?.role === "vendor" ? summarizeVendorWallet(myWalletEntries) : undefined;
   return {
     authenticated: isVendorOrAdmin,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
-    vendors: getMergedVendors(db, accounts),
+    vendors: mergedVendors,
     vendorSettlements: db.vendorSettlements,
     ...(commissionStatement ? { commissionStatement } : {}),
+    ...(myVendor ? { payoutMode: myVendor.payoutMode } : {}),
+    ...(walletSummary ? { walletSummary } : {}),
+    ...(claims?.role === "vendor"
+      ? { walletEntries: myWalletEntries.slice(0, 50), payouts: myPayouts.slice(0, 50) }
+      : {}),
+    korapayConfigured: isKorapayConfigured(),
+    ratingAverage: myRatingSummary?.average ?? null,
+    ratingCount: myRatingSummary?.count ?? 0,
+    recentReviews: myRatingSummary?.recentReviews ?? [],
     orders,
   };
 }
@@ -2674,7 +3607,11 @@ export async function beginVendorCommissionPayment(
   }
   const db = readOpsDb();
   await loadLiveOrders(db);
-  const statement = await getCurrentVendorCommissionStatement(db.orders, caller.account.id);
+  const statement = await getCurrentVendorCommissionStatement(
+    db.orders,
+    caller.account.id,
+    db.vendorRatesBps[caller.account.id] ?? 800,
+  );
   if (
     statement.amountDuePesewas <= 0 ||
     !["issued", "grace", "overdue"].includes(statement.status)
@@ -2743,6 +3680,37 @@ export async function updateVendorConnectedOrder(
     throw new Error("Only courier handover verification can complete a delivery.");
   }
 
+  if (
+    order.paymentProvider === "korapay" &&
+    caller.role === "vendor" &&
+    input.momoConfirmed === true &&
+    !order.momoConfirmed
+  ) {
+    throw new Error(
+      "KoraPay food payments are verified automatically by KoraPay — manual confirmation is disabled.",
+    );
+  }
+  if (
+    order.paymentProvider === "korapay" &&
+    !order.momoConfirmed &&
+    input.status &&
+    ["accepted", "preparing", "ready"].includes(input.status)
+  ) {
+    throw new Error("Wait for verified KoraPay payment confirmation before preparing this order.");
+  }
+  if (
+    order.paymentMode === "momo" &&
+    order.paymentProvider === "manual_momo" &&
+    !order.momoConfirmed &&
+    input.momoConfirmed !== true &&
+    input.status &&
+    ["accepted", "preparing", "ready"].includes(input.status)
+  ) {
+    throw new Error(
+      "Confirm that you received the customer's MoMo payment before processing this order.",
+    );
+  }
+
   if (typeof input.momoConfirmed === "boolean") {
     order.momoConfirmed = input.momoConfirmed;
     if (input.momoConfirmed && order.status === "awaiting_payment") {
@@ -2803,6 +3771,371 @@ export async function toggleVendorOwnOpenStatus(
   return { status: nextStatus };
 }
 
+export async function updateVendorPayoutMode(
+  token: string | null | undefined,
+  input: { vendorId: string; payoutMode: VendorPayoutMode; momoNetwork?: MomoNetwork | "" },
+): Promise<{ payoutMode: VendorPayoutMode; momoNetwork: MomoNetwork | "" }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to change your payout method.");
+  }
+  if (caller.role === "vendor" && caller.account?.id !== input.vendorId) {
+    throw new Error("You can only change payout settings for your own kitchen.");
+  }
+  const payoutMode = normalizeVendorPayoutMode(input.payoutMode);
+  const momoNetwork =
+    input.momoNetwork !== undefined ? normalizeMomoNetwork(input.momoNetwork) : undefined;
+  const db = readOpsDb();
+  db.vendorPayoutModes[input.vendorId] = payoutMode;
+  const updatedAccount = await setVendorAccountPayoutMode(
+    input.vendorId,
+    payoutMode,
+    momoNetwork,
+  );
+  appendAudit(
+    db,
+    caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Admin",
+    input.vendorId,
+    "Updated vendor payout mode",
+    payoutMode === "instant_momo"
+      ? "Switched to Instant MoMo (customer pays directly to vendor MoMo and marks paid)."
+      : "Switched to KoraPay Next-Day Settlement (commission deducted automatically at source).",
+  );
+  writeOpsDb(db);
+  return {
+    payoutMode,
+    momoNetwork: normalizeMomoNetwork(
+      momoNetwork ?? updatedAccount?.vendorProfile?.momoNetwork ?? "",
+    ),
+  };
+}
+
+function applyVendorPayoutResolutionLocal(
+  db: OpsDatabase,
+  payout: VendorPayoutRecord,
+  nextStatus: "processing" | "paid" | "failed" | "cancelled",
+  opts: { providerReference?: string; transferFeePesewas?: number; reason?: string },
+): { duplicate: boolean; payout: VendorPayoutRecord } {
+  if (payout.status === "paid" || payout.status === "failed" || payout.status === "cancelled") {
+    return { duplicate: true, payout };
+  }
+  const nowIso = new Date().toISOString();
+  const feePesewas = Math.max(0, Math.round(opts.transferFeePesewas ?? 0));
+  payout.status = nextStatus;
+  if (opts.providerReference?.trim()) {
+    payout.providerReference = opts.providerReference.trim().slice(0, 120);
+  }
+  if (nextStatus === "paid") {
+    payout.platformTransferFeePesewas = feePesewas;
+    payout.processedAt = nowIso;
+    if (feePesewas > 0) {
+      const debitEntry = db.vendorWalletEntries.find(
+        (entry) => entry.payoutId === payout.id && entry.entryType === "payout_debit",
+      );
+      if (debitEntry) {
+        debitEntry.platformFeePesewas = feePesewas;
+      }
+    }
+  } else if (nextStatus === "failed" || nextStatus === "cancelled") {
+    payout.failureReason = (opts.reason ?? "Payout rejected — funds returned to wallet").slice(
+      0,
+      240,
+    );
+    payout.processedAt = nowIso;
+    const alreadyRefunded = db.vendorWalletEntries.some(
+      (entry) => entry.payoutId === payout.id && entry.entryType === "payout_refund",
+    );
+    if (!alreadyRefunded) {
+      db.vendorWalletEntries.unshift({
+        id: `vw-${randomUUID().replace(/-/g, "")}`,
+        vendorId: payout.vendorId,
+        orderId: null,
+        orderNumber: "",
+        payoutId: payout.id,
+        entryType: "payout_refund",
+        grossFoodPesewas: 0,
+        commissionBps: 0,
+        commissionPesewas: 0,
+        netAmountPesewas: payout.amountPesewas,
+        platformFeePesewas: 0,
+        settlesAt: nowIso,
+        reference: payout.reference,
+        note: payout.failureReason,
+        createdAt: nowIso,
+      });
+    }
+  }
+  payout.updatedAt = nowIso;
+  return { duplicate: false, payout };
+}
+
+export async function requestVendorPayout(
+  token: string | null | undefined,
+  input: { vendorId: string; amountPesewas?: number; momoNetwork: MomoNetwork },
+): Promise<VendorPayoutRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "vendor" || !caller.account) {
+    throw new Error("Sign in as a Vendor to withdraw from your KoraPay wallet.");
+  }
+  if (caller.account.id !== input.vendorId) {
+    throw new Error("You can only withdraw from your own kitchen wallet.");
+  }
+  const network = normalizeMomoNetwork(input.momoNetwork);
+  if (!network) {
+    throw new Error("Select your Mobile Money network (MTN MoMo, Telecel Cash, or AT Money).");
+  }
+
+  // Always derive destination strictly from the authenticated vendor's stored profile
+  const rawMomo = (caller.account.vendorProfile?.momoNumber || caller.account.phone || "").trim();
+  const normalizedMomo = normalizeGhanaPhone(rawMomo);
+  if (!normalizedMomo || normalizedMomo.length < 13) {
+    throw new Error("Save a valid Ghana MoMo number in your Shop profile before withdrawing.");
+  }
+  const destinationName = (
+    caller.account.vendorProfile?.momoAccountName ||
+    caller.account.fullName ||
+    "Vendor"
+  ).trim();
+
+  const db = readOpsDb();
+  await loadVendorWalletAndPayouts(db, caller.account.id);
+  const vendorEntries = db.vendorWalletEntries.filter(
+    (entry) => entry.vendorId === caller.account!.id,
+  );
+  const summary = summarizeVendorWallet(vendorEntries);
+  const currentMode = normalizeVendorPayoutMode(
+    db.vendorPayoutModes[caller.account.id] ?? caller.account.vendorProfile?.payoutMode,
+  );
+  if (currentMode !== "korapay_next_day" && summary.availablePesewas <= 0) {
+    throw new Error(
+      "Switch your payout mode to KoraPay (next-day settlement) to receive and withdraw KoraPay payouts.",
+    );
+  }
+  if (summary.availablePesewas <= 0) {
+    throw new Error(
+      summary.pendingPesewas > 0
+        ? `No settled balance available yet. GH¢${(summary.pendingPesewas / 100).toFixed(2)} from today's orders settles tomorrow.`
+        : "Your available KoraPay wallet balance is GH¢0.00.",
+    );
+  }
+
+  const requestedAmount =
+    input.amountPesewas !== undefined
+      ? Math.round(Number(input.amountPesewas))
+      : summary.availablePesewas;
+  if (!Number.isSafeInteger(requestedAmount) || requestedAmount < MIN_VENDOR_PAYOUT_PESEWAS) {
+    throw new Error(
+      `Minimum withdrawal amount is GH¢${(MIN_VENDOR_PAYOUT_PESEWAS / 100).toFixed(2)}.`,
+    );
+  }
+  if (requestedAmount > summary.availablePesewas) {
+    throw new Error(
+      `Requested amount exceeds your settled available balance of GH¢${(summary.availablePesewas / 100).toFixed(2)}.`,
+    );
+  }
+
+  const payoutId = `vpay-${randomUUID()}`;
+  const reference = `CHOPPAY${randomUUID().replace(/-/g, "").slice(0, 18).toUpperCase()}`;
+  const nowIso = new Date().toISOString();
+
+  if (hasSupabaseAdminConfig()) {
+    await requestVendorPayoutRpc({
+      payoutId,
+      vendorId: caller.account.id,
+      reference,
+      amountPesewas: requestedAmount,
+      momoNumber: normalizedMomo,
+      momoName: destinationName,
+      network,
+    });
+  }
+
+  const payout: VendorPayoutRecord = {
+    id: payoutId,
+    vendorId: caller.account.id,
+    vendorName: caller.account.vendorProfile?.shopName || caller.account.fullName || "Vendor",
+    reference,
+    providerReference: "",
+    amountPesewas: requestedAmount,
+    platformTransferFeePesewas: 0,
+    feeBorneBy: "platform",
+    destinationMomoNumber: normalizedMomo,
+    destinationMomoName: destinationName,
+    destinationNetwork: network,
+    status: "requested",
+    failureReason: "",
+    requestedAt: nowIso,
+    processedAt: null,
+    updatedAt: nowIso,
+  };
+  db.vendorPayouts.unshift(payout);
+  db.vendorWalletEntries.unshift({
+    id: `vw-${randomUUID().replace(/-/g, "")}`,
+    vendorId: caller.account.id,
+    orderId: null,
+    orderNumber: "",
+    payoutId,
+    entryType: "payout_debit",
+    grossFoodPesewas: 0,
+    commissionBps: 0,
+    commissionPesewas: 0,
+    netAmountPesewas: -requestedAmount,
+    platformFeePesewas: 0,
+    settlesAt: nowIso,
+    reference,
+    note: `Withdrawal requested to ${normalizedMomo} (${network.toUpperCase()}) — transfer fees borne by Chopify`,
+    createdAt: nowIso,
+  });
+
+  // Persist chosen network to vendor profile for convenience next time
+  if (caller.account.vendorProfile?.momoNetwork !== network) {
+    await setVendorAccountPayoutMode(caller.account.id, currentMode, network);
+  }
+
+  // If automated KoraPay payouts are explicitly enabled, initiate transfer immediately.
+  // Never auto-mark as "paid" — wait for signed transfer.success webhook or admin confirmation.
+  if (isKorapayAutoPayoutsEnabled()) {
+    const disburseRes = await disburseKorapayMobileMoney({
+      reference,
+      amountPesewas: requestedAmount,
+      mobileNumber: normalizedMomo,
+      network,
+      customerName: destinationName,
+      customerEmail: caller.account.email || "payouts@chopify.shop",
+      narration: `Chopify vendor settlement (${payout.vendorName})`,
+    });
+    if (disburseRes.ok) {
+      applyVendorPayoutResolutionLocal(db, payout, "processing", {
+        providerReference: disburseRes.providerReference,
+      });
+      await resolveVendorPayoutRpc({
+        payoutId,
+        nextStatus: "processing",
+        providerReference: disburseRes.providerReference,
+      });
+    } else if (disburseRes.permanentFailure) {
+      applyVendorPayoutResolutionLocal(db, payout, "failed", {
+        reason: disburseRes.message,
+      });
+      await resolveVendorPayoutRpc({
+        payoutId,
+        nextStatus: "failed",
+        reason: disburseRes.message,
+      });
+      appendAudit(
+        db,
+        "KoraPay Disbursement",
+        reference,
+        "Vendor payout rejected by KoraPay — refunded to wallet",
+        disburseRes.message,
+      );
+      writeOpsDb(db);
+      throw new Error(
+        `KoraPay rejected the transfer (${disburseRes.message}). Your GH¢${(requestedAmount / 100).toFixed(2)} has been returned to your available wallet balance.`,
+      );
+    }
+  }
+
+  appendAudit(
+    db,
+    payout.vendorName || "Vendor",
+    reference,
+    `Vendor payout ${payout.status}`,
+    `GH¢${(requestedAmount / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). All transfer fees borne by platform.`,
+  );
+  writeOpsDb(db);
+  return payout;
+}
+
+export async function resolveAdminVendorPayout(
+  token: string | null | undefined,
+  input: {
+    payoutId: string;
+    action: "mark_paid" | "reject";
+    providerReference?: string;
+    transferFeePesewas?: number;
+    reason?: string;
+  },
+): Promise<VendorPayoutRecord> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  await loadVendorWalletAndPayouts(db);
+  const payout = db.vendorPayouts.find((p) => p.id === input.payoutId);
+  if (!payout) throw new Error("Vendor payout request not found.");
+  if (payout.status !== "requested" && payout.status !== "processing") {
+    throw new Error(`This payout is already ${payout.status}.`);
+  }
+  const nextStatus = input.action === "mark_paid" ? "paid" : "cancelled";
+  const transferFeePesewas =
+    nextStatus === "paid" ? Math.max(0, Math.round(Number(input.transferFeePesewas ?? 0))) : 0;
+  if (!Number.isSafeInteger(transferFeePesewas)) {
+    throw new Error("Enter a valid transfer fee amount.");
+  }
+  const providerReference = (input.providerReference ?? "").trim().slice(0, 120);
+  const reason = (input.reason ?? "").trim().slice(0, 240);
+
+  if (hasSupabaseAdminConfig()) {
+    await resolveVendorPayoutRpc({
+      payoutId: payout.id,
+      nextStatus,
+      providerReference,
+      transferFeePesewas,
+      reason,
+    });
+  }
+  applyVendorPayoutResolutionLocal(db, payout, nextStatus, {
+    providerReference,
+    transferFeePesewas,
+    reason: reason || "Rejected by coordinator — returned to vendor wallet",
+  });
+  appendAudit(
+    db,
+    "Admin",
+    payout.reference,
+    nextStatus === "paid" ? "Vendor payout marked paid" : "Vendor payout rejected & refunded",
+    nextStatus === "paid"
+      ? `Vendor received full GH¢${(payout.amountPesewas / 100).toFixed(2)}. Ref: ${providerReference || "manual"}. Platform-borne transfer fee: GH¢${(transferFeePesewas / 100).toFixed(2)}.`
+      : reason || `GH¢${(payout.amountPesewas / 100).toFixed(2)} returned to vendor available wallet.`,
+  );
+  writeOpsDb(db);
+  return payout;
+}
+
+export function syncVendorPayoutWebhookLocal(input: {
+  reference: string;
+  providerReference: string;
+  nextStatus: "paid" | "failed";
+  transferFeePesewas: number;
+  reason: string;
+}): void {
+  const db = readOpsDb();
+  const payout = db.vendorPayouts.find(
+    (p) =>
+      p.reference === input.reference ||
+      (Boolean(input.providerReference) && p.providerReference === input.providerReference),
+  );
+  if (!payout) return;
+  const resolved = applyVendorPayoutResolutionLocal(db, payout, input.nextStatus, {
+    providerReference: input.providerReference,
+    transferFeePesewas: input.transferFeePesewas,
+    reason: input.reason || "KoraPay transfer failed",
+  });
+  if (!resolved.duplicate) {
+    appendAudit(
+      db,
+      "KoraPay Webhook",
+      payout.reference,
+      input.nextStatus === "paid"
+        ? "Vendor payout transfer succeeded"
+        : "Vendor payout transfer failed — refunded",
+      input.nextStatus === "paid"
+        ? `Vendor paid GH¢${(payout.amountPesewas / 100).toFixed(2)}. Platform transfer fee: GH¢${(input.transferFeePesewas / 100).toFixed(2)}.`
+        : input.reason || "Transfer failed; funds returned to vendor wallet.",
+    );
+    writeOpsDb(db);
+  }
+}
+
 export async function getAdminDashboardData(
   token: string | null | undefined,
 ): Promise<AdminDashboardData> {
@@ -2814,23 +4147,39 @@ export async function getAdminDashboardData(
     listAccountDeletionRequests(db),
     loadLiveOrders(db),
     loadCourierRatings(db),
+    loadVendorAndDishRatings(db),
+    loadVendorWalletAndPayouts(db),
     syncCourierStateFromSupabase(db, accounts),
   ]).then(([tickets, deletions]) => [tickets, deletions] as const);
   const notifyStatus = getNotifyConfigStatus();
+  const mergedVendors = getMergedVendors(db, accounts);
+  const vendorNameById = new Map(mergedVendors.map((v) => [v.id, v.name]));
+  const enrichedPayouts: VendorPayoutRecord[] = db.vendorPayouts.map((p) => ({
+    ...p,
+    vendorName: p.vendorName || vendorNameById.get(p.vendorId) || p.vendorId,
+  }));
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints,
-    orders: attachCourierPhotos(db.orders, accounts, db.courierRatings),
+    orders: attachCourierPhotos(
+      db.orders,
+      accounts,
+      db.courierRatings,
+      db.vendorRatings,
+      db.dishRatings,
+    ),
     smsAlerts: db.smsAlerts,
     auditLog: db.auditLog,
     incidents: db.incidents,
     supportTickets,
     accountDeletionRequests,
-    vendors: getMergedVendors(db, accounts),
+    vendors: mergedVendors,
     couriers: getMergedCouriers(db, accounts),
     courierBondLedger: db.courierBondLedger,
     customers: getRegisteredCustomers(db, accounts),
     vendorSettlements: db.vendorSettlements,
+    vendorPayouts: enrichedPayouts,
+    vendorWalletOverview: computeAdminVendorWalletOverview(db),
     financialAdjustments: db.financialAdjustments,
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
@@ -2996,6 +4345,15 @@ export async function updateAdminOrder(
   await syncCourierStateFromSupabase(db, accounts);
 
   if (typeof input.momoConfirmed === "boolean") {
+    if (
+      input.momoConfirmed === true &&
+      order.paymentProvider === "korapay" &&
+      !order.momoConfirmed
+    ) {
+      throw new Error(
+        "KoraPay customer orders are verified automatically via signed webhook only.",
+      );
+    }
     order.momoConfirmed = input.momoConfirmed;
     if (input.momoConfirmed && order.status === "awaiting_payment") {
       order.status = "placed";
@@ -3218,10 +4576,19 @@ export async function updatePartnerManagement(
   if (
     input.partnerKind === "vendor" &&
     typeof input.commissionBps === "number" &&
-    input.commissionBps >= 1000 &&
+    input.commissionBps >= 800 &&
     input.commissionBps <= 1500
   ) {
     db.vendorRatesBps[input.partnerId] = input.commissionBps;
+    if (hasSupabaseAdminConfig()) {
+      const supabase = getSupabaseAdminClient();
+      if (supabase) {
+        await supabase
+          .from("vendors")
+          .update({ commission_bps: input.commissionBps })
+          .eq("id", input.partnerId);
+      }
+    }
   }
 
   if (input.partnerKind === "courier" && input.status) {
@@ -3463,6 +4830,8 @@ export async function resetDemoOrders(token: string | null | undefined): Promise
   db.extraCouriers = [];
   db.financialAdjustments = [];
   db.vendorSettlements = {};
+  db.vendorWalletEntries = [];
+  db.vendorPayouts = [];
   appendAudit(
     db,
     "Admin",
@@ -3526,7 +4895,10 @@ export async function getSyncedCatalog(): Promise<{
   itemDays: Record<string, WeekdayKey[]>;
 }> {
   const db = readOpsDb();
-  const accounts = await listRegisteredAccountsInternal();
+  const [accounts] = await Promise.all([
+    listRegisteredAccountsInternal(),
+    loadVendorAndDishRatings(db),
+  ]);
 
   let baseVendors: VendorRow[] = [];
   let baseItems: MenuItemRow[] = [];
@@ -3598,8 +4970,19 @@ export async function getSyncedCatalog(): Promise<{
     }
   }
 
+  const liveVendorRatings = buildPublicRatingSummaries(db).vendorRatings;
+  const enrichedVendors = Array.from(vendorMap.values()).map((vendor) => {
+    const live = liveVendorRatings[vendor.id];
+    if (!live || live.count === 0) return vendor;
+    return {
+      ...vendor,
+      rating: live.average,
+      review_count: live.count,
+    };
+  });
+
   return {
-    vendors: Array.from(vendorMap.values()),
+    vendors: enrichedVendors,
     items: Array.from(itemMap.values()),
     vendorSchedules,
     itemDays,
@@ -3931,6 +5314,97 @@ export async function uploadCourierProfilePhoto(
     contentType: "image/webp",
     byteLength: webpBuffer.byteLength,
     account: updatedAccount,
+  };
+}
+
+export async function uploadDeliveryProofPhoto(
+  token: string | null | undefined,
+  input: {
+    orderId: string;
+    fileName: string;
+    contentType: string;
+    base64Data: string;
+  },
+): Promise<{
+  photoUrl: string;
+  bucket: string;
+  storage: "supabase" | "inline";
+  contentType: "image/webp";
+  byteLength: number;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Courier to upload a delivery proof photo.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (
+    caller.role === "courier" &&
+    (!order.assignedCourierId || order.assignedCourierId !== caller.account?.id)
+  ) {
+    throw new Error("Claim this delivery run before uploading a delivery proof photo.");
+  }
+
+  const allowedTypes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+  const mime = input.contentType.trim().toLowerCase();
+  if (!allowedTypes.has(mime)) {
+    throw new Error("Upload a JPG, PNG, or WebP delivery photo.");
+  }
+  const stripped = input.base64Data.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  if (!stripped || !/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+    throw new Error("Invalid delivery photo payload.");
+  }
+  const rawBuffer = Buffer.from(stripped, "base64");
+  const webpBuffer = await convertImageBufferToLowDataWebp(rawBuffer, mime, {
+    maxDimension: 720,
+    quality: 72,
+    label: "Delivery proof photo",
+  });
+
+  let photoUrl = `data:image/webp;base64,${webpBuffer.toString("base64")}`;
+  let storage: "supabase" | "inline" = "inline";
+
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    const bucketCheck = await supabaseAdmin.storage.getBucket(DELIVERY_PROOFS_BUCKET);
+    if (bucketCheck.error) {
+      const createdBucket = await supabaseAdmin.storage.createBucket(DELIVERY_PROOFS_BUCKET, {
+        public: true,
+        fileSizeLimit: 3 * 1024 * 1024,
+        allowedMimeTypes: ["image/webp", "image/jpeg", "image/png"],
+      });
+      if (
+        createdBucket.error &&
+        !createdBucket.error.message.toLowerCase().includes("already exists")
+      ) {
+        throw new Error(createdBucket.error.message || "Could not prepare delivery proofs bucket.");
+      }
+    }
+    const safeOrder = order.orderNumber.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "order";
+    const objectPath = `${safeOrder}/${Date.now()}-${randomUUID().slice(0, 8)}.webp`;
+    const uploadRes = await supabaseAdmin.storage
+      .from(DELIVERY_PROOFS_BUCKET)
+      .upload(objectPath, webpBuffer, {
+        contentType: "image/webp",
+        cacheControl: "31536000",
+        upsert: false,
+      });
+    if (uploadRes.error) {
+      throw new Error(uploadRes.error.message || "Could not upload delivery proof photo.");
+    }
+    photoUrl = supabaseAdmin.storage.from(DELIVERY_PROOFS_BUCKET).getPublicUrl(objectPath)
+      .data.publicUrl;
+    storage = "supabase";
+  }
+
+  return {
+    photoUrl,
+    bucket: DELIVERY_PROOFS_BUCKET,
+    storage,
+    contentType: "image/webp",
+    byteLength: webpBuffer.byteLength,
   };
 }
 

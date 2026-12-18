@@ -23,7 +23,11 @@ import type {
   WelcomeEmailResult,
 } from "./auth-types";
 import { AUTH_SESSION_TTL_SECONDS } from "./auth-types";
-import { formatSupabaseDbError, getSupabaseAdminClient } from "./supabase-admin.server";
+import {
+  formatSupabaseDbError,
+  getSupabaseAdminClient,
+  resolveSupabaseAdminEnv,
+} from "./supabase-admin.server";
 
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
@@ -419,6 +423,35 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
       },
       { onConflict: "id" },
     );
+
+    const payoutMode = vp.payoutMode === "instant_momo" ? "instant_momo" : "korapay_next_day";
+    const momoNetwork =
+      vp.momoNetwork === "mtn" || vp.momoNetwork === "telecel" || vp.momoNetwork === "airteltigo"
+        ? vp.momoNetwork
+        : "";
+    try {
+      const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+      if (url && serviceRoleKey) {
+        const headers = new Headers({
+          apikey: serviceRoleKey,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        });
+        if (!serviceRoleKey.startsWith("sb_secret_")) {
+          headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+        }
+        await fetch(`${url}/rest/v1/vendors?id=eq.${encodeURIComponent(account.id)}`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            payout_mode: payoutMode,
+            momo_network: momoNetwork,
+          }),
+        });
+      }
+    } catch {
+      // Safe no-op before v5 SQL payout columns are applied
+    }
   }
 
   if (account.role === "courier") {
@@ -2093,6 +2126,54 @@ export async function setVendorAccountMenuMode(
   return toPublicAccount(saved);
 }
 
+export async function setVendorAccountPayoutMode(
+  accountId: string,
+  payoutMode: "instant_momo" | "korapay_next_day",
+  momoNetwork?: "" | "mtn" | "telecel" | "airteltigo",
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "vendor") return null;
+
+  const normalizedMode = payoutMode === "instant_momo" ? "instant_momo" : "korapay_next_day";
+  const currentProfile: VendorProfileData = existing.vendorProfile ?? {
+    shopName: existing.fullName || "Partner Kitchen",
+    shopDescription: "",
+    cuisine: "Ghanaian local",
+    momoNumber: existing.phone,
+    momoAccountName: existing.fullName || "",
+    menuMode: "daily",
+    dailyCapacity: 40,
+    openingHours: "08:00 – 15:00",
+    ghanaCardId: "",
+    hygieneCertNumber: "",
+    hygieneCertExpiry: "",
+    shopAddress: "",
+    shopPlaceId: "",
+    shopLat: null,
+    shopLng: null,
+    priceParityDeclared: false,
+    payoutMode: normalizedMode,
+    momoNetwork: "",
+  };
+  const nextNetwork =
+    momoNetwork !== undefined
+      ? momoNetwork === "mtn" || momoNetwork === "telecel" || momoNetwork === "airteltigo"
+        ? momoNetwork
+        : ""
+      : (currentProfile.momoNetwork ?? "");
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    vendorProfile: {
+      ...currentProfile,
+      payoutMode: normalizedMode,
+      momoNetwork: nextNetwork,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export function sanitizeCourierPhotoUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
@@ -2264,7 +2345,19 @@ export async function saveAccountOnboarding(
     if (!input.vendorProfile.shopAddress.trim()) {
       throw new Error("Select or enter your shop location.");
     }
-    nextVendorProfile = input.vendorProfile;
+    const rawMode = input.vendorProfile.payoutMode ?? account.vendorProfile?.payoutMode;
+    const normalizedPayoutMode: "instant_momo" | "korapay_next_day" =
+      rawMode === "instant_momo" ? "instant_momo" : "korapay_next_day";
+    const rawNetwork = input.vendorProfile.momoNetwork ?? account.vendorProfile?.momoNetwork ?? "";
+    const normalizedNetwork: "" | "mtn" | "telecel" | "airteltigo" =
+      rawNetwork === "mtn" || rawNetwork === "telecel" || rawNetwork === "airteltigo"
+        ? rawNetwork
+        : "";
+    nextVendorProfile = {
+      ...input.vendorProfile,
+      payoutMode: normalizedPayoutMode,
+      momoNetwork: normalizedNetwork,
+    };
   }
 
   let nextCourierProfile = account.courierProfile;

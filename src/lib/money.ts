@@ -211,3 +211,309 @@ export function aggregateCourierRating(
     count: matching.length,
   };
 }
+
+export const DELIVERY_PROOF_MAX_DATA_URL_CHARS = 350_000;
+const SAFE_PROOF_DATA_URL_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafeDeliveryProofUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > DELIVERY_PROOF_MAX_DATA_URL_CHARS) return false;
+  if (trimmed.startsWith("data:")) {
+    return SAFE_PROOF_DATA_URL_RE.test(trimmed);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export type DeliveryProofValidation =
+  | { ok: true; method: "pin"; cleanCode: string }
+  | { ok: true; method: "photo"; photoUrl: string }
+  | { ok: false; reason: "missing" | "invalid_pin_format" | "wrong_pin" | "invalid_photo" };
+
+/**
+ * Enforces proof of delivery: either the customer's exact 4-digit handover PIN
+ * or a valid delivery photo URL (fallback when the customer cannot locate the PIN).
+ */
+export function validateDeliveryProof(params: {
+  expectedCode: string;
+  code?: string | null;
+  photoUrl?: string | null;
+}): DeliveryProofValidation {
+  const rawCode = (params.code ?? "").trim();
+  const cleanCode = rawCode.replace(/\D/g, "");
+  const trimmedPhoto = (params.photoUrl ?? "").trim();
+
+  if (rawCode.length > 0) {
+    if (!/^\d{4}$/.test(cleanCode)) {
+      return { ok: false, reason: "invalid_pin_format" };
+    }
+    if (cleanCode !== params.expectedCode.trim()) {
+      return { ok: false, reason: "wrong_pin" };
+    }
+    return { ok: true, method: "pin", cleanCode };
+  }
+
+  if (trimmedPhoto.length > 0) {
+    if (!isSafeDeliveryProofUrl(trimmedPhoto)) {
+      return { ok: false, reason: "invalid_photo" };
+    }
+    return { ok: true, method: "photo", photoUrl: trimmedPhoto };
+  }
+
+  return { ok: false, reason: "missing" };
+}
+
+export type KorapayOrderChargeResolution =
+  | { payable: true; chargePesewas: number; cashDueToCourierPesewas: number }
+  | { payable: false; reason: string };
+
+/**
+ * Computes the server-authoritative KoraPay checkout charge for a customer food order.
+ * KoraPay collects the food subtotal only; the delivery fee remains cash to the courier.
+ */
+export function resolveKorapayOrderCharge(order: {
+  foodTotalPesewas: number;
+  deliveryFeePesewas: number;
+  paymentMode: "momo" | "cash";
+  paymentProvider?: "korapay" | "manual_momo" | "cash";
+  momoConfirmed: boolean;
+  status: string;
+}): KorapayOrderChargeResolution {
+  if (order.paymentMode === "cash" || order.paymentProvider === "cash") {
+    return { payable: false, reason: "Cash-on-delivery orders are paid directly to the courier." };
+  }
+  if (order.momoConfirmed) {
+    return { payable: false, reason: "Food payment for this order is already confirmed." };
+  }
+  if (["cancelled", "delivered", "locked"].includes(order.status)) {
+    return { payable: false, reason: "This order can no longer be paid online." };
+  }
+  const chargePesewas = Math.round(order.foodTotalPesewas);
+  if (!Number.isSafeInteger(chargePesewas) || chargePesewas <= 0) {
+    return { payable: false, reason: "Order food total is invalid for online payment." };
+  }
+  return {
+    payable: true,
+    chargePesewas,
+    cashDueToCourierPesewas: Math.max(0, Math.round(order.deliveryFeePesewas)),
+  };
+}
+
+export function aggregateVendorRating(
+  ratings: Array<{ vendorId: string; rating: number }>,
+  vendorId: string | null | undefined,
+): { average: number | null; count: number } {
+  if (!vendorId) return { average: null, count: 0 };
+  const matching = ratings.filter(
+    (entry) =>
+      entry.vendorId === vendorId &&
+      Number.isFinite(entry.rating) &&
+      entry.rating >= 1 &&
+      entry.rating <= 5,
+  );
+  if (matching.length === 0) return { average: null, count: 0 };
+  const sum = matching.reduce((total, entry) => total + entry.rating, 0);
+  return {
+    average: Math.round((sum / matching.length) * 10) / 10,
+    count: matching.length,
+  };
+}
+
+export function aggregateDishRatings(
+  ratings: Array<{ menuItemId: string; rating: number }>,
+): Record<string, { average: number; count: number }> {
+  const buckets = new Map<string, { sum: number; count: number }>();
+  for (const entry of ratings) {
+    if (
+      !entry.menuItemId ||
+      !Number.isFinite(entry.rating) ||
+      entry.rating < 1 ||
+      entry.rating > 5
+    ) {
+      continue;
+    }
+    const existing = buckets.get(entry.menuItemId);
+    if (existing) {
+      existing.sum += entry.rating;
+      existing.count += 1;
+    } else {
+      buckets.set(entry.menuItemId, { sum: entry.rating, count: 1 });
+    }
+  }
+  const result: Record<string, { average: number; count: number }> = {};
+  for (const [menuItemId, bucket] of buckets.entries()) {
+    result[menuItemId] = {
+      average: Math.round((bucket.sum / bucket.count) * 10) / 10,
+      count: bucket.count,
+    };
+  }
+  return result;
+}
+
+export type VendorPayoutMode = "instant_momo" | "korapay_next_day";
+export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
+
+export const DEFAULT_VENDOR_PAYOUT_MODE: VendorPayoutMode = "korapay_next_day";
+export const MIN_VENDOR_PAYOUT_PESEWAS = 100; // GH¢1.00
+
+export function normalizeVendorPayoutMode(value: unknown): VendorPayoutMode {
+  return value === "instant_momo" ? "instant_momo" : "korapay_next_day";
+}
+
+export function normalizeMomoNetwork(value: unknown): MomoNetwork | "" {
+  if (value === "mtn" || value === "telecel" || value === "airteltigo") return value;
+  return "";
+}
+
+export type KorapayVendorSplit = {
+  grossFoodPesewas: number;
+  commissionBps: number;
+  commissionPesewas: number;
+  vendorNetPesewas: number;
+  feeBorneBy: "platform";
+};
+
+/**
+ * Splits a verified KoraPay food payment into the platform's retained commission
+ * (e.g. 8% = 800 bps or 10% = 1000 bps) and the vendor's full net share (92% or 90%).
+ * All gateway transaction & payout transfer fees are absorbed from the platform's
+ * retained commission share, never subtracted from the vendor's net payout.
+ */
+export function computeKorapayVendorSplit(
+  foodTotalPesewas: number,
+  commissionBps: number,
+): KorapayVendorSplit {
+  const grossFoodPesewas = Math.max(0, Math.round(foodTotalPesewas));
+  const safeBps = Math.max(0, Math.min(10_000, Math.round(commissionBps)));
+  const commissionPesewas = Math.round((grossFoodPesewas * safeBps) / 10_000);
+  const vendorNetPesewas = Math.max(0, grossFoodPesewas - commissionPesewas);
+  return {
+    grossFoodPesewas,
+    commissionBps: safeBps,
+    commissionPesewas,
+    vendorNetPesewas,
+    feeBorneBy: "platform",
+  };
+}
+
+/**
+ * KoraPay vendor proceeds settle the next calendar day in Ghana (Africa/Accra = UTC+0, no DST).
+ */
+export function computeNextDaySettlementIso(paidAtIso: string): string {
+  const ms = Date.parse(paidAtIso);
+  const base = Number.isFinite(ms) ? new Date(ms) : new Date();
+  const nextMidnightUtc = Date.UTC(
+    base.getUTCFullYear(),
+    base.getUTCMonth(),
+    base.getUTCDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  return new Date(nextMidnightUtc).toISOString();
+}
+
+export type VendorWalletSummary = {
+  availablePesewas: number;
+  pendingPesewas: number;
+  totalGrossFoodPesewas: number;
+  totalEarnedNetPesewas: number;
+  totalCommissionRetainedPesewas: number;
+  totalWithdrawnPesewas: number;
+  totalPlatformFeesPesewas: number;
+  nextSettlementAt: string | null;
+};
+
+/**
+ * Summarizes a vendor's KoraPay settlement wallet ledger in integer pesewas.
+ * - Pending credits (`settlesAt > now`) are locked until next day.
+ * - Available credits (`settlesAt <= now`) minus payout debits plus payout refunds
+ *   form the exact withdrawable balance.
+ * - `platformFeePesewas` is tracked strictly for platform accounting and is NEVER
+ *   subtracted from `availablePesewas` or `totalEarnedNetPesewas`.
+ */
+export function summarizeVendorWallet(
+  entries: Array<{
+    entryType: "order_credit" | "payout_debit" | "payout_refund" | string;
+    netAmountPesewas: number;
+    grossFoodPesewas?: number;
+    commissionPesewas?: number;
+    platformFeePesewas?: number;
+    settlesAt: string;
+  }>,
+  nowIso: string = new Date().toISOString(),
+): VendorWalletSummary {
+  const nowMs = Date.parse(nowIso);
+  const refMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  let availableRaw = 0;
+  let pendingRaw = 0;
+  let totalGrossFoodPesewas = 0;
+  let totalEarnedNetPesewas = 0;
+  let totalCommissionRetainedPesewas = 0;
+  let withdrawnRaw = 0;
+  let totalPlatformFeesPesewas = 0;
+  let earliestPendingMs: number | null = null;
+  let nextSettlementAt: string | null = null;
+
+  for (const entry of entries) {
+    const net = Math.round(entry.netAmountPesewas);
+    const settlesMs = Date.parse(entry.settlesAt);
+    const isSettled = !Number.isFinite(settlesMs) || settlesMs <= refMs;
+
+    if (entry.entryType === "order_credit") {
+      totalGrossFoodPesewas += Math.max(0, Math.round(entry.grossFoodPesewas ?? 0));
+      totalEarnedNetPesewas += Math.max(0, net);
+      totalCommissionRetainedPesewas += Math.max(0, Math.round(entry.commissionPesewas ?? 0));
+      if (isSettled) {
+        availableRaw += net;
+      } else {
+        pendingRaw += Math.max(0, net);
+        if (earliestPendingMs === null || settlesMs < earliestPendingMs) {
+          earliestPendingMs = settlesMs;
+          nextSettlementAt = new Date(settlesMs).toISOString();
+        }
+      }
+    } else if (entry.entryType === "payout_debit") {
+      availableRaw += net; // net is negative
+      withdrawnRaw += Math.abs(net);
+    } else if (entry.entryType === "payout_refund") {
+      availableRaw += net; // net is positive
+      withdrawnRaw -= Math.abs(net);
+    }
+
+    totalPlatformFeesPesewas += Math.max(0, Math.round(entry.platformFeePesewas ?? 0));
+  }
+
+  return {
+    availablePesewas: Math.max(0, availableRaw),
+    pendingPesewas: Math.max(0, pendingRaw),
+    totalGrossFoodPesewas,
+    totalEarnedNetPesewas,
+    totalCommissionRetainedPesewas,
+    totalWithdrawnPesewas: Math.max(0, withdrawnRaw),
+    totalPlatformFeesPesewas,
+    nextSettlementAt,
+  };
+}
+
+/**
+ * Returns true when an order's platform commission was already retained automatically
+ * when KoraPay settled the food payment, so it must NOT be billed again on the
+ * vendor's weekly commission invoice.
+ */
+export function isOrderCommissionDeductedAtSource(order: {
+  commissionDeductedAtSource?: boolean | undefined;
+  paymentProvider?: "korapay" | "manual_momo" | "cash" | string | undefined;
+  momoConfirmed?: boolean | undefined;
+}): boolean {
+  return (
+    order.commissionDeductedAtSource === true ||
+    (order.paymentProvider === "korapay" && order.momoConfirmed === true)
+  );
+}

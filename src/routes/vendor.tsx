@@ -27,6 +27,9 @@ import {
   Volume2,
   VolumeX,
   Headphones,
+  Wallet,
+  CreditCard,
+  ArrowUpRight,
 } from "lucide-react";
 import {
   ALL_WEEKDAYS,
@@ -62,17 +65,26 @@ import {
   createVendorMenuItemFn,
   beginVendorCommissionPaymentFn,
   getVendorPortalDataFn,
+  requestVendorPayoutFn,
   sendVendorA6TicketEmailFn,
   toggleVendorOwnOpenStatusFn,
   updateVendorConnectedOrderFn,
   updateVendorMenuItemFn,
   updateVendorMenuScheduleFn,
+  updateVendorPayoutModeFn,
   uploadVendorDishImageFn,
 } from "@/lib/ops.functions";
-import type { ConnectedOrderStatus } from "@/lib/ops-types";
+import type {
+  ConnectedOrderStatus,
+  DeliveryProofMethod,
+  MomoNetwork,
+  OrderPaymentProvider,
+  VendorPayoutMode,
+} from "@/lib/ops-types";
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 
 type VendorOrderStatus =
   "awaiting_payment" | "placed" | "accepted" | "preparing" | "ready" | "rejected";
@@ -83,6 +95,7 @@ type BatchOrder = {
   vendorId: string;
   customerLabel: string;
   momoPaymentReference?: string | undefined;
+  customerMarkedPaidAt?: string | undefined;
   customerEmailRegistered?: boolean | undefined;
   dropPoint?: string;
   assignedCourierName?: string | null;
@@ -93,10 +106,20 @@ type BatchOrder = {
   items: { id: string; name: string; quantity: number; price_pesewas: number }[];
   foodTotalPesewas: number;
   paymentMode: "momo" | "cash";
+  paymentProvider?: OrderPaymentProvider | undefined;
+  korapayReference?: string | undefined;
+  commissionPesewas?: number | undefined;
+  vendorNetPesewas?: number | undefined;
+  commissionDeductedAtSource?: boolean | undefined;
+  settlesAt?: string | undefined;
   momoConfirmed: boolean;
   vendorCashSettled?: boolean;
+  deliveryProofMethod?: DeliveryProofMethod | null | undefined;
+  deliveryProofPhotoUrl?: string | null | undefined;
+  deliveryProofNote?: string | undefined;
   notes: string;
   status: VendorOrderStatus;
+  rawStatus?: ConnectedOrderStatus | undefined;
   source: "connected" | "live_preview";
 };
 
@@ -266,6 +289,18 @@ function VendorPortal() {
   const [momoAccountName, setMomoAccountName] = useState(
     account?.vendorProfile?.momoAccountName ?? "",
   );
+  const [momoNetwork, setMomoNetwork] = useState<MomoNetwork | "">(
+    account?.vendorProfile?.momoNetwork ?? "",
+  );
+  const [shopPayoutMode, setShopPayoutMode] = useState<VendorPayoutMode>(
+    account?.vendorProfile?.payoutMode ?? "korapay_next_day",
+  );
+  const [withdrawAmountCedis, setWithdrawAmountCedis] = useState("");
+  const [withdrawNetwork, setWithdrawNetwork] = useState<MomoNetwork>(
+    account?.vendorProfile?.momoNetwork || "mtn",
+  );
+  const [savingPayoutMode, setSavingPayoutMode] = useState(false);
+  const [requestingPayout, setRequestingPayout] = useState(false);
   const [shopMenuMode, setShopMenuMode] = useState<"daily" | "weekly">(
     account?.vendorProfile?.menuMode ?? "daily",
   );
@@ -305,6 +340,10 @@ function VendorPortal() {
       setCuisine(account.vendorProfile.cuisine);
       setMomoNumber(account.vendorProfile.momoNumber);
       setMomoAccountName(account.vendorProfile.momoAccountName);
+      const nextNet = account.vendorProfile.momoNetwork ?? "";
+      setMomoNetwork(nextNet);
+      if (nextNet) setWithdrawNetwork(nextNet);
+      setShopPayoutMode(account.vendorProfile.payoutMode ?? "korapay_next_day");
       setShopMenuMode(account.vendorProfile.menuMode);
       setMenuMode(
         catalog.vendorSchedules?.[account.id] ?? account.vendorProfile.menuMode ?? "daily",
@@ -527,6 +566,7 @@ function VendorPortal() {
       customerLabel: `${o.customerName}${o.deliveryContactPhone ? ` · ${o.deliveryContactPhone}` : ""}`,
       customerEmailRegistered: Boolean(o.customerEmailRegistered),
       momoPaymentReference: o.momoPaymentReference,
+      customerMarkedPaidAt: o.customerMarkedPaidAt,
       dropPoint: o.dropPoint,
       assignedCourierName: o.assignedCourierName,
       assignedCourierPhone: o.assignedCourierPhone,
@@ -536,9 +576,22 @@ function VendorPortal() {
       items: o.items,
       foodTotalPesewas: o.foodTotalPesewas,
       paymentMode: o.paymentMode,
-      momoConfirmed: o.momoConfirmed || Boolean(confirmedMomoIds[o.id]),
+      paymentProvider: o.paymentProvider,
+      korapayReference: o.korapayReference,
+      commissionPesewas: o.commissionPesewas,
+      vendorNetPesewas: o.vendorNetPesewas,
+      commissionDeductedAtSource: o.commissionDeductedAtSource,
+      settlesAt: o.settlesAt,
+      momoConfirmed:
+        o.paymentProvider === "korapay"
+          ? o.momoConfirmed
+          : o.momoConfirmed || Boolean(confirmedMomoIds[o.id]),
       vendorCashSettled: o.vendorCashSettled || Boolean(settledCashIds[o.id]),
+      deliveryProofMethod: o.deliveryProofMethod,
+      deliveryProofPhotoUrl: o.deliveryProofPhotoUrl,
+      deliveryProofNote: o.deliveryProofNote,
       notes: o.notes,
+      rawStatus: o.status,
       status:
         statusOverrides[o.id] ??
         (o.status === "placed" ||
@@ -629,6 +682,18 @@ function VendorPortal() {
   const weeklyCommissionPesewas = commissionStatement?.amountDuePesewas ?? 0;
   const statementStatus = commissionStatement?.status ?? vendorSettlement?.status ?? "accruing";
   const isPaidStatement = statementStatus === "paid" || vendorSettlement?.status === "paid";
+  const activePayoutMode: VendorPayoutMode =
+    vendorPortalData?.payoutMode ?? mergedVendorRecord?.payoutMode ?? shopPayoutMode;
+  const walletSummary = vendorPortalData?.walletSummary;
+  const walletEntries = vendorPortalData?.walletEntries ?? [];
+  const vendorPayouts = vendorPortalData?.payouts ?? [];
+  const ratePct = Number((rateBps / 100).toFixed(2));
+  const keepPct = Number((100 - ratePct).toFixed(2));
+  const showWalletSection =
+    activePayoutMode === "korapay_next_day" ||
+    (walletSummary?.availablePesewas ?? 0) > 0 ||
+    (walletSummary?.pendingPesewas ?? 0) > 0 ||
+    vendorPayouts.length > 0;
 
   const openAndPrintA6Ticket = (singleOrderId: string) => {
     pendingPrintRef.current = true;
@@ -761,6 +826,11 @@ function VendorPortal() {
   };
 
   const updateOrderStatus = async (order: BatchOrder, next: VendorOrderStatus, label: string) => {
+    if (order.paymentProvider === "korapay" && !order.momoConfirmed && next !== "rejected") {
+      toast.error("Wait for KoraPay to verify this customer's food payment before preparing it.");
+      return;
+    }
+    const previousOverride = statusOverrides[order.id];
     setStatusOverrides((prev) => ({ ...prev, [order.id]: next }));
     if (order.source === "connected") {
       try {
@@ -774,6 +844,12 @@ function VendorPortal() {
           queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
         ]);
       } catch (err) {
+        setStatusOverrides((prev) => {
+          const copy = { ...prev };
+          if (previousOverride === undefined) delete copy[order.id];
+          else copy[order.id] = previousOverride;
+          return copy;
+        });
         toast.error(err instanceof Error ? err.message : "Could not sync kitchen status.");
         return;
       }
@@ -782,6 +858,10 @@ function VendorPortal() {
   };
 
   const confirmMomo = async (order: BatchOrder) => {
+    if (order.paymentProvider === "korapay") {
+      toast.error("KoraPay orders are verified automatically when payment settles.");
+      return;
+    }
     setConfirmedMomoIds((prev) => ({ ...prev, [order.id]: true }));
     setStatusOverrides((prev) => ({ ...prev, [order.id]: "accepted" }));
     if (order.source === "connected") {
@@ -794,6 +874,11 @@ function VendorPortal() {
           queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
         ]);
       } catch (err) {
+        setConfirmedMomoIds((prev) => {
+          const copy = { ...prev };
+          delete copy[order.id];
+          return copy;
+        });
         toast.error(err instanceof Error ? err.message : "Could not sync MoMo confirmation.");
         return;
       }
@@ -895,6 +980,8 @@ function VendorPortal() {
             cuisine: cuisine.trim(),
             momoNumber: momoNumber.trim(),
             momoAccountName: momoAccountName.trim(),
+            momoNetwork,
+            payoutMode: shopPayoutMode,
             menuMode: shopMenuMode,
             dailyCapacity: Number(dailyCapacity) || 40,
             openingHours: openingHours.trim(),
@@ -916,6 +1003,7 @@ function VendorPortal() {
       setVendorMenuMode(vendorId, shopMenuMode);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
         queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
       ]);
       setPassword("");
@@ -944,6 +1032,12 @@ function VendorPortal() {
         description="Your prep counts, drop-bag labels, kitchen status and weekly commission in one clear workspace."
       >
         <div className="ops-controls">
+          {(vendorPortalData?.ratingCount ?? 0) > 0 && vendorPortalData?.ratingAverage != null && (
+            <span className="status-pill tabular-nums" title="Verified customer rating average">
+              <Star size={14} fill="currentColor" />
+              {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
+            </span>
+          )}
           <button
             type="button"
             className="outline-button"
@@ -1197,6 +1291,64 @@ function VendorPortal() {
                 />
               </div>
               <div>
+                <label className="auth-phone-label" htmlFor="vendor-momo-network">
+                  MoMo network (for withdrawals)
+                </label>
+                <select
+                  id="vendor-momo-network"
+                  className="mt-1.5"
+                  value={momoNetwork}
+                  onChange={(e) => {
+                    const next = e.target.value as MomoNetwork | "";
+                    setMomoNetwork(next);
+                    if (next) setWithdrawNetwork(next);
+                  }}
+                >
+                  <option value="">Select network…</option>
+                  <option value="mtn">MTN MoMo</option>
+                  <option value="telecel">Telecel Cash</option>
+                  <option value="airteltigo">AT Money (AirtelTigo)</option>
+                </select>
+              </div>
+              <div className="md:col-span-2 space-y-2">
+                <span className="auth-phone-label block">
+                  How you receive food payments (online orders)
+                </span>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <button
+                    type="button"
+                    className={`payment-choice ${shopPayoutMode === "korapay_next_day" ? "selected" : ""}`}
+                    onClick={() => setShopPayoutMode("korapay_next_day")}
+                  >
+                    <CreditCard size={20} />
+                    <span>
+                      <strong>KoraPay · Next-day settlement</strong>
+                      <small>
+                        Customers pay online via KoraPay. {ratePct}% commission is deducted
+                        automatically; your full {keepPct}% settles tomorrow to withdraw. Transfer
+                        fees come from Chopify’s {ratePct}%, never your share.
+                      </small>
+                    </span>
+                    <span className="radio-dot" />
+                  </button>
+                  <button
+                    type="button"
+                    className={`payment-choice ${shopPayoutMode === "instant_momo" ? "selected" : ""}`}
+                    onClick={() => setShopPayoutMode("instant_momo")}
+                  >
+                    <Smartphone size={20} />
+                    <span>
+                      <strong>Instant via your MoMo</strong>
+                      <small>
+                        Customers pay straight to your MoMo number and mark as paid. You confirm
+                        receipt before processing. Commission is billed on the weekly statement.
+                      </small>
+                    </span>
+                    <span className="radio-dot" />
+                  </button>
+                </div>
+              </div>
+              <div>
                 <label className="auth-phone-label" htmlFor="vendor-menu-mode">
                   Menu mode
                 </label>
@@ -1309,6 +1461,40 @@ function VendorPortal() {
               </button>
             </div>
           </div>
+
+          {(vendorPortalData?.recentReviews?.length ?? 0) > 0 && (
+            <div className="mt-6 border-t border-border pt-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold">Recent verified customer reviews</h3>
+                {(vendorPortalData?.ratingCount ?? 0) > 0 &&
+                  vendorPortalData?.ratingAverage != null && (
+                    <span className="courier-rating-inline text-xs tabular-nums">
+                      <Star size={12} fill="currentColor" />
+                      {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount}{" "}
+                      {vendorPortalData.ratingCount === 1 ? "rating" : "ratings"})
+                    </span>
+                  )}
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {(vendorPortalData?.recentReviews ?? []).map((review) => (
+                  <article key={review.id} className="cg-review-card">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-sm">{review.customerName}</strong>
+                      <span className="courier-rating-inline text-xs tabular-nums">
+                        <Star size={12} fill="currentColor" />
+                        {review.rating}.0
+                      </span>
+                    </div>
+                    {review.comment ? (
+                      <p className="mt-1 text-sm text-foreground/90">“{review.comment}”</p>
+                    ) : (
+                      <p className="mt-1 text-xs text-muted-foreground">Verified delivery rating</p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       ) : tab === "orders" ? (
         <>
@@ -1523,6 +1709,12 @@ function VendorPortal() {
                     </button>
 
                     <div className="ops-order-summary-actions">
+                      {order.paymentMode === "momo" &&
+                        order.paymentProvider !== "korapay" &&
+                        !order.momoConfirmed &&
+                        (order.customerMarkedPaidAt || order.momoPaymentReference) && (
+                          <span className="subtle-tag">Customer marked paid</span>
+                        )}
                       <span className={`status-pill ${statusTone}`}>
                         {order.status === "awaiting_payment" && <AlertCircle size={12} />}
                         {order.status === "ready" && <CheckCircle2 size={12} />}
@@ -1611,14 +1803,38 @@ function VendorPortal() {
 
                       <p className="small">
                         {order.paymentMode === "momo" ? (
-                          <>
-                            <Smartphone size={14} className="inline mr-1" />
-                            Direct MoMo to vendor (customer reference:{" "}
-                            <strong>{order.momoPaymentReference || order.orderNumber}</strong>){" "}
-                            {order.momoConfirmed
-                              ? "· Payment confirmed"
-                              : "· Awaiting confirmation"}
-                          </>
+                          order.paymentProvider === "korapay" ? (
+                            <>
+                              <ShieldCheck size={14} className="inline mr-1 text-primary" />
+                              <strong>KoraPay checkout</strong> ·{" "}
+                                {order.momoConfirmed
+                                  ? order.vendorNetPesewas != null
+                                    ? `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                    : "Food verified & settled via Chopify"
+                                  : "Awaiting verified customer payment"}
+                              {order.korapayReference ? (
+                                <span className="muted"> (ref {order.korapayReference})</span>
+                              ) : null}
+                            </>
+                          ) : (
+                            <>
+                              <Smartphone size={14} className="inline mr-1" />
+                              Direct MoMo to vendor{" "}
+                              {order.momoConfirmed ? (
+                                "· Payment confirmed"
+                              ) : order.customerMarkedPaidAt || order.momoPaymentReference ? (
+                                <>
+                                  · <strong>Customer marked as paid</strong>
+                                  {order.momoPaymentReference
+                                    ? ` (ref ${order.momoPaymentReference})`
+                                    : ""}
+                                  {" — verify on your phone, then confirm below."}
+                                </>
+                              ) : (
+                                "· Waiting for customer to send MoMo & mark paid"
+                              )}
+                            </>
+                          )
                         ) : (
                           <>
                             <Banknote size={14} className="inline mr-1" />
@@ -1631,8 +1847,21 @@ function VendorPortal() {
                         )}
                       </p>
 
+                      {order.deliveryProofMethod && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="small muted">Delivery proof:</span>
+                          <ProofOfDeliveryBadge
+                            method={order.deliveryProofMethod}
+                            photoUrl={order.deliveryProofPhotoUrl}
+                            note={order.deliveryProofNote}
+                            orderNumber={order.orderNumber}
+                          />
+                        </div>
+                      )}
+
                       <div className="ops-actions flex-wrap">
                         {order.paymentMode === "momo" &&
+                          order.paymentProvider !== "korapay" &&
                           !order.momoConfirmed &&
                           order.status !== "rejected" && (
                             <button
@@ -1648,6 +1877,14 @@ function VendorPortal() {
                             <button
                               type="button"
                               className="primary-button"
+                              disabled={order.paymentMode === "momo" && !order.momoConfirmed}
+                              title={
+                                order.paymentProvider === "korapay" && !order.momoConfirmed
+                                  ? "Unlocked automatically when KoraPay confirms customer payment."
+                                  : order.paymentMode === "momo" && !order.momoConfirmed
+                                    ? "Tap Confirm MoMo received first once you verify payment on your phone."
+                                    : undefined
+                              }
                               onClick={() =>
                                 void updateOrderStatus(
                                   order,
@@ -2226,19 +2463,385 @@ function VendorPortal() {
         </section>
       ) : (
         <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <Wallet size={18} className="inline mr-2 text-primary" />
+                Payout method for online orders
+              </h2>
+              <span className="status-pill">
+                {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "KORAPAY · NEXT-DAY"}
+              </span>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <button
+                type="button"
+                disabled={savingPayoutMode}
+                className={`payment-choice ${activePayoutMode === "korapay_next_day" ? "selected" : ""}`}
+                onClick={async () => {
+                  if (activePayoutMode === "korapay_next_day") return;
+                  setSavingPayoutMode(true);
+                  try {
+                    await updateVendorPayoutModeFn({
+                      data: { vendorId, payoutMode: "korapay_next_day" },
+                    });
+                    setShopPayoutMode("korapay_next_day");
+                    await Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                      queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                      queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+                    ]);
+                    toast.success("Switched to KoraPay next-day settlement.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not update payout mode.");
+                  } finally {
+                    setSavingPayoutMode(false);
+                  }
+                }}
+              >
+                <CreditCard size={20} />
+                <span>
+                  <strong>KoraPay · Settle next day</strong>
+                  <small>
+                    {ratePct}% deducted automatically at checkout; withdraw your full {keepPct}% the
+                    next day. Transfer fees come from Chopify’s {ratePct}%.
+                  </small>
+                </span>
+                <span className="radio-dot" />
+              </button>
+              <button
+                type="button"
+                disabled={savingPayoutMode}
+                className={`payment-choice ${activePayoutMode === "instant_momo" ? "selected" : ""}`}
+                onClick={async () => {
+                  if (activePayoutMode === "instant_momo") return;
+                  setSavingPayoutMode(true);
+                  try {
+                    await updateVendorPayoutModeFn({
+                      data: { vendorId, payoutMode: "instant_momo" },
+                    });
+                    setShopPayoutMode("instant_momo");
+                    await Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                      queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                      queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+                    ]);
+                    toast.success(
+                      "Switched to Instant MoMo. Customers will pay your MoMo number directly.",
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not update payout mode.");
+                  } finally {
+                    setSavingPayoutMode(false);
+                  }
+                }}
+              >
+                <Smartphone size={20} />
+                <span>
+                  <strong>Instant via your MoMo</strong>
+                  <small>
+                    Customers send straight to {vendorMomo || "your MoMo number"} and mark as paid.
+                    You confirm receipt before preparing.
+                  </small>
+                </span>
+                <span className="radio-dot" />
+              </button>
+            </div>
+          </section>
+
+          {showWalletSection && walletSummary && (
+            <section className="checkout-section">
+              <div className="section-heading">
+                <h2>
+                  <CreditCard size={18} className="inline mr-2 text-primary" />
+                  KoraPay settlement wallet
+                </h2>
+                <span className="subtle-tag">
+                  KEEP {keepPct}% · FEES BORNE BY CHOPIFY
+                </span>
+              </div>
+
+              <div className="metric-grid">
+                <div className="metric-card">
+                  <span>Available to withdraw</span>
+                  <b className="tabular-nums">{money(walletSummary.availablePesewas)}</b>
+                  <p>Settled KoraPay earnings ready for MoMo payout</p>
+                </div>
+                <div className="metric-card">
+                  <span>Pending (settles tomorrow)</span>
+                  <b className="tabular-nums">{money(walletSummary.pendingPesewas)}</b>
+                  <p>
+                    {walletSummary.nextSettlementAt
+                      ? `Unlocks ${new Date(walletSummary.nextSettlementAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} at 00:00 GMT`
+                      : "Today’s KoraPay orders unlock the next day"}
+                  </p>
+                </div>
+                <div className="metric-card">
+                  <span>Commission retained ({ratePct}%)</span>
+                  <b className="tabular-nums">
+                    {money(walletSummary.totalCommissionRetainedPesewas)}
+                  </b>
+                  <p>Deducted automatically on KoraPay; covers gateway &amp; transfer fees</p>
+                </div>
+                <div className="metric-card">
+                  <span>Total withdrawn / requested</span>
+                  <b className="tabular-nums">{money(walletSummary.totalWithdrawnPesewas)}</b>
+                  <p>Full vendor share — zero transfer fees deducted from you</p>
+                </div>
+              </div>
+
+              <div className="checkout-info mt-4">
+                <ShieldCheck size={19} />
+                <span>
+                  <strong>How KoraPay settlement works:</strong> Your {ratePct}% platform charge is
+                  retained automatically as each payment enters KoraPay. On a GH¢100.00 meal,{" "}
+                  <strong>{money(Math.round((10000 * ratePct) / 100))}</strong> is kept by Chopify
+                  and <strong>{money(10000 - Math.round((10000 * ratePct) / 100))}</strong> ({keepPct}
+                  %) is credited to you for next-day withdrawal. All transaction and transfer charges
+                  are paid out of Chopify’s {ratePct}% share — never from your {keepPct}%.
+                </span>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-border bg-muted/30 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong className="block text-sm">Withdraw settled balance to MoMo</strong>
+                    <span className="small muted">
+                      Destination:{" "}
+                      <strong>{account.vendorProfile?.momoNumber || account.phone || "Not set"}</strong>
+                      {account.vendorProfile?.momoAccountName
+                        ? ` · ${account.vendorProfile.momoAccountName}`
+                        : ""}{" "}
+                      (edit in Shop profile)
+                    </span>
+                  </div>
+                </div>
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div>
+                    <label className="auth-phone-label" htmlFor="vendor-withdraw-network">
+                      MoMo network
+                    </label>
+                    <select
+                      id="vendor-withdraw-network"
+                      className="mt-1"
+                      value={withdrawNetwork}
+                      onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
+                    >
+                      <option value="mtn">MTN MoMo</option>
+                      <option value="telecel">Telecel Cash</option>
+                      <option value="airteltigo">AT Money (AirtelTigo)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="auth-phone-label" htmlFor="vendor-withdraw-amount">
+                      Amount in GH¢ (blank = full balance)
+                    </label>
+                    <input
+                      id="vendor-withdraw-amount"
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      className="auth-text-input mt-1 tabular-nums"
+                      placeholder={(walletSummary.availablePesewas / 100).toFixed(2)}
+                      value={withdrawAmountCedis}
+                      onChange={(e) => setWithdrawAmountCedis(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      className="primary-button w-full"
+                      disabled={walletSummary.availablePesewas <= 0 || requestingPayout}
+                      onClick={async () => {
+                        const trimmed = withdrawAmountCedis.trim();
+                        const parsedPesewas = trimmed
+                          ? Math.round(Number(trimmed) * 100)
+                          : walletSummary.availablePesewas;
+                        if (!Number.isSafeInteger(parsedPesewas) || parsedPesewas < 100) {
+                          toast.error("Enter a valid withdrawal amount (at least GH¢1.00).");
+                          return;
+                        }
+                        if (parsedPesewas > walletSummary.availablePesewas) {
+                          toast.error(
+                            `Maximum withdrawable right now is ${money(walletSummary.availablePesewas)}.`,
+                          );
+                          return;
+                        }
+                        setRequestingPayout(true);
+                        try {
+                          const payout = await requestVendorPayoutFn({
+                            data: {
+                              vendorId,
+                              amountPesewas: parsedPesewas,
+                              momoNetwork: withdrawNetwork,
+                            },
+                          });
+                          setWithdrawAmountCedis("");
+                          await Promise.all([
+                            queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                            queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+                          ]);
+                          toast.success(
+                            payout.status === "processing"
+                              ? `Withdrawal ${money(payout.amountPesewas)} submitted to KoraPay (ref ${payout.reference}).`
+                              : `Withdrawal request for ${money(payout.amountPesewas)} submitted (ref ${payout.reference}).`,
+                          );
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error ? err.message : "Could not request withdrawal.",
+                          );
+                        } finally {
+                          setRequestingPayout(false);
+                        }
+                      }}
+                    >
+                      <ArrowUpRight size={16} />
+                      {requestingPayout
+                        ? "Submitting withdrawal…"
+                        : walletSummary.availablePesewas > 0
+                          ? `Withdraw ${money(
+                              withdrawAmountCedis.trim() &&
+                                Number.isFinite(Number(withdrawAmountCedis)) &&
+                                Number(withdrawAmountCedis) > 0
+                                ? Math.round(Number(withdrawAmountCedis) * 100)
+                                : walletSummary.availablePesewas,
+                            )} to MoMo`
+                          : "No settled balance yet"}
+                    </button>
+                  </div>
+                </div>
+                {walletSummary.availablePesewas === 0 && walletSummary.pendingPesewas > 0 && (
+                  <p className="small muted">
+                    {money(walletSummary.pendingPesewas)} from today’s KoraPay orders is locked
+                    until tomorrow (00:00 GMT) and will become withdrawable automatically.
+                  </p>
+                )}
+              </div>
+
+              {vendorPayouts.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
+                  <div className="overflow-x-auto">
+                    <table className="ops-table">
+                      <thead>
+                        <tr>
+                          <th>Reference</th>
+                          <th>Destination</th>
+                          <th>Amount (full share)</th>
+                          <th>Status</th>
+                          <th>Requested</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {vendorPayouts.map((p) => (
+                          <tr key={p.id}>
+                            <td className="font-mono text-xs">{p.reference}</td>
+                            <td className="text-xs">
+                              {p.destinationMomoNumber}
+                              {p.destinationNetwork
+                                ? ` · ${p.destinationNetwork.toUpperCase()}`
+                                : ""}
+                            </td>
+                            <td className="tabular-nums font-semibold">
+                              {money(p.amountPesewas)}
+                            </td>
+                            <td>
+                              <span className="status-pill">{p.status.toUpperCase()}</span>
+                              {p.failureReason && (
+                                <span className="block text-[11px] text-muted-foreground mt-0.5">
+                                  {p.failureReason}
+                                </span>
+                              )}
+                            </td>
+                            <td className="text-xs muted">
+                              {new Date(p.requestedAt).toLocaleDateString("en-GB", {
+                                day: "numeric",
+                                month: "short",
+                                timeZone: "UTC",
+                              })}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {walletEntries.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
+                  <div className="overflow-x-auto">
+                    <table className="ops-table">
+                      <thead>
+                        <tr>
+                          <th>Entry</th>
+                          <th>Gross food</th>
+                          <th>Commission</th>
+                          <th>Net wallet</th>
+                          <th>Availability</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {walletEntries.slice(0, 12).map((entry) => {
+                          const isSettled = Date.parse(entry.settlesAt) <= Date.now();
+                          return (
+                            <tr key={entry.id}>
+                              <td className="text-xs">
+                                <strong>
+                                  {entry.entryType === "order_credit"
+                                    ? `Order ${entry.orderNumber || entry.reference}`
+                                    : entry.entryType === "payout_debit"
+                                      ? `Withdrawal ${entry.reference}`
+                                      : `Refund ${entry.reference}`}
+                                </strong>
+                                <span className="block text-[11px] muted">{entry.note}</span>
+                              </td>
+                              <td className="tabular-nums text-xs">
+                                {entry.entryType === "order_credit"
+                                  ? money(entry.grossFoodPesewas)
+                                  : "—"}
+                              </td>
+                              <td className="tabular-nums text-xs">
+                                {entry.entryType === "order_credit"
+                                  ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
+                                  : "—"}
+                              </td>
+                              <td className="tabular-nums font-semibold text-xs">
+                                {entry.netAmountPesewas >= 0 ? "+" : "-"}
+                                {money(Math.abs(entry.netAmountPesewas))}
+                              </td>
+                              <td className="text-xs">
+                                {entry.entryType !== "order_credit"
+                                  ? "Posted"
+                                  : isSettled
+                                    ? "Available"
+                                    : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           <div className="metric-grid">
             <div className="metric-card">
-              <span>This week’s orders</span>
+              <span>This week’s orders (Cash &amp; Instant MoMo)</span>
               <b>{weeklyOrdersCount}</b>
               <p>Monday 00:00 to Friday 17:00 billing window</p>
             </div>
             <div className="metric-card">
               <span>Food value subtotal</span>
               <b>{money(weeklyFoodPesewas)}</b>
-              <p>Commission applies to food subtotal only (never delivery fees)</p>
+              <p>Excludes KoraPay orders (already deducted at source)</p>
             </div>
             <div className="metric-card">
-              <span>Commission accrued ({rateBps / 100}%)</span>
+              <span>Commission accrued ({ratePct}%)</span>
               <b>{money(weeklyCommissionPesewas)}</b>
               <p>
                 {commissionStatement
@@ -2258,6 +2861,11 @@ function VendorPortal() {
                 {isPaidStatement ? "PAID · ACTIVE" : statementStatus.toUpperCase()}
               </span>
             </div>
+            <p className="small muted mb-3">
+              Covers <strong>Cash</strong> and <strong>Instant MoMo</strong> delivered orders only.
+              KoraPay orders already had your {ratePct}% platform charge deducted automatically when
+              payment arrived and are never billed here again.
+            </p>
             <table className="ops-table">
               <thead>
                 <tr>

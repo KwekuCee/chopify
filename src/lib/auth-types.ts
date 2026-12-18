@@ -18,6 +18,8 @@ export type VendorProfileData = {
   shopLat: number | null;
   shopLng: number | null;
   priceParityDeclared: boolean;
+  payoutMode?: "instant_momo" | "korapay_next_day";
+  momoNetwork?: "" | "mtn" | "telecel" | "airteltigo";
 };
 
 export type CourierProfileData = {
