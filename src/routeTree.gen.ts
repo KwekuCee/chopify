@@ -17,7 +17,9 @@ import { Route as CourierRouteImport } from './routes/courier'
 import { Route as HelpRouteImport } from './routes/help'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
 import { Route as OrdersRouteImport } from './routes/orders'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as RiderRouteImport } from './routes/rider'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VendorRouteImport } from './routes/vendor'
 import { Route as VendorsVendorIdRouteImport } from './routes/vendors.$vendorId'
 import { Route as ApiKorapayWebhookRouteImport } from './routes/api.korapay.webhook'
@@ -62,9 +64,19 @@ const OrdersRoute = OrdersRouteImport.update({
   path: '/orders',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RiderRoute = RiderRouteImport.update({
   id: '/rider',
   path: '/rider',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VendorRoute = VendorRouteImport.update({
@@ -92,7 +104,9 @@ export interface FileRoutesByFullPath {
   '/help': typeof HelpRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
+  '/privacy': typeof PrivacyRoute
   '/rider': typeof RiderRoute
+  '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
@@ -106,7 +120,9 @@ export interface FileRoutesByTo {
   '/help': typeof HelpRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
+  '/privacy': typeof PrivacyRoute
   '/rider': typeof RiderRoute
+  '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
@@ -121,7 +137,9 @@ export interface FileRoutesById {
   '/help': typeof HelpRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
+  '/privacy': typeof PrivacyRoute
   '/rider': typeof RiderRoute
+  '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
@@ -137,7 +155,9 @@ export interface FileRouteTypes {
     | '/help'
     | '/how-it-works'
     | '/orders'
+    | '/privacy'
     | '/rider'
+    | '/terms'
     | '/vendor'
     | '/vendors/$vendorId'
     | '/api/korapay/webhook'
@@ -151,7 +171,9 @@ export interface FileRouteTypes {
     | '/help'
     | '/how-it-works'
     | '/orders'
+    | '/privacy'
     | '/rider'
+    | '/terms'
     | '/vendor'
     | '/vendors/$vendorId'
     | '/api/korapay/webhook'
@@ -165,7 +187,9 @@ export interface FileRouteTypes {
     | '/help'
     | '/how-it-works'
     | '/orders'
+    | '/privacy'
     | '/rider'
+    | '/terms'
     | '/vendor'
     | '/vendors/$vendorId'
     | '/api/korapay/webhook'
@@ -180,7 +204,9 @@ export interface RootRouteChildren {
   HelpRoute: typeof HelpRoute
   HowItWorksRoute: typeof HowItWorksRoute
   OrdersRoute: typeof OrdersRoute
+  PrivacyRoute: typeof PrivacyRoute
   RiderRoute: typeof RiderRoute
+  TermsRoute: typeof TermsRoute
   VendorRoute: typeof VendorRoute
   VendorsVendorIdRoute: typeof VendorsVendorIdRoute
   ApiKorapayWebhookRoute: typeof ApiKorapayWebhookRoute
@@ -244,11 +270,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrdersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/rider': {
       id: '/rider'
       path: '/rider'
       fullPath: '/rider'
       preLoaderRoute: typeof RiderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/vendor': {
@@ -284,7 +324,9 @@ const rootRouteChildren: RootRouteChildren = {
   HelpRoute: HelpRoute,
   HowItWorksRoute: HowItWorksRoute,
   OrdersRoute: OrdersRoute,
+  PrivacyRoute: PrivacyRoute,
   RiderRoute: RiderRoute,
+  TermsRoute: TermsRoute,
   VendorRoute: VendorRoute,
   VendorsVendorIdRoute: VendorsVendorIdRoute,
   ApiKorapayWebhookRoute: ApiKorapayWebhookRoute,
