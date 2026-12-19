@@ -256,14 +256,8 @@ test("computeKorapayVendorSplit retains 10% or 8% and marks fees borne by platfo
 });
 
 test("computeNextDaySettlementIso returns next UTC midnight (Africa/Accra UTC+0)", () => {
-  assert.equal(
-    computeNextDaySettlementIso("2026-05-12T10:45:19.123Z"),
-    "2026-05-13T00:00:00.000Z",
-  );
-  assert.equal(
-    computeNextDaySettlementIso("2026-12-31T23:59:59.999Z"),
-    "2027-01-01T00:00:00.000Z",
-  );
+  assert.equal(computeNextDaySettlementIso("2026-05-12T10:45:19.123Z"), "2026-05-13T00:00:00.000Z");
+  assert.equal(computeNextDaySettlementIso("2026-12-31T23:59:59.999Z"), "2027-01-01T00:00:00.000Z");
 });
 
 test("summarizeVendorWallet separates pending vs available and never deducts platform fees from vendor balance", () => {

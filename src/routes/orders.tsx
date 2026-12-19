@@ -847,7 +847,7 @@ function Orders() {
                               getVendorMomoNumber(focusedConnected.vendorId);
                             const alreadyMarked = Boolean(
                               focusedConnected.customerMarkedPaidAt ||
-                                focusedConnected.momoPaymentReference,
+                              focusedConnected.momoPaymentReference,
                             );
                             return (
                               <div className="cg-kv-card space-y-2">
@@ -906,16 +906,18 @@ function Orders() {
                                   type="button"
                                   className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}
                                   disabled={momoReferenceMutation.isPending}
-                                  onClick={() =>
-                                    momoReferenceMutation.mutate({
-                                      orderId: focusedConnected.id,
-                                      reference: (
-                                        momoReferenceDrafts[focusedConnected.id] ??
-                                        focusedConnected.momoPaymentReference ??
-                                        ""
-                                      ).trim() || undefined,
-                                    })
-                                  }
+                                  onClick={() => {
+                                    const trimmedRef = (
+                                      momoReferenceDrafts[focusedConnected.id] ??
+                                      focusedConnected.momoPaymentReference ??
+                                      ""
+                                    ).trim();
+                                    momoReferenceMutation.mutate(
+                                      trimmedRef
+                                        ? { orderId: focusedConnected.id, reference: trimmedRef }
+                                        : { orderId: focusedConnected.id },
+                                    );
+                                  }}
                                 >
                                   <CheckCircle2 size={14} />
                                   {momoReferenceMutation.isPending

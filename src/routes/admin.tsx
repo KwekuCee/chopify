@@ -710,7 +710,9 @@ function AdminDashboard() {
       .filter((o) => isOrderCommissionDeductedAtSource(o))
       .reduce(
         (s, o) =>
-          s + (o.commissionPesewas ?? commission(o.foodTotalPesewas, o.commissionBpsSnapshot ?? v.commissionBps)),
+          s +
+          (o.commissionPesewas ??
+            commission(o.foodTotalPesewas, o.commissionBpsSnapshot ?? v.commissionBps)),
         0,
       );
     const foodValue = billableOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
@@ -2351,7 +2353,7 @@ function AdminDashboard() {
               charged strictly against Chopify’s retained commission — never subtracted from a
               vendor’s payout.
             </p>
-            <div className="metric-grid mb-4">
+            <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <div className="metric-card">
                 <span>Commission retained (KoraPay)</span>
                 <b className="tabular-nums">
@@ -2469,7 +2471,9 @@ function AdminDashboard() {
                                       payoutId: payout.id,
                                       action: "mark_paid",
                                       providerReference: (
-                                        payoutRefDrafts[payout.id] ?? payout.providerReference ?? ""
+                                        payoutRefDrafts[payout.id] ??
+                                        payout.providerReference ??
+                                        ""
                                       ).trim(),
                                       transferFeePesewas: feePesewas,
                                     },
@@ -2490,9 +2494,7 @@ function AdminDashboard() {
                               }}
                             >
                               <CheckCircle2 size={14} />
-                              {isBusy
-                                ? "Updating…"
-                                : `Mark paid (${money(payout.amountPesewas)})`}
+                              {isBusy ? "Updating…" : `Mark paid (${money(payout.amountPesewas)})`}
                             </button>
                             <button
                               type="button"
@@ -2530,7 +2532,9 @@ function AdminDashboard() {
                           {payout.status === "paid" ? (
                             <>
                               Vendor received full{" "}
-                              <strong className="tabular-nums">{money(payout.amountPesewas)}</strong>
+                              <strong className="tabular-nums">
+                                {money(payout.amountPesewas)}
+                              </strong>
                               {payout.providerReference
                                 ? ` · Provider ref: ${payout.providerReference}`
                                 : ""}

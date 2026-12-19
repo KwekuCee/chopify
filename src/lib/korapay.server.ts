@@ -10,8 +10,7 @@ export function isKorapayConfigured(): boolean {
 
 export function isKorapayAutoPayoutsEnabled(): boolean {
   return (
-    isKorapayConfigured() &&
-    process.env["KORAPAY_PAYOUTS_ENABLED"]?.trim().toLowerCase() === "true"
+    isKorapayConfigured() && process.env["KORAPAY_PAYOUTS_ENABLED"]?.trim().toLowerCase() === "true"
   );
 }
 
@@ -390,15 +389,18 @@ export async function disburseKorapayMobileMoney(input: {
   customerName: string;
   customerEmail: string;
   narration: string;
-}): Promise<{
-  ok: true;
-  providerReference: string;
-  status: string;
-} | {
-  ok: false;
-  permanentFailure: boolean;
-  message: string;
-}> {
+}): Promise<
+  | {
+      ok: true;
+      providerReference: string;
+      status: string;
+    }
+  | {
+      ok: false;
+      permanentFailure: boolean;
+      message: string;
+    }
+> {
   const amountPesewas = Math.round(input.amountPesewas);
   if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
     return { ok: false, permanentFailure: true, message: "Invalid payout amount." };
@@ -441,8 +443,7 @@ export async function disburseKorapayMobileMoney(input: {
     };
   }
   const record = isRecord(parsed) ? parsed : null;
-  const accepted =
-    record !== null && (record["status"] === true || record["status"] === "true");
+  const accepted = record !== null && (record["status"] === true || record["status"] === "true");
   if (!response.ok || !accepted) {
     const message =
       record && typeof record["message"] === "string"
@@ -450,7 +451,8 @@ export async function disburseKorapayMobileMoney(input: {
         : `KoraPay disbursement failed with status ${response.status}.`;
     return {
       ok: false,
-      permanentFailure: response.status >= 400 && response.status < 500 && record?.["status"] === false,
+      permanentFailure:
+        response.status >= 400 && response.status < 500 && record?.["status"] === false,
       message,
     };
   }

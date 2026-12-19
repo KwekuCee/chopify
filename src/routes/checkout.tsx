@@ -476,8 +476,7 @@ function Checkout() {
             <span className="eyebrow">INSTANT MOMO · DIRECT TO KITCHEN</span>
             <h2 className="tabular-nums">{money(order.food_total_pesewas)}</h2>
             <p>
-              Send{" "}
-              <strong className="tabular-nums">{money(order.food_total_pesewas)}</strong> (food
+              Send <strong className="tabular-nums">{money(order.food_total_pesewas)}</strong> (food
               only) to <strong>{placedVendorMomo || "vendor MoMo number"}</strong>
               {placedVendorMomoName ? ` (${placedVendorMomoName})` : ""} using reference{" "}
               <strong>{order.order_number}</strong>. Delivery fee{" "}

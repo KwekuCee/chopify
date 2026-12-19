@@ -2367,7 +2367,9 @@ export async function submitCustomerMomoReference(
   }
   const reference = (input.reference ?? "").trim().replace(/\s+/g, " ");
   if (reference.length > 0 && (reference.length < 2 || reference.length > 80)) {
-    throw new Error("Enter a valid MoMo transaction reference (2–80 characters), or leave it blank.");
+    throw new Error(
+      "Enter a valid MoMo transaction reference (2–80 characters), or leave it blank.",
+    );
   }
   const db = readOpsDb();
   await loadLiveOrders(db);
@@ -2403,7 +2405,9 @@ export async function submitCustomerMomoReference(
     caller.account.fullName || order.customerName,
     order.orderNumber,
     "Customer marked direct MoMo paid",
-    reference ? `Submitted MoMo reference: ${reference}. Awaiting vendor confirmation.` : "Marked paid without transaction reference. Awaiting vendor confirmation.",
+    reference
+      ? `Submitted MoMo reference: ${reference}. Awaiting vendor confirmation.`
+      : "Marked paid without transaction reference. Awaiting vendor confirmation.",
   );
   await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
@@ -3787,11 +3791,7 @@ export async function updateVendorPayoutMode(
     input.momoNetwork !== undefined ? normalizeMomoNetwork(input.momoNetwork) : undefined;
   const db = readOpsDb();
   db.vendorPayoutModes[input.vendorId] = payoutMode;
-  const updatedAccount = await setVendorAccountPayoutMode(
-    input.vendorId,
-    payoutMode,
-    momoNetwork,
-  );
+  const updatedAccount = await setVendorAccountPayoutMode(input.vendorId, payoutMode, momoNetwork);
   appendAudit(
     db,
     caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Admin",
@@ -4095,7 +4095,8 @@ export async function resolveAdminVendorPayout(
     nextStatus === "paid" ? "Vendor payout marked paid" : "Vendor payout rejected & refunded",
     nextStatus === "paid"
       ? `Vendor received full GH¢${(payout.amountPesewas / 100).toFixed(2)}. Ref: ${providerReference || "manual"}. Platform-borne transfer fee: GH¢${(transferFeePesewas / 100).toFixed(2)}.`
-      : reason || `GH¢${(payout.amountPesewas / 100).toFixed(2)} returned to vendor available wallet.`,
+      : reason ||
+          `GH¢${(payout.amountPesewas / 100).toFixed(2)} returned to vendor available wallet.`,
   );
   writeOpsDb(db);
   return payout;

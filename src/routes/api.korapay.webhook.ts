@@ -33,7 +33,11 @@ export const Route = createFileRoute("/api/korapay/webhook")({
               event,
               data: body["data"],
             });
-            if (isRecord(result) && result["ok"] === true && typeof result["reference"] === "string") {
+            if (
+              isRecord(result) &&
+              result["ok"] === true &&
+              typeof result["reference"] === "string"
+            ) {
               try {
                 const { syncVendorPayoutWebhookLocal } = await import("@/lib/ops.server");
                 const rawFee = Number(body["data"]["fee"]);

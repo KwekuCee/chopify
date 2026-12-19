@@ -1807,11 +1807,11 @@ function VendorPortal() {
                             <>
                               <ShieldCheck size={14} className="inline mr-1 text-primary" />
                               <strong>KoraPay checkout</strong> ·{" "}
-                                {order.momoConfirmed
-                                  ? order.vendorNetPesewas != null
-                                    ? `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
-                                    : "Food verified & settled via Chopify"
-                                  : "Awaiting verified customer payment"}
+                              {order.momoConfirmed
+                                ? order.vendorNetPesewas != null
+                                  ? `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                  : "Food verified & settled via Chopify"
+                                : "Awaiting verified customer payment"}
                               {order.korapayReference ? (
                                 <span className="muted"> (ref {order.korapayReference})</span>
                               ) : null}
@@ -2469,7 +2469,7 @@ function VendorPortal() {
                 <Wallet size={18} className="inline mr-2 text-primary" />
                 Payout method for online orders
               </h2>
-              <span className="status-pill">
+              <span className="status-pill whitespace-nowrap shrink-0">
                 {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "KORAPAY · NEXT-DAY"}
               </span>
             </div>
@@ -2493,7 +2493,9 @@ function VendorPortal() {
                     ]);
                     toast.success("Switched to KoraPay next-day settlement.");
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Could not update payout mode.");
+                    toast.error(
+                      err instanceof Error ? err.message : "Could not update payout mode.",
+                    );
                   } finally {
                     setSavingPayoutMode(false);
                   }
@@ -2530,7 +2532,9 @@ function VendorPortal() {
                       "Switched to Instant MoMo. Customers will pay your MoMo number directly.",
                     );
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Could not update payout mode.");
+                    toast.error(
+                      err instanceof Error ? err.message : "Could not update payout mode.",
+                    );
                   } finally {
                     setSavingPayoutMode(false);
                   }
@@ -2556,12 +2560,10 @@ function VendorPortal() {
                   <CreditCard size={18} className="inline mr-2 text-primary" />
                   KoraPay settlement wallet
                 </h2>
-                <span className="subtle-tag">
-                  KEEP {keepPct}% · FEES BORNE BY CHOPIFY
-                </span>
+                <span className="subtle-tag">KEEP {keepPct}% · FEES BORNE BY CHOPIFY</span>
               </div>
 
-              <div className="metric-grid">
+              <div className="my-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="metric-card">
                   <span>Available to withdraw</span>
                   <b className="tabular-nums">{money(walletSummary.availablePesewas)}</b>
@@ -2596,9 +2598,10 @@ function VendorPortal() {
                   <strong>How KoraPay settlement works:</strong> Your {ratePct}% platform charge is
                   retained automatically as each payment enters KoraPay. On a GH¢100.00 meal,{" "}
                   <strong>{money(Math.round((10000 * ratePct) / 100))}</strong> is kept by Chopify
-                  and <strong>{money(10000 - Math.round((10000 * ratePct) / 100))}</strong> ({keepPct}
-                  %) is credited to you for next-day withdrawal. All transaction and transfer charges
-                  are paid out of Chopify’s {ratePct}% share — never from your {keepPct}%.
+                  and <strong>{money(10000 - Math.round((10000 * ratePct) / 100))}</strong> (
+                  {keepPct}
+                  %) is credited to you for next-day withdrawal. All transaction and transfer
+                  charges are paid out of Chopify’s {ratePct}% share — never from your {keepPct}%.
                 </span>
               </div>
 
@@ -2608,7 +2611,9 @@ function VendorPortal() {
                     <strong className="block text-sm">Withdraw settled balance to MoMo</strong>
                     <span className="small muted">
                       Destination:{" "}
-                      <strong>{account.vendorProfile?.momoNumber || account.phone || "Not set"}</strong>
+                      <strong>
+                        {account.vendorProfile?.momoNumber || account.phone || "Not set"}
+                      </strong>
                       {account.vendorProfile?.momoAccountName
                         ? ` · ${account.vendorProfile.momoAccountName}`
                         : ""}{" "}
@@ -2623,7 +2628,7 @@ function VendorPortal() {
                     </label>
                     <select
                       id="vendor-withdraw-network"
-                      className="mt-1"
+                      className="auth-text-input mt-1"
                       value={withdrawNetwork}
                       onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
                     >
@@ -2742,9 +2747,7 @@ function VendorPortal() {
                                 ? ` · ${p.destinationNetwork.toUpperCase()}`
                                 : ""}
                             </td>
-                            <td className="tabular-nums font-semibold">
-                              {money(p.amountPesewas)}
-                            </td>
+                            <td className="tabular-nums font-semibold">{money(p.amountPesewas)}</td>
                             <td>
                               <span className="status-pill">{p.status.toUpperCase()}</span>
                               {p.failureReason && (
