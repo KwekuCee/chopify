@@ -126,14 +126,29 @@ export function getWhatsAppConfigStatus(): {
   };
 }
 
-function extractWatiError(parsed: unknown, fallbackStatus: number): string {
+function extractWatiError(parsed: unknown, fallbackStatus: number, rawText?: string): string {
   if (isRecord(parsed)) {
-    const directError = parsed["error"] ?? parsed["info"] ?? parsed["message"];
+    const directError = parsed["error"] ?? parsed["info"] ?? parsed["message"] ?? parsed["detail"];
     if (typeof directError === "string" && directError.trim()) {
       return `WATI API (${fallbackStatus}): ${directError.trim()}`;
     }
     if (isRecord(directError) && typeof directError["message"] === "string") {
       return `WATI API (${fallbackStatus}): ${directError["message"].trim()}`;
+    }
+    if (typeof parsed["title"] === "string" && parsed["title"].trim()) {
+      const errorsObj = parsed["errors"];
+      if (isRecord(errorsObj)) {
+        const firstDetail = Object.entries(errorsObj)
+          .flatMap(([k, v]) =>
+            Array.isArray(v) ? v.map((item) => `${k}: ${String(item)}`) : [`${k}: ${String(v)}`],
+          )
+          .slice(0, 2)
+          .join("; ");
+        if (firstDetail) {
+          return `WATI API (${fallbackStatus}): ${parsed["title"].trim()} — ${firstDetail}`;
+        }
+      }
+      return `WATI API (${fallbackStatus}): ${parsed["title"].trim()}`;
     }
     if (Array.isArray(parsed["errors"]) && parsed["errors"].length > 0) {
       const first = parsed["errors"][0];
@@ -144,6 +159,21 @@ function extractWatiError(parsed: unknown, fallbackStatus: number): string {
         return `WATI API (${fallbackStatus}): ${first["message"].trim()}`;
       }
     }
+    if (isRecord(parsed["errors"])) {
+      const detail = Object.entries(parsed["errors"])
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+        .slice(0, 2)
+        .join("; ");
+      if (detail) return `WATI API (${fallbackStatus}): ${detail}`;
+    }
+  }
+  const cleanRaw = (rawText ?? "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  if (cleanRaw) {
+    return `WATI API (${fallbackStatus}): ${cleanRaw}`;
   }
   return `WATI API failed with HTTP ${fallbackStatus}.`;
 }
@@ -175,7 +205,8 @@ async function postWatiRequest(
     method: "POST",
     headers: {
       Authorization: `Bearer ${cfg.apiToken}`,
-      ...(body ? { "Content-Type": "application/json" } : {}),
+      Accept: "application/json",
+      ...(body ? { "Content-Type": "application/json" } : { "Content-Length": "0" }),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
@@ -199,7 +230,7 @@ async function postWatiRequest(
     return {
       ok: false,
       status: response.ok ? 400 : response.status,
-      message: extractWatiError(parsed, response.status),
+      message: extractWatiError(parsed, response.status, rawText),
     };
   }
   return {
@@ -209,23 +240,72 @@ async function postWatiRequest(
 }
 
 /**
- * Ensures a phone number exists in WATI Contacts so session messages can be
- * sent without failing with "Contact with phone number ... not found".
+ * Registers or updates a contact in WATI Contacts automatically so new users
+ * (customers, vendors, couriers) don't need to message Chopify first before
+ * WATI recognizes their phone number.
  */
-async function ensureWatiContact(cfg: WhatsAppServerConfig, to: string, name?: string) {
-  const displayName = (name?.trim() || "Chopify Contact").slice(0, 80);
+async function ensureWatiContact(
+  cfg: WhatsAppServerConfig,
+  to: string,
+  meta?: { name?: string; email?: string; role?: string },
+) {
+  const displayName = (meta?.name?.trim() || "Chopify Customer").slice(0, 80);
+  const customParams: Array<{ name: string; value: string }> = [
+    { name: "source", value: "chopify" },
+  ];
+  if (meta?.role?.trim()) {
+    customParams.push({ name: "role", value: meta.role.trim().slice(0, 40) });
+  }
+  if (meta?.email?.trim()) {
+    customParams.push({ name: "email", value: meta.email.trim().toLowerCase().slice(0, 120) });
+  }
+
   if (cfg.apiMode === "v1") {
     const url = `${cfg.apiOrigin}/${encodeURIComponent(cfg.tenantId)}/api/v1/addContact/${encodeURIComponent(to)}`;
     return postWatiRequest(cfg, url, {
       name: displayName,
-      customParams: [{ name: "source", value: "chopify" }],
+      customParams,
     });
   }
   const url = `${cfg.apiOrigin}/api/ext/v3/contacts`;
   return postWatiRequest(cfg, url, {
     whatsapp_number: to,
     name: displayName,
+    ...(customParams.length > 0 ? { custom_params: customParams } : {}),
   });
+}
+
+/**
+ * Safe public helper to auto-register a Chopify user in WATI during signup,
+ * onboarding, OTP request, or checkout. Never throws or blocks user flows.
+ */
+export async function syncWatiContact(input: {
+  phone: string;
+  name?: string;
+  email?: string;
+  role?: string;
+}): Promise<{ ok: boolean; syncedAt?: string; message: string }> {
+  const cfg = resolveWhatsAppConfig();
+  if (!cfg.configured) {
+    return { ok: false, message: "WATI is not configured yet." };
+  }
+  const to = toWhatsAppE164Digits(input.phone);
+  if (!to) {
+    return { ok: false, message: "Invalid phone number for WATI contact sync." };
+  }
+  try {
+    const res = await ensureWatiContact(cfg, to, {
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.email ? { email: input.email } : {}),
+      ...(input.role ? { role: input.role } : {}),
+    });
+    if (res.ok) {
+      return { ok: true, syncedAt: new Date().toISOString(), message: "Contact synced to WATI." };
+    }
+    return { ok: false, message: res.message };
+  } catch {
+    return { ok: false, message: "Could not reach WATI to register contact." };
+  }
 }
 
 async function sendWatiTemplate(
@@ -287,7 +367,11 @@ async function sendWatiSessionText(
   if (first.ok) return first;
 
   if (isContactNotFoundError(first.message)) {
-    const contactRes = await ensureWatiContact(cfg, input.to, input.contactName);
+    const contactRes = await ensureWatiContact(
+      cfg,
+      input.to,
+      input.contactName ? { name: input.contactName } : undefined,
+    );
     if (contactRes.ok) {
       const retry = await sendWatiSessionTextOnce(cfg, input, localMessageId);
       if (retry.ok) return retry;
@@ -295,7 +379,7 @@ async function sendWatiSessionText(
         return {
           ok: false,
           status: retry.status,
-          message: `Contact ${input.to} was added to WATI, but free-form text needs an active 24h chat. Message your WATI WhatsApp/Sandbox number first from that phone, or set WATI_ALERT_TEMPLATE_NAME to use an approved template.`,
+          message: `Contact ${input.to} was registered in WATI, but WhatsApp blocks free-form session text until that phone has messaged your WATI number within 24h (or set WATI_ALERT_TEMPLATE_NAME to use an approved template).`,
         };
       }
       return retry;
@@ -303,7 +387,7 @@ async function sendWatiSessionText(
     return {
       ok: false,
       status: first.status,
-      message: `${first.message}. Auto-add contact failed (${contactRes.message}). Add the number in WATI Contacts or message your WATI number first, or use an approved template.`,
+      message: `${first.message}. Auto-add contact failed (${contactRes.message}).`,
     };
   }
 
@@ -311,7 +395,7 @@ async function sendWatiSessionText(
     return {
       ok: false,
       status: first.status,
-      message: `${first.message}. Message your WATI WhatsApp/Sandbox number first to open the 24h window, or set WATI_ALERT_TEMPLATE_NAME to use an approved template.`,
+      message: `${first.message}. WhatsApp requires either an active 24h chat or an approved template (WATI_ALERT_TEMPLATE_NAME).`,
     };
   }
   return first;
@@ -321,6 +405,8 @@ export async function sendWhatsAppOtp(input: {
   phone: string;
   code: string;
   contactName?: string;
+  email?: string;
+  role?: string;
 }): Promise<{ ok: true; messageId: string } | { ok: false; message: string }> {
   const cfg = resolveWhatsAppConfig();
   if (!cfg.configured) {
@@ -337,6 +423,13 @@ export async function sendWhatsAppOtp(input: {
   }
   const cleanCode = input.code.replace(/\D/g, "").slice(0, 8);
   try {
+    // Auto-register contact in WATI before sending OTP so WATI recognizes new users immediately
+    await ensureWatiContact(cfg, to, {
+      ...(input.contactName ? { name: input.contactName } : {}),
+      ...(input.email ? { email: input.email } : {}),
+      ...(input.role ? { role: input.role } : {}),
+    }).catch(() => undefined);
+
     const res = await sendWatiTemplate(cfg, {
       to,
       templateName: cfg.otpTemplateName,
@@ -353,6 +446,7 @@ export async function sendWhatsAppOtp(input: {
         ...(input.contactName ? { contactName: input.contactName } : {}),
       });
       if (textAttempt.ok) return textAttempt;
+      return { ok: false, message: textAttempt.message };
     }
     return { ok: false, message: res.message };
   } catch {
@@ -367,6 +461,7 @@ export async function sendWhatsAppAlertBatch(input: {
   recipients: string[];
   message: string;
   mode?: "auto" | "text" | "template";
+  contactNames?: Record<string, string>;
 }): Promise<{
   channel: "notify" | "preview";
   recipientCount: number;
@@ -417,6 +512,7 @@ export async function sendWhatsAppAlertBatch(input: {
   let lastError = "";
 
   const sendOne = async (to: string) => {
+    const contactName = input.contactNames?.[to];
     try {
       const res = useTemplate
         ? await sendWatiTemplate(cfg, {
@@ -425,7 +521,11 @@ export async function sendWhatsAppAlertBatch(input: {
             broadcastName: "chopify_order_alert",
             params: [{ name: "1", value: input.message }],
           })
-        : await sendWatiSessionText(cfg, { to, message: input.message });
+        : await sendWatiSessionText(cfg, {
+            to,
+            message: input.message,
+            ...(contactName ? { contactName } : {}),
+          });
       if (res.ok) {
         if (res.messageId) messageIds.push(res.messageId);
       } else {

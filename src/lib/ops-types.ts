@@ -173,6 +173,7 @@ export type ConnectedOrder = {
   commissionBpsSnapshot?: number;
   createdAt: string;
   deliveredAt?: string;
+  chopifiedEmailSentAt?: string;
   updatedAt?: string;
 };
 

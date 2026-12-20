@@ -33,6 +33,7 @@ import {
   resolveWhatsAppConfig,
   sendWhatsAppAlertBatch,
   sendWhatsAppOtp,
+  syncWatiContact,
 } from "./whatsapp.server";
 
 type StoredAccount = AccountProfile & {
@@ -1170,71 +1171,111 @@ export async function requestSmsOtp(input: {
   const whatsappCfg = resolveWhatsAppConfig();
   const mnotify = resolveMnotifyBmsConfig();
 
-  // If WhatsApp was selected (or SMS is unconfigured while WATI is configured), send via WATI
-  if (
-    whatsappCfg.configured &&
-    (preferredChannel === "whatsapp" || (!mnotify.apiKey && preferredChannel === "sms"))
-  ) {
-    const waRes = await sendWhatsAppOtp({ phone: normalizedPhone, code });
-    if (waRes.ok) {
-      return { ok: true, phone: normalizedPhone, delivery: "notify", channel: "whatsapp" };
-    }
-    console.error(`[Chopify] WhatsApp OTP failed: ${waRes.message}`);
-    // If mNotify is available, gracefully fall back to SMS instead of blocking sign-in
-    if (!mnotify.apiKey) {
-      await deleteChallengeFromStore(key);
-      throw new Error(waRes.message);
-    }
-  }
-
-  if (mnotify.apiKey) {
+  // Send OTP across BOTH WhatsApp (WATI) and SMS (mNotify) whenever configured
+  // so users receive the code whether online or offline.
+  if (whatsappCfg.configured || mnotify.apiKey) {
     const recipient = toGhanaLocalPhone(normalizedPhone);
     const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
 
-    let attempt: Awaited<ReturnType<typeof postMnotifyQuickSms>>;
-    try {
-      // Try OTP channel first; if the approved Sender ID is standard (not OTP-flagged), retry standard Quick SMS
-      attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
-        recipient: [recipient],
-        sender: mnotify.senderId,
-        message,
-        is_schedule: false,
-        schedule_date: "",
-        sms_type: "otp",
-      });
-
-      if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
-        const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+    const sendSmsPromise = async (): Promise<
+      { ok: true } | { ok: false; status: number; message: string }
+    > => {
+      if (!mnotify.apiKey) return { ok: false, status: 0, message: "" };
+      let attempt: Awaited<ReturnType<typeof postMnotifyQuickSms>>;
+      try {
+        attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
           recipient: [recipient],
           sender: mnotify.senderId,
           message,
           is_schedule: false,
           schedule_date: "",
+          sms_type: "otp",
         });
-        if (standardAttempt.ok) {
-          attempt = standardAttempt;
+
+        if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
+          const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+            recipient: [recipient],
+            sender: mnotify.senderId,
+            message,
+            is_schedule: false,
+            schedule_date: "",
+          });
+          if (standardAttempt.ok) {
+            attempt = standardAttempt;
+          }
         }
+      } catch {
+        return {
+          ok: false,
+          status: 0,
+          message: "Could not reach mNotify BMS SMS service. Check network access and try again.",
+        };
       }
-    } catch {
-      await deleteChallengeFromStore(key);
-      throw new Error(
-        "Could not reach mNotify BMS SMS service. Check network access and try again.",
-      );
+
+      if (!attempt.ok) {
+        const providerError = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
+        console.error(`[Chopify] ${providerError}`);
+        if (attempt.status === 403) {
+          return {
+            ok: false,
+            status: 403,
+            message:
+              "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
+          };
+        }
+        return { ok: false, status: attempt.status, message: providerError };
+      }
+      return { ok: true };
+    };
+
+    const sendWhatsAppPromise = async (): Promise<
+      { ok: true } | { ok: false; message: string }
+    > => {
+      if (!whatsappCfg.configured) return { ok: false, message: "" };
+      const waRes = await sendWhatsAppOtp({
+        phone: normalizedPhone,
+        code,
+        contactName: fullName,
+        role: input.role,
+      });
+      if (!waRes.ok) {
+        console.error(`[Chopify] WhatsApp OTP failed: ${waRes.message}`);
+        return { ok: false, message: waRes.message };
+      }
+      return { ok: true };
+    };
+
+    const [waResult, smsResult] = await Promise.all([sendWhatsAppPromise(), sendSmsPromise()]);
+    const deliveredChannels: Array<"sms" | "whatsapp"> = [];
+    if (waResult.ok) deliveredChannels.push("whatsapp");
+    if (smsResult.ok) deliveredChannels.push("sms");
+
+    if (deliveredChannels.length > 0) {
+      const primaryChannel = deliveredChannels.includes(preferredChannel)
+        ? preferredChannel
+        : deliveredChannels[0]!;
+      return {
+        ok: true,
+        phone: normalizedPhone,
+        delivery: "notify",
+        channel: primaryChannel,
+      };
     }
 
-    if (!attempt.ok) {
-      const providerError = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
-      console.error(`[Chopify] ${providerError}`);
-      await deleteChallengeFromStore(key);
-      if (attempt.status === 403) {
-        throw new Error(
-          "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
-        );
-      }
-      throw new Error(providerError);
+    await deleteChallengeFromStore(key);
+    const smsError = !smsResult.ok ? smsResult.message : "";
+    const waError = !waResult.ok ? waResult.message : "";
+    const errors = [
+      smsError ? `SMS: ${smsError}` : "",
+      waError ? `WhatsApp: ${waError}` : "",
+    ].filter(Boolean);
+    if (!whatsappCfg.configured && smsError) {
+      throw new Error(smsError);
     }
-
-    return { ok: true, phone: normalizedPhone, delivery: "notify", channel: "sms" };
+    if (!mnotify.apiKey && waError) {
+      throw new Error(waError);
+    }
+    throw new Error(errors.join(" · ") || "Could not send verification code.");
   }
 
   return {
@@ -1389,6 +1430,7 @@ export async function sendNotifySmsBatch(input: {
   recipients: string[];
   message: string;
   senderId?: string | undefined;
+  contactNames?: Record<string, string>;
 }): Promise<{
   channel: "notify" | "preview";
   recipientCount: number;
@@ -1412,7 +1454,47 @@ export async function sendNotifySmsBatch(input: {
   const mnotify = resolveMnotifyBmsConfig(input.senderId);
   const whatsappCfg = resolveWhatsAppConfig();
 
-  if (mnotify.apiKey && uniquePhones.length > 0) {
+  if (uniquePhones.length === 0) {
+    return {
+      channel: "preview",
+      recipientCount: 0,
+      recipientsMasked: [],
+      providerMessage:
+        mnotify.apiKey || whatsappCfg.configured
+          ? "No valid recipient phone numbers queued"
+          : "Preview queue (set MNOTIFY_BMS_API_KEY or WATI_API_TOKEN)",
+    };
+  }
+
+  if (!mnotify.apiKey && !whatsappCfg.configured) {
+    return {
+      channel: "preview",
+      recipientCount: uniquePhones.length,
+      recipientsMasked,
+      providerMessage: "Preview queue (set MNOTIFY_BMS_API_KEY or WATI_API_TOKEN)",
+    };
+  }
+
+  const normalizedContactNames: Record<string, string> = {};
+  if (input.contactNames) {
+    for (const [phone, name] of Object.entries(input.contactNames)) {
+      const digits = phone.replace(/\D/g, "");
+      const waDigits =
+        digits.startsWith("233") && digits.length === 12
+          ? digits
+          : digits.startsWith("0") && digits.length === 10
+            ? `233${digits.slice(1)}`
+            : digits.length === 9
+              ? `233${digits}`
+              : digits;
+      if (waDigits && name.trim()) {
+        normalizedContactNames[waDigits] = name.trim();
+      }
+    }
+  }
+
+  const smsTask = async () => {
+    if (!mnotify.apiKey) return null;
     try {
       const res = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
         recipient: uniquePhones.map(toGhanaLocalPhone),
@@ -1421,97 +1503,85 @@ export async function sendNotifySmsBatch(input: {
         is_schedule: false,
         schedule_date: "",
       });
-
       if (res.ok) {
-        let waSuffix = "";
-        if (whatsappCfg.configured && whatsappCfg.mirrorAlerts) {
-          const waRes = await sendWhatsAppAlertBatch({
-            recipients: uniquePhones,
-            message: input.message,
-          });
-          waSuffix =
-            waRes.channel === "notify"
-              ? ` · Also sent via WhatsApp (${waRes.sentCount}/${waRes.recipientCount})`
-              : "";
-        }
         return {
-          channel: "notify",
-          recipientCount: uniquePhones.length,
-          recipientsMasked,
-          ...(res.payload?.summary?._id ? { campaignId: res.payload.summary._id } : {}),
+          ok: true as const,
+          campaignId: res.payload?.summary?._id,
           creditLeft:
             typeof res.payload?.summary?.credit_left === "number"
               ? res.payload.summary.credit_left
               : null,
-          providerMessage: `${res.payload?.message || "Sent via mNotify BMS"}${waSuffix}`,
+          message: res.payload?.message || "Sent via mNotify BMS",
         };
       }
-      if (whatsappCfg.configured) {
-        const waFallback = await sendWhatsAppAlertBatch({
-          recipients: uniquePhones,
-          message: input.message,
-        });
-        if (waFallback.channel === "notify") {
-          return {
-            channel: "notify",
-            recipientCount: uniquePhones.length,
-            recipientsMasked,
-            providerMessage: `SMS failed; delivered via WATI WhatsApp (${waFallback.sentCount}/${waFallback.recipientCount})`,
-          };
-        }
-      }
       return {
-        channel: "preview",
-        recipientCount: uniquePhones.length,
-        recipientsMasked,
-        providerMessage: extractMnotifyError(res.payload, res.rawText, res.status),
+        ok: false as const,
+        message: extractMnotifyError(res.payload, res.rawText, res.status),
       };
     } catch {
-      if (whatsappCfg.configured) {
-        const waFallback = await sendWhatsAppAlertBatch({
-          recipients: uniquePhones,
-          message: input.message,
-        });
-        if (waFallback.channel === "notify") {
-          return {
-            channel: "notify",
-            recipientCount: uniquePhones.length,
-            recipientsMasked,
-            providerMessage: `SMS unreachable; delivered via WATI WhatsApp (${waFallback.sentCount}/${waFallback.recipientCount})`,
-          };
-        }
-      }
       return {
-        channel: "preview",
-        recipientCount: uniquePhones.length,
-        recipientsMasked,
-        providerMessage: "mNotify BMS endpoint unreachable — saved in dispatch queue",
+        ok: false as const,
+        message: "mNotify BMS endpoint unreachable",
       };
     }
-  }
+  };
 
-  // WhatsApp-only mode (no mNotify SMS key configured yet)
-  if (whatsappCfg.configured && uniquePhones.length > 0) {
-    const waOnly = await sendWhatsAppAlertBatch({
+  const waTask = async () => {
+    if (!whatsappCfg.configured) return null;
+    return sendWhatsAppAlertBatch({
       recipients: uniquePhones,
       message: input.message,
+      ...(Object.keys(normalizedContactNames).length > 0
+        ? { contactNames: normalizedContactNames }
+        : {}),
     });
+  };
+
+  const [smsRes, waRes] = await Promise.all([smsTask(), waTask()]);
+  const smsOk = Boolean(smsRes?.ok);
+  const waOk = waRes?.channel === "notify";
+
+  if (smsOk && waOk) {
     return {
-      channel: waOnly.channel,
+      channel: "notify",
       recipientCount: uniquePhones.length,
       recipientsMasked,
-      providerMessage: waOnly.providerMessage,
+      ...(smsRes?.campaignId ? { campaignId: smsRes.campaignId } : {}),
+      ...(smsRes?.creditLeft !== undefined ? { creditLeft: smsRes.creditLeft } : {}),
+      providerMessage: `${smsRes!.message} · Also sent via WATI WhatsApp (${waRes!.sentCount}/${waRes!.recipientCount})`,
+    };
+  }
+  if (smsOk) {
+    const waNote = waRes ? ` (WhatsApp skipped: ${waRes.providerMessage})` : "";
+    return {
+      channel: "notify",
+      recipientCount: uniquePhones.length,
+      recipientsMasked,
+      ...(smsRes?.campaignId ? { campaignId: smsRes.campaignId } : {}),
+      ...(smsRes?.creditLeft !== undefined ? { creditLeft: smsRes.creditLeft } : {}),
+      providerMessage: `${smsRes!.message}${waNote}`,
+    };
+  }
+  if (waOk) {
+    const prefix = smsRes && !smsRes.ok ? "SMS failed; delivered via " : "";
+    return {
+      channel: "notify",
+      recipientCount: uniquePhones.length,
+      recipientsMasked,
+      ...(waRes?.messageIds[0] ? { campaignId: waRes.messageIds[0] } : {}),
+      providerMessage: `${prefix}${waRes!.providerMessage}`,
     };
   }
 
+  const reasons = [
+    smsRes && !smsRes.ok ? smsRes.message : "",
+    waRes && waRes.channel !== "notify" ? waRes.providerMessage : "",
+  ].filter(Boolean);
   return {
     channel: "preview",
     recipientCount: uniquePhones.length,
     recipientsMasked,
-    providerMessage:
-      mnotify.apiKey || whatsappCfg.configured
-        ? "No valid recipient phone numbers queued"
-        : "Preview queue (set MNOTIFY_BMS_API_KEY or WATI_API_TOKEN)",
+    providerMessage: reasons.join(" · ") || "SMS and WhatsApp delivery failed.",
   };
 }
 
@@ -1587,6 +1657,14 @@ export async function verifySmsOtp(input: {
       updatedAt: new Date().toISOString(),
     });
   }
+
+  // Auto-register newly verified users on WATI Contacts
+  void syncWatiContact({
+    phone: account.phone,
+    name: account.fullName,
+    ...(account.email ? { email: account.email } : {}),
+    role: account.role,
+  });
 
   const token = signToken({
     sub: account.id,
@@ -2030,6 +2108,208 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       channel: "resend",
       to: account.email,
       message: "Account saved, but the Resend email service could not be reached right now.",
+    };
+  }
+}
+
+export function buildChopifiedDeliveredEmailHtml(input: {
+  customerName: string;
+  orderNumber: string;
+  vendorName: string;
+  dropPoint: string;
+  items: Array<{ name: string; quantity: number; pricePesewas: number }>;
+  foodTotalPesewas: number;
+  deliveryFeePesewas: number;
+  paymentLabel: string;
+}): { subject: string; html: string; text: string } {
+  const safeName = escapeHtml(input.customerName || "Lunch Lover");
+  const safeOrderNumber = escapeHtml(input.orderNumber);
+  const safeVendor = escapeHtml(input.vendorName);
+  const safeDropPoint = escapeHtml(input.dropPoint);
+  const safePayment = escapeHtml(input.paymentLabel);
+  const ordersUrl = `${resolvePublicAppUrl()}/orders`;
+  const safeOrdersUrl = escapeHtml(ordersUrl);
+  const grandTotalPesewas = input.foodTotalPesewas + input.deliveryFeePesewas;
+  const fmt = (pesewas: number) => `GH¢${(pesewas / 100).toFixed(2)}`;
+
+  const itemRowsHtml = input.items
+    .map(
+      (item) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #f0ded6;color:#1f1614;font-size:13px;">
+          <strong>${item.quantity}x</strong> ${escapeHtml(item.name)}
+        </td>
+        <td align="right" style="padding:8px 0;border-bottom:1px solid #f0ded6;color:#4f4340;font-size:13px;white-space:nowrap;">
+          ${fmt(item.pricePesewas * item.quantity)}
+        </td>
+      </tr>`,
+    )
+    .join("");
+
+  const itemLinesText = input.items
+    .map((item) => `- ${item.quantity}x ${item.name} (${fmt(item.pricePesewas * item.quantity)})`)
+    .join("\n");
+
+  const subject = `You have been Chopified! 🎉 Order ${input.orderNumber} delivered`;
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#faf7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f1614;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#faf7f4;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #eadfd9;border-radius:16px;overflow:hidden;">
+            <tr>
+              <td style="background-color:#9e2a2b;padding:30px 32px;color:#ffffff;text-align:center;">
+                <div style="font-size:28px;font-weight:800;letter-spacing:-0.8px;">
+                  Chop<span style="color:#facc15;">ify</span><span style="color:#facc15;">.</span>
+                </div>
+                <div style="margin-top:10px;display:inline-block;background-color:#facc15;color:#1f1614;font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;padding:5px 12px;border-radius:999px;">
+                  Order Delivered · Officially Chopified
+                </div>
+                <h1 style="margin:14px 0 4px;font-size:24px;line-height:1.25;color:#ffffff;">
+                  You have been Chopified!
+                </h1>
+                <p style="margin:0;font-size:13px;opacity:0.92;">
+                  Your meal from ${safeVendor} has landed safely.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:32px;">
+                <p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#1f1614;">
+                  Hi <strong>${safeName}</strong>,
+                </p>
+                <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4f4340;">
+                  Congratulations — your lunch break just leveled up! Thank you for purchasing with Chopify and trusting our kitchens and couriers to get hot, fresh food straight to you. We hope every single bite hits the spot.
+                </p>
+
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#fdf6f2;border:1px solid #f0ded6;border-radius:12px;margin:20px 0;">
+                  <tr>
+                    <td style="padding:18px 20px;">
+                      <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9e2a2b;margin-bottom:10px;">
+                        Order Receipt · ${safeOrderNumber}
+                      </div>
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                        ${itemRowsHtml}
+                        <tr>
+                          <td style="padding:10px 0 4px;font-size:13px;color:#6e615d;">Food subtotal</td>
+                          <td align="right" style="padding:10px 0 4px;font-size:13px;color:#1f1614;">${fmt(input.foodTotalPesewas)}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:4px 0;font-size:13px;color:#6e615d;">Delivery fee</td>
+                          <td align="right" style="padding:4px 0;font-size:13px;color:#1f1614;">${fmt(input.deliveryFeePesewas)}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:10px 0 0;border-top:2px solid #9e2a2b;font-size:14px;font-weight:800;color:#1f1614;">Total</td>
+                          <td align="right" style="padding:10px 0 0;border-top:2px solid #9e2a2b;font-size:14px;font-weight:800;color:#9e2a2b;">${fmt(grandTotalPesewas)}</td>
+                        </tr>
+                      </table>
+                      <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f0ded6;font-size:12px;color:#6e615d;line-height:1.5;">
+                        <strong>Kitchen:</strong> ${safeVendor}<br />
+                        <strong>Delivered to:</strong> ${safeDropPoint}<br />
+                        <strong>Payment:</strong> ${safePayment}
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px auto 8px;">
+                  <tr>
+                    <td style="background-color:#9e2a2b;border-radius:999px;">
+                      <a href="${safeOrdersUrl}" style="display:inline-block;padding:13px 26px;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">
+                        Rate your meal &amp; order again
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#4f4340;text-align:center;">
+                  Enjoyed your lunch? Take 10 seconds to rate <strong>${safeVendor}</strong> and your courier on Chopify — it helps Accra eat better!
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#faf7f4;border-top:1px solid #eadfd9;padding:18px 32px;font-size:12px;color:#6e615d;text-align:center;">
+                <strong>You have been Chopified.</strong> · Good food. Fair prices. A better lunch break.<br />
+                Chopify · Accra, Ghana
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const text = [
+    `You have been Chopified, ${input.customerName || "Lunch Lover"}!`,
+    "",
+    `Your order ${input.orderNumber} from ${input.vendorName} has been delivered to ${input.dropPoint}.`,
+    "Thank you for purchasing with Chopify — we hope every bite hits the spot!",
+    "",
+    "Order summary:",
+    itemLinesText,
+    `Food subtotal: ${fmt(input.foodTotalPesewas)}`,
+    `Delivery fee: ${fmt(input.deliveryFeePesewas)}`,
+    `Total: ${fmt(grandTotalPesewas)}`,
+    `Payment: ${input.paymentLabel}`,
+    "",
+    `Rate your meal and order again: ${ordersUrl}`,
+    "",
+    "You have been Chopified. — Chopify",
+  ].join("\n");
+
+  return { subject, html, text };
+}
+
+export async function sendChopifiedDeliveredEmail(input: {
+  to: string;
+  customerName: string;
+  orderNumber: string;
+  vendorName: string;
+  dropPoint: string;
+  items: Array<{ name: string; quantity: number; pricePesewas: number }>;
+  foodTotalPesewas: number;
+  deliveryFeePesewas: number;
+  paymentLabel: string;
+}): Promise<{
+  sent: boolean;
+  channel: "resend" | "preview" | "skipped";
+  emailId?: string;
+  message: string;
+}> {
+  const cleanEmail = input.to.trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return {
+      sent: false,
+      channel: "skipped",
+      message: "No registered email address on file for delivery receipt.",
+    };
+  }
+  const { subject, html, text } = buildChopifiedDeliveredEmailHtml(input);
+  try {
+    const res = await sendTransactionalEmail({
+      to: cleanEmail,
+      subject,
+      html,
+      text,
+    });
+    return {
+      sent: res.sent,
+      channel: res.channel,
+      ...(res.emailId ? { emailId: res.emailId } : {}),
+      message: res.message,
+    };
+  } catch (err) {
+    return {
+      sent: false,
+      channel: "resend",
+      message: err instanceof Error ? err.message : "Could not send Chopified delivery email.",
     };
   }
 }
@@ -2508,6 +2788,14 @@ export async function saveAccountOnboarding(
   }
 
   updatedAccount = await saveAccountToStore(updatedAccount);
+
+  // Keep WATI Contacts synchronized with the user's finalized name, email, and role
+  void syncWatiContact({
+    phone: updatedAccount.phone,
+    name: updatedAccount.fullName,
+    ...(updatedAccount.email ? { email: updatedAccount.email } : {}),
+    role: updatedAccount.role,
+  });
 
   const emailChanged =
     Boolean(updatedAccount.email) && updatedAccount.email.toLowerCase() !== previousEmail;

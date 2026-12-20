@@ -385,6 +385,7 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     });
 
     // 4. Offline courier MUST NOT receive ready-for-delivery SMS until marked Online
+    //    (customer still receives their Ready status notification).
     const offlineOrder = await placeConnectedOrderAndNotify(custSession.token, {
       vendorId: vendorSession.account!.id,
       items: [{ id: dish.id, quantity: 1 }],
@@ -397,9 +398,16 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
       orderId: offlineOrder.order.id,
       status: "ready",
     });
-    expect(smsPayloads.slice(smsCountBeforeOfflineReady).length).toBe(0);
+    const offlineReadyBatch = smsPayloads.slice(smsCountBeforeOfflineReady);
+    expect(offlineReadyBatch.filter((p) => p.message.includes("READY FOR DELIVERY")).length).toBe(
+      0,
+    );
+    expect(offlineReadyBatch.some((p) => p.message.includes("is ready for courier pickup"))).toBe(
+      true,
+    );
 
     // Toggle Courier A Online -> now marking placed ready dispatches SMS to Courier A ONLY (skipping pending Courier B)
+    // plus the customer's Ready status alert.
     const onlineState = await setCourierOnlineStatus(courierTempA.token, { isOnline: true });
     expect(onlineState.isOnline).toBe(true);
 
@@ -410,11 +418,14 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     });
 
     const readySmsBatch = smsPayloads.slice(smsCountBeforeReady);
-    expect(readySmsBatch.length).toBe(1);
-    expect(readySmsBatch[0]!.message).toContain("READY FOR DELIVERY");
-    expect(readySmsBatch[0]!.message).toContain(placed.order.orderNumber);
-    expect(readySmsBatch[0]!.recipient).toContain(`0${courierAPhone}`);
-    expect(readySmsBatch[0]!.recipient).not.toContain(`0${courierBPhone}`);
+    const courierDispatchBatch = readySmsBatch.filter((p) =>
+      p.message.includes("READY FOR DELIVERY"),
+    );
+    expect(courierDispatchBatch.length).toBe(1);
+    expect(courierDispatchBatch[0]!.message).toContain(placed.order.orderNumber);
+    expect(courierDispatchBatch[0]!.recipient).toContain(`0${courierAPhone}`);
+    expect(courierDispatchBatch[0]!.recipient).not.toContain(`0${courierBPhone}`);
+    expect(readySmsBatch.some((p) => p.message.includes("is ready for courier pickup"))).toBe(true);
 
     // Courier A uploads a profile photo (valid PNG) -> converted to low-data WebP; invalid payloads are rejected
     const tinyPngBase64 =

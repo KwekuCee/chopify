@@ -13,6 +13,7 @@ import {
   normalizeGhanaPhone,
   resolvePublicAppUrl,
   sanitizeCourierPhotoUrl,
+  sendChopifiedDeliveredEmail,
   sendNotifySmsBatch,
   sendTransactionalEmail,
   setCourierAccountProfilePhoto,
@@ -27,6 +28,7 @@ import {
   probeWatiMcpConnection,
   sendWhatsAppAlertBatch,
   sendWhatsAppOtp,
+  syncWatiContact,
 } from "./whatsapp.server";
 import {
   ALL_WEEKDAYS,
@@ -1753,6 +1755,25 @@ export async function placeConnectedOrderAndNotify(
     );
   }
   const vendor = getMergedVendors(db, registeredAccounts).find((v) => v.id === order.vendorId);
+
+  // Auto-register customer (and delivery contact if different) in WATI Contacts
+  const customerEmail = order.customerAccountId
+    ? registeredAccounts.find((a) => a.id === order.customerAccountId)?.email
+    : undefined;
+  void syncWatiContact({
+    phone: order.customerPhone,
+    name: order.customerName,
+    ...(customerEmail ? { email: customerEmail } : {}),
+    role: "customer",
+  });
+  if (order.deliveryContactPhone && order.deliveryContactPhone !== order.customerPhone) {
+    void syncWatiContact({
+      phone: order.deliveryContactPhone,
+      name: order.customerName,
+      role: "customer",
+    });
+  }
+
   const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
   const windowPart =
     deliveryWindow === "outside_break" ? ` Requested time: ${requestedDeliveryTime}.` : "";
@@ -2963,24 +2984,9 @@ export async function advanceCourierOrderStatus(
   await updateLiveOrder(order, previousUpdatedAt);
 
   let customerSmsSent = false;
-  if (input.status === "at_gate") {
-    const targetPhone = order.deliveryContactPhone || order.customerPhone;
-    const msg = `Chopify: Courier ${order.assignedCourierName || "has"} arrived at ${order.dropPoint} with order ${order.orderNumber}. Handover code: ${order.handoverCode}.`;
-    const res = await sendNotifySmsBatch({
-      recipients: targetPhone ? [targetPhone] : [],
-      message: msg,
-      senderId: db.settings.notifySenderId,
-    });
-    customerSmsSent = res.recipientCount > 0;
-    db.smsAlerts.unshift(
-      buildSmsDispatchAlert({
-        orderId: order.id,
-        orderNumber: order.orderNumber,
-        title: `Customer Arrival Alert · ${order.orderNumber}`,
-        message: msg,
-        res,
-      }),
-    );
+  if (input.status === "picked_up" || input.status === "at_gate") {
+    const accountsForNotice = await listRegisteredAccountsInternal();
+    customerSmsSent = await notifyCustomerOrderStatus(db, accountsForNotice, order, input.status);
   }
 
   appendAudit(
@@ -2990,10 +2996,117 @@ export async function advanceCourierOrderStatus(
     input.status === "picked_up" ? "Order picked up from kitchen" : "Courier arrived at drop point",
     input.status === "at_gate"
       ? `Customer notified at ${order.dropPoint}.`
-      : `Picked up from ${order.vendorName}.`,
+      : `Picked up from ${order.vendorName}. Customer notified via SMS & WhatsApp.`,
   );
   writeOpsDb(db);
   return { order, customerSmsSent };
+}
+
+async function notifyCustomerOrderStatus(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  order: ConnectedOrder,
+  status: "preparing" | "ready" | "picked_up" | "at_gate" | "delivered",
+): Promise<boolean> {
+  const targetPhone = order.deliveryContactPhone || order.customerPhone;
+  const customerAccount = order.customerAccountId
+    ? accounts.find((a) => a.id === order.customerAccountId)
+    : undefined;
+  const customerEmail = customerAccount?.email?.trim() || "";
+
+  // Ensure the customer is registered on WATI before sending WhatsApp alerts
+  if (targetPhone) {
+    void syncWatiContact({
+      phone: targetPhone,
+      name: order.customerName,
+      ...(customerEmail ? { email: customerEmail } : {}),
+      role: "customer",
+    });
+  }
+
+  const stageTitle =
+    status === "preparing"
+      ? `Kitchen Cooking · ${order.orderNumber}`
+      : status === "ready"
+        ? `Order Ready · ${order.orderNumber}`
+        : status === "picked_up"
+          ? `Order Picked Up · ${order.orderNumber}`
+          : status === "at_gate"
+            ? `Customer Arrival Alert · ${order.orderNumber}`
+            : `Order Delivered · ${order.orderNumber}`;
+
+  const msg =
+    status === "preparing"
+      ? `Chopify: Great news! ${order.vendorName} is now cooking your order ${order.orderNumber}. We'll let you know once it's ready!`
+      : status === "ready"
+        ? `Chopify: Your order ${order.orderNumber} from ${order.vendorName} is ready for courier pickup! Handover PIN: ${order.handoverCode}.`
+        : status === "picked_up"
+          ? `Chopify: Courier ${order.assignedCourierName || "Chopify Courier"} has picked up your order ${order.orderNumber} and is heading to ${order.dropPoint}. Handover PIN: ${order.handoverCode}.`
+          : status === "at_gate"
+            ? `Chopify: Courier ${order.assignedCourierName || "has"} arrived at ${order.dropPoint} with order ${order.orderNumber}. Handover code: ${order.handoverCode}.`
+            : `Chopify: Order ${order.orderNumber} delivered — you have been Chopified! Thanks for eating with Chopify. Enjoy your meal!`;
+
+  let notified = false;
+  if (targetPhone) {
+    const res = await sendNotifySmsBatch({
+      recipients: [targetPhone],
+      message: msg,
+      senderId: db.settings.notifySenderId,
+      contactNames: { [targetPhone]: order.customerName },
+    });
+    notified = res.recipientCount > 0;
+    db.smsAlerts.unshift(
+      buildSmsDispatchAlert({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        title: stageTitle,
+        message: msg,
+        res,
+      }),
+    );
+    if (db.smsAlerts.length > 150) {
+      db.smsAlerts = db.smsAlerts.slice(0, 150);
+    }
+  }
+
+  // Send the "You have been Chopified!" congratulatory delivery email via Resend
+  if (status === "delivered" && !order.chopifiedEmailSentAt && customerEmail) {
+    const paymentLabel =
+      order.paymentProvider === "korapay"
+        ? "KoraPay (food paid online)"
+        : order.paymentMode === "momo"
+          ? "Mobile Money"
+          : "Cash on delivery";
+    const emailRes = await sendChopifiedDeliveredEmail({
+      to: customerEmail,
+      customerName: order.customerName,
+      orderNumber: order.orderNumber,
+      vendorName: order.vendorName,
+      dropPoint: order.dropPoint,
+      items: order.items.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        pricePesewas: item.price_pesewas,
+      })),
+      foodTotalPesewas: order.foodTotalPesewas,
+      deliveryFeePesewas: order.deliveryFeePesewas,
+      paymentLabel,
+    });
+    if (emailRes.sent) {
+      order.chopifiedEmailSentAt = new Date().toISOString();
+    }
+    appendAudit(
+      db,
+      "System (Email)",
+      order.orderNumber,
+      "Chopified delivery email",
+      emailRes.sent
+        ? `Sent to ${customerEmail} via Resend.`
+        : `Not sent (${emailRes.channel}): ${emailRes.message}`,
+    );
+  }
+
+  return notified;
 }
 
 async function completeDeliveredOrderForCourier(
@@ -3138,6 +3251,14 @@ async function completeDeliveredOrderForCourier(
           senderId: db.settings.notifySenderId,
         });
       }
+    }
+  }
+
+  if (!wasDelivered) {
+    try {
+      await notifyCustomerOrderStatus(db, accounts, order, "delivered");
+    } catch (err) {
+      console.warn("[Chopify] Could not send delivered notification:", err);
     }
   }
 
@@ -3749,10 +3870,16 @@ export async function updateVendorConnectedOrder(
 
   await updateLiveOrder(order, previousUpdatedAt);
 
-  if (previousStatus !== "ready" && order.status === "ready") {
+  if (
+    previousStatus !== order.status &&
+    (order.status === "preparing" || order.status === "ready")
+  ) {
     const accounts = await listRegisteredAccountsInternal();
-    await syncCourierStateFromSupabase(db, accounts);
-    await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
+    await notifyCustomerOrderStatus(db, accounts, order, order.status);
+    if (order.status === "ready") {
+      await syncCourierStateFromSupabase(db, accounts);
+      await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
+    }
   }
 
   writeOpsDb(db);
@@ -4439,6 +4566,12 @@ export async function updateAdminOrder(
     );
   }
 
+  if (
+    previousStatus !== order.status &&
+    (order.status === "preparing" || order.status === "ready" || order.status === "picked_up")
+  ) {
+    await notifyCustomerOrderStatus(db, accounts, order, order.status);
+  }
   if (previousStatus !== "ready" && order.status === "ready") {
     await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
   }

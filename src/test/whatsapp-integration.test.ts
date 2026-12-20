@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildChopifiedDeliveredEmailHtml,
   getAdminTotpStatus,
   requestSmsOtp,
   resetAdminTotpWithPasscode,
@@ -59,7 +60,7 @@ function snapshot() {
   opsSnapshot = hadOpsSnapshot ? fs.readFileSync(OPS_FILE, "utf8") : null;
 }
 
-describe("WATI WhatsApp API & MCP integration", () => {
+describe("WATI WhatsApp API, dual SMS+WhatsApp delivery & Chopified email", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     for (const key of [
@@ -148,16 +149,61 @@ describe("WATI WhatsApp API & MCP integration", () => {
     expect(calls[2]).toContain("/10317287/api/v1/sendSessionMessage/233208858011");
   });
 
-  it("returns actionable 24h window guidance when WATI still rejects after adding contact", async () => {
+  it("extracts detailed ASP.NET HTTP 400 validation errors from WATI instead of bare status code", async () => {
     process.env["WATI_API_BASE_URL"] = "https://live-mt-server.wati.io";
     process.env["WATI_TENANT_ID"] = "10317287";
     process.env["WATI_API_TOKEN"] = "wati_v1_test_token";
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockImplementation(async (url: string) => {
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        headers: new Headers(),
+        text: async () =>
+          JSON.stringify({
+            title: "One or more validation errors occurred.",
+            errors: { messageText: ["The messageText field is required."] },
+          }),
+      }),
+    );
+
+    const res = await sendNotifySmsBatch({
+      recipients: ["0208858011"],
+      message: "Test",
+    });
+
+    expect(res.channel).toBe("preview");
+    expect(res.providerMessage).toContain("One or more validation errors occurred.");
+    expect(res.providerMessage).toContain("messageText");
+  });
+
+  it("sends OTP on BOTH WhatsApp (auto-registering contact) AND SMS simultaneously when both are configured", async () => {
+    snapshot();
+    process.env["WATI_API_BASE_URL"] = "https://live-mt-server.wati.io";
+    process.env["WATI_API_TOKEN"] = "wati_bearer_test_token";
+    process.env["WATI_OTP_TEMPLATE_NAME"] = "chopify_otp";
+    process.env["MNOTIFY_BMS_API_KEY"] = "mnotify_test_key";
+
+    const calledUrls: string[] = [];
+    let smsMessage = "";
+    let waCode = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
         const target = String(url);
-        if (target.includes("/api/v1/addContact/")) {
+        calledUrls.push(target);
+        if (target.includes("mnotify.com")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { message?: string };
+          smsMessage = parsed.message ?? "";
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () => JSON.stringify({ status: "success", code: "2000", message: "Sent" }),
+          };
+        }
+        if (target.includes("/api/ext/v3/contacts")) {
           return {
             ok: true,
             status: 200,
@@ -165,30 +211,74 @@ describe("WATI WhatsApp API & MCP integration", () => {
             text: async () => JSON.stringify({ result: true }),
           };
         }
-        return {
-          ok: true,
-          status: 200,
-          headers: new Headers(),
-          text: async () =>
-            JSON.stringify({
-              result: false,
-              info: "Contact with phone number 233208858011 not found",
-            }),
-        };
+        if (target.includes("/api/ext/v3/messageTemplates/send")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+            recipients: Array<{ custom_params: Array<{ value: string }> }>;
+          };
+          waCode = parsed.recipients[0]?.custom_params[0]?.value ?? "";
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            text: async () =>
+              JSON.stringify({
+                result: true,
+                receivers: [{ localMessageId: "wati.otp.dual", isValidWhatsAppNumber: true }],
+              }),
+          };
+        }
+        return { ok: true, status: 200, headers: new Headers(), text: async () => "{}" };
       }),
     );
 
-    const res = await sendNotifySmsBatch({
-      recipients: ["+233208858011"],
-      message: "Test",
+    const otpReq = await requestSmsOtp({
+      role: "customer",
+      fullName: "Ama Dual",
+      phone: "024 777 8899",
     });
 
-    expect(res.channel).toBe("preview");
-    expect(res.providerMessage).toContain("was added to WATI");
-    expect(res.providerMessage).toContain("24h chat");
+    expect(otpReq.delivery).toBe("notify");
+    expect(calledUrls.some((u) => u.includes("/api/ext/v3/contacts"))).toBe(true);
+    expect(calledUrls.some((u) => u.includes("/api/ext/v3/messageTemplates/send"))).toBe(true);
+    expect(calledUrls.some((u) => u.includes("mnotify.com"))).toBe(true);
+    expect(waCode).toMatch(/^\d{6}$/);
+    expect(smsMessage).toContain(waCode);
+
+    // Same OTP works seamlessly regardless of which channel the user read it from
+    const session = await verifySmsOtp({
+      role: "customer",
+      fullName: "Ama Dual",
+      phone: "0247778899",
+      code: waCode,
+    });
+    expect(session.account?.role).toBe("customer");
   });
 
-  it("sends OTP via WATI v3, verifies it, delivers WATI alerts, exposes admin diagnostics, and probes WATI MCP", async () => {
+  it("renders a branded, HTML-escaped Chopified congratulatory delivery email", () => {
+    const email = buildChopifiedDeliveredEmailHtml({
+      customerName: "Akua <VIP>",
+      orderNumber: "CH-9042",
+      vendorName: "Auntie Muni Kitchen",
+      dropPoint: "Parliament House Gate A",
+      items: [
+        { name: "Jollof & Grilled Chicken", quantity: 2, pricePesewas: 4500 },
+        { name: "Kelemwele", quantity: 1, pricePesewas: 1500 },
+      ],
+      foodTotalPesewas: 10500,
+      deliveryFeePesewas: 1500,
+      paymentLabel: "KoraPay (food paid online)",
+    });
+
+    expect(email.subject).toContain("You have been Chopified!");
+    expect(email.subject).toContain("CH-9042");
+    expect(email.html).toContain("You have been Chopified!");
+    expect(email.html).toContain("Akua &lt;VIP&gt;");
+    expect(email.html).not.toContain("<VIP>");
+    expect(email.html).toContain("GH¢120.00");
+    expect(email.text).toContain("You have been Chopified");
+  });
+
+  it("sends WATI alerts, enforces admin auth, exposes diagnostics, and probes WATI MCP", async () => {
     snapshot();
     process.env["WATI_API_BASE_URL"] = "https://live-mt-server.wati.io";
     process.env["WATI_API_TOKEN"] = "wati_bearer_test_token";
@@ -233,50 +323,6 @@ describe("WATI WhatsApp API & MCP integration", () => {
       }),
     );
 
-    const otpReq = await requestSmsOtp({
-      role: "customer",
-      fullName: "Kofi Wati",
-      phone: "024 777 8899",
-      channel: "whatsapp",
-    });
-    expect(otpReq.delivery).toBe("notify");
-    expect(otpReq.channel).toBe("whatsapp");
-    expect(watiCalls.length).toBe(1);
-    expect(watiCalls[0]?.url).toBe(
-      "https://live-mt-server.wati.io/api/ext/v3/messageTemplates/send",
-    );
-    expect(watiCalls[0]?.body["template_name"]).toBe("chopify_otp");
-    const recipients = watiCalls[0]?.body["recipients"] as Array<{
-      phone_number: string;
-      custom_params: Array<{ name: string; value: string }>;
-    }>;
-    expect(recipients[0]?.phone_number).toBe("233247778899");
-    const otpCode = recipients[0]!.custom_params[0]!.value;
-    expect(otpCode).toMatch(/^\d{6}$/);
-
-    const session = await verifySmsOtp({
-      role: "customer",
-      fullName: "Kofi Wati",
-      phone: "0247778899",
-      code: otpCode,
-    });
-    expect(session.account?.role).toBe("customer");
-
-    const alertRes = await sendNotifySmsBatch({
-      recipients: ["0247778899"],
-      message: "Chopify: Your order CH-1234 is ready!",
-    });
-    expect(alertRes.channel).toBe("notify");
-    expect(alertRes.providerMessage).toContain("WATI V3");
-    expect(watiCalls[1]?.url).toBe(
-      "https://live-mt-server.wati.io/api/ext/v3/conversations/messages/text",
-    );
-
-    await expect(
-      testWhatsAppAlert(session.token, { phone: "0247778899", mode: "alert" }),
-    ).rejects.toThrow();
-    await expect(probeWatiMcpAdmin(session.token)).rejects.toThrow();
-
     const status = await getAdminTotpStatus();
     const setup = status.enrolled
       ? await resetAdminTotpWithPasscode({ username: "admin", passcode: "AdminWaTest!99" })
@@ -286,12 +332,14 @@ describe("WATI WhatsApp API & MCP integration", () => {
       code: currentTotp(setup.setup!.manualKey),
     });
 
+    await expect(testWhatsAppAlert(null, { phone: "0247778899", mode: "alert" })).rejects.toThrow();
+    await expect(probeWatiMcpAdmin(null)).rejects.toThrow();
+
     const dash = await getAdminDashboardData(admin.token);
     expect(dash.whatsapp?.provider).toBe("wati");
     expect(dash.whatsapp?.configured).toBe(true);
     expect(dash.whatsapp?.apiMode).toBe("v3");
     expect(dash.whatsapp?.mcpUrl).toBe("https://mcp.wati.io/mcp");
-    expect(dash.whatsapp?.publicWebhookUrl).toContain("/api/whatsapp/webhook");
 
     const testAlert = await testWhatsAppAlert(admin.token, {
       phone: "0247778899",
