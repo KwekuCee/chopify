@@ -15,11 +15,14 @@ export const Route = createFileRoute("/api/whatsapp/webhook")({
         });
       },
       POST: async ({ request }) => {
+        const url = new URL(request.url);
         const rawBody = await request.text();
         const signatureCheck = verifyWatiWebhookSignature(
           rawBody,
           request.headers.get("x-wat-signature"),
           request.headers.get("x-wat-timestamp"),
+          Math.floor(Date.now() / 1000),
+          url.searchParams.get("token"),
         );
         if (!signatureCheck.ok) {
           return Response.json(

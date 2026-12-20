@@ -3,6 +3,7 @@ import {
   buildWatiV1TemplatePayload,
   buildWatiV3TemplatePayload,
   buildWatiV3TextPayload,
+  constantTimeEqualString,
   maskWhatsAppPhone,
   parseWatiApiBaseUrl,
   parseWatiSignatureHeader,
@@ -118,20 +119,34 @@ export function getWhatsAppConfigStatus(): {
 }
 
 /**
- * Verifies WATI's `X-WAT-Signature: v1=<hex>` header and `X-WAT-Timestamp`
- * replay window against `${timestamp}.${rawBody}` using WATI_WEBHOOK_SECRET.
+ * Verifies WATI webhook requests using either:
+ * - WATI v3 `X-WAT-Signature: v1=<hex>` + `X-WAT-Timestamp` HMAC-SHA256 headers, or
+ * - Classic WATI webhook shared token passed as `?token=<WATI_WEBHOOK_SECRET>`.
  * Returns `{ ok: true, verified: false }` only when WATI_WEBHOOK_SECRET is unset
- * so initial setup can complete; fails closed once the secret is configured.
+ * so initial Sandbox/Classic webhook tests can run; fails closed once set.
  */
 export function verifyWatiWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
   timestampHeader: string | null,
   nowEpochSeconds: number = Math.floor(Date.now() / 1000),
+  queryToken?: string | null,
 ): { ok: boolean; verified: boolean; reason?: string } {
   const { webhookSecret } = resolveWhatsAppConfig();
   if (!webhookSecret) {
     return { ok: true, verified: false };
+  }
+  const hasHmacHeaders = Boolean((signatureHeader ?? "").trim() || (timestampHeader ?? "").trim());
+  if (!hasHmacHeaders) {
+    const providedToken = (queryToken ?? "").trim();
+    if (providedToken && constantTimeEqualString(providedToken, webhookSecret)) {
+      return { ok: true, verified: true };
+    }
+    return {
+      ok: false,
+      verified: false,
+      reason: "Missing WATI webhook signature or matching ?token= query parameter.",
+    };
   }
   const tsRaw = (timestampHeader ?? "").trim();
   if (!tsRaw || !/^\d{9,13}$/.test(tsRaw)) {

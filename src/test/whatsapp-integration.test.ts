@@ -119,6 +119,12 @@ describe("WATI WhatsApp API & MCP integration", () => {
     expect(verifyWatiWebhookSignature(`${body} `, validSig, ts, nowSec).ok).toBe(false);
     // Replay outside 5-minute window is rejected
     expect(verifyWatiWebhookSignature(body, validSig, ts, nowSec + 301).ok).toBe(false);
+    // Classic WATI webhooks (no HMAC headers) accept matching ?token= query parameter
+    expect(verifyWatiWebhookSignature(body, null, null, nowSec, "whsec_test_secret")).toEqual({
+      ok: true,
+      verified: true,
+    });
+    expect(verifyWatiWebhookSignature(body, null, null, nowSec, "wrong_token").ok).toBe(false);
   });
 
   it("sends OTP via WATI v3, verifies it, delivers WATI alerts, exposes admin diagnostics, and probes WATI MCP", async () => {
