@@ -23,6 +23,12 @@ import {
 } from "./auth.server";
 import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
 import {
+  getWhatsAppConfigStatus,
+  probeWatiMcpConnection,
+  sendWhatsAppAlertBatch,
+  sendWhatsAppOtp,
+} from "./whatsapp.server";
+import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
   getWeekdayLabel,
@@ -4185,6 +4191,14 @@ export async function getAdminDashboardData(
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
     notifyEndpoint: notifyStatus.endpoint,
+    whatsapp: (() => {
+      const wa = getWhatsAppConfigStatus();
+      const base = resolvePublicAppUrl().replace(/\/+$/, "");
+      return {
+        ...wa,
+        publicWebhookUrl: `${base}${wa.webhookPath}`,
+      };
+    })(),
   };
 }
 
@@ -4538,6 +4552,72 @@ export async function testMnotifySms(
   );
   writeOpsDb(db);
   return alert;
+}
+
+export async function testWhatsAppAlert(
+  token: string | null | undefined,
+  input: { phone: string; message?: string; mode?: "alert" | "otp" },
+): Promise<SmsDispatchAlert> {
+  requireAdmin(token);
+  const normalizedPhone = normalizeGhanaPhone(input.phone);
+  if (!normalizedPhone || normalizedPhone.length < 13) {
+    throw new Error("Enter a valid 9-digit Ghana phone number to test WATI WhatsApp.");
+  }
+  const db = readOpsDb();
+  const mode = input.mode === "otp" ? "otp" : "alert";
+
+  if (mode === "otp") {
+    const code = String(randomInt(100000, 1000000));
+    const waRes = await sendWhatsAppOtp({ phone: normalizedPhone, code });
+    const text = `Chopify WATI OTP template test (${formatGmtNow()}).`;
+    const alert = buildSmsDispatchAlert({
+      orderId: "whatsapp-otp-test",
+      orderNumber: "WA-OTP",
+      title: "WATI WhatsApp OTP Template Test",
+      message: text,
+      res: {
+        channel: waRes.ok ? "notify" : "preview",
+        recipientCount: 1,
+        recipientsMasked: [normalizedPhone.slice(0, 6) + "•••" + normalizedPhone.slice(-3)],
+        ...(waRes.ok && waRes.messageId ? { campaignId: waRes.messageId } : {}),
+        providerMessage: waRes.ok ? "Sent OTP template via WATI WhatsApp API" : waRes.message,
+      },
+    });
+    db.smsAlerts.unshift(alert);
+    appendAudit(db, "Admin", "WA-OTP", "WATI OTP template test", alert.providerMessage || "");
+    writeOpsDb(db);
+    return alert;
+  }
+
+  const text =
+    input.message?.trim() ||
+    `Chopify WATI WhatsApp test OK (${formatGmtNow()}). Order alerts are ready.`;
+  const res = await sendWhatsAppAlertBatch({
+    recipients: [normalizedPhone],
+    message: text,
+  });
+  const alert = buildSmsDispatchAlert({
+    orderId: "whatsapp-test",
+    orderNumber: "WA-TEST",
+    title: "WATI WhatsApp Diagnostic Test",
+    message: text,
+    res: {
+      channel: res.channel,
+      recipientCount: res.recipientCount,
+      recipientsMasked: res.recipientsMasked,
+      ...(res.messageIds[0] ? { campaignId: res.messageIds[0] } : {}),
+      providerMessage: res.providerMessage,
+    },
+  });
+  db.smsAlerts.unshift(alert);
+  appendAudit(db, "Admin", "WA-TEST", "WATI test alert executed", res.providerMessage);
+  writeOpsDb(db);
+  return alert;
+}
+
+export async function probeWatiMcpAdmin(token: string | null | undefined) {
+  requireAdmin(token);
+  return probeWatiMcpConnection();
 }
 
 export async function updatePartnerManagement(

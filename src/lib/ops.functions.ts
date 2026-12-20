@@ -413,6 +413,18 @@ export const testMnotifySmsFn = createServerFn({ method: "POST" })
     return testMnotifySms(extractBearerToken(), data);
   });
 
+export const testWhatsAppFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { phone: string; message?: string; mode?: "alert" | "otp" }) => data)
+  .handler(async ({ data }) => {
+    const { testWhatsAppAlert } = await import("./ops.server");
+    return testWhatsAppAlert(extractBearerToken(), data);
+  });
+
+export const probeWatiMcpFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { probeWatiMcpAdmin } = await import("./ops.server");
+  return probeWatiMcpAdmin(extractBearerToken());
+});
+
 export const updatePartnerManagementFn = createServerFn({ method: "POST" })
   .inputValidator(
     (data: {

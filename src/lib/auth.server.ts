@@ -28,6 +28,12 @@ import {
   getSupabaseAdminClient,
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
+import {
+  getWhatsAppConfigStatus,
+  resolveWhatsAppConfig,
+  sendWhatsAppAlertBatch,
+  sendWhatsAppOtp,
+} from "./whatsapp.server";
 
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
@@ -1124,10 +1130,12 @@ export async function requestSmsOtp(input: {
   role: UserPortalRole;
   fullName: string;
   phone: string;
+  channel?: "sms" | "whatsapp" | undefined;
 }): Promise<{
   ok: true;
   phone: string;
   delivery: "notify" | "preview";
+  channel?: "sms" | "whatsapp";
   previewCode?: string;
 }> {
   const fullName = input.fullName.trim();
@@ -1158,7 +1166,27 @@ export async function requestSmsOtp(input: {
     lockedUntil: null,
   });
 
+  const preferredChannel = input.channel === "whatsapp" ? "whatsapp" : "sms";
+  const whatsappCfg = resolveWhatsAppConfig();
   const mnotify = resolveMnotifyBmsConfig();
+
+  // If WhatsApp was selected (or SMS is unconfigured while WATI is configured), send via WATI
+  if (
+    whatsappCfg.configured &&
+    (preferredChannel === "whatsapp" || (!mnotify.apiKey && preferredChannel === "sms"))
+  ) {
+    const waRes = await sendWhatsAppOtp({ phone: normalizedPhone, code });
+    if (waRes.ok) {
+      return { ok: true, phone: normalizedPhone, delivery: "notify", channel: "whatsapp" };
+    }
+    console.error(`[Chopify] WhatsApp OTP failed: ${waRes.message}`);
+    // If mNotify is available, gracefully fall back to SMS instead of blocking sign-in
+    if (!mnotify.apiKey) {
+      await deleteChallengeFromStore(key);
+      throw new Error(waRes.message);
+    }
+  }
+
   if (mnotify.apiKey) {
     const recipient = toGhanaLocalPhone(normalizedPhone);
     const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
@@ -1206,13 +1234,14 @@ export async function requestSmsOtp(input: {
       throw new Error(providerError);
     }
 
-    return { ok: true, phone: normalizedPhone, delivery: "notify" };
+    return { ok: true, phone: normalizedPhone, delivery: "notify", channel: "sms" };
   }
 
   return {
     ok: true,
     phone: normalizedPhone,
     delivery: "preview",
+    channel: preferredChannel,
     previewCode: code,
   };
 }
@@ -1238,12 +1267,15 @@ export function getNotifyConfigStatus(): {
   configured: boolean;
   senderId: string;
   endpoint: string;
+  whatsappConfigured: boolean;
 } {
   const cfg = resolveMnotifyBmsConfig();
+  const wa = getWhatsAppConfigStatus();
   return {
     configured: Boolean(cfg.apiKey),
     senderId: cfg.senderId,
     endpoint: cfg.baseUrl,
+    whatsappConfigured: wa.configured,
   };
 }
 
@@ -1378,6 +1410,7 @@ export async function sendNotifySmsBatch(input: {
 
   const recipientsMasked = uniquePhones.map(maskPhone);
   const mnotify = resolveMnotifyBmsConfig(input.senderId);
+  const whatsappCfg = resolveWhatsAppConfig();
 
   if (mnotify.apiKey && uniquePhones.length > 0) {
     try {
@@ -1390,6 +1423,17 @@ export async function sendNotifySmsBatch(input: {
       });
 
       if (res.ok) {
+        let waSuffix = "";
+        if (whatsappCfg.configured && whatsappCfg.mirrorAlerts) {
+          const waRes = await sendWhatsAppAlertBatch({
+            recipients: uniquePhones,
+            message: input.message,
+          });
+          waSuffix =
+            waRes.channel === "notify"
+              ? ` · Also sent via WhatsApp (${waRes.sentCount}/${waRes.recipientCount})`
+              : "";
+        }
         return {
           channel: "notify",
           recipientCount: uniquePhones.length,
@@ -1399,8 +1443,22 @@ export async function sendNotifySmsBatch(input: {
             typeof res.payload?.summary?.credit_left === "number"
               ? res.payload.summary.credit_left
               : null,
-          providerMessage: res.payload?.message || "Sent via mNotify BMS",
+          providerMessage: `${res.payload?.message || "Sent via mNotify BMS"}${waSuffix}`,
         };
+      }
+      if (whatsappCfg.configured) {
+        const waFallback = await sendWhatsAppAlertBatch({
+          recipients: uniquePhones,
+          message: input.message,
+        });
+        if (waFallback.channel === "notify") {
+          return {
+            channel: "notify",
+            recipientCount: uniquePhones.length,
+            recipientsMasked,
+            providerMessage: `SMS failed; delivered via WATI WhatsApp (${waFallback.sentCount}/${waFallback.recipientCount})`,
+          };
+        }
       }
       return {
         channel: "preview",
@@ -1409,6 +1467,20 @@ export async function sendNotifySmsBatch(input: {
         providerMessage: extractMnotifyError(res.payload, res.rawText, res.status),
       };
     } catch {
+      if (whatsappCfg.configured) {
+        const waFallback = await sendWhatsAppAlertBatch({
+          recipients: uniquePhones,
+          message: input.message,
+        });
+        if (waFallback.channel === "notify") {
+          return {
+            channel: "notify",
+            recipientCount: uniquePhones.length,
+            recipientsMasked,
+            providerMessage: `SMS unreachable; delivered via WATI WhatsApp (${waFallback.sentCount}/${waFallback.recipientCount})`,
+          };
+        }
+      }
       return {
         channel: "preview",
         recipientCount: uniquePhones.length,
@@ -1418,13 +1490,28 @@ export async function sendNotifySmsBatch(input: {
     }
   }
 
+  // WhatsApp-only mode (no mNotify SMS key configured yet)
+  if (whatsappCfg.configured && uniquePhones.length > 0) {
+    const waOnly = await sendWhatsAppAlertBatch({
+      recipients: uniquePhones,
+      message: input.message,
+    });
+    return {
+      channel: waOnly.channel,
+      recipientCount: uniquePhones.length,
+      recipientsMasked,
+      providerMessage: waOnly.providerMessage,
+    };
+  }
+
   return {
     channel: "preview",
     recipientCount: uniquePhones.length,
     recipientsMasked,
-    providerMessage: mnotify.apiKey
-      ? "No valid recipient phone numbers queued"
-      : "Preview queue (set MNOTIFY_BMS_API_KEY or NOTIFY_API_KEY for live SMS)",
+    providerMessage:
+      mnotify.apiKey || whatsappCfg.configured
+        ? "No valid recipient phone numbers queued"
+        : "Preview queue (set MNOTIFY_BMS_API_KEY or WATI_API_TOKEN)",
   };
 }
 

@@ -484,6 +484,20 @@ export type AdminDashboardData = {
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;
   notifyEndpoint: string;
+  whatsapp?: {
+    provider: "wati";
+    configured: boolean;
+    apiOrigin: string;
+    apiMode: "v3" | "v1";
+    webhookSecretConfigured: boolean;
+    otpTemplateName: string;
+    alertTemplateName: string;
+    webhookPath: string;
+    publicWebhookUrl: string;
+    mirrorAlerts: boolean;
+    mcpUrl: string;
+    mcpAccessTokenConfigured: boolean;
+  };
 };
 
 export type CourierSecuritySnapshot = {

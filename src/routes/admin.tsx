@@ -86,8 +86,10 @@ import {
   resetDemoOrdersFn,
   resolveAdminIncidentFn,
   resolveAdminVendorPayoutFn,
+  probeWatiMcpFn,
   reviewAccountDeletionFn,
   testMnotifySmsFn,
+  testWhatsAppFn,
   updateAdminOrderFn,
   updateAdminSettingsFn,
   updateAdminSupportTicketFn,
@@ -446,6 +448,21 @@ function AdminDashboard() {
   const [testingSms, setTestingSms] = useState(false);
   const [lastTestResult, setLastTestResult] = useState<SmsDispatchAlert | null>(null);
   const [checkingSender, setCheckingSender] = useState(false);
+
+  // WATI WhatsApp API & MCP test state
+  const [testWaPhone, setTestWaPhone] = useState("");
+  const [testWaMessage, setTestWaMessage] = useState("");
+  const [testingWa, setTestingWa] = useState(false);
+  const [lastWaTestResult, setLastWaTestResult] = useState<SmsDispatchAlert | null>(null);
+  const [probingMcp, setProbingMcp] = useState(false);
+  const [mcpProbeResult, setMcpProbeResult] = useState<{
+    ok: boolean;
+    status: number;
+    url: string;
+    authRequired: boolean;
+    message: string;
+    tools: string[];
+  } | null>(null);
   const [senderCheckResult, setSenderCheckResult] = useState<{
     senderName: string;
     status: string;
@@ -624,6 +641,7 @@ function AdminDashboard() {
     finances,
     notifyConfigured,
     notifyEndpoint,
+    whatsapp,
   } = adminData;
 
   const pendingDeletionRequests = accountDeletionRequests.filter((r) => r.status === "pending");
@@ -3456,6 +3474,194 @@ function AdminDashboard() {
 
       {adminTab === "settings" && (
         <>
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <MessageSquareText size={18} className="inline mr-2 text-primary" />
+                WATI WhatsApp API &amp; MCP Server
+              </h2>
+              <span className="subtle-tag">
+                {whatsapp?.configured
+                  ? `WATI ${whatsapp.apiMode.toUpperCase()} ACTIVE`
+                  : "WAITING FOR WATI_API_TOKEN"}
+              </span>
+            </div>
+            <p className="small muted mb-3">
+              OTPs and order alerts route through your <strong>WATI</strong> workspace using{" "}
+              <code>WATI_API_BASE_URL</code> and <code>WATI_API_TOKEN</code>. Register the webhook
+              URL below in WATI to track delivery status and inbound replies.
+            </p>
+            <div className="rounded-lg border border-border bg-muted/30 p-3 mb-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="block font-semibold">WATI Webhook URL</span>
+                  <code className="break-all">
+                    {whatsapp?.publicWebhookUrl || "https://chopify.shop/api/whatsapp/webhook"}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  className="outline-button shrink-0"
+                  onClick={async () => {
+                    const url =
+                      whatsapp?.publicWebhookUrl || "https://chopify.shop/api/whatsapp/webhook";
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      toast.success("WATI webhook URL copied.");
+                    } catch {
+                      toast.info(url);
+                    }
+                  }}
+                >
+                  <Copy size={13} /> Copy URL
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                <div className="min-w-0">
+                  <span className="block font-semibold">WATI MCP Server URL (OAuth connector)</span>
+                  <code className="break-all">{whatsapp?.mcpUrl || "https://mcp.wati.io/mcp"}</code>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={async () => {
+                      const url = whatsapp?.mcpUrl || "https://mcp.wati.io/mcp";
+                      try {
+                        await navigator.clipboard.writeText(url);
+                        toast.success("WATI MCP URL copied.");
+                      } catch {
+                        toast.info(url);
+                      }
+                    }}
+                  >
+                    <Copy size={13} /> Copy MCP URL
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button"
+                    disabled={probingMcp}
+                    onClick={async () => {
+                      setProbingMcp(true);
+                      try {
+                        const res = await probeWatiMcpFn();
+                        setMcpProbeResult(res);
+                        toast[res.ok ? "success" : "error"](res.message);
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not check WATI MCP.",
+                        );
+                      } finally {
+                        setProbingMcp(false);
+                      }
+                    }}
+                  >
+                    {probingMcp ? "Checking…" : "Check MCP"}
+                  </button>
+                </div>
+              </div>
+              <p className="muted">
+                API status:{" "}
+                <strong>{whatsapp?.configured ? "Connected" : "Missing WATI_API_TOKEN"}</strong>
+                {" · "}Mode: <code>{whatsapp?.apiMode || "v3"}</code>
+                {" · "}Host: <code>{whatsapp?.apiOrigin || "https://live-mt-server.wati.io"}</code>
+                {" · "}Webhook HMAC:{" "}
+                <strong>
+                  {whatsapp?.webhookSecretConfigured ? "Verified" : "Optional WATI_WEBHOOK_SECRET"}
+                </strong>
+                {" · "}OTP template: <code>{whatsapp?.otpTemplateName || "chopify_otp"}</code>
+                {" · "}Alert template:{" "}
+                <code>{whatsapp?.alertTemplateName || "session text (24h window)"}</code>
+              </p>
+              {mcpProbeResult && (
+                <div className="rounded border border-border bg-background p-2">
+                  <strong>MCP check:</strong> {mcpProbeResult.message}
+                  {mcpProbeResult.status ? ` (HTTP ${mcpProbeResult.status})` : ""}
+                  {mcpProbeResult.tools.length > 0 && (
+                    <span className="block muted mt-1">
+                      Tools: {mcpProbeResult.tools.slice(0, 10).join(", ")}
+                      {mcpProbeResult.tools.length > 10 ? "…" : ""}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="ops-form">
+              <input
+                placeholder="Ghana WhatsApp number (e.g. 0241234567)"
+                value={testWaPhone}
+                onChange={(e) => setTestWaPhone(e.target.value)}
+              />
+              <input
+                placeholder="Optional custom WATI alert message..."
+                value={testWaMessage}
+                onChange={(e) => setTestWaMessage(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={testingWa}
+                onClick={async () => {
+                  setTestingWa(true);
+                  try {
+                    const res = await testWhatsAppFn({
+                      data: {
+                        phone: testWaPhone,
+                        mode: "alert",
+                        ...(testWaMessage.trim() ? { message: testWaMessage.trim() } : {}),
+                      },
+                    });
+                    setLastWaTestResult(res);
+                    await refreshAll();
+                    toast[res.channel === "notify" ? "success" : "error"](
+                      res.providerMessage || "WATI test completed.",
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Test WATI alert failed.");
+                  } finally {
+                    setTestingWa(false);
+                  }
+                }}
+              >
+                <Send size={14} /> {testingWa ? "Sending…" : "Send test alert"}
+              </button>
+              <button
+                type="button"
+                className="outline-button shrink-0"
+                disabled={testingWa}
+                onClick={async () => {
+                  setTestingWa(true);
+                  try {
+                    const res = await testWhatsAppFn({
+                      data: { phone: testWaPhone, mode: "otp" },
+                    });
+                    setLastWaTestResult(res);
+                    await refreshAll();
+                    toast[res.channel === "notify" ? "success" : "error"](
+                      res.providerMessage || "WATI OTP test completed.",
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Test WATI OTP failed.");
+                  } finally {
+                    setTestingWa(false);
+                  }
+                }}
+              >
+                Test OTP template
+              </button>
+            </div>
+            {lastWaTestResult && (
+              <div className="rounded-lg border border-border bg-background p-3 mt-3 text-xs">
+                <strong>Last WATI test:</strong>{" "}
+                {lastWaTestResult.channel === "notify"
+                  ? "Sent live via WATI API"
+                  : "Failed / preview"}{" "}
+                · {lastWaTestResult.providerMessage}
+                {lastWaTestResult.campaignId ? ` · Message ID: ${lastWaTestResult.campaignId}` : ""}
+              </div>
+            )}
+          </section>
+
           <section className="checkout-section">
             <div className="section-heading">
               <h2>

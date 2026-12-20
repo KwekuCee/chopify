@@ -73,6 +73,7 @@ export function AuthDialog() {
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
+  const [otpChannel, setOtpChannel] = useState<"sms" | "whatsapp">("sms");
   const [formError, setFormError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -255,20 +256,26 @@ export function AuthDialog() {
           role: currentRole.role,
           fullName: fullName.trim(),
           phone,
+          channel: otpChannel,
         },
       });
       setOtpSent(true);
       setOtp(["", "", "", "", "", ""]);
       setResendSeconds(30);
+      const sentLabel = res.channel === "whatsapp" ? "WhatsApp" : "SMS";
       if (res.delivery === "preview" && res.previewCode) {
         setPreviewOtpCode(res.previewCode);
-        toast.success(`Preview SMS code: ${res.previewCode}`);
+        toast.success(`Preview ${sentLabel} code: ${res.previewCode}`);
       } else {
         setPreviewOtpCode(null);
-        toast.success("SMS verification code sent via mNotify BMS.");
+        toast.success(
+          res.channel === "whatsapp"
+            ? "6-digit code sent to your WhatsApp."
+            : "SMS verification code sent via mNotify BMS.",
+        );
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Could not send SMS code.";
+      const msg = error instanceof Error ? error.message : "Could not send verification code.";
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -542,11 +549,12 @@ export function AuthDialog() {
                 }}
               >
                 <label className="auth-phone-label" htmlFor="otp-digit-0">
-                  Enter or paste the 6-digit SMS code
+                  Enter or paste the 6-digit {otpChannel === "whatsapp" ? "WhatsApp" : "SMS"} code
                 </label>
                 {previewOtpCode && (
                   <p className="small muted">
-                    Preview SMS code (Notify API key not set): <strong>{previewOtpCode}</strong>
+                    Preview {otpChannel === "whatsapp" ? "WhatsApp" : "SMS"} code (provider key not
+                    set): <strong>{previewOtpCode}</strong>
                   </p>
                 )}
                 <div className="otp-grid">
@@ -581,14 +589,54 @@ export function AuthDialog() {
             )}
 
             {!otpSent ? (
-              <button
-                type="button"
-                className="primary-button"
-                disabled={busy || fullName.trim().length < 2 || phone.replace(/\D/g, "").length < 9}
-                onClick={handleSendOtp}
-              >
-                {busy ? "Sending SMS..." : "Send SMS code"}
-              </button>
+              <>
+                <div
+                  className="grid grid-cols-2 gap-2"
+                  role="radiogroup"
+                  aria-label="Code delivery channel"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={otpChannel === "sms"}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      otpChannel === "sms"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted/60"
+                    }`}
+                    onClick={() => setOtpChannel("sms")}
+                  >
+                    Send via SMS
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={otpChannel === "whatsapp"}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      otpChannel === "whatsapp"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted/60"
+                    }`}
+                    onClick={() => setOtpChannel("whatsapp")}
+                  >
+                    Send via WhatsApp
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={
+                    busy || fullName.trim().length < 2 || phone.replace(/\D/g, "").length < 9
+                  }
+                  onClick={handleSendOtp}
+                >
+                  {busy
+                    ? `Sending ${otpChannel === "whatsapp" ? "WhatsApp" : "SMS"}...`
+                    : otpChannel === "whatsapp"
+                      ? "Send WhatsApp code"
+                      : "Send SMS code"}
+                </button>
+              </>
             ) : resendSeconds > 0 ? (
               <div className="flex items-center justify-between gap-2">
                 <p className="small muted">Resend available in {resendSeconds}s</p>
@@ -604,7 +652,7 @@ export function AuthDialog() {
                   disabled={busy}
                   onClick={handleSendOtp}
                 >
-                  Resend SMS code
+                  Resend {otpChannel === "whatsapp" ? "WhatsApp" : "SMS"} code
                 </button>
                 <button type="button" className="text-button" onClick={resetOtpFlow}>
                   Change details
