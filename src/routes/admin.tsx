@@ -3565,10 +3565,6 @@ function AdminDashboard() {
                 <strong>{whatsapp?.configured ? "Connected" : "Missing WATI_API_TOKEN"}</strong>
                 {" · "}Mode: <code>{whatsapp?.apiMode || "v3"}</code>
                 {" · "}Host: <code>{whatsapp?.apiOrigin || "https://live-mt-server.wati.io"}</code>
-                {" · "}Webhook HMAC:{" "}
-                <strong>
-                  {whatsapp?.webhookSecretConfigured ? "Verified" : "Optional WATI_WEBHOOK_SECRET"}
-                </strong>
                 {" · "}OTP template: <code>{whatsapp?.otpTemplateName || "chopify_otp"}</code>
                 {" · "}Alert template:{" "}
                 <code>{whatsapp?.alertTemplateName || "session text (24h window)"}</code>

@@ -178,20 +178,6 @@ export function buildWatiV3TextPayload(input: { to: string; message: string; isB
 }
 
 /**
- * Extracts `v1=<hex>` signature candidates from WATI's `X-WAT-Signature` header
- * (supports comma-separated signatures during secret rotation).
- */
-export function parseWatiSignatureHeader(header: string | null): string[] {
-  if (!header) return [];
-  return header
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.startsWith("v1="))
-    .map((part) => part.slice("v1=".length).toLowerCase())
-    .filter((hex) => /^[a-f0-9]{64}$/.test(hex));
-}
-
-/**
  * Safely extracts message status updates and inbound messages from WATI v1/v2/v3
  * webhook payloads.
  */

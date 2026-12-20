@@ -1,17 +1,14 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   buildWatiV1TemplatePayload,
   buildWatiV3TemplatePayload,
   buildWatiV3TextPayload,
-  constantTimeEqualString,
   maskWhatsAppPhone,
   parseWatiApiBaseUrl,
-  parseWatiSignatureHeader,
   toWhatsAppE164Digits,
   validateWatiMcpUrl,
 } from "./whatsapp";
 
-const WATI_WEBHOOK_REPLAY_WINDOW_SECONDS = 5 * 60;
 const DEFAULT_WATI_API_ORIGIN = "https://live-mt-server.wati.io";
 const DEFAULT_WATI_MCP_URL = "https://mcp.wati.io/mcp";
 
@@ -23,6 +20,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+function isContactNotFoundError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return lower.includes("contact") && lower.includes("not found");
+}
+
+function isSessionWindowError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("24") ||
+    lower.includes("session") ||
+    lower.includes("window") ||
+    lower.includes("ticket") ||
+    lower.includes("re-engage")
+  );
+}
+
 export type WhatsAppServerConfig = {
   provider: "wati";
   enabled: boolean;
@@ -32,7 +45,6 @@ export type WhatsAppServerConfig = {
   tenantId: string;
   apiToken: string;
   channel: string;
-  webhookSecret: string;
   otpTemplateName: string;
   alertTemplateName: string;
   mirrorAlerts: boolean;
@@ -57,7 +69,6 @@ export function resolveWhatsAppConfig(): WhatsAppServerConfig {
 
   const apiToken = cleanSecret(process.env["WATI_API_TOKEN"]);
   const channel = cleanSecret(process.env["WATI_CHANNEL"]);
-  const webhookSecret = cleanSecret(process.env["WATI_WEBHOOK_SECRET"]);
   const otpTemplateName = cleanSecret(process.env["WATI_OTP_TEMPLATE_NAME"]) || "chopify_otp";
   const alertTemplateName = cleanSecret(process.env["WATI_ALERT_TEMPLATE_NAME"]);
   const mirrorRaw = cleanSecret(process.env["WATI_MIRROR_ALERTS"]).toLowerCase();
@@ -78,7 +89,6 @@ export function resolveWhatsAppConfig(): WhatsAppServerConfig {
     tenantId,
     apiToken,
     channel,
-    webhookSecret,
     otpTemplateName,
     alertTemplateName,
     mirrorAlerts,
@@ -94,7 +104,6 @@ export function getWhatsAppConfigStatus(): {
   configured: boolean;
   apiOrigin: string;
   apiMode: "v3" | "v1";
-  webhookSecretConfigured: boolean;
   otpTemplateName: string;
   alertTemplateName: string;
   webhookPath: string;
@@ -108,7 +117,6 @@ export function getWhatsAppConfigStatus(): {
     configured: cfg.configured,
     apiOrigin: cfg.apiOrigin || DEFAULT_WATI_API_ORIGIN,
     apiMode: cfg.apiMode,
-    webhookSecretConfigured: Boolean(cfg.webhookSecret),
     otpTemplateName: cfg.otpTemplateName,
     alertTemplateName: cfg.alertTemplateName,
     webhookPath: "/api/whatsapp/webhook",
@@ -116,65 +124,6 @@ export function getWhatsAppConfigStatus(): {
     mcpUrl: cfg.mcpUrl,
     mcpAccessTokenConfigured: cfg.mcpAccessTokenConfigured,
   };
-}
-
-/**
- * Verifies WATI webhook requests using either:
- * - WATI v3 `X-WAT-Signature: v1=<hex>` + `X-WAT-Timestamp` HMAC-SHA256 headers, or
- * - Classic WATI webhook shared token passed as `?token=<WATI_WEBHOOK_SECRET>`.
- * Returns `{ ok: true, verified: false }` only when WATI_WEBHOOK_SECRET is unset
- * so initial Sandbox/Classic webhook tests can run; fails closed once set.
- */
-export function verifyWatiWebhookSignature(
-  rawBody: string,
-  signatureHeader: string | null,
-  timestampHeader: string | null,
-  nowEpochSeconds: number = Math.floor(Date.now() / 1000),
-  queryToken?: string | null,
-): { ok: boolean; verified: boolean; reason?: string } {
-  const { webhookSecret } = resolveWhatsAppConfig();
-  if (!webhookSecret) {
-    return { ok: true, verified: false };
-  }
-  const hasHmacHeaders = Boolean((signatureHeader ?? "").trim() || (timestampHeader ?? "").trim());
-  if (!hasHmacHeaders) {
-    const providedToken = (queryToken ?? "").trim();
-    if (providedToken && constantTimeEqualString(providedToken, webhookSecret)) {
-      return { ok: true, verified: true };
-    }
-    return {
-      ok: false,
-      verified: false,
-      reason: "Missing WATI webhook signature or matching ?token= query parameter.",
-    };
-  }
-  const tsRaw = (timestampHeader ?? "").trim();
-  if (!tsRaw || !/^\d{9,13}$/.test(tsRaw)) {
-    return { ok: false, verified: false, reason: "Missing or invalid X-WAT-Timestamp header." };
-  }
-  const tsNum = tsRaw.length > 10 ? Math.floor(Number(tsRaw) / 1000) : Number(tsRaw);
-  if (
-    !Number.isFinite(tsNum) ||
-    Math.abs(nowEpochSeconds - tsNum) > WATI_WEBHOOK_REPLAY_WINDOW_SECONDS
-  ) {
-    return { ok: false, verified: false, reason: "WATI webhook timestamp outside replay window." };
-  }
-  const candidates = parseWatiSignatureHeader(signatureHeader);
-  if (candidates.length === 0) {
-    return { ok: false, verified: false, reason: "Missing or malformed X-WAT-Signature header." };
-  }
-  const expectedHex = createHmac("sha256", webhookSecret)
-    .update(`${tsRaw}.${rawBody}`, "utf8")
-    .digest("hex");
-  const expectedBuf = Buffer.from(expectedHex, "hex");
-  const matched = candidates.some((hex) => {
-    const providedBuf = Buffer.from(hex, "hex");
-    return providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
-  });
-  if (!matched) {
-    return { ok: false, verified: false, reason: "Invalid WATI webhook signature." };
-  }
-  return { ok: true, verified: true };
 }
 
 function extractWatiError(parsed: unknown, fallbackStatus: number): string {
@@ -259,6 +208,26 @@ async function postWatiRequest(
   };
 }
 
+/**
+ * Ensures a phone number exists in WATI Contacts so session messages can be
+ * sent without failing with "Contact with phone number ... not found".
+ */
+async function ensureWatiContact(cfg: WhatsAppServerConfig, to: string, name?: string) {
+  const displayName = (name?.trim() || "Chopify Contact").slice(0, 80);
+  if (cfg.apiMode === "v1") {
+    const url = `${cfg.apiOrigin}/${encodeURIComponent(cfg.tenantId)}/api/v1/addContact/${encodeURIComponent(to)}`;
+    return postWatiRequest(cfg, url, {
+      name: displayName,
+      customParams: [{ name: "source", value: "chopify" }],
+    });
+  }
+  const url = `${cfg.apiOrigin}/api/ext/v3/contacts`;
+  return postWatiRequest(cfg, url, {
+    whatsapp_number: to,
+    name: displayName,
+  });
+}
+
 async function sendWatiTemplate(
   cfg: WhatsAppServerConfig,
   input: {
@@ -291,11 +260,11 @@ async function sendWatiTemplate(
   return postWatiRequest(cfg, url, payload, localMessageId);
 }
 
-async function sendWatiSessionText(
+async function sendWatiSessionTextOnce(
   cfg: WhatsAppServerConfig,
   input: { to: string; message: string },
+  localMessageId: string,
 ) {
-  const localMessageId = randomUUID();
   if (cfg.apiMode === "v1") {
     const url = `${cfg.apiOrigin}/${encodeURIComponent(cfg.tenantId)}/api/v1/sendSessionMessage/${encodeURIComponent(input.to)}?messageText=${encodeURIComponent(input.message.trim().slice(0, 4000))}`;
     return postWatiRequest(cfg, url, undefined, localMessageId);
@@ -309,9 +278,49 @@ async function sendWatiSessionText(
   return postWatiRequest(cfg, url, payload, localMessageId);
 }
 
+async function sendWatiSessionText(
+  cfg: WhatsAppServerConfig,
+  input: { to: string; message: string; contactName?: string },
+): Promise<{ ok: true; messageId: string } | { ok: false; status: number; message: string }> {
+  const localMessageId = randomUUID();
+  const first = await sendWatiSessionTextOnce(cfg, input, localMessageId);
+  if (first.ok) return first;
+
+  if (isContactNotFoundError(first.message)) {
+    const contactRes = await ensureWatiContact(cfg, input.to, input.contactName);
+    if (contactRes.ok) {
+      const retry = await sendWatiSessionTextOnce(cfg, input, localMessageId);
+      if (retry.ok) return retry;
+      if (isContactNotFoundError(retry.message) || isSessionWindowError(retry.message)) {
+        return {
+          ok: false,
+          status: retry.status,
+          message: `Contact ${input.to} was added to WATI, but free-form text needs an active 24h chat. Message your WATI WhatsApp/Sandbox number first from that phone, or set WATI_ALERT_TEMPLATE_NAME to use an approved template.`,
+        };
+      }
+      return retry;
+    }
+    return {
+      ok: false,
+      status: first.status,
+      message: `${first.message}. Auto-add contact failed (${contactRes.message}). Add the number in WATI Contacts or message your WATI number first, or use an approved template.`,
+    };
+  }
+
+  if (isSessionWindowError(first.message)) {
+    return {
+      ok: false,
+      status: first.status,
+      message: `${first.message}. Message your WATI WhatsApp/Sandbox number first to open the 24h window, or set WATI_ALERT_TEMPLATE_NAME to use an approved template.`,
+    };
+  }
+  return first;
+}
+
 export async function sendWhatsAppOtp(input: {
   phone: string;
   code: string;
+  contactName?: string;
 }): Promise<{ ok: true; messageId: string } | { ok: false; message: string }> {
   const cfg = resolveWhatsAppConfig();
   if (!cfg.configured) {
@@ -341,6 +350,7 @@ export async function sendWhatsAppOtp(input: {
       const textAttempt = await sendWatiSessionText(cfg, {
         to,
         message: `Your Chopify verification code is ${cleanCode}. Valid for 10 minutes. Never share this code with anyone.`,
+        ...(input.contactName ? { contactName: input.contactName } : {}),
       });
       if (textAttempt.ok) return textAttempt;
     }

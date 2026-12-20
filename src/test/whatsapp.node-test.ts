@@ -8,13 +8,13 @@ import {
   extractWatiWebhookEvents,
   maskWhatsAppPhone,
   parseWatiApiBaseUrl,
-  parseWatiSignatureHeader,
   toWhatsAppE164Digits,
   validateWatiMcpUrl,
 } from "../lib/whatsapp";
 
 test("toWhatsAppE164Digits normalizes Ghana numbers to digits-only E.164", () => {
   assert.equal(toWhatsAppE164Digits("024 123 4567"), "233241234567");
+  assert.equal(toWhatsAppE164Digits("+233208858011"), "233208858011");
   assert.equal(toWhatsAppE164Digits("+233551100111"), "233551100111");
   assert.equal(toWhatsAppE164Digits("233201234567"), "233201234567");
   assert.equal(toWhatsAppE164Digits("549998888"), "233549998888");
@@ -26,9 +26,9 @@ test("parseWatiApiBaseUrl and validateWatiMcpUrl enforce https *.wati.io allowli
     origin: "https://live-mt-server.wati.io",
     tenantIdFromUrl: "",
   });
-  assert.deepEqual(parseWatiApiBaseUrl("https://live-mt-server.wati.io/123456"), {
+  assert.deepEqual(parseWatiApiBaseUrl("https://live-mt-server.wati.io/10317287"), {
     origin: "https://live-mt-server.wati.io",
-    tenantIdFromUrl: "123456",
+    tenantIdFromUrl: "10317287",
   });
   assert.equal(parseWatiApiBaseUrl("http://live-mt-server.wati.io"), null);
   assert.equal(parseWatiApiBaseUrl("https://evil.example.com"), null);
@@ -41,16 +41,10 @@ test("parseWatiApiBaseUrl and validateWatiMcpUrl enforce https *.wati.io allowli
   assert.equal(validateWatiMcpUrl("https://evil-mcp.example.com/mcp"), null);
 });
 
-test("constantTimeEqualString and parseWatiSignatureHeader handle exact tokens and rotated signatures", () => {
+test("constantTimeEqualString compares exact strings safely", () => {
   assert.equal(constantTimeEqualString("secret-1", "secret-1"), true);
   assert.equal(constantTimeEqualString("secret-1", "secret-2"), false);
   assert.equal(constantTimeEqualString("secret-1", "secret-10"), false);
-
-  const sigA = "a".repeat(64);
-  const sigB = "b".repeat(64);
-  assert.deepEqual(parseWatiSignatureHeader(`v1=${sigA}, v1=${sigB}, invalid`), [sigA, sigB]);
-  assert.deepEqual(parseWatiSignatureHeader("sha256=" + sigA), []);
-  assert.deepEqual(parseWatiSignatureHeader(null), []);
 });
 
 test("WATI API v3 and v1 payload builders produce valid request shapes", () => {

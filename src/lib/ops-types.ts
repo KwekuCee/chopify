@@ -489,7 +489,6 @@ export type AdminDashboardData = {
     configured: boolean;
     apiOrigin: string;
     apiMode: "v3" | "v1";
-    webhookSecretConfigured: boolean;
     otpTemplateName: string;
     alertTemplateName: string;
     webhookPath: string;

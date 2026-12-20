@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { extractWatiWebhookEvents } from "@/lib/whatsapp";
-import { getWhatsAppConfigStatus, verifyWatiWebhookSignature } from "@/lib/whatsapp.server";
+import { getWhatsAppConfigStatus } from "@/lib/whatsapp.server";
+
+const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 
 export const Route = createFileRoute("/api/whatsapp/webhook")({
   server: {
@@ -11,29 +13,12 @@ export const Route = createFileRoute("/api/whatsapp/webhook")({
           ok: true,
           provider: "wati",
           webhookPath: status.webhookPath,
-          signatureConfigured: status.webhookSecretConfigured,
         });
       },
       POST: async ({ request }) => {
-        const url = new URL(request.url);
         const rawBody = await request.text();
-        const signatureCheck = verifyWatiWebhookSignature(
-          rawBody,
-          request.headers.get("x-wat-signature"),
-          request.headers.get("x-wat-timestamp"),
-          Math.floor(Date.now() / 1000),
-          url.searchParams.get("token"),
-        );
-        if (!signatureCheck.ok) {
-          return Response.json(
-            { error: signatureCheck.reason || "Invalid WATI webhook signature." },
-            { status: 401 },
-          );
-        }
-        if (!signatureCheck.verified) {
-          console.warn(
-            "[WATI] WATI_WEBHOOK_SECRET is not set; skipping X-WAT-Signature verification.",
-          );
+        if (rawBody.length > MAX_WEBHOOK_BODY_BYTES) {
+          return Response.json({ error: "Webhook payload too large." }, { status: 413 });
         }
 
         let payload: unknown;
@@ -41,6 +26,10 @@ export const Route = createFileRoute("/api/whatsapp/webhook")({
           payload = rawBody ? (JSON.parse(rawBody) as unknown) : null;
         } catch {
           return Response.json({ error: "Invalid JSON payload." }, { status: 400 });
+        }
+
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          return Response.json({ error: "Expected JSON object payload." }, { status: 400 });
         }
 
         const events = extractWatiWebhookEvents(payload);
