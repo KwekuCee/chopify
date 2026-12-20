@@ -86,10 +86,9 @@ import {
   resetDemoOrdersFn,
   resolveAdminIncidentFn,
   resolveAdminVendorPayoutFn,
-  probeWatiMcpFn,
   reviewAccountDeletionFn,
   testMnotifySmsFn,
-  testWhatsAppFn,
+  testWebPushFn,
   updateAdminOrderFn,
   updateAdminSettingsFn,
   updateAdminSupportTicketFn,
@@ -97,6 +96,7 @@ import {
   updateVendorSettlementFn,
   upsertHandoverPointFn,
 } from "@/lib/ops.functions";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import type { AdminTotpStatus } from "@/lib/auth-types";
 import type {
   ConnectedOrderStatus,
@@ -449,19 +449,20 @@ function AdminDashboard() {
   const [lastTestResult, setLastTestResult] = useState<SmsDispatchAlert | null>(null);
   const [checkingSender, setCheckingSender] = useState(false);
 
-  // WATI WhatsApp API & MCP test state
-  const [testWaPhone, setTestWaPhone] = useState("");
-  const [testWaMessage, setTestWaMessage] = useState("");
-  const [testingWa, setTestingWa] = useState(false);
-  const [lastWaTestResult, setLastWaTestResult] = useState<SmsDispatchAlert | null>(null);
-  const [probingMcp, setProbingMcp] = useState(false);
-  const [mcpProbeResult, setMcpProbeResult] = useState<{
-    ok: boolean;
-    status: number;
-    url: string;
-    authRequired: boolean;
+  // Web Push notifications test state
+  const [pushTestAudience, setPushTestAudience] = useState<
+    "self" | "all" | "customer" | "vendor" | "courier" | "admin"
+  >("self");
+  const [pushTestTitle, setPushTestTitle] = useState("");
+  const [pushTestMessage, setPushTestMessage] = useState("");
+  const [testingPush, setTestingPush] = useState(false);
+  const [lastPushTestResult, setLastPushTestResult] = useState<{
+    channel: "web_push" | "preview";
+    targetCount: number;
+    sentCount: number;
+    failedCount: number;
+    removedExpiredCount: number;
     message: string;
-    tools: string[];
   } | null>(null);
   const [senderCheckResult, setSenderCheckResult] = useState<{
     senderName: string;
@@ -641,7 +642,7 @@ function AdminDashboard() {
     finances,
     notifyConfigured,
     notifyEndpoint,
-    whatsapp,
+    webPush,
   } = adminData;
 
   const pendingDeletionRequests = accountDeletionRequests.filter((r) => r.status === "pending");
@@ -3477,183 +3478,96 @@ function AdminDashboard() {
           <section className="checkout-section">
             <div className="section-heading">
               <h2>
-                <MessageSquareText size={18} className="inline mr-2 text-primary" />
-                WATI WhatsApp API &amp; MCP Server
+                <BellRing size={18} className="inline mr-2 text-primary" />
+                Web Push Notifications &amp; Live Test
               </h2>
               <span className="subtle-tag">
-                {whatsapp?.configured
-                  ? `WATI ${whatsapp.apiMode.toUpperCase()} ACTIVE`
-                  : "WAITING FOR WATI_API_TOKEN"}
+                {webPush?.configured ? "WEB PUSH ACTIVE" : "WAITING FOR VAPID KEYS"}
               </span>
             </div>
             <p className="small muted mb-3">
-              OTPs and order alerts route through your <strong>WATI</strong> workspace using{" "}
-              <code>WATI_API_BASE_URL</code> and <code>WATI_API_TOKEN</code>. Register the webhook
-              URL below in WATI to track delivery status and inbound replies.
+              Free, browser-native push alerts for customers, vendors, couriers, and admins—no
+              third-party WhatsApp fees or templates required. Set <code>VAPID_PUBLIC_KEY</code>,{" "}
+              <code>VAPID_PRIVATE_KEY</code>, and <code>VAPID_SUBJECT</code> on your server.
             </p>
-            <div className="rounded-lg border border-border bg-muted/30 p-3 mb-3 space-y-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="block font-semibold">WATI Webhook URL</span>
-                  <code className="break-all">
-                    {whatsapp?.publicWebhookUrl || "https://chopify.shop/api/whatsapp/webhook"}
-                  </code>
-                </div>
-                <button
-                  type="button"
-                  className="outline-button shrink-0"
-                  onClick={async () => {
-                    const url =
-                      whatsapp?.publicWebhookUrl || "https://chopify.shop/api/whatsapp/webhook";
-                    try {
-                      await navigator.clipboard.writeText(url);
-                      toast.success("WATI webhook URL copied.");
-                    } catch {
-                      toast.info(url);
-                    }
-                  }}
-                >
-                  <Copy size={13} /> Copy URL
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-                <div className="min-w-0">
-                  <span className="block font-semibold">WATI MCP Server URL (OAuth connector)</span>
-                  <code className="break-all">{whatsapp?.mcpUrl || "https://mcp.wati.io/mcp"}</code>
-                </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  <button
-                    type="button"
-                    className="outline-button"
-                    onClick={async () => {
-                      const url = whatsapp?.mcpUrl || "https://mcp.wati.io/mcp";
-                      try {
-                        await navigator.clipboard.writeText(url);
-                        toast.success("WATI MCP URL copied.");
-                      } catch {
-                        toast.info(url);
-                      }
-                    }}
-                  >
-                    <Copy size={13} /> Copy MCP URL
-                  </button>
-                  <button
-                    type="button"
-                    className="outline-button"
-                    disabled={probingMcp}
-                    onClick={async () => {
-                      setProbingMcp(true);
-                      try {
-                        const res = await probeWatiMcpFn();
-                        setMcpProbeResult(res);
-                        toast[res.ok ? "success" : "error"](res.message);
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not check WATI MCP.",
-                        );
-                      } finally {
-                        setProbingMcp(false);
-                      }
-                    }}
-                  >
-                    {probingMcp ? "Checking…" : "Check MCP"}
-                  </button>
-                </div>
-              </div>
-              <p className="muted">
-                API status:{" "}
-                <strong>{whatsapp?.configured ? "Connected" : "Missing WATI_API_TOKEN"}</strong>
-                {" · "}Mode: <code>{whatsapp?.apiMode || "v3"}</code>
-                {" · "}Host: <code>{whatsapp?.apiOrigin || "https://live-mt-server.wati.io"}</code>
-                {" · "}OTP template: <code>{whatsapp?.otpTemplateName || "chopify_otp"}</code>
-                {" · "}Alert template:{" "}
-                <code>{whatsapp?.alertTemplateName || "session text (24h window)"}</code>
+            <div className="mb-3">
+              <WebPushCard isAuthenticated roleLabel="admin ops alerts" compact />
+            </div>
+            <div className="rounded-lg border border-border bg-muted/30 p-3 mb-3 text-xs space-y-1">
+              <p>
+                <strong>Status:</strong>{" "}
+                {webPush?.configured
+                  ? "Configured"
+                  : "Missing VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY"}
+                {webPush?.publicKeyPreview ? (
+                  <>
+                    {" · "}Key: <code>{webPush.publicKeyPreview}</code>
+                  </>
+                ) : null}
               </p>
-              {mcpProbeResult && (
-                <div className="rounded border border-border bg-background p-2">
-                  <strong>MCP check:</strong> {mcpProbeResult.message}
-                  {mcpProbeResult.status ? ` (HTTP ${mcpProbeResult.status})` : ""}
-                  {mcpProbeResult.tools.length > 0 && (
-                    <span className="block muted mt-1">
-                      Tools: {mcpProbeResult.tools.slice(0, 10).join(", ")}
-                      {mcpProbeResult.tools.length > 10 ? "…" : ""}
-                    </span>
-                  )}
-                </div>
-              )}
+              <p className="muted">
+                Subscribed devices: <strong>{webPush?.totalDevices ?? 0}</strong> total (
+                {webPush?.customerDevices ?? 0} customer · {webPush?.vendorDevices ?? 0} vendor ·{" "}
+                {webPush?.courierDevices ?? 0} courier · {webPush?.adminDevices ?? 0} admin)
+              </p>
             </div>
             <div className="ops-form">
+              <select
+                value={pushTestAudience}
+                onChange={(e) =>
+                  setPushTestAudience(
+                    e.target.value as "self" | "all" | "customer" | "vendor" | "courier" | "admin",
+                  )
+                }
+                aria-label="Test push audience"
+              >
+                <option value="self">My admin devices</option>
+                <option value="all">All subscribed devices</option>
+                <option value="customer">Customers</option>
+                <option value="vendor">Vendors</option>
+                <option value="courier">Couriers</option>
+                <option value="admin">Admins</option>
+              </select>
               <input
-                placeholder="Ghana WhatsApp number (e.g. 0241234567)"
-                value={testWaPhone}
-                onChange={(e) => setTestWaPhone(e.target.value)}
+                placeholder="Push title (optional)"
+                value={pushTestTitle}
+                onChange={(e) => setPushTestTitle(e.target.value)}
               />
               <input
-                placeholder="Optional custom WATI alert message..."
-                value={testWaMessage}
-                onChange={(e) => setTestWaMessage(e.target.value)}
+                placeholder="Optional custom push alert message..."
+                value={pushTestMessage}
+                onChange={(e) => setPushTestMessage(e.target.value)}
               />
               <button
                 type="button"
                 className="primary-button shrink-0"
-                disabled={testingWa}
+                disabled={testingPush}
                 onClick={async () => {
-                  setTestingWa(true);
+                  setTestingPush(true);
                   try {
-                    const res = await testWhatsAppFn({
+                    const res = await testWebPushFn({
                       data: {
-                        phone: testWaPhone,
-                        mode: "alert",
-                        ...(testWaMessage.trim() ? { message: testWaMessage.trim() } : {}),
+                        audience: pushTestAudience,
+                        ...(pushTestTitle.trim() ? { title: pushTestTitle.trim() } : {}),
+                        ...(pushTestMessage.trim() ? { message: pushTestMessage.trim() } : {}),
                       },
                     });
-                    setLastWaTestResult(res);
+                    setLastPushTestResult(res);
                     await refreshAll();
-                    toast[res.channel === "notify" ? "success" : "error"](
-                      res.providerMessage || "WATI test completed.",
-                    );
+                    toast[res.channel === "web_push" ? "success" : "error"](res.message);
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Test WATI alert failed.");
+                    toast.error(err instanceof Error ? err.message : "Test Web Push failed.");
                   } finally {
-                    setTestingWa(false);
+                    setTestingPush(false);
                   }
                 }}
               >
-                <Send size={14} /> {testingWa ? "Sending…" : "Send test alert"}
-              </button>
-              <button
-                type="button"
-                className="outline-button shrink-0"
-                disabled={testingWa}
-                onClick={async () => {
-                  setTestingWa(true);
-                  try {
-                    const res = await testWhatsAppFn({
-                      data: { phone: testWaPhone, mode: "otp" },
-                    });
-                    setLastWaTestResult(res);
-                    await refreshAll();
-                    toast[res.channel === "notify" ? "success" : "error"](
-                      res.providerMessage || "WATI OTP test completed.",
-                    );
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Test WATI OTP failed.");
-                  } finally {
-                    setTestingWa(false);
-                  }
-                }}
-              >
-                Test OTP template
+                <Send size={14} /> {testingPush ? "Sending…" : "Send test push"}
               </button>
             </div>
-            {lastWaTestResult && (
+            {lastPushTestResult && (
               <div className="rounded-lg border border-border bg-background p-3 mt-3 text-xs">
-                <strong>Last WATI test:</strong>{" "}
-                {lastWaTestResult.channel === "notify"
-                  ? "Sent live via WATI API"
-                  : "Failed / preview"}{" "}
-                · {lastWaTestResult.providerMessage}
-                {lastWaTestResult.campaignId ? ` · Message ID: ${lastWaTestResult.campaignId}` : ""}
+                <strong>Last push test:</strong> {lastPushTestResult.message}
               </div>
             )}
           </section>

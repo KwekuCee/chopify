@@ -24,12 +24,16 @@ import {
 } from "./auth.server";
 import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
 import {
-  getWhatsAppConfigStatus,
-  probeWatiMcpConnection,
-  sendWhatsAppAlertBatch,
-  sendWhatsAppOtp,
-  syncWatiContact,
-} from "./whatsapp.server";
+  getAccountPushStatus,
+  getWebPushDiagnostics,
+  removePushSubscription,
+  savePushSubscription,
+  sendWebPushToAccount,
+  sendWebPushToAccounts,
+  sendWebPushToRole,
+  sendWebPushToSubscriptions,
+  listAllPushSubscriptions,
+} from "./web-push.server";
 import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
@@ -1756,24 +1760,6 @@ export async function placeConnectedOrderAndNotify(
   }
   const vendor = getMergedVendors(db, registeredAccounts).find((v) => v.id === order.vendorId);
 
-  // Auto-register customer (and delivery contact if different) in WATI Contacts
-  const customerEmail = order.customerAccountId
-    ? registeredAccounts.find((a) => a.id === order.customerAccountId)?.email
-    : undefined;
-  void syncWatiContact({
-    phone: order.customerPhone,
-    name: order.customerName,
-    ...(customerEmail ? { email: customerEmail } : {}),
-    role: "customer",
-  });
-  if (order.deliveryContactPhone && order.deliveryContactPhone !== order.customerPhone) {
-    void syncWatiContact({
-      phone: order.deliveryContactPhone,
-      name: order.customerName,
-      role: "customer",
-    });
-  }
-
   const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
   const windowPart =
     deliveryWindow === "outside_break" ? ` Requested time: ${requestedDeliveryTime}.` : "";
@@ -1810,6 +1796,14 @@ export async function placeConnectedOrderAndNotify(
     db.smsAlerts.unshift(smsAlert);
     if (db.smsAlerts.length > 150) {
       db.smsAlerts = db.smsAlerts.slice(0, 150);
+    }
+    if (vendor?.id) {
+      void sendWebPushToAccount(vendor.id, {
+        title: `New Order · ${order.orderNumber}`,
+        body: `${itemsSummary} · GH¢${(order.foodTotalPesewas / 100).toFixed(2)}. Open Vendor Portal to prepare.`,
+        url: "/vendor",
+        tag: `vendor-order-${order.orderNumber}`,
+      });
     }
   }
 
@@ -2557,6 +2551,12 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
       }),
     );
   }
+  void sendWebPushToRole("admin", {
+    title: `Pending Courier · ${name}`,
+    body: `${name} (${phone}) awaits verification. Open Admin Dashboard to review.`,
+    url: "/admin",
+    tag: `admin-courier-${account.id}`,
+  });
 
   appendAudit(
     db,
@@ -2591,6 +2591,18 @@ export async function dispatchReadyForDeliverySmsToCouriers(
     message: smsMessage,
     senderId: db.settings.notifySenderId,
   });
+
+  if (activeCouriers.length > 0) {
+    void sendWebPushToAccounts(
+      activeCouriers.map((c) => c.id),
+      {
+        title: `Ready for Delivery · ${order.orderNumber}`,
+        body: `${order.vendorName}${vendorLocation} · ${dropType} · GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}`,
+        url: "/courier",
+        tag: `courier-ready-${order.orderNumber}`,
+      },
+    );
+  }
 
   const alert = buildSmsDispatchAlert({
     orderId: order.id,
@@ -2996,7 +3008,7 @@ export async function advanceCourierOrderStatus(
     input.status === "picked_up" ? "Order picked up from kitchen" : "Courier arrived at drop point",
     input.status === "at_gate"
       ? `Customer notified at ${order.dropPoint}.`
-      : `Picked up from ${order.vendorName}. Customer notified via SMS & WhatsApp.`,
+      : `Picked up from ${order.vendorName}. Customer notified via SMS & Web Push.`,
   );
   writeOpsDb(db);
   return { order, customerSmsSent };
@@ -3013,16 +3025,6 @@ async function notifyCustomerOrderStatus(
     ? accounts.find((a) => a.id === order.customerAccountId)
     : undefined;
   const customerEmail = customerAccount?.email?.trim() || "";
-
-  // Ensure the customer is registered on WATI before sending WhatsApp alerts
-  if (targetPhone) {
-    void syncWatiContact({
-      phone: targetPhone,
-      name: order.customerName,
-      ...(customerEmail ? { email: customerEmail } : {}),
-      role: "customer",
-    });
-  }
 
   const stageTitle =
     status === "preparing"
@@ -3066,6 +3068,18 @@ async function notifyCustomerOrderStatus(
     );
     if (db.smsAlerts.length > 150) {
       db.smsAlerts = db.smsAlerts.slice(0, 150);
+    }
+  }
+
+  if (order.customerAccountId) {
+    const pushRes = await sendWebPushToAccount(order.customerAccountId, {
+      title: stageTitle,
+      body: msg.replace(/^Chopify:\s*/i, ""),
+      url: "/orders",
+      tag: `order-${order.orderNumber}-${status}`,
+    });
+    if (pushRes.channel === "web_push" && pushRes.sentCount > 0) {
+      notified = true;
     }
   }
 
@@ -4318,14 +4332,7 @@ export async function getAdminDashboardData(
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
     notifyEndpoint: notifyStatus.endpoint,
-    whatsapp: (() => {
-      const wa = getWhatsAppConfigStatus();
-      const base = resolvePublicAppUrl().replace(/\/+$/, "");
-      return {
-        ...wa,
-        publicWebhookUrl: `${base}${wa.webhookPath}`,
-      };
-    })(),
+    webPush: await getWebPushDiagnostics(),
   };
 }
 
@@ -4687,70 +4694,87 @@ export async function testMnotifySms(
   return alert;
 }
 
-export async function testWhatsAppAlert(
-  token: string | null | undefined,
-  input: { phone: string; message?: string; mode?: "alert" | "otp" },
-): Promise<SmsDispatchAlert> {
-  requireAdmin(token);
-  const normalizedPhone = normalizeGhanaPhone(input.phone);
-  if (!normalizedPhone || normalizedPhone.length < 13) {
-    throw new Error("Enter a valid 9-digit Ghana phone number to test WATI WhatsApp.");
+export async function getMyWebPushStatus(token: string | null | undefined, endpoint?: string) {
+  const caller = await getAccountFromToken(token);
+  const actorId = caller?.role === "admin" ? "admin" : caller?.account?.id;
+  if (!caller || !actorId) {
+    throw new Error("Sign in to manage push notifications.");
   }
-  const db = readOpsDb();
-  const mode = input.mode === "otp" ? "otp" : "alert";
-
-  if (mode === "otp") {
-    const code = String(randomInt(100000, 1000000));
-    const waRes = await sendWhatsAppOtp({ phone: normalizedPhone, code });
-    const text = `Chopify WATI OTP template test (${formatGmtNow()}).`;
-    const alert = buildSmsDispatchAlert({
-      orderId: "whatsapp-otp-test",
-      orderNumber: "WA-OTP",
-      title: "WATI WhatsApp OTP Template Test",
-      message: text,
-      res: {
-        channel: waRes.ok ? "notify" : "preview",
-        recipientCount: 1,
-        recipientsMasked: [normalizedPhone.slice(0, 6) + "•••" + normalizedPhone.slice(-3)],
-        ...(waRes.ok && waRes.messageId ? { campaignId: waRes.messageId } : {}),
-        providerMessage: waRes.ok ? "Sent OTP template via WATI WhatsApp API" : waRes.message,
-      },
-    });
-    db.smsAlerts.unshift(alert);
-    appendAudit(db, "Admin", "WA-OTP", "WATI OTP template test", alert.providerMessage || "");
-    writeOpsDb(db);
-    return alert;
-  }
-
-  const text =
-    input.message?.trim() ||
-    `Chopify WATI WhatsApp test OK (${formatGmtNow()}). Order alerts are ready.`;
-  const res = await sendWhatsAppAlertBatch({
-    recipients: [normalizedPhone],
-    message: text,
-  });
-  const alert = buildSmsDispatchAlert({
-    orderId: "whatsapp-test",
-    orderNumber: "WA-TEST",
-    title: "WATI WhatsApp Diagnostic Test",
-    message: text,
-    res: {
-      channel: res.channel,
-      recipientCount: res.recipientCount,
-      recipientsMasked: res.recipientsMasked,
-      ...(res.messageIds[0] ? { campaignId: res.messageIds[0] } : {}),
-      providerMessage: res.providerMessage,
-    },
-  });
-  db.smsAlerts.unshift(alert);
-  appendAudit(db, "Admin", "WA-TEST", "WATI test alert executed", res.providerMessage);
-  writeOpsDb(db);
-  return alert;
+  return getAccountPushStatus(actorId, endpoint);
 }
 
-export async function probeWatiMcpAdmin(token: string | null | undefined) {
+export async function subscribeMyWebPush(
+  token: string | null | undefined,
+  input: { endpoint: string; keys: { p256dh: string; auth: string }; userAgent?: string },
+) {
+  const caller = await getAccountFromToken(token);
+  const actorId = caller?.role === "admin" ? "admin" : caller?.account?.id;
+  if (!caller || !actorId) {
+    throw new Error("Sign in first to enable push notifications.");
+  }
+  return savePushSubscription({ id: actorId, role: caller.role }, input);
+}
+
+export async function unsubscribeMyWebPush(token: string | null | undefined, endpoint: string) {
+  const caller = await getAccountFromToken(token);
+  const actorId = caller?.role === "admin" ? "admin" : caller?.account?.id;
+  if (!caller || !actorId) {
+    throw new Error("Sign in to update push notification settings.");
+  }
+  return removePushSubscription({ id: actorId, role: caller.role }, endpoint);
+}
+
+export async function testWebPushAdmin(
+  token: string | null | undefined,
+  input: {
+    audience: "self" | "all" | "customer" | "vendor" | "courier" | "admin";
+    title?: string;
+    message?: string;
+  },
+) {
   requireAdmin(token);
-  return probeWatiMcpConnection();
+  const title = input.title?.trim() || "Chopify Push Test";
+  const body =
+    input.message?.trim() ||
+    `Web Push notifications are live (${formatGmtNow()}). Order alerts will arrive here.`;
+
+  let res;
+  if (input.audience === "self") {
+    res = await sendWebPushToAccount("admin", {
+      title,
+      body,
+      url: "/admin",
+      tag: "chopify-admin-test",
+    });
+  } else if (input.audience === "all") {
+    const allSubs = await listAllPushSubscriptions();
+    res = await sendWebPushToSubscriptions(allSubs, {
+      title,
+      body,
+      url: "/orders",
+      tag: "chopify-admin-test",
+    });
+  } else {
+    const role = input.audience;
+    res = await sendWebPushToRole(role, {
+      title,
+      body,
+      url:
+        role === "vendor"
+          ? "/vendor"
+          : role === "courier"
+            ? "/courier"
+            : role === "admin"
+              ? "/admin"
+              : "/orders",
+      tag: "chopify-admin-test",
+    });
+  }
+
+  const db = readOpsDb();
+  appendAudit(db, "Admin", "PUSH-TEST", `Web Push test (${input.audience})`, res.message);
+  writeOpsDb(db);
+  return res;
 }
 
 export async function updatePartnerManagement(

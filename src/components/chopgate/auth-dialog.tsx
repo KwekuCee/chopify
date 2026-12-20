@@ -265,7 +265,7 @@ export function AuthDialog() {
         toast.success(`Preview code: ${res.previewCode}`);
       } else {
         setPreviewOtpCode(null);
-        toast.success("6-digit verification code sent via SMS & WhatsApp.");
+        toast.success("6-digit verification code sent via SMS.");
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Could not send verification code.";
@@ -583,8 +583,7 @@ export function AuthDialog() {
             {!otpSent ? (
               <>
                 <p className="small muted">
-                  We&apos;ll send your 6-digit code to both your <strong>SMS</strong> and{" "}
-                  <strong>WhatsApp</strong> so you get it online or offline.
+                  We&apos;ll send your 6-digit verification code via <strong>SMS</strong>.
                 </p>
                 <button
                   type="button"

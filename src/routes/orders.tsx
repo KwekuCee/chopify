@@ -20,6 +20,7 @@ import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib
 import { money } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import {
   beginCustomerOrderKorapayFn,
   cancelCustomerConnectedOrderFn,
@@ -414,6 +415,12 @@ function Orders() {
           </div>
         )}
       </div>
+
+      {isCustomerSession && (
+        <div className="mb-4">
+          <WebPushCard isAuthenticated roleLabel="live order alerts" compact />
+        </div>
+      )}
 
       {!isCustomerSession ? (
         <div className="empty-state">

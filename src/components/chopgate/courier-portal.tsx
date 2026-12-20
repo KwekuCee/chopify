@@ -67,6 +67,7 @@ import type { DeliveryProofMethod, OrderPaymentProvider } from "@/lib/ops-types"
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
@@ -870,6 +871,10 @@ export function CourierPortal() {
           </button>
         </div>
       </DashboardHero>
+
+      <div className="mb-4">
+        <WebPushCard isAuthenticated roleLabel="ready-for-delivery dispatch alerts" compact />
+      </div>
 
       {needsOnboarding && (
         <div className="preview-alert">

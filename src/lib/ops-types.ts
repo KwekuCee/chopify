@@ -485,18 +485,15 @@ export type AdminDashboardData = {
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;
   notifyEndpoint: string;
-  whatsapp?: {
-    provider: "wati";
+  webPush?: {
     configured: boolean;
-    apiOrigin: string;
-    apiMode: "v3" | "v1";
-    otpTemplateName: string;
-    alertTemplateName: string;
-    webhookPath: string;
-    publicWebhookUrl: string;
-    mirrorAlerts: boolean;
-    mcpUrl: string;
-    mcpAccessTokenConfigured: boolean;
+    publicKeyPreview: string;
+    subject: string;
+    totalDevices: number;
+    customerDevices: number;
+    vendorDevices: number;
+    courierDevices: number;
+    adminDevices: number;
   };
 };
 

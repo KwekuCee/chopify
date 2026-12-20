@@ -31,6 +31,7 @@ import {
   CreditCard,
   ArrowUpRight,
 } from "lucide-react";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import {
   ALL_WEEKDAYS,
   BRAND_NAME,
@@ -1212,6 +1213,9 @@ function VendorPortal() {
             <span className="subtle-tag">
               {account.profileCompleted ? "ACTIVE KITCHEN" : "ONBOARDING SETUP"}
             </span>
+          </div>
+          <div className="mb-4">
+            <WebPushCard isAuthenticated roleLabel="new kitchen order alerts" compact />
           </div>
           <div className="space-y-6">
             <IdentityFields

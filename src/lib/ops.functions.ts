@@ -413,17 +413,47 @@ export const testMnotifySmsFn = createServerFn({ method: "POST" })
     return testMnotifySms(extractBearerToken(), data);
   });
 
-export const testWhatsAppFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { phone: string; message?: string; mode?: "alert" | "otp" }) => data)
+export const getWebPushConfigFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getPublicWebPushConfig } = await import("./web-push.server");
+  return getPublicWebPushConfig();
+});
+
+export const getMyWebPushStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { endpoint?: string } | undefined) => data)
   .handler(async ({ data }) => {
-    const { testWhatsAppAlert } = await import("./ops.server");
-    return testWhatsAppAlert(extractBearerToken(), data);
+    const { getMyWebPushStatus } = await import("./ops.server");
+    return getMyWebPushStatus(extractBearerToken(), data?.endpoint);
   });
 
-export const probeWatiMcpFn = createServerFn({ method: "POST" }).handler(async () => {
-  const { probeWatiMcpAdmin } = await import("./ops.server");
-  return probeWatiMcpAdmin(extractBearerToken());
-});
+export const subscribeWebPushFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { endpoint: string; keys: { p256dh: string; auth: string }; userAgent?: string }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { subscribeMyWebPush } = await import("./ops.server");
+    return subscribeMyWebPush(extractBearerToken(), data);
+  });
+
+export const unsubscribeWebPushFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { endpoint: string }) => data)
+  .handler(async ({ data }) => {
+    const { unsubscribeMyWebPush } = await import("./ops.server");
+    return unsubscribeMyWebPush(extractBearerToken(), data.endpoint);
+  });
+
+export const testWebPushFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      audience: "self" | "all" | "customer" | "vendor" | "courier" | "admin";
+      title?: string;
+      message?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { testWebPushAdmin } = await import("./ops.server");
+    return testWebPushAdmin(extractBearerToken(), data);
+  });
 
 export const updatePartnerManagementFn = createServerFn({ method: "POST" })
   .inputValidator(

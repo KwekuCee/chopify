@@ -35,14 +35,7 @@ function extractBearerToken(): string | null {
 }
 
 export const requestSmsOtpFn = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: {
-      role: UserPortalRole;
-      fullName: string;
-      phone: string;
-      channel?: "sms" | "whatsapp" | undefined;
-    }) => data,
-  )
+  .inputValidator((data: { role: UserPortalRole; fullName: string; phone: string }) => data)
   .handler(async ({ data }) => {
     const { requestSmsOtp } = await import("./auth.server");
     return requestSmsOtp(data);

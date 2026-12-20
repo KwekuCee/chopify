@@ -22,6 +22,7 @@ import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
@@ -625,6 +626,12 @@ function Account() {
               Sign out &amp; revoke session
             </button>
           </div>
+        </section>
+      )}
+
+      {account && (
+        <section className="checkout-section">
+          <WebPushCard isAuthenticated roleLabel="order status alerts" compact />
         </section>
       )}
 

@@ -28,13 +28,6 @@ import {
   getSupabaseAdminClient,
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
-import {
-  getWhatsAppConfigStatus,
-  resolveWhatsAppConfig,
-  sendWhatsAppAlertBatch,
-  sendWhatsAppOtp,
-  syncWatiContact,
-} from "./whatsapp.server";
 
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
@@ -1131,12 +1124,10 @@ export async function requestSmsOtp(input: {
   role: UserPortalRole;
   fullName: string;
   phone: string;
-  channel?: "sms" | "whatsapp" | undefined;
 }): Promise<{
   ok: true;
   phone: string;
   delivery: "notify" | "preview";
-  channel?: "sms" | "whatsapp";
   previewCode?: string;
 }> {
   const fullName = input.fullName.trim();
@@ -1167,122 +1158,65 @@ export async function requestSmsOtp(input: {
     lockedUntil: null,
   });
 
-  const preferredChannel = input.channel === "whatsapp" ? "whatsapp" : "sms";
-  const whatsappCfg = resolveWhatsAppConfig();
   const mnotify = resolveMnotifyBmsConfig();
 
-  // Send OTP across BOTH WhatsApp (WATI) and SMS (mNotify) whenever configured
-  // so users receive the code whether online or offline.
-  if (whatsappCfg.configured || mnotify.apiKey) {
+  if (mnotify.apiKey) {
     const recipient = toGhanaLocalPhone(normalizedPhone);
     const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
 
-    const sendSmsPromise = async (): Promise<
-      { ok: true } | { ok: false; status: number; message: string }
-    > => {
-      if (!mnotify.apiKey) return { ok: false, status: 0, message: "" };
-      let attempt: Awaited<ReturnType<typeof postMnotifyQuickSms>>;
-      try {
-        attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+    let attempt: Awaited<ReturnType<typeof postMnotifyQuickSms>>;
+    try {
+      attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+        recipient: [recipient],
+        sender: mnotify.senderId,
+        message,
+        is_schedule: false,
+        schedule_date: "",
+        sms_type: "otp",
+      });
+
+      if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
+        const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
           recipient: [recipient],
           sender: mnotify.senderId,
           message,
           is_schedule: false,
           schedule_date: "",
-          sms_type: "otp",
         });
-
-        if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
-          const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
-            recipient: [recipient],
-            sender: mnotify.senderId,
-            message,
-            is_schedule: false,
-            schedule_date: "",
-          });
-          if (standardAttempt.ok) {
-            attempt = standardAttempt;
-          }
+        if (standardAttempt.ok) {
+          attempt = standardAttempt;
         }
-      } catch {
-        return {
-          ok: false,
-          status: 0,
-          message: "Could not reach mNotify BMS SMS service. Check network access and try again.",
-        };
       }
+    } catch {
+      await deleteChallengeFromStore(key);
+      throw new Error(
+        "Could not reach mNotify BMS SMS service. Check network access and try again.",
+      );
+    }
 
-      if (!attempt.ok) {
-        const providerError = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
-        console.error(`[Chopify] ${providerError}`);
-        if (attempt.status === 403) {
-          return {
-            ok: false,
-            status: 403,
-            message:
-              "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
-          };
-        }
-        return { ok: false, status: attempt.status, message: providerError };
+    if (!attempt.ok) {
+      await deleteChallengeFromStore(key);
+      const providerError = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
+      console.error(`[Chopify] ${providerError}`);
+      if (attempt.status === 403) {
+        throw new Error(
+          "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
+        );
       }
-      return { ok: true };
+      throw new Error(providerError);
+    }
+
+    return {
+      ok: true,
+      phone: normalizedPhone,
+      delivery: "notify",
     };
-
-    const sendWhatsAppPromise = async (): Promise<
-      { ok: true } | { ok: false; message: string }
-    > => {
-      if (!whatsappCfg.configured) return { ok: false, message: "" };
-      const waRes = await sendWhatsAppOtp({
-        phone: normalizedPhone,
-        code,
-        contactName: fullName,
-        role: input.role,
-      });
-      if (!waRes.ok) {
-        console.error(`[Chopify] WhatsApp OTP failed: ${waRes.message}`);
-        return { ok: false, message: waRes.message };
-      }
-      return { ok: true };
-    };
-
-    const [waResult, smsResult] = await Promise.all([sendWhatsAppPromise(), sendSmsPromise()]);
-    const deliveredChannels: Array<"sms" | "whatsapp"> = [];
-    if (waResult.ok) deliveredChannels.push("whatsapp");
-    if (smsResult.ok) deliveredChannels.push("sms");
-
-    if (deliveredChannels.length > 0) {
-      const primaryChannel = deliveredChannels.includes(preferredChannel)
-        ? preferredChannel
-        : deliveredChannels[0]!;
-      return {
-        ok: true,
-        phone: normalizedPhone,
-        delivery: "notify",
-        channel: primaryChannel,
-      };
-    }
-
-    await deleteChallengeFromStore(key);
-    const smsError = !smsResult.ok ? smsResult.message : "";
-    const waError = !waResult.ok ? waResult.message : "";
-    const errors = [
-      smsError ? `SMS: ${smsError}` : "",
-      waError ? `WhatsApp: ${waError}` : "",
-    ].filter(Boolean);
-    if (!whatsappCfg.configured && smsError) {
-      throw new Error(smsError);
-    }
-    if (!mnotify.apiKey && waError) {
-      throw new Error(waError);
-    }
-    throw new Error(errors.join(" · ") || "Could not send verification code.");
   }
 
   return {
     ok: true,
     phone: normalizedPhone,
     delivery: "preview",
-    channel: preferredChannel,
     previewCode: code,
   };
 }
@@ -1308,15 +1242,12 @@ export function getNotifyConfigStatus(): {
   configured: boolean;
   senderId: string;
   endpoint: string;
-  whatsappConfigured: boolean;
 } {
   const cfg = resolveMnotifyBmsConfig();
-  const wa = getWhatsAppConfigStatus();
   return {
     configured: Boolean(cfg.apiKey),
     senderId: cfg.senderId,
     endpoint: cfg.baseUrl,
-    whatsappConfigured: wa.configured,
   };
 }
 
@@ -1452,137 +1383,61 @@ export async function sendNotifySmsBatch(input: {
 
   const recipientsMasked = uniquePhones.map(maskPhone);
   const mnotify = resolveMnotifyBmsConfig(input.senderId);
-  const whatsappCfg = resolveWhatsAppConfig();
 
   if (uniquePhones.length === 0) {
     return {
       channel: "preview",
       recipientCount: 0,
       recipientsMasked: [],
-      providerMessage:
-        mnotify.apiKey || whatsappCfg.configured
-          ? "No valid recipient phone numbers queued"
-          : "Preview queue (set MNOTIFY_BMS_API_KEY or WATI_API_TOKEN)",
+      providerMessage: mnotify.apiKey
+        ? "No valid recipient phone numbers queued"
+        : "Preview queue (set MNOTIFY_BMS_API_KEY)",
     };
   }
 
-  if (!mnotify.apiKey && !whatsappCfg.configured) {
+  if (!mnotify.apiKey) {
     return {
       channel: "preview",
       recipientCount: uniquePhones.length,
       recipientsMasked,
-      providerMessage: "Preview queue (set MNOTIFY_BMS_API_KEY or WATI_API_TOKEN)",
+      providerMessage: "Preview queue (set MNOTIFY_BMS_API_KEY)",
     };
   }
 
-  const normalizedContactNames: Record<string, string> = {};
-  if (input.contactNames) {
-    for (const [phone, name] of Object.entries(input.contactNames)) {
-      const digits = phone.replace(/\D/g, "");
-      const waDigits =
-        digits.startsWith("233") && digits.length === 12
-          ? digits
-          : digits.startsWith("0") && digits.length === 10
-            ? `233${digits.slice(1)}`
-            : digits.length === 9
-              ? `233${digits}`
-              : digits;
-      if (waDigits && name.trim()) {
-        normalizedContactNames[waDigits] = name.trim();
-      }
-    }
-  }
-
-  const smsTask = async () => {
-    if (!mnotify.apiKey) return null;
-    try {
-      const res = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
-        recipient: uniquePhones.map(toGhanaLocalPhone),
-        sender: mnotify.senderId,
-        message: input.message,
-        is_schedule: false,
-        schedule_date: "",
-      });
-      if (res.ok) {
-        return {
-          ok: true as const,
-          campaignId: res.payload?.summary?._id,
-          creditLeft:
-            typeof res.payload?.summary?.credit_left === "number"
-              ? res.payload.summary.credit_left
-              : null,
-          message: res.payload?.message || "Sent via mNotify BMS",
-        };
-      }
-      return {
-        ok: false as const,
-        message: extractMnotifyError(res.payload, res.rawText, res.status),
-      };
-    } catch {
-      return {
-        ok: false as const,
-        message: "mNotify BMS endpoint unreachable",
-      };
-    }
-  };
-
-  const waTask = async () => {
-    if (!whatsappCfg.configured) return null;
-    return sendWhatsAppAlertBatch({
-      recipients: uniquePhones,
+  try {
+    const res = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+      recipient: uniquePhones.map(toGhanaLocalPhone),
+      sender: mnotify.senderId,
       message: input.message,
-      ...(Object.keys(normalizedContactNames).length > 0
-        ? { contactNames: normalizedContactNames }
-        : {}),
+      is_schedule: false,
+      schedule_date: "",
     });
-  };
-
-  const [smsRes, waRes] = await Promise.all([smsTask(), waTask()]);
-  const smsOk = Boolean(smsRes?.ok);
-  const waOk = waRes?.channel === "notify";
-
-  if (smsOk && waOk) {
+    if (res.ok) {
+      return {
+        channel: "notify",
+        recipientCount: uniquePhones.length,
+        recipientsMasked,
+        ...(res.payload?.summary?._id ? { campaignId: res.payload.summary._id } : {}),
+        ...(typeof res.payload?.summary?.credit_left === "number"
+          ? { creditLeft: res.payload.summary.credit_left }
+          : {}),
+        providerMessage: res.payload?.message || "Sent via mNotify BMS",
+      };
+    }
     return {
-      channel: "notify",
+      channel: "preview",
       recipientCount: uniquePhones.length,
       recipientsMasked,
-      ...(smsRes?.campaignId ? { campaignId: smsRes.campaignId } : {}),
-      ...(smsRes?.creditLeft !== undefined ? { creditLeft: smsRes.creditLeft } : {}),
-      providerMessage: `${smsRes!.message} · Also sent via WATI WhatsApp (${waRes!.sentCount}/${waRes!.recipientCount})`,
+      providerMessage: extractMnotifyError(res.payload, res.rawText, res.status),
     };
-  }
-  if (smsOk) {
-    const waNote = waRes ? ` (WhatsApp skipped: ${waRes.providerMessage})` : "";
+  } catch {
     return {
-      channel: "notify",
+      channel: "preview",
       recipientCount: uniquePhones.length,
       recipientsMasked,
-      ...(smsRes?.campaignId ? { campaignId: smsRes.campaignId } : {}),
-      ...(smsRes?.creditLeft !== undefined ? { creditLeft: smsRes.creditLeft } : {}),
-      providerMessage: `${smsRes!.message}${waNote}`,
+      providerMessage: "mNotify BMS endpoint unreachable",
     };
   }
-  if (waOk) {
-    const prefix = smsRes && !smsRes.ok ? "SMS failed; delivered via " : "";
-    return {
-      channel: "notify",
-      recipientCount: uniquePhones.length,
-      recipientsMasked,
-      ...(waRes?.messageIds[0] ? { campaignId: waRes.messageIds[0] } : {}),
-      providerMessage: `${prefix}${waRes!.providerMessage}`,
-    };
-  }
-
-  const reasons = [
-    smsRes && !smsRes.ok ? smsRes.message : "",
-    waRes && waRes.channel !== "notify" ? waRes.providerMessage : "",
-  ].filter(Boolean);
-  return {
-    channel: "preview",
-    recipientCount: uniquePhones.length,
-    recipientsMasked,
-    providerMessage: reasons.join(" · ") || "SMS and WhatsApp delivery failed.",
-  };
 }
 
 export async function verifySmsOtp(input: {
@@ -1657,14 +1512,6 @@ export async function verifySmsOtp(input: {
       updatedAt: new Date().toISOString(),
     });
   }
-
-  // Auto-register newly verified users on WATI Contacts
-  void syncWatiContact({
-    phone: account.phone,
-    name: account.fullName,
-    ...(account.email ? { email: account.email } : {}),
-    role: account.role,
-  });
 
   const token = signToken({
     sub: account.id,
@@ -2788,14 +2635,6 @@ export async function saveAccountOnboarding(
   }
 
   updatedAccount = await saveAccountToStore(updatedAccount);
-
-  // Keep WATI Contacts synchronized with the user's finalized name, email, and role
-  void syncWatiContact({
-    phone: updatedAccount.phone,
-    name: updatedAccount.fullName,
-    ...(updatedAccount.email ? { email: updatedAccount.email } : {}),
-    role: updatedAccount.role,
-  });
 
   const emailChanged =
     Boolean(updatedAccount.email) && updatedAccount.email.toLowerCase() !== previousEmail;
