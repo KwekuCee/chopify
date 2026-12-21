@@ -495,6 +495,18 @@ export type AdminDashboardData = {
     courierDevices: number;
     adminDevices: number;
   };
+  notificationLogs?: Array<{
+    id: string;
+    accountId: string | null;
+    orderId: string | null;
+    orderNumber: string | null;
+    eventType: string;
+    channel: "sms" | "web_push" | "email";
+    recipientMasked: string;
+    status: "sent" | "failed" | "preview";
+    providerMessage: string;
+    createdAt: string;
+  }>;
 };
 
 export type CourierSecuritySnapshot = {

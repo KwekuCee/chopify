@@ -4,12 +4,7 @@ import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useChopGate, type UserPortalRole } from "./provider";
-import {
-  googleSessionBridgeFn,
-  passwordSignInFn,
-  requestSmsOtpFn,
-  verifySmsOtpFn,
-} from "@/lib/auth.functions";
+import { passwordSignInFn, requestSmsOtpFn, verifySmsOtpFn } from "@/lib/auth.functions";
 import { toast } from "sonner";
 import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 import { PasswordInput } from "./password-input";
@@ -338,14 +333,9 @@ export function AuthDialog() {
     setBusy(true);
     try {
       if (!hasSupabaseConfig()) {
-        const session = await googleSessionBridgeFn({
-          data: {
-            role: currentRole.role,
-            email: `google.${currentRole.role}@chopify.gh`,
-            fullName: fullName.trim() || undefined,
-          },
-        });
-        await completeSession(session, "Signed in with Google.");
+        toast.error(
+          "Google sign-in requires Supabase Auth configuration. Use phone OTP or password sign-in.",
+        );
         return;
       }
       const targetRoute =
@@ -354,6 +344,11 @@ export function AuthDialog() {
           : currentRole.role === "courier"
             ? "/courier"
             : "/account";
+      try {
+        window.localStorage.setItem("chopgate_portal_role", currentRole.role);
+      } catch {
+        // Ignore storage write errors
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: `${window.location.origin}${targetRoute}` },

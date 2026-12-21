@@ -62,10 +62,7 @@ export const passwordSignInFn = createServerFn({ method: "POST" })
   });
 
 export const googleSessionBridgeFn = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: { role: UserPortalRole; email?: string | undefined; fullName?: string | undefined }) =>
-      data,
-  )
+  .inputValidator((data: { role: UserPortalRole; accessToken: string }) => data)
   .handler(async ({ data }) => {
     const { bridgeGoogleAccount } = await import("./auth.server");
     const session = await bridgeGoogleAccount(data);

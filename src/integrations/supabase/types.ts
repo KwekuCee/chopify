@@ -949,6 +949,65 @@ export type Database = {
         };
         Relationships: [];
       };
+      notification_delivery_logs: {
+        Row: {
+          account_id: string | null;
+          channel: string;
+          created_at: string;
+          event_type: string;
+          id: string;
+          order_id: string | null;
+          order_number: string | null;
+          provider_message: string | null;
+          recipient_masked: string;
+          status: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_id?: string | null;
+          channel: string;
+          created_at?: string;
+          event_type: string;
+          id?: string;
+          order_id?: string | null;
+          order_number?: string | null;
+          provider_message?: string | null;
+          recipient_masked: string;
+          status: string;
+        };
+        Update: {
+          account_id?: string | null;
+          channel?: string;
+          created_at?: string;
+          event_type?: string;
+          id?: string;
+          order_id?: string | null;
+          order_number?: string | null;
+          provider_message?: string | null;
+          recipient_masked?: string;
+          status?: string;
+        };
+        Relationships: [];
+      };
+      ops_state_snapshots: {
+        Row: {
+          key: string;
+          payload: Json;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          key: string;
+          payload?: Json;
+          updated_at?: string;
+        };
+        Update: {
+          key?: string;
+          payload?: Json;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;

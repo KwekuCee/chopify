@@ -129,7 +129,7 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
 
     const adminSession = await signInAsTestAdmin();
     updateAdminSettings(adminSession.token, {
-      adminNotificationEmail: "primehaven26@gmail.com",
+      adminNotificationEmail: "ops@chopify.shop",
       adminNotificationPhone: "0240007777",
     });
 
@@ -219,7 +219,7 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     // Verify Admin received both Email & SMS alerts about pending courier
     expect(
       emailPayloads.some(
-        (e) => e.to.includes("primehaven26@gmail.com") && e.subject.includes("Kweku Rider A"),
+        (e) => e.to.includes("ops@chopify.shop") && e.subject.includes("Kweku Rider A"),
       ),
     ).toBe(true);
     expect(
@@ -511,7 +511,6 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     const suffix = String(Date.now()).slice(-7);
 
     const vPhone = `56${suffix}`;
-    await requestSmsOtp({ role: "vendor", fullName: "Pool Kitchen", phone: vPhone });
     const vOtp = await requestSmsOtp({ role: "vendor", fullName: "Pool Kitchen", phone: vPhone });
     const vendorSession = await verifySmsOtp({
       role: "vendor",

@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
@@ -35,6 +35,11 @@ import {
   listAllPushSubscriptions,
 } from "./web-push.server";
 import { buildOrderTrackingPushPayload } from "./web-push";
+import {
+  listNotificationDeliveryLogs,
+  recordNotificationDeliveryLog,
+  type NotificationEventType,
+} from "./notifications-log.server";
 import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
@@ -230,7 +235,7 @@ function defaultOpsDatabase(): OpsDatabase {
         process.env["MNOTIFY_SENDER_ID"]?.trim() ||
         process.env["NOTIFY_SENDER_ID"]?.trim() ||
         "Chopify",
-      adminNotificationEmail: process.env["ADMIN_EMAIL"]?.trim() || "primehaven26@gmail.com",
+      adminNotificationEmail: process.env["ADMIN_EMAIL"]?.trim() || "",
       adminNotificationPhone: rawAdminPhone ? normalizeGhanaPhone(rawAdminPhone) : "",
     },
     handoverPoints: [
@@ -368,6 +373,103 @@ function readOpsDb(): OpsDatabase {
   return memoryOpsDb;
 }
 
+let opsSnapshotHydrated = false;
+
+function buildOpsSnapshotPayload(db: OpsDatabase): Json {
+  const { orders: _orders, ...rest } = db;
+  return JSON.parse(JSON.stringify(rest)) as Json;
+}
+
+function persistOpsSnapshotSupabase(db: OpsDatabase): void {
+  const client = getSupabaseAdminClient();
+  if (!client) return;
+  const payload = buildOpsSnapshotPayload(db);
+  void client
+    .from("ops_state_snapshots")
+    .upsert(
+      { key: "primary", payload, updated_at: new Date().toISOString() },
+      { onConflict: "key" },
+    )
+    .then(({ error }) => {
+      if (error && !isSupabaseMissingTableError(error)) {
+        console.error("[Chopify] Could not sync ops_state_snapshots:", error.message);
+      }
+    });
+}
+
+async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
+  if (opsSnapshotHydrated) return;
+  const client = getSupabaseAdminClient();
+  if (!client) return;
+  try {
+    const { data, error } = await client
+      .from("ops_state_snapshots")
+      .select("payload")
+      .eq("key", "primary")
+      .maybeSingle();
+    if (error) {
+      if (isSupabaseMissingTableError(error)) opsSnapshotHydrated = true;
+      return;
+    }
+    opsSnapshotHydrated = true;
+    const raw = data?.payload;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const parsed = raw as Partial<OpsDatabase>;
+    if (parsed.settings && typeof parsed.settings === "object") {
+      db.settings = { ...db.settings, ...parsed.settings };
+    }
+    if (Array.isArray(parsed.handoverPoints)) db.handoverPoints = parsed.handoverPoints;
+    if (Array.isArray(parsed.smsAlerts)) db.smsAlerts = parsed.smsAlerts;
+    if (Array.isArray(parsed.auditLog)) db.auditLog = parsed.auditLog;
+    if (Array.isArray(parsed.incidents)) db.incidents = parsed.incidents;
+    if (parsed.vendorRatesBps && typeof parsed.vendorRatesBps === "object") {
+      db.vendorRatesBps = parsed.vendorRatesBps;
+    }
+    if (parsed.partnerStatuses && typeof parsed.partnerStatuses === "object") {
+      db.partnerStatuses = parsed.partnerStatuses;
+    }
+    if (Array.isArray(parsed.extraCouriers)) db.extraCouriers = parsed.extraCouriers;
+    if (parsed.courierSecurity && typeof parsed.courierSecurity === "object") {
+      db.courierSecurity = parsed.courierSecurity;
+    }
+    if (Array.isArray(parsed.courierBondLedger)) db.courierBondLedger = parsed.courierBondLedger;
+    if (Array.isArray(parsed.courierRatings)) db.courierRatings = parsed.courierRatings;
+    if (Array.isArray(parsed.vendorRatings)) db.vendorRatings = parsed.vendorRatings;
+    if (Array.isArray(parsed.dishRatings)) db.dishRatings = parsed.dishRatings;
+    if (parsed.vendorSettlements && typeof parsed.vendorSettlements === "object") {
+      db.vendorSettlements = parsed.vendorSettlements;
+    }
+    if (parsed.vendorPayoutModes && typeof parsed.vendorPayoutModes === "object") {
+      db.vendorPayoutModes = parsed.vendorPayoutModes;
+    }
+    if (Array.isArray(parsed.vendorWalletEntries)) {
+      db.vendorWalletEntries = parsed.vendorWalletEntries;
+    }
+    if (Array.isArray(parsed.vendorPayouts)) db.vendorPayouts = parsed.vendorPayouts;
+    if (Array.isArray(parsed.financialAdjustments)) {
+      db.financialAdjustments = parsed.financialAdjustments;
+    }
+    if (Array.isArray(parsed.customMenuItems)) db.customMenuItems = parsed.customMenuItems;
+    if (parsed.menuItemOverrides && typeof parsed.menuItemOverrides === "object") {
+      db.menuItemOverrides = parsed.menuItemOverrides;
+    }
+    if (parsed.vendorMenuModes && typeof parsed.vendorMenuModes === "object") {
+      db.vendorMenuModes = parsed.vendorMenuModes;
+    }
+    if (parsed.menuItemDays && typeof parsed.menuItemDays === "object") {
+      db.menuItemDays = parsed.menuItemDays;
+    }
+    if (parsed.courierCreditLedgers && typeof parsed.courierCreditLedgers === "object") {
+      db.courierCreditLedgers = parsed.courierCreditLedgers;
+    }
+    if (Array.isArray(parsed.accountDeletionRequests)) {
+      db.accountDeletionRequests = parsed.accountDeletionRequests;
+    }
+  } catch {
+    // Non-fatal hydration fallback
+  }
+}
+
 function writeOpsDb(db: OpsDatabase): void {
   memoryOpsDb = db;
   try {
@@ -380,6 +482,7 @@ function writeOpsDb(db: OpsDatabase): void {
   } catch {
     // Ignore filesystem persistence failure in read-only runtimes
   }
+  persistOpsSnapshotSupabase(db);
 }
 
 function getPersistentOperationsClient() {
@@ -439,6 +542,7 @@ function toLiveOrderRow(order: ConnectedOrder, emitEvents = true) {
 async function loadLiveOrders(db: OpsDatabase): Promise<void> {
   const client = getPersistentOperationsClient();
   if (!client) return;
+  await hydrateOpsSnapshotSupabase(db);
 
   const { data, error } = await client
     .from("chopgate_live_orders")
@@ -1557,8 +1661,10 @@ export async function placeConnectedOrderAndNotify(
     listRegisteredAccountsInternal(),
   ]);
   await syncCourierStateFromSupabase(db, registeredAccounts);
-  const customerName =
-    caller?.account?.fullName?.trim() || input.customerName?.trim() || "Preview Customer";
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to place an order.");
+  }
+  const customerName = caller.account.fullName?.trim() || "Customer";
 
   let normalizedContactPhone = normalizeGhanaPhone(
     input.deliveryContactPhone?.trim() || caller?.account?.phone || "",
@@ -1621,10 +1727,22 @@ export async function placeConnectedOrderAndNotify(
     if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
       throw new Error("Each item quantity must be between 1 and 20.");
     }
-    const customItem = db.customMenuItems.find((m) => m.id === line.id);
-    const dbItem = supabaseMenuItems.find((m) => m.id === line.id);
+    const customItem = db.customMenuItems.find(
+      (m) => m.id === line.id && m.vendor_id === input.vendorId,
+    );
+    const dbItem = supabaseMenuItems.find(
+      (m) => m.id === line.id && m.vendor_id === input.vendorId,
+    );
     const knownItem = customItem ?? dbItem;
-    const itemName = knownItem ? knownItem.name : String(line.name ?? line.id);
+    if (!knownItem) {
+      throw new Error("One of the selected menu items is unavailable from this vendor.");
+    }
+    const override = db.menuItemOverrides[line.id];
+    const isAvailable = override?.available ?? knownItem.available;
+    if (!isAvailable) {
+      throw new Error(`${knownItem.name} is currently sold out.`);
+    }
+    const itemName = knownItem.name;
     if (
       !isItemScheduledForDay({
         menuMode: vendorMenuMode,
@@ -1636,15 +1754,13 @@ export async function placeConnectedOrderAndNotify(
         `${itemName} is not scheduled for today's (${getWeekdayLabel(todayKey)}) menu.`,
       );
     }
-    const override = db.menuItemOverrides[line.id];
-    const unitPrice =
-      override?.price_pesewas ??
-      (knownItem
-        ? knownItem.price_pesewas
-        : Math.max(100, Math.round(Number(line.price_pesewas ?? 0))));
+    const unitPrice = override?.price_pesewas ?? knownItem.price_pesewas;
+    if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0) {
+      throw new Error(`Invalid server price configured for ${itemName}.`);
+    }
     foodTotalPesewas += unitPrice * qty;
     resolvedItems.push({
-      id: line.id,
+      id: knownItem.id,
       name: itemName,
       quantity: qty,
       price_pesewas: unitPrice,
@@ -1663,13 +1779,8 @@ export async function placeConnectedOrderAndNotify(
   }
   const vendorName = vendorMatch?.name ?? input.vendorId;
   const commissionBpsSnapshot = vendorMatch?.commissionBps ?? 800;
-  const orderNumber =
-    input.orderNumber?.trim() ||
-    `CH-${randomInt(1000, 9999)}-${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
-  const handoverCode =
-    input.handoverCode && /^\d{4}$/.test(input.handoverCode)
-      ? input.handoverCode
-      : String(randomInt(0, 10000)).padStart(4, "0");
+  const orderNumber = `CH-${randomInt(1000, 9999)}-${randomBytes(1).toString("hex").toUpperCase()}`;
+  const handoverCode = String(randomInt(0, 10000)).padStart(4, "0");
 
   const deliveryWindow: "break" | "outside_break" =
     input.deliveryWindow === "outside_break" ? "outside_break" : "break";
@@ -2514,9 +2625,7 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
   }
 
   const adminEmail =
-    db.settings.adminNotificationEmail?.trim() ||
-    process.env["ADMIN_EMAIL"]?.trim() ||
-    "primehaven26@gmail.com";
+    db.settings.adminNotificationEmail?.trim() || process.env["ADMIN_EMAIL"]?.trim() || "";
   const rawAdminPhone =
     db.settings.adminNotificationPhone?.trim() || process.env["ADMIN_PHONE"]?.trim() || "";
   const adminPhone = rawAdminPhone ? normalizeGhanaPhone(rawAdminPhone) : "";
@@ -3106,6 +3215,23 @@ async function notifyCustomerOrderStatus(
     if (db.smsAlerts.length > 150) {
       db.smsAlerts = db.smsAlerts.slice(0, 150);
     }
+    const smsEventMap: Record<typeof status, NotificationEventType> = {
+      preparing: "order_cooking",
+      ready: "order_ready",
+      picked_up: "order_picked_up",
+      at_gate: "order_at_gate",
+      delivered: "order_delivered",
+    };
+    void recordNotificationDeliveryLog({
+      accountId: order.customerAccountId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      eventType: smsEventMap[status],
+      channel: "sms",
+      recipient: targetPhone,
+      status: res.channel === "notify" ? "sent" : "preview",
+      providerMessage: res.providerMessage,
+    });
   }
 
   if (order.customerAccountId) {
@@ -3123,6 +3249,24 @@ async function notifyCustomerOrderStatus(
     if (pushRes.channel === "web_push" && pushRes.sentCount > 0) {
       notified = true;
     }
+    const pushEventMap: Record<typeof status, NotificationEventType> = {
+      preparing: "order_cooking",
+      ready: "order_ready",
+      picked_up: "order_picked_up",
+      at_gate: "order_at_gate",
+      delivered: "order_delivered",
+    };
+    void recordNotificationDeliveryLog({
+      accountId: order.customerAccountId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      eventType: pushEventMap[status],
+      channel: "web_push",
+      recipient: targetPhone || order.customerName,
+      status:
+        pushRes.channel === "web_push" ? "sent" : pushRes.failedCount > 0 ? "failed" : "preview",
+      providerMessage: pushRes.message,
+    });
   }
 
   // Send the "You have been Chopified!" congratulatory delivery email via Resend
@@ -3151,6 +3295,16 @@ async function notifyCustomerOrderStatus(
     if (emailRes.sent) {
       order.chopifiedEmailSentAt = new Date().toISOString();
     }
+    void recordNotificationDeliveryLog({
+      accountId: order.customerAccountId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      eventType: "chopified_email",
+      channel: "email",
+      recipient: customerEmail,
+      status: emailRes.sent ? "sent" : emailRes.channel === "preview" ? "preview" : "failed",
+      providerMessage: emailRes.message,
+    });
     appendAudit(
       db,
       "System (Email)",
@@ -3832,7 +3986,7 @@ export async function beginVendorCommissionPayment(
     accountId: caller.account.id,
     amountPesewas: statement.amountDuePesewas,
     customerEmail: caller.account.email ?? "",
-    customerName: caller.account.fullName || "ChopGate Vendor",
+    customerName: caller.account.fullName || "Chopify Vendor",
     purpose: "vendor_commission",
     returnPath: "/vendor",
     vendorId: caller.account.id,
@@ -4375,6 +4529,7 @@ export async function getAdminDashboardData(
     notifyConfigured: notifyStatus.configured,
     notifyEndpoint: notifyStatus.endpoint,
     webPush: await getWebPushDiagnostics(),
+    notificationLogs: await listNotificationDeliveryLogs(40),
   };
 }
 
@@ -4816,6 +4971,15 @@ export async function testWebPushAdmin(
   const db = readOpsDb();
   appendAudit(db, "Admin", "PUSH-TEST", `Web Push test (${input.audience})`, res.message);
   writeOpsDb(db);
+  void recordNotificationDeliveryLog({
+    accountId: "admin",
+    orderNumber: "PUSH-TEST",
+    eventType: "admin_test",
+    channel: "web_push",
+    recipient: input.audience,
+    status: res.channel === "web_push" ? "sent" : res.failedCount > 0 ? "failed" : "preview",
+    providerMessage: res.message,
+  });
   return res;
 }
 
@@ -6239,7 +6403,7 @@ export async function beginCourierBondPayment(
     accountId: caller.account.id,
     amountPesewas,
     customerEmail: caller.account.email ?? "",
-    customerName: caller.account.fullName || "ChopGate Courier",
+    customerName: caller.account.fullName || "Chopify Courier",
     purpose: "courier_bond",
     returnPath: "/courier",
   });
@@ -6261,7 +6425,7 @@ export async function beginCourierCreditTopup(
     accountId: caller.account.id,
     amountPesewas,
     customerEmail: caller.account.email ?? "",
-    customerName: caller.account.fullName || "ChopGate Courier",
+    customerName: caller.account.fullName || "Chopify Courier",
     purpose: "courier_credit_topup",
     returnPath: "/courier",
   });
@@ -6324,9 +6488,7 @@ export async function submitCourierBondDeposit(
   );
 
   const adminEmail =
-    db.settings.adminNotificationEmail?.trim() ||
-    process.env["ADMIN_EMAIL"]?.trim() ||
-    "primehaven26@gmail.com";
+    db.settings.adminNotificationEmail?.trim() || process.env["ADMIN_EMAIL"]?.trim() || "";
   if (adminEmail) {
     try {
       await sendTransactionalEmail({

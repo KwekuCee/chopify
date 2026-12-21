@@ -102,8 +102,27 @@ function Orders() {
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: isCustomerSession,
     queryFn: () => getMyConnectedOrdersFn(),
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
   });
+
+  useEffect(() => {
+    if (!isCustomerSession) return;
+    const channel = supabase
+      .channel("chopify-live-orders-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "chopgate_live_orders" },
+        () => {
+          void queryClient.invalidateQueries({
+            queryKey: ["connected-orders", account?.id ?? user?.id],
+          });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [isCustomerSession, queryClient, account?.id, user?.id]);
   const { data, error, isLoading } = useQuery({
     queryKey: ["orders", user?.id],
     enabled: !!user && isCustomerSession,

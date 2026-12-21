@@ -643,6 +643,7 @@ function AdminDashboard() {
     notifyConfigured,
     notifyEndpoint,
     webPush,
+    notificationLogs = [],
   } = adminData;
 
   const pendingDeletionRequests = accountDeletionRequests.filter((r) => r.status === "pending");
@@ -3568,6 +3569,56 @@ function AdminDashboard() {
             {lastPushTestResult && (
               <div className="rounded-lg border border-border bg-background p-3 mt-3 text-xs">
                 <strong>Last push test:</strong> {lastPushTestResult.message}
+              </div>
+            )}
+            {notificationLogs.length > 0 && (
+              <div className="mt-4 rounded-xl border border-border bg-background overflow-hidden">
+                <div className="border-b border-border px-3 py-2 text-xs font-semibold">
+                  Recent delivery log (SMS, Web Push &amp; Email)
+                </div>
+                <div className="max-h-60 overflow-y-auto overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted/40 text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-1.5 font-medium">Channel</th>
+                        <th className="px-3 py-1.5 font-medium">Event</th>
+                        <th className="px-3 py-1.5 font-medium">Recipient</th>
+                        <th className="px-3 py-1.5 font-medium">Status</th>
+                        <th className="px-3 py-1.5 font-medium">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {notificationLogs.slice(0, 20).map((entry) => (
+                        <tr key={entry.id}>
+                          <td className="px-3 py-1.5 font-medium uppercase">
+                            {entry.channel === "web_push" ? "Push" : entry.channel}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            {entry.eventType.replace(/_/g, " ")}
+                            {entry.orderNumber ? ` · ${entry.orderNumber}` : ""}
+                          </td>
+                          <td className="px-3 py-1.5 font-mono">{entry.recipientMasked}</td>
+                          <td className="px-3 py-1.5">
+                            <span
+                              className={
+                                entry.status === "sent"
+                                  ? "font-semibold text-emerald-700"
+                                  : entry.status === "failed"
+                                    ? "font-semibold text-red-700"
+                                    : "text-muted-foreground"
+                              }
+                            >
+                              {entry.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-1.5 text-muted-foreground">
+                            {entry.providerMessage || "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </section>

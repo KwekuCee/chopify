@@ -99,6 +99,19 @@ function TermsOfServicePage() {
               handover code to the courier at collection to confirm delivery and release order
               completion.
             </li>
+            <li>
+              <strong>Server-verified pricing &amp; live alerts:</strong> All order totals, item
+              availability, order numbers, and handover codes are verified server-side when you
+              place an order. If you enable browser notifications on your device, live tracking
+              updates continue across each kitchen and dispatch stage—even if you sign out—until
+              your order is delivered or cancelled.
+            </li>
+            <li>
+              <strong>Account closure &amp; data retention:</strong> Requesting account deletion
+              removes access after Coordinator review within 7 business days. Identity verification
+              records and delivery proof photos are handled strictly according to our Privacy Policy
+              and the Ghana Data Protection Act, 2012 (Act 843).
+            </li>
           </ul>
         </section>
 

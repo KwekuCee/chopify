@@ -11,7 +11,7 @@ import type {
   UserPortalRole,
 } from "@/lib/auth-types";
 import { setMemoryAuthToken } from "@/lib/auth-memory";
-import { getMyAccountFn, signOutSessionFn } from "@/lib/auth.functions";
+import { getMyAccountFn, googleSessionBridgeFn, signOutSessionFn } from "@/lib/auth.functions";
 import { syncExistingWebPushSubscription } from "@/hooks/use-web-push";
 import type { SupportTicketCategory } from "@/lib/ops-types";
 
@@ -211,9 +211,27 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       }
     };
     void restoreSession();
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ?? null);
       if (session) setAuthOpen(false);
+      if (
+        event === "SIGNED_IN" &&
+        session?.access_token &&
+        session.user?.app_metadata?.["provider"] === "google"
+      ) {
+        const storedRole = readStoredRole();
+        const role: UserPortalRole =
+          storedRole === "vendor" || storedRole === "courier" ? storedRole : "customer";
+        void googleSessionBridgeFn({
+          data: { role, accessToken: session.access_token },
+        })
+          .then((bridged) => {
+            if (!cancelled) applyAuthSession(bridged);
+          })
+          .catch(() => {
+            // Leave Supabase session intact if portal bridge is unavailable.
+          });
+      }
     });
     return () => {
       cancelled = true;

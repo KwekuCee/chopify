@@ -28,6 +28,7 @@ import {
   getSupabaseAdminClient,
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
+import { recordNotificationDeliveryLog } from "./notifications-log.server";
 
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
@@ -43,6 +44,9 @@ type OtpChallenge = {
   expiresAt: number;
   attempts: number;
   lockedUntil: number | null;
+  lastRequestedAt?: number;
+  windowStartAt?: number;
+  requestCount?: number;
 };
 
 type AdminAuthRecord = {
@@ -79,7 +83,14 @@ const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 const globalAuthStore = globalThis as typeof globalThis & {
   __chopifySessionSecret?: string;
+  __chopifyOtpRequestRateMap?: Map<
+    string,
+    { lastRequestedAt: number; windowStartAt: number; count: number }
+  >;
 };
+const otpRequestRateMap =
+  globalAuthStore.__chopifyOtpRequestRateMap ??
+  (globalAuthStore.__chopifyOtpRequestRateMap = new Map());
 
 function cleanEnvSecret(raw: string | undefined): string {
   if (!raw) return "";
@@ -230,6 +241,12 @@ function getSessionSigningSecret(): string {
     return createHmac("sha256", serviceRoleKey)
       .update("chopify-portal-session-signing-v1")
       .digest("hex");
+  }
+
+  if (process.env["NODE_ENV"] === "production") {
+    throw new Error(
+      "AUTH_SESSION_SECRET must be set in production so user sessions remain valid across server instances.",
+    );
   }
 
   const db = readDb();
@@ -1139,11 +1156,45 @@ export async function requestSmsOtp(input: {
     throw new Error("Enter a valid 9-digit Ghana phone number.");
   }
 
+  const now = Date.now();
+  const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+  const OTP_WINDOW_MS = 60 * 60 * 1000;
+  const OTP_MAX_REQUESTS_PER_WINDOW = 5;
+
   const key = `${input.role}:${normalizedPhone}`;
   const existing = await getChallengeFromStore(key);
-  if (existing?.lockedUntil && existing.lockedUntil > Date.now()) {
+  if (existing?.lockedUntil && existing.lockedUntil > now) {
     throw new Error("Too many failed OTP attempts. Try again in 15 minutes.");
   }
+
+  const memRate = otpRequestRateMap.get(key);
+  const lastRequestedAt = Math.max(existing?.lastRequestedAt ?? 0, memRate?.lastRequestedAt ?? 0);
+  if (lastRequestedAt && now - lastRequestedAt < OTP_RESEND_COOLDOWN_MS) {
+    const waitSeconds = Math.max(
+      1,
+      Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastRequestedAt)) / 1000),
+    );
+    throw new Error(
+      `Please wait ${waitSeconds} seconds before requesting another verification code.`,
+    );
+  }
+  const windowStartAt =
+    memRate && now - memRate.windowStartAt < OTP_WINDOW_MS
+      ? memRate.windowStartAt
+      : existing?.windowStartAt && now - existing.windowStartAt < OTP_WINDOW_MS
+        ? existing.windowStartAt
+        : now;
+  const prevCount =
+    memRate && now - memRate.windowStartAt < OTP_WINDOW_MS
+      ? memRate.count
+      : existing?.windowStartAt && now - existing.windowStartAt < OTP_WINDOW_MS
+        ? (existing.requestCount ?? 0)
+        : 0;
+  if (prevCount >= OTP_MAX_REQUESTS_PER_WINDOW) {
+    throw new Error("Too many verification code requests for this number. Try again in an hour.");
+  }
+  const nextRequestCount = prevCount + 1;
+  otpRequestRateMap.set(key, { lastRequestedAt: now, windowStartAt, count: nextRequestCount });
 
   const code = String(randomInt(100000, 1000000));
   const salt = randomBytes(16).toString("hex");
@@ -1153,9 +1204,12 @@ export async function requestSmsOtp(input: {
     fullName,
     salt,
     codeHash: hashOtp(code, salt),
-    expiresAt: Date.now() + 10 * 60 * 1000,
+    expiresAt: now + 10 * 60 * 1000,
     attempts: 0,
     lockedUntil: null,
+    lastRequestedAt: now,
+    windowStartAt,
+    requestCount: nextRequestCount,
   });
 
   const mnotify = resolveMnotifyBmsConfig();
@@ -1189,6 +1243,13 @@ export async function requestSmsOtp(input: {
       }
     } catch {
       await deleteChallengeFromStore(key);
+      void recordNotificationDeliveryLog({
+        eventType: "otp_sent",
+        channel: "sms",
+        recipient: normalizedPhone,
+        status: "failed",
+        providerMessage: "mNotify BMS unreachable",
+      });
       throw new Error(
         "Could not reach mNotify BMS SMS service. Check network access and try again.",
       );
@@ -1198,6 +1259,13 @@ export async function requestSmsOtp(input: {
       await deleteChallengeFromStore(key);
       const providerError = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
       console.error(`[Chopify] ${providerError}`);
+      void recordNotificationDeliveryLog({
+        eventType: "otp_sent",
+        channel: "sms",
+        recipient: normalizedPhone,
+        status: "failed",
+        providerMessage: providerError.slice(0, 180),
+      });
       if (attempt.status === 403) {
         throw new Error(
           "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
@@ -1206,12 +1274,28 @@ export async function requestSmsOtp(input: {
       throw new Error(providerError);
     }
 
+    void recordNotificationDeliveryLog({
+      eventType: "otp_sent",
+      channel: "sms",
+      recipient: normalizedPhone,
+      status: "sent",
+      providerMessage: `mNotify BMS OTP (${input.role})`,
+    });
+
     return {
       ok: true,
       phone: normalizedPhone,
       delivery: "notify",
     };
   }
+
+  void recordNotificationDeliveryLog({
+    eventType: "otp_sent",
+    channel: "sms",
+    recipient: normalizedPhone,
+    status: "preview",
+    providerMessage: `OTP preview (${input.role})`,
+  });
 
   return {
     ok: true,
@@ -1618,17 +1702,43 @@ export async function signInWithPassword(input: {
 
 export async function bridgeGoogleAccount(input: {
   role: UserPortalRole;
-  email?: string | undefined;
-  fullName?: string | undefined;
+  accessToken: string;
 }): Promise<AuthSessionPayload> {
-  const cleanEmail = (input.email ?? "").trim().toLowerCase();
-  const cleanName = (input.fullName ?? "").trim();
+  const accessToken = (input.accessToken ?? "").trim();
+  if (!accessToken) {
+    throw new Error("A verified Google OAuth access token is required.");
+  }
 
-  let account = cleanEmail ? await findAccountByRoleAndEmailInStore(input.role, cleanEmail) : null;
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    throw new Error("Google sign-in requires Supabase Auth to be configured on the server.");
+  }
+
+  const { data, error } = await supabase.auth.getUser(accessToken);
+  if (error || !data?.user) {
+    throw new Error("Google sign-in token is invalid or expired. Please sign in again.");
+  }
+
+  const verifiedUser = data.user;
+  const cleanEmail = (verifiedUser.email ?? "").trim().toLowerCase();
+  if (!cleanEmail || !verifiedUser.email_confirmed_at) {
+    throw new Error("Your Google account must have a verified email address.");
+  }
+
+  const rawMetaName =
+    typeof verifiedUser.user_metadata?.["full_name"] === "string"
+      ? verifiedUser.user_metadata["full_name"]
+      : typeof verifiedUser.user_metadata?.["name"] === "string"
+        ? verifiedUser.user_metadata["name"]
+        : "";
+  const cleanName = rawMetaName.trim().slice(0, 120);
+
+  let account = await findAccountByRoleAndEmailInStore(input.role, cleanEmail);
 
   if (!account) {
     account = await saveAccountToStore({
       id: randomUUID(),
+      authUserId: verifiedUser.id,
       role: input.role,
       fullName: cleanName,
       fullNameLocked: Boolean(cleanName),
@@ -1638,6 +1748,12 @@ export async function bridgeGoogleAccount(input: {
       passwordSet: false,
       profileCompleted: false,
       onboardingStatus: "temporary",
+      updatedAt: new Date().toISOString(),
+    });
+  } else if (!account.authUserId) {
+    account = await saveAccountToStore({
+      ...account,
+      authUserId: verifiedUser.id,
       updatedAt: new Date().toISOString(),
     });
   }

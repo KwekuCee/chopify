@@ -197,6 +197,29 @@ describe("Vendor menu item management", () => {
         notes: "",
         deliveryType: "handover_point",
       }),
+    ).rejects.toThrow("Sign in to place an order.");
+
+    const customerPhone = `55${String(Date.now() + 33).slice(-7)}`;
+    const customerOtp = await requestSmsOtp({
+      role: "customer",
+      fullName: "Schedule Test Customer",
+      phone: customerPhone,
+    });
+    const customerSession = await verifySmsOtp({
+      role: "customer",
+      fullName: "Schedule Test Customer",
+      phone: customerPhone,
+      code: customerOtp.previewCode!,
+    });
+
+    await expect(
+      placeConnectedOrderAndNotify(customerSession.token, {
+        vendorId,
+        items: [{ id: dishOffDay.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+      }),
     ).rejects.toThrow("not scheduled for today's");
   });
 

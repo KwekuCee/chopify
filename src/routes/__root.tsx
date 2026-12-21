@@ -14,7 +14,6 @@ import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
-import chopifyLogo from "@/assets/chopify-full-logo.webp";
 import { BRAND_NAME } from "@/lib/catalog";
 
 function NotFoundComponent() {
@@ -89,15 +88,39 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         property: "og:description",
         content: "Local favourites at shop prices, delivered to Parliament House main gate.",
       },
+      { property: "og:site_name", content: BRAND_NAME },
+      { property: "og:url", content: "https://chopify.shop/" },
       { property: "og:type", content: "website" },
-      { property: "og:image", content: chopifyLogo },
+      { property: "og:image", content: "https://chopify.shop/pwa-512x512.png" },
+      { property: "og:image:type", content: "image/png" },
+      { property: "og:image:width", content: "512" },
+      { property: "og:image:height", content: "512" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:image", content: chopifyLogo },
+      { name: "twitter:image", content: "https://chopify.shop/pwa-512x512.png" },
       { name: "theme-color", content: "#9e2a2b" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "default" },
       { name: "apple-mobile-web-app-title", content: BRAND_NAME },
+    ],
+    scripts: [
+      {
+        type: "application/ld+json",
+        children: JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "WebApplication",
+          name: BRAND_NAME,
+          url: "https://chopify.shop/",
+          applicationCategory: "FoodDeliveryApplication",
+          operatingSystem: "Any",
+          description:
+            "Local Ghanaian favourites at walk-in shop prices, pre-ordered by 11:30 AM and delivered to Parliament House main gate.",
+          areaServed: {
+            "@type": "Country",
+            name: "Ghana",
+          },
+        }),
+      },
     ],
     links: [
       {

@@ -240,6 +240,8 @@ export function getCutOffCountdown(now = new Date()): {
 }
 
 export function pageHead(title: string, description: string, image?: string) {
+  const absoluteImage =
+    image && image.startsWith("https://") && !image.endsWith(".webp") ? image : undefined;
   return {
     meta: [
       { title: `${title} | ${BRAND_NAME}` },
@@ -248,10 +250,10 @@ export function pageHead(title: string, description: string, image?: string) {
       { property: "og:description", content: description },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      ...(image
+      ...(absoluteImage
         ? [
-            { property: "og:image", content: image },
-            { name: "twitter:image", content: image },
+            { property: "og:image", content: absoluteImage },
+            { name: "twitter:image", content: absoluteImage },
           ]
         : []),
     ],

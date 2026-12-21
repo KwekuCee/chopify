@@ -31,8 +31,9 @@ const PRIVACY_SECTIONS = [
     bullets: [
       "Account identity & SMS verification: your full name and Ghanaian phone number verified via mNotify BMS one-time passcodes (OTP).",
       "Email notifications: your email address when added for permanent access, password recovery, and Resend transactional welcome and order alerts.",
+      "Web Push device subscriptions: when you enable browser alerts, your device's encrypted push endpoint and public keys are stored so live order progress updates can reach your device even when signed out. Active order tracking alerts stay pinned until the order is marked delivered or cancelled, and you can disable alerts on any device at any time.",
       "Delivery drop details: your selected handover gate or office building, floor, room number, and contact number for dispatch.",
-      "Partner verification: Ghana Card details, liveness verification status, kitchen street location, and Mobile Money payout accounts for vendors and couriers.",
+      "Partner verification: Ghana Card details, liveness verification status, kitchen street location, delivery handover proof photos, and Mobile Money payout accounts for vendors and couriers.",
     ],
   },
   {
@@ -42,7 +43,7 @@ const PRIVACY_SECTIONS = [
     summary: "Operational dispatch, delivery verification, and transparent settlement accounting.",
     bullets: [
       "Coordinating lunch batch preparation before the 11:30 AM cut-off and dispatching runs for the 12:30 PM handover window.",
-      "Sending live order status updates, ready-for-pickup courier alerts, and arrival confirmations via SMS and verified email.",
+      "Sending live order status updates, ready-for-pickup courier alerts, and arrival confirmations via persistent Web Push alerts, SMS, and verified email.",
       "Generating and validating single-use 4-digit handover codes between customer and courier at collection.",
       "Maintaining immutable Courier Credit ledgers, vendor weekly commission statements, and cash-on-delivery settlement audits.",
     ],
@@ -61,12 +62,13 @@ const PRIVACY_SECTIONS = [
   {
     number: "04",
     Icon: Lock,
-    title: "Analytics & cookies",
-    summary: "Strictly functional session storage and privacy-respecting product analytics.",
+    title: "Analytics, storage & retention",
+    summary: "Minimal operational storage with strict retention timelines.",
     bullets: [
       "Essential browser storage keeps your signed-in role session, active basket, and chosen delivery point intact across page loads.",
-      "Lovable visitor analytics records aggregate traffic and operational health metrics with a 90-day retention window.",
-      "Chopify uses zero third-party advertising cookies, behavioural ad pixels, or cross-site tracking brokers.",
+      "Notification delivery logs mask phone numbers and email addresses before storage and keep only delivery status metadata for operational troubleshooting.",
+      "Partner Ghana Card verification records and courier handover proof photos are retained only for active compliance, dispute resolution, and safety audits, then deleted or anonymised within 90 days after account closure unless Ghanaian law requires longer financial retention.",
+      "First-party operational health metrics are retained for up to 90 days. Chopify uses zero third-party advertising cookies, behavioural ad pixels, or cross-site tracking brokers.",
     ],
   },
   {
@@ -76,7 +78,8 @@ const PRIVACY_SECTIONS = [
     summary: "Protected under the Ghana Data Protection Act, 2012 (Act 843).",
     bullets: [
       "Access & portability: download a full JSON copy of your profile, saved orders, and preview orders at any time from My Account.",
-      "Correction & deletion: update inaccurate phone, drop point, or profile records directly, or request account and personal data erasure.",
+      "Correction & deletion: update inaccurate phone, drop point, or profile records directly, or submit an account deletion request in My Account. Coordinator Operations reviews deletion requests within 7 business days and completes eligible personal-data erasure within 30 days.",
+      "Push controls: revoke Web Push notifications immediately from Account, Orders, Vendor, or Courier settings—or through your browser's site permissions.",
       "Support channel: submit any privacy request, correction notice, or compliance question through our Help & Support desk.",
     ],
   },

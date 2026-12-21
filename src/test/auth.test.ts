@@ -384,6 +384,14 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(liveOtp.previewCode).toBeUndefined();
     expect(okFetch).toHaveBeenCalledTimes(1);
 
+    await expect(
+      requestSmsOtp({
+        role: "customer",
+        fullName: "Kofi Ghana",
+        phone: phoneDigits,
+      }),
+    ).rejects.toThrow("before requesting another verification code");
+
     const blockedFetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 403,
@@ -400,8 +408,18 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
       requestSmsOtp({
         role: "customer",
         fullName: "Kofi Ghana",
-        phone: phoneDigits,
+        phone: "249998877",
       }),
     ).rejects.toThrow("Remove IP restrictions on the mNotify API key");
+  });
+
+  it("rejects Google session bridge calls without a verified Supabase access token", async () => {
+    const { bridgeGoogleAccount } = await import("@/lib/auth.server");
+    await expect(
+      bridgeGoogleAccount({
+        role: "customer",
+        accessToken: "",
+      }),
+    ).rejects.toThrow("verified Google OAuth access token is required");
   });
 });
