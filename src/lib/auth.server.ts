@@ -1734,8 +1734,10 @@ export async function bridgeGoogleAccount(input: {
   const cleanName = rawMetaName.trim().slice(0, 120);
 
   let account = await findAccountByRoleAndEmailInStore(input.role, cleanEmail);
+  let isNewAccount = false;
 
   if (!account) {
+    isNewAccount = true;
     account = await saveAccountToStore({
       id: randomUUID(),
       authUserId: verifiedUser.id,
@@ -1756,6 +1758,21 @@ export async function bridgeGoogleAccount(input: {
       authUserId: verifiedUser.id,
       updatedAt: new Date().toISOString(),
     });
+  }
+
+  if (account.email && (isNewAccount || !account.welcomeEmailSentAt)) {
+    try {
+      const welcomeRes = await sendChopifyWelcomeEmail(account);
+      if (welcomeRes.sent) {
+        account = await saveAccountToStore({
+          ...account,
+          welcomeEmailSentAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (welcomeErr) {
+      console.warn("[Chopify] Could not send Google signup welcome email:", welcomeErr);
+    }
   }
 
   const token = signToken({
@@ -1839,6 +1856,46 @@ export function getResendEmailStatus(token?: string | null): {
   };
 }
 
+export function getEmailLogoUrl(): string {
+  return `${resolvePublicAppUrl()}/images/chopify-logo.png`;
+}
+
+export function buildEmailLogoHeaderHtml(subtitle?: string, compact = false): string {
+  const safeLogoUrl = escapeHtml(getEmailLogoUrl());
+  const imgWidth = compact ? 116 : 156;
+  const padding = compact ? "6px 12px" : "9px 18px";
+  return `<div style="display:inline-block;background-color:#ffffff;border-radius:10px;padding:${padding};line-height:0;">
+    <img src="${safeLogoUrl}" alt="Chopify" width="${imgWidth}" style="display:block;width:${imgWidth}px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;" />
+  </div>${
+    subtitle
+      ? `<div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:#ffffff;opacity:0.92;">${escapeHtml(subtitle)}</div>`
+      : ""
+  }`;
+}
+
+export async function resolveCustomerEmailForOrder(input: {
+  accountId?: string | null | undefined;
+  phone?: string | null | undefined;
+}): Promise<string> {
+  const cleanId = input.accountId?.trim() || "";
+  if (cleanId) {
+    const byId = await findAccountByIdInStore(cleanId);
+    if (byId?.email?.trim()) return byId.email.trim().toLowerCase();
+  }
+  const normalized = input.phone ? normalizeGhanaPhone(input.phone) : "";
+  if (normalized) {
+    const all = await listRegisteredAccountsInternal();
+    const match = all.find(
+      (a) =>
+        a.role === "customer" &&
+        Boolean(a.email?.trim()) &&
+        normalizeGhanaPhone(a.phone) === normalized,
+    );
+    if (match?.email?.trim()) return match.email.trim().toLowerCase();
+  }
+  return "";
+}
+
 function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
   subject: string;
   html: string;
@@ -1887,13 +1944,8 @@ function buildChopifyWelcomeEmailHtml(account: StoredAccount): {
         <td align="center">
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #eadfd9;border-radius:16px;overflow:hidden;">
             <tr>
-              <td style="background-color:#9e2a2b;padding:28px 32px;color:#ffffff;">
-                <div style="font-size:26px;font-weight:800;letter-spacing:-0.8px;">
-                  Chop<span style="color:#facc15;">ify</span><span style="color:#facc15;">.</span>
-                </div>
-                <div style="margin-top:6px;font-size:12px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.9;">
-                  Your lunch, sorted · Account ready
-                </div>
+              <td style="background-color:#9e2a2b;padding:26px 32px;color:#ffffff;">
+                ${buildEmailLogoHeaderHtml("Your lunch, sorted · Account ready")}
               </td>
             </tr>
             <tr>
@@ -1997,13 +2049,22 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
 
   const resend = resolveResendConfig();
   if (!resend.apiKey) {
+    const message =
+      "Account saved. Add RESEND_API_KEY to the server environment (for example Vercel) to deliver the Chopify welcome email via Resend.";
+    void recordNotificationDeliveryLog({
+      accountId: account.id,
+      eventType: "welcome_email",
+      channel: "email",
+      recipient: account.email,
+      status: "preview",
+      providerMessage: "RESEND_API_KEY not configured",
+    });
     return {
       attempted: false,
       sent: false,
       channel: "preview",
       to: account.email,
-      message:
-        "Account saved. Add RESEND_API_KEY to the server environment (for example Vercel) to deliver the Chopify welcome email via Resend.",
+      message,
     };
   }
 
@@ -2047,6 +2108,15 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
           .trim()
           .slice(0, 160) ||
         "Resend API rejected the request.";
+      console.error(`[Chopify] Welcome email failed (${response.status}): ${detail}`);
+      void recordNotificationDeliveryLog({
+        accountId: account.id,
+        eventType: "welcome_email",
+        channel: "email",
+        recipient: account.email,
+        status: "failed",
+        providerMessage: `Resend (${response.status}): ${detail}`.slice(0, 200),
+      });
       return {
         attempted: true,
         sent: false,
@@ -2056,6 +2126,15 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       };
     }
 
+    void recordNotificationDeliveryLog({
+      accountId: account.id,
+      eventType: "welcome_email",
+      channel: "email",
+      recipient: account.email,
+      status: "sent",
+      providerMessage: `Sent via Resend${payload?.id ? ` (${payload.id})` : ""}`,
+    });
+
     return {
       attempted: true,
       sent: true,
@@ -2064,7 +2143,16 @@ async function sendChopifyWelcomeEmail(account: StoredAccount): Promise<WelcomeE
       ...(payload?.id ? { emailId: payload.id } : {}),
       message: `Chopify welcome email sent to ${account.email} via Resend.`,
     };
-  } catch {
+  } catch (err) {
+    console.error("[Chopify] Welcome email network error:", err);
+    void recordNotificationDeliveryLog({
+      accountId: account.id,
+      eventType: "welcome_email",
+      channel: "email",
+      recipient: account.email,
+      status: "failed",
+      providerMessage: "Resend API unreachable",
+    });
     return {
       attempted: true,
       sent: false,
@@ -2084,12 +2172,32 @@ export function buildChopifiedDeliveredEmailHtml(input: {
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
   paymentLabel: string;
+  paymentStatusLabel?: string | undefined;
+  deliveredAt?: string | undefined;
+  courierName?: string | null | undefined;
+  proofLabel?: string | undefined;
 }): { subject: string; html: string; text: string } {
   const safeName = escapeHtml(input.customerName || "Lunch Lover");
   const safeOrderNumber = escapeHtml(input.orderNumber);
   const safeVendor = escapeHtml(input.vendorName);
   const safeDropPoint = escapeHtml(input.dropPoint);
   const safePayment = escapeHtml(input.paymentLabel);
+  const safePaymentStatus = escapeHtml(input.paymentStatusLabel || "Paid");
+  const safeCourier = input.courierName ? escapeHtml(input.courierName) : "";
+  const safeProof = input.proofLabel ? escapeHtml(input.proofLabel) : "";
+  const deliveredDate = input.deliveredAt ? new Date(input.deliveredAt) : new Date();
+  const formattedDeliveredAt = Number.isNaN(deliveredDate.getTime())
+    ? new Date().toLocaleString("en-GH", {
+        timeZone: "Africa/Accra",
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : deliveredDate.toLocaleString("en-GH", {
+        timeZone: "Africa/Accra",
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+  const safeDeliveredAt = escapeHtml(`${formattedDeliveredAt} GMT`);
   const ordersUrl = `${resolvePublicAppUrl()}/orders`;
   const safeOrdersUrl = escapeHtml(ordersUrl);
   const grandTotalPesewas = input.foodTotalPesewas + input.deliveryFeePesewas;
@@ -2098,10 +2206,13 @@ export function buildChopifiedDeliveredEmailHtml(input: {
   const itemRowsHtml = input.items
     .map(
       (item) => `<tr>
-        <td style="padding:8px 0;border-bottom:1px solid #f0ded6;color:#1f1614;font-size:13px;">
+        <td style="padding:8px 4px 8px 0;border-bottom:1px solid #f0ded6;color:#1f1614;font-size:13px;">
           <strong>${item.quantity}x</strong> ${escapeHtml(item.name)}
         </td>
-        <td align="right" style="padding:8px 0;border-bottom:1px solid #f0ded6;color:#4f4340;font-size:13px;white-space:nowrap;">
+        <td align="right" style="padding:8px 8px;border-bottom:1px solid #f0ded6;color:#6e615d;font-size:12px;white-space:nowrap;">
+          ${fmt(item.pricePesewas)}
+        </td>
+        <td align="right" style="padding:8px 0;border-bottom:1px solid #f0ded6;color:#1f1614;font-size:13px;font-weight:600;white-space:nowrap;">
           ${fmt(item.pricePesewas * item.quantity)}
         </td>
       </tr>`,
@@ -2109,10 +2220,13 @@ export function buildChopifiedDeliveredEmailHtml(input: {
     .join("");
 
   const itemLinesText = input.items
-    .map((item) => `- ${item.quantity}x ${item.name} (${fmt(item.pricePesewas * item.quantity)})`)
+    .map(
+      (item) =>
+        `- ${item.quantity}x ${item.name} @ ${fmt(item.pricePesewas)} = ${fmt(item.pricePesewas * item.quantity)}`,
+    )
     .join("\n");
 
-  const subject = `You have been Chopified! 🎉 Order ${input.orderNumber} delivered`;
+  const subject = `You have been Chopified! 🎉 Receipt for order ${input.orderNumber}`;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -2128,17 +2242,17 @@ export function buildChopifiedDeliveredEmailHtml(input: {
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #eadfd9;border-radius:16px;overflow:hidden;">
             <tr>
               <td style="background-color:#9e2a2b;padding:30px 32px;color:#ffffff;text-align:center;">
-                <div style="font-size:28px;font-weight:800;letter-spacing:-0.8px;">
-                  Chop<span style="color:#facc15;">ify</span><span style="color:#facc15;">.</span>
-                </div>
-                <div style="margin-top:10px;display:inline-block;background-color:#facc15;color:#1f1614;font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;padding:5px 12px;border-radius:999px;">
-                  Order Delivered · Officially Chopified
+                ${buildEmailLogoHeaderHtml()}
+                <div style="margin-top:14px;">
+                  <span style="display:inline-block;background-color:#facc15;color:#1f1614;font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;padding:5px 12px;border-radius:999px;">
+                    Order Delivered · Official Receipt
+                  </span>
                 </div>
                 <h1 style="margin:14px 0 4px;font-size:24px;line-height:1.25;color:#ffffff;">
                   You have been Chopified!
                 </h1>
                 <p style="margin:0;font-size:13px;opacity:0.92;">
-                  Your meal from ${safeVendor} has landed safely.
+                  Your meal from ${safeVendor} has been delivered safely.
                 </p>
               </td>
             </tr>
@@ -2148,34 +2262,49 @@ export function buildChopifiedDeliveredEmailHtml(input: {
                   Hi <strong>${safeName}</strong>,
                 </p>
                 <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4f4340;">
-                  Congratulations — your lunch break just leveled up! Thank you for purchasing with Chopify and trusting our kitchens and couriers to get hot, fresh food straight to you. We hope every single bite hits the spot.
+                  Congratulations — your lunch break just leveled up! Thank you for eating with Chopify and trusting our partner kitchens and couriers. Below is your completed order receipt for your records.
                 </p>
 
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#fdf6f2;border:1px solid #f0ded6;border-radius:12px;margin:20px 0;">
                   <tr>
-                    <td style="padding:18px 20px;">
-                      <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9e2a2b;margin-bottom:10px;">
-                        Order Receipt · ${safeOrderNumber}
-                      </div>
+                    <td style="padding:20px;">
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:12px;border-bottom:1px solid #eadfd9;padding-bottom:10px;">
+                        <tr>
+                          <td style="font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#9e2a2b;">
+                            Completed Order Receipt
+                          </td>
+                          <td align="right" style="font-size:12px;font-weight:700;color:#1f1614;">
+                            ${safeOrderNumber}
+                          </td>
+                        </tr>
+                      </table>
                       <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                        <tr>
+                          <td style="padding:0 0 6px;font-size:10px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#6e615d;border-bottom:1px solid #eadfd9;">Item</td>
+                          <td align="right" style="padding:0 8px 6px;font-size:10px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#6e615d;border-bottom:1px solid #eadfd9;">Unit</td>
+                          <td align="right" style="padding:0 0 6px;font-size:10px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#6e615d;border-bottom:1px solid #eadfd9;">Amount</td>
+                        </tr>
                         ${itemRowsHtml}
                         <tr>
-                          <td style="padding:10px 0 4px;font-size:13px;color:#6e615d;">Food subtotal</td>
+                          <td colspan="2" style="padding:10px 0 4px;font-size:13px;color:#6e615d;">Food subtotal</td>
                           <td align="right" style="padding:10px 0 4px;font-size:13px;color:#1f1614;">${fmt(input.foodTotalPesewas)}</td>
                         </tr>
                         <tr>
-                          <td style="padding:4px 0;font-size:13px;color:#6e615d;">Delivery fee</td>
+                          <td colspan="2" style="padding:4px 0;font-size:13px;color:#6e615d;">Delivery fee</td>
                           <td align="right" style="padding:4px 0;font-size:13px;color:#1f1614;">${fmt(input.deliveryFeePesewas)}</td>
                         </tr>
                         <tr>
-                          <td style="padding:10px 0 0;border-top:2px solid #9e2a2b;font-size:14px;font-weight:800;color:#1f1614;">Total</td>
-                          <td align="right" style="padding:10px 0 0;border-top:2px solid #9e2a2b;font-size:14px;font-weight:800;color:#9e2a2b;">${fmt(grandTotalPesewas)}</td>
+                          <td colspan="2" style="padding:10px 0 0;border-top:2px solid #9e2a2b;font-size:15px;font-weight:800;color:#1f1614;">Total</td>
+                          <td align="right" style="padding:10px 0 0;border-top:2px solid #9e2a2b;font-size:15px;font-weight:800;color:#9e2a2b;">${fmt(grandTotalPesewas)}</td>
                         </tr>
                       </table>
-                      <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f0ded6;font-size:12px;color:#6e615d;line-height:1.5;">
+                      <div style="margin-top:14px;padding-top:12px;border-top:1px dashed #d8c7be;font-size:12px;color:#4f4340;line-height:1.65;">
                         <strong>Kitchen:</strong> ${safeVendor}<br />
                         <strong>Delivered to:</strong> ${safeDropPoint}<br />
-                        <strong>Payment:</strong> ${safePayment}
+                        <strong>Delivered at:</strong> ${safeDeliveredAt}<br />
+                        ${safeCourier ? `<strong>Courier:</strong> ${safeCourier}<br />` : ""}
+                        ${safeProof ? `<strong>Verification:</strong> ${safeProof}<br />` : ""}
+                        <strong>Payment method:</strong> ${safePayment} (${safePaymentStatus})
                       </div>
                     </td>
                   </tr>
@@ -2212,15 +2341,19 @@ export function buildChopifiedDeliveredEmailHtml(input: {
   const text = [
     `You have been Chopified, ${input.customerName || "Lunch Lover"}!`,
     "",
-    `Your order ${input.orderNumber} from ${input.vendorName} has been delivered to ${input.dropPoint}.`,
-    "Thank you for purchasing with Chopify — we hope every bite hits the spot!",
+    `OFFICIAL RECEIPT — Order ${input.orderNumber}`,
+    `Kitchen: ${input.vendorName}`,
+    `Delivered to: ${input.dropPoint}`,
+    `Delivered at: ${formattedDeliveredAt} GMT`,
+    ...(input.courierName ? [`Courier: ${input.courierName}`] : []),
+    ...(input.proofLabel ? [`Verification: ${input.proofLabel}`] : []),
     "",
-    "Order summary:",
+    "Items:",
     itemLinesText,
     `Food subtotal: ${fmt(input.foodTotalPesewas)}`,
     `Delivery fee: ${fmt(input.deliveryFeePesewas)}`,
     `Total: ${fmt(grandTotalPesewas)}`,
-    `Payment: ${input.paymentLabel}`,
+    `Payment: ${input.paymentLabel} (${input.paymentStatusLabel || "Paid"})`,
     "",
     `Rate your meal and order again: ${ordersUrl}`,
     "",
@@ -2240,6 +2373,10 @@ export async function sendChopifiedDeliveredEmail(input: {
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
   paymentLabel: string;
+  paymentStatusLabel?: string | undefined;
+  deliveredAt?: string | undefined;
+  courierName?: string | null | undefined;
+  proofLabel?: string | undefined;
 }): Promise<{
   sent: boolean;
   channel: "resend" | "preview" | "skipped";

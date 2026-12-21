@@ -422,4 +422,55 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
       }),
     ).rejects.toThrow("verified Google OAuth access token is required");
   });
+
+  it("renders the real Chopify PNG logo in email headers and full receipt details in Chopified emails", async () => {
+    const { buildEmailLogoHeaderHtml, buildChopifiedDeliveredEmailHtml } =
+      await import("@/lib/auth.server");
+
+    const headerHtml = buildEmailLogoHeaderHtml("Your lunch, sorted");
+    expect(headerHtml).toContain("https://chopify.shop/images/chopify-logo.png");
+    expect(headerHtml).toContain('alt="Chopify"');
+    expect(headerHtml).not.toContain("Chop<span");
+
+    const delivered = buildChopifiedDeliveredEmailHtml({
+      customerName: "Ama Mensah",
+      orderNumber: "CP-2026-0042",
+      vendorName: "Auntie Efua Kitchen",
+      dropPoint: "East Legon Hub",
+      items: [
+        { name: "Jollof & Grilled Chicken", quantity: 2, pricePesewas: 4500 },
+        { name: "Sobolo Bottle", quantity: 1, pricePesewas: 1500 },
+      ],
+      foodTotalPesewas: 10500,
+      deliveryFeePesewas: 1000,
+      paymentLabel: "Pay on Delivery",
+      paymentStatusLabel: "Paid (Cash confirmed)",
+      deliveredAt: "2026-12-21T12:15:00.000Z",
+      courierName: "Yaw Boateng",
+      proofLabel: "Handover PIN verified",
+    });
+
+    expect(delivered.subject).toContain("CP-2026-0042");
+    expect(delivered.html).toContain("https://chopify.shop/images/chopify-logo.png");
+    expect(delivered.html).toContain('alt="Chopify"');
+    expect(delivered.html).not.toContain("Chop<span");
+    expect(delivered.html).toContain("Completed Order Receipt");
+    expect(delivered.html).toContain("GH¢45.00");
+    expect(delivered.html).toContain("GH¢90.00");
+    expect(delivered.html).toContain("GH¢105.00");
+    expect(delivered.html).toContain("GH¢10.00");
+    expect(delivered.html).toContain("GH¢115.00");
+    expect(delivered.html).toContain("Paid (Cash confirmed)");
+    expect(delivered.html).toContain("Yaw Boateng");
+    expect(delivered.html).toContain("Handover PIN verified");
+    expect(delivered.html).toContain("GMT");
+
+    expect(delivered.text).toContain("CP-2026-0042");
+    expect(delivered.text).toContain("GH¢105.00");
+    expect(delivered.text).toContain("GH¢10.00");
+    expect(delivered.text).toContain("GH¢115.00");
+    expect(delivered.text).toContain("Paid (Cash confirmed)");
+    expect(delivered.text).toContain("Yaw Boateng");
+    expect(delivered.text).toContain("Handover PIN verified");
+  });
 });

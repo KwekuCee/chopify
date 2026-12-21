@@ -1,7 +1,12 @@
 import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { getAccountFromToken, sendTransactionalEmail, verifySessionToken } from "./auth.server";
+import {
+  buildEmailLogoHeaderHtml,
+  getAccountFromToken,
+  sendTransactionalEmail,
+  verifySessionToken,
+} from "./auth.server";
 import type { SupportTicketCategory, SupportTicketRecord, SupportTicketStatus } from "./ops-types";
 import type { Database } from "@/integrations/supabase/types";
 import { getSupabaseAdminClient, isSupabaseMissingTableError } from "./supabase-admin.server";
@@ -174,10 +179,7 @@ function buildSupportEmailContent(ticket: SupportTicketRecord): {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;">
       <tr>
         <td style="background:#9e2a2b;padding:22px 26px;color:#ffffff;">
-          <div style="font-size:20px;font-weight:800;">Chop<span style="color:#facc15;">ify</span> Support Desk</div>
-          <div style="margin-top:4px;font-size:12px;letter-spacing:1px;text-transform:uppercase;opacity:0.9;">
-            Ticket ${safeTicket} · Routed to ${safeInbox}
-          </div>
+          ${buildEmailLogoHeaderHtml(`Support Desk · Ticket ${ticket.ticketNumber} · ${ticket.targetInbox}`, true)}
         </td>
       </tr>
       <tr>

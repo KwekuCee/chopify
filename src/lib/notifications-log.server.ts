@@ -5,6 +5,7 @@ import { getSupabaseAdminClient, isSupabaseMissingTableError } from "./supabase-
 
 export type NotificationEventType =
   | "otp_sent"
+  | "welcome_email"
   | "order_cooking"
   | "order_ready"
   | "order_picked_up"

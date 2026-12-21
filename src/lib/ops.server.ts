@@ -6,11 +6,13 @@ import { supabase as publicSupabase } from "@/lib/supabase-client";
 import type { Database, Json } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
+  buildEmailLogoHeaderHtml,
   deidentifyAccountInStore,
   getAccountFromToken,
   getNotifyConfigStatus,
   listRegisteredAccountsInternal,
   normalizeGhanaPhone,
+  resolveCustomerEmailForOrder,
   resolvePublicAppUrl,
   sanitizeCourierPhotoUrl,
   sendChopifiedDeliveredEmail,
@@ -2646,20 +2648,25 @@ export async function notifyAdminOfPendingCourier(account: AccountProfile): Prom
       to: adminEmail,
       subject: `Chopify Admin Action: Verify new courier ${name} (${phone})`,
       html: `
-        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5ddd6;border-radius:12px;">
-          <h2 style="margin:0 0 12px;color:#9e2a2b;">New Courier Registration Pending Verification</h2>
-          <p style="font-size:14px;color:#333;">A rider has registered for Chopify dispatch and requires an in-person or live-video identity check before receiving delivery orders:</p>
-          <ul style="font-size:14px;line-height:1.7;color:#222;">
-            <li><strong>Name:</strong> ${escapeTicketHtml(name)}</li>
-            <li><strong>Phone:</strong> ${escapeTicketHtml(phone)}</li>
-            <li><strong>Email:</strong> ${escapeTicketHtml(account.email || "Not set")}</li>
-            <li><strong>Ghana Card ID:</strong> Available in the secure courier application record</li>
-            <li><strong>Manual identity check:</strong> ${escapeTicketHtml(livenessLabel)}</li>
-            <li><strong>Vehicle &amp; Plate:</strong> ${escapeTicketHtml(vehicle)}</li>
-            <li><strong>Preferred Zone:</strong> ${escapeTicketHtml(zone)}</li>
-            <li><strong>Guarantor:</strong> ${escapeTicketHtml(guarantor)}</li>
-          </ul>
-          <p style="font-size:13px;color:#555;">Arrange a live identity check, inspect the applicant's physical Ghana Card, record the outcome in <strong>/admin &rarr; Approvals &amp; incidents</strong>, confirm their refundable Courier Credit, and start their ${db.settings.courierProbationDropsLimit}-run probation.</p>
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;">
+          <div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">
+            ${buildEmailLogoHeaderHtml("Admin Action · Courier Verification", true)}
+          </div>
+          <div style="padding:24px;">
+            <h2 style="margin:0 0 12px;color:#9e2a2b;font-size:18px;">New Courier Registration Pending Verification</h2>
+            <p style="font-size:14px;color:#333;">A rider has registered for Chopify dispatch and requires an in-person or live-video identity check before receiving delivery orders:</p>
+            <ul style="font-size:14px;line-height:1.7;color:#222;">
+              <li><strong>Name:</strong> ${escapeTicketHtml(name)}</li>
+              <li><strong>Phone:</strong> ${escapeTicketHtml(phone)}</li>
+              <li><strong>Email:</strong> ${escapeTicketHtml(account.email || "Not set")}</li>
+              <li><strong>Ghana Card ID:</strong> Available in the secure courier application record</li>
+              <li><strong>Manual identity check:</strong> ${escapeTicketHtml(livenessLabel)}</li>
+              <li><strong>Vehicle &amp; Plate:</strong> ${escapeTicketHtml(vehicle)}</li>
+              <li><strong>Preferred Zone:</strong> ${escapeTicketHtml(zone)}</li>
+              <li><strong>Guarantor:</strong> ${escapeTicketHtml(guarantor)}</li>
+            </ul>
+            <p style="font-size:13px;color:#555;">Arrange a live identity check, inspect the applicant's physical Ghana Card, record the outcome in <strong>/admin &rarr; Approvals &amp; incidents</strong>, confirm their refundable Courier Credit, and start their ${db.settings.courierProbationDropsLimit}-run probation.</p>
+          </div>
         </div>
       `,
       text: [
@@ -3167,10 +3174,14 @@ async function notifyCustomerOrderStatus(
   status: "preparing" | "ready" | "picked_up" | "at_gate" | "delivered",
 ): Promise<boolean> {
   const targetPhone = order.deliveryContactPhone || order.customerPhone;
-  const customerAccount = order.customerAccountId
-    ? accounts.find((a) => a.id === order.customerAccountId)
-    : undefined;
-  const customerEmail = customerAccount?.email?.trim() || "";
+  const customerAccount = findCustomerAccountForOrder(order, accounts);
+  let customerEmail = customerAccount?.email?.trim().toLowerCase() || "";
+  if (!customerEmail && status === "delivered") {
+    customerEmail = await resolveCustomerEmailForOrder({
+      accountId: order.customerAccountId,
+      phone: order.deliveryContactPhone || order.customerPhone,
+    });
+  }
 
   const stageTitle =
     status === "preparing"
@@ -3269,51 +3280,90 @@ async function notifyCustomerOrderStatus(
     });
   }
 
-  // Send the "You have been Chopified!" congratulatory delivery email via Resend
-  if (status === "delivered" && !order.chopifiedEmailSentAt && customerEmail) {
-    const paymentLabel =
-      order.paymentProvider === "korapay"
-        ? "KoraPay (food paid online)"
-        : order.paymentMode === "momo"
-          ? "Mobile Money"
-          : "Cash on delivery";
-    const emailRes = await sendChopifiedDeliveredEmail({
-      to: customerEmail,
-      customerName: order.customerName,
-      orderNumber: order.orderNumber,
-      vendorName: order.vendorName,
-      dropPoint: order.dropPoint,
-      items: order.items.map((item) => ({
-        name: item.name,
-        quantity: item.quantity,
-        pricePesewas: item.price_pesewas,
-      })),
-      foodTotalPesewas: order.foodTotalPesewas,
-      deliveryFeePesewas: order.deliveryFeePesewas,
-      paymentLabel,
-    });
-    if (emailRes.sent) {
-      order.chopifiedEmailSentAt = new Date().toISOString();
+  // Send the "You have been Chopified!" congratulatory delivery email & receipt via Resend
+  if (status === "delivered" && !order.chopifiedEmailSentAt) {
+    if (!customerEmail) {
+      console.warn(
+        `[Chopify] Skipped Chopified receipt email for ${order.orderNumber}: no customer email found.`,
+      );
+      void recordNotificationDeliveryLog({
+        accountId: order.customerAccountId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "chopified_email",
+        channel: "email",
+        recipient: targetPhone || order.customerName,
+        status: "failed",
+        providerMessage: "No registered email address found on customer account.",
+      });
+      appendAudit(
+        db,
+        "System (Email)",
+        order.orderNumber,
+        "Chopified delivery email skipped",
+        "No registered email address found on customer account.",
+      );
+    } else {
+      const paymentLabel =
+        order.paymentProvider === "korapay"
+          ? "KoraPay (food paid online)"
+          : order.paymentMode === "momo"
+            ? "Mobile Money"
+            : "Cash on delivery";
+      const paymentStatusLabel =
+        order.paymentMode === "cash"
+          ? "Paid on delivery"
+          : order.momoConfirmed
+            ? "Paid"
+            : "Pending verification";
+      const proofLabel =
+        order.deliveryProofMethod === "pin"
+          ? "4-digit handover PIN verified"
+          : order.deliveryProofMethod === "photo"
+            ? "Delivery photo verified"
+            : "Completed by Operations";
+      const emailRes = await sendChopifiedDeliveredEmail({
+        to: customerEmail,
+        customerName: order.customerName,
+        orderNumber: order.orderNumber,
+        vendorName: order.vendorName,
+        dropPoint: order.dropPoint,
+        items: order.items.map((item) => ({
+          name: item.name,
+          quantity: item.quantity,
+          pricePesewas: item.price_pesewas,
+        })),
+        foodTotalPesewas: order.foodTotalPesewas,
+        deliveryFeePesewas: order.deliveryFeePesewas,
+        paymentLabel,
+        paymentStatusLabel,
+        deliveredAt: order.deliveredAt ?? new Date().toISOString(),
+        courierName: order.assignedCourierName,
+        proofLabel,
+      });
+      if (emailRes.sent) {
+        order.chopifiedEmailSentAt = new Date().toISOString();
+      }
+      void recordNotificationDeliveryLog({
+        accountId: order.customerAccountId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "chopified_email",
+        channel: "email",
+        recipient: customerEmail,
+        status: emailRes.sent ? "sent" : emailRes.channel === "preview" ? "preview" : "failed",
+        providerMessage: emailRes.message,
+      });
+      appendAudit(
+        db,
+        "System (Email)",
+        order.orderNumber,
+        "Chopified delivery email",
+        emailRes.sent
+          ? `Sent receipt to ${customerEmail} via Resend.`
+          : `Not sent (${emailRes.channel}): ${emailRes.message}`,
+      );
     }
-    void recordNotificationDeliveryLog({
-      accountId: order.customerAccountId,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      eventType: "chopified_email",
-      channel: "email",
-      recipient: customerEmail,
-      status: emailRes.sent ? "sent" : emailRes.channel === "preview" ? "preview" : "failed",
-      providerMessage: emailRes.message,
-    });
-    appendAudit(
-      db,
-      "System (Email)",
-      order.orderNumber,
-      "Chopified delivery email",
-      emailRes.sent
-        ? `Sent to ${customerEmail} via Resend.`
-        : `Not sent (${emailRes.channel}): ${emailRes.message}`,
-    );
   }
 
   return notified;
@@ -3464,6 +3514,7 @@ async function completeDeliveredOrderForCourier(
     }
   }
 
+  const beforeEmailSentAt = order.chopifiedEmailSentAt;
   if (!wasDelivered) {
     try {
       await notifyCustomerOrderStatus(db, accounts, order, "delivered");
@@ -3481,6 +3532,9 @@ async function completeDeliveredOrderForCourier(
   );
   if (!supabaseHandledOrderUpdate) {
     await updateLiveOrder(order, previousUpdatedAt);
+  } else if (!beforeEmailSentAt && order.chopifiedEmailSentAt) {
+    // Persist chopifiedEmailSentAt set after the Supabase delivery RPC completed.
+    await updateLiveOrder(order, order.updatedAt ?? completedAt);
   }
   writeOpsDb(db);
   return serviceChargeRecorded;
@@ -5061,7 +5115,7 @@ export async function updatePartnerManagement(
           await sendTransactionalEmail({
             to: courierAcc.email,
             subject: "Chopify Courier Account Approved — Verification Complete",
-            html: `<p>Hello ${escapeTicketHtml(courierAcc.fullName || "Courier")},</p><p>Your Chopify courier account has passed verification and is now <strong>Active</strong>.${escapeTicketHtml(bondSuffix)}</p>`,
+            html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("Courier Account Approved", true)}</div><div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;"><p>Hello ${escapeTicketHtml(courierAcc.fullName || "Courier")},</p><p>Your Chopify courier account has passed verification and is now <strong>Active</strong>.${escapeTicketHtml(bondSuffix)}</p></div></div>`,
             text: `Hello ${courierAcc.fullName || "Courier"}, your Chopify courier account is verified and Active.${bondSuffix}`,
           });
         }
@@ -6299,8 +6353,11 @@ export async function sendVendorA6TicketEmail(
 <html lang="en">
   <body style="margin:0;padding:16px;background:#faf7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f1614;">
     <div style="max-width:410px;margin:0 auto;background:#ffffff;border:1px solid #d6cfc9;border-radius:10px;padding:16px;">
-      <div style="border-bottom:2px solid #9e2a2b;padding-bottom:8px;margin-bottom:10px;">
-        <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#9e2a2b;text-transform:uppercase;">Chopify · A6 Lunch Ticket</div>
+      <div style="border-bottom:2px solid #9e2a2b;padding-bottom:10px;margin-bottom:10px;">
+        <div style="margin-bottom:6px;">
+          <img src="${escapeTicketHtml(`${resolvePublicAppUrl()}/images/chopify-logo.png`)}" alt="Chopify" width="110" style="display:block;width:110px;max-width:100%;height:auto;border:0;" />
+        </div>
+        <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#9e2a2b;text-transform:uppercase;">A6 Lunch Ticket</div>
         <div style="font-size:17px;font-weight:800;margin-top:2px;">${escapeTicketHtml(kitchenName)}</div>
         <div style="font-size:11px;color:#5f5552;">Handover ${escapeTicketHtml(SLOT_HANDOVER_LABEL)} · Cut-off ${escapeTicketHtml(SLOT_CUTOFF_LABEL)}</div>
       </div>
@@ -6494,7 +6551,7 @@ export async function submitCourierBondDeposit(
       await sendTransactionalEmail({
         to: adminEmail,
         subject: `Chopify Bond Review: ${caller.account.fullName} submitted GH¢${(amountPesewas / 100).toFixed(2)}`,
-        html: `<p>Courier <strong>${escapeTicketHtml(caller.account.fullName)}</strong> (${escapeTicketHtml(caller.account.phone)}) submitted a refundable Security Bond MoMo deposit reference: <strong>${escapeTicketHtml(reference)}</strong> for <strong>GH¢${(amountPesewas / 100).toFixed(2)}</strong>.</p><p>Verify MoMo receipt and confirm in <strong>/admin &rarr; Approvals / Couriers</strong>.</p>`,
+        html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("Security Bond Review", true)}</div><div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;"><p>Courier <strong>${escapeTicketHtml(caller.account.fullName)}</strong> (${escapeTicketHtml(caller.account.phone)}) submitted a refundable Security Bond MoMo deposit reference: <strong>${escapeTicketHtml(reference)}</strong> for <strong>GH¢${(amountPesewas / 100).toFixed(2)}</strong>.</p><p>Verify MoMo receipt and confirm in <strong>/admin &rarr; Approvals / Couriers</strong>.</p></div></div>`,
         text: `Courier ${caller.account.fullName} (${caller.account.phone}) submitted Security Bond ref ${reference} for GH¢${(amountPesewas / 100).toFixed(2)}. Confirm in /admin.`,
       });
     } catch {
@@ -7060,11 +7117,15 @@ export async function requestAccountDeletion(
       to: ["chopifygh@gmail.com", "support@chopify.shop"],
       subject,
       html: `
-        <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:20px;border:1px solid #eadfd9;border-radius:12px;">
-          <h2 style="color:#9e2a2b;margin-top:0;">Account Deletion Request Submitted</h2>
-          <p>A user has requested permanent deletion and de-identification of their Chopify account:</p>
-          <ul>
-            <li><strong>Account ID:</strong> ${escapeTicketHtml(requestRecord.accountId)}</li>
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;">
+          <div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">
+            ${buildEmailLogoHeaderHtml("Account Deletion Request", true)}
+          </div>
+          <div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;">
+            <h2 style="color:#9e2a2b;margin-top:0;font-size:18px;">Account Deletion Request Submitted</h2>
+            <p>A user has requested permanent deletion and de-identification of their Chopify account:</p>
+            <ul>
+              <li><strong>Account ID:</strong> ${escapeTicketHtml(requestRecord.accountId)}</li>
             <li><strong>Role:</strong> ${escapeTicketHtml(role.toUpperCase())}</li>
             <li><strong>Name:</strong> ${safeName}</li>
             <li><strong>Phone:</strong> ${safePhone}</li>
@@ -7077,6 +7138,7 @@ export async function requestAccountDeletion(
               Review in Admin Console
             </a>
           </p>
+          </div>
         </div>
       `,
       text: `Account Deletion Requested\nAccount ID: ${requestRecord.accountId}\nRole: ${role}\nName: ${requestRecord.userFullName}\nPhone: ${requestRecord.userPhone || "Not provided"}\nEmail: ${requestRecord.userEmail || "Not provided"}\nReason: ${requestRecord.reason}\nReview link: ${adminReviewUrl}`,
