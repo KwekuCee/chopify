@@ -872,10 +872,6 @@ export function CourierPortal() {
         </div>
       </DashboardHero>
 
-      <div className="mb-4">
-        <WebPushCard isAuthenticated roleLabel="ready-for-delivery dispatch alerts" compact />
-      </div>
-
       {needsOnboarding && (
         <div className="preview-alert">
           <strong>
@@ -1033,6 +1029,13 @@ export function CourierPortal() {
                 )}
               </div>
             </div>
+          </div>
+
+          <div className="mb-5">
+            <WebPushCard
+              isAuthenticated={Boolean(account)}
+              roleLabel="ready-for-delivery dispatch alerts"
+            />
           </div>
 
           <IdentityFields
