@@ -21,6 +21,7 @@ import { money } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
+import { clearOrderTrackingNotifications } from "@/hooks/use-web-push";
 import {
   beginCustomerOrderKorapayFn,
   cancelCustomerConnectedOrderFn,
@@ -222,6 +223,16 @@ function Orders() {
     (o) => !["delivered", "cancelled", "locked"].includes(o.status),
   ).length;
   const deliveredCount = mergedOrders.filter((o) => o.status === "delivered").length;
+  const completedOrderNumbersKey = mergedOrders
+    .filter((o) => o.status === "delivered" || o.status === "cancelled")
+    .map((o) => o.orderNumber)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!completedOrderNumbersKey) return;
+    void clearOrderTrackingNotifications(completedOrderNumbersKey.split(","));
+  }, [completedOrderNumbersKey]);
 
   const visibleOrders = mergedOrders.filter((o) => {
     const matchesStatus =

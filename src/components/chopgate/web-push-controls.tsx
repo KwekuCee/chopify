@@ -98,9 +98,9 @@ export function WebPushCard({
       return "Notifications are blocked in browser settings. Re-enable them for Chopify to receive instant alerts.";
     }
     if (push.subscribed) {
-      return `Active on this device${push.deviceCount > 1 ? ` (${push.deviceCount} devices linked)` : ""}. You'll get instant ${roleLabel} even when this tab is closed.`;
+      return `Active on this device${push.deviceCount > 1 ? ` (${push.deviceCount} devices linked)` : ""}. Your ${roleLabel} stay linked even when signed out or closed — updating in one pinned notification until delivered.`;
     }
-    return `Get free, instant ${roleLabel} right on your phone or desktop alongside SMS and email.`;
+    return `Get free ${roleLabel} in one live notification that updates from placed to delivery and clears when delivered — even when signed out or closed.`;
   })();
 
   return (

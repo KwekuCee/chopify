@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { urlBase64ToUint8Array } from "@/lib/web-push";
+import { getOrderTrackingTag, urlBase64ToUint8Array } from "@/lib/web-push";
 import {
   getMyWebPushStatusFn,
   getWebPushConfigFn,
@@ -19,6 +19,88 @@ export type WebPushClientState = {
   isStandalone: boolean;
   error: string | null;
 };
+
+/**
+ * Re-binds an already-granted browser push subscription to the current signed-in
+ * account without prompting. Because subscriptions are never removed on sign-out,
+ * the device keeps receiving live order tracking alerts even when logged out or
+ * the tab is closed; signing in as a different account cleanly re-binds it.
+ */
+export async function syncExistingWebPushSubscription(): Promise<boolean> {
+  if (
+    typeof window === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted"
+  ) {
+    return false;
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const cfg = await getWebPushConfigFn();
+      const envFallback = (import.meta.env["VITE_VAPID_PUBLIC_KEY"] as string | undefined) || "";
+      const resolvedKey = cfg.publicKey || envFallback;
+      if (!cfg.configured || !resolvedKey) return false;
+      const applicationServerKey = urlBase64ToUint8Array(resolvedKey);
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey.buffer.slice(
+          applicationServerKey.byteOffset,
+          applicationServerKey.byteOffset + applicationServerKey.byteLength,
+        ) as ArrayBuffer,
+      });
+    }
+    const json = subscription.toJSON();
+    const p256dh = json.keys?.["p256dh"] ?? "";
+    const auth = json.keys?.["auth"] ?? "";
+    if (!p256dh || !auth) return false;
+    const res = await subscribeWebPushFn({
+      data: {
+        endpoint: subscription.endpoint,
+        keys: { p256dh, auth },
+        userAgent: navigator.userAgent.slice(0, 200),
+      },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Closes any lingering persistent tracking notifications on this device for
+ * orders that have already been delivered or cancelled.
+ */
+export async function clearOrderTrackingNotifications(orderNumbers: string[]): Promise<void> {
+  if (
+    typeof window === "undefined" ||
+    orderNumbers.length === 0 ||
+    !("serviceWorker" in navigator)
+  ) {
+    return;
+  }
+  try {
+    const registration = await navigator.serviceWorker.getRegistration("/sw.js");
+    if (!registration) return;
+    for (const orderNumber of orderNumbers) {
+      const tag = getOrderTrackingTag(orderNumber);
+      if (registration.getNotifications) {
+        const open = await registration.getNotifications({ tag });
+        for (const notification of open) {
+          notification.close();
+        }
+      }
+      registration.active?.postMessage({ type: "CLEAR_ORDER_NOTIFICATION", tag });
+    }
+  } catch {
+    // Ignore cleanup errors on unsupported browsers.
+  }
+}
 
 export function useWebPush(isAuthenticated: boolean) {
   const [state, setState] = useState<WebPushClientState>({
@@ -69,6 +151,18 @@ export function useWebPush(isAuthenticated: boolean) {
       let deviceCount = 0;
       let serverSubscribed = false;
       if (isAuthenticated) {
+        // If browser permission was already granted on this device, keep it synced automatically.
+        if (supported && Notification.permission === "granted" && cfg.configured && resolvedKey) {
+          const synced = await syncExistingWebPushSubscription();
+          if (synced) {
+            const reg = await navigator.serviceWorker.getRegistration("/sw.js");
+            const existing = await reg?.pushManager?.getSubscription();
+            if (existing) {
+              endpoint = existing.endpoint;
+              hasBrowserSub = true;
+            }
+          }
+        }
         const status = await getMyWebPushStatusFn({
           data: endpoint ? { endpoint } : undefined,
         });
@@ -172,7 +266,8 @@ export function useWebPush(isAuthenticated: boolean) {
       await refresh();
       return {
         ok: true,
-        message: "Push notifications enabled on this device.",
+        message:
+          "Live tracking alerts enabled! They'll stay pinned until delivered — even if you close Chopify or sign out.",
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not enable Web Push on this device.";

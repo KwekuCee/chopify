@@ -1,4 +1,4 @@
-/* Chopify Web Push Service Worker — handles push alerts and safe notification navigation. */
+/* Chopify Web Push Service Worker — persistent order tracking & safe navigation. */
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -18,6 +18,36 @@ function sanitizeNotificationUrl(rawUrl) {
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return "/orders";
+  }
+}
+
+function sanitizeActions(rawActions) {
+  if (!Array.isArray(rawActions)) return [];
+  return rawActions
+    .filter(
+      (item) =>
+        item &&
+        typeof item.action === "string" &&
+        typeof item.title === "string" &&
+        item.action.trim() &&
+        item.title.trim(),
+    )
+    .slice(0, 2)
+    .map((item) => ({
+      action: item.action.trim().slice(0, 32),
+      title: item.title.trim().slice(0, 40),
+    }));
+}
+
+async function closeNotificationsByTag(tag) {
+  if (!self.registration.getNotifications) return;
+  try {
+    const existing = await self.registration.getNotifications({ tag });
+    for (const notification of existing) {
+      notification.close();
+    }
+  } catch {
+    // Ignore cleanup errors on browsers with partial notification API support.
   }
 }
 
@@ -44,22 +74,54 @@ self.addEventListener("push", (event) => {
     typeof payload.tag === "string" && payload.tag.trim()
       ? payload.tag.trim().slice(0, 80)
       : "chopify-alert";
+  const clearOnClose = Boolean(payload.clearOnClose);
+  const requireInteraction = clearOnClose ? false : Boolean(payload.requireInteraction);
+  const renotify = payload.renotify !== false;
+  const actions = sanitizeActions(payload.actions);
+  const autoCloseMs =
+    typeof payload.autoCloseMs === "number" && Number.isFinite(payload.autoCloseMs)
+      ? Math.max(3000, Math.min(25000, Math.round(payload.autoCloseMs)))
+      : 12000;
 
   const options = {
     body,
     icon: "/pwa-192x192.png",
     badge: "/pwa-192x192.png",
     tag,
-    renotify: true,
+    renotify,
+    requireInteraction,
     vibrate: [180, 80, 180],
-    data: { url: targetUrl },
+    data: { url: targetUrl, clearOnClose },
+    ...(actions.length > 0 ? { actions } : {}),
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    (async () => {
+      if (clearOnClose) {
+        await closeNotificationsByTag(tag);
+      }
+      await self.registration.showNotification(title, options);
+      if (clearOnClose) {
+        await new Promise((resolve) => setTimeout(resolve, autoCloseMs));
+        await closeNotificationsByTag(tag);
+      }
+    })(),
+  );
+});
+
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object") return;
+  if (data.type === "CLEAR_ORDER_NOTIFICATION" && typeof data.tag === "string" && data.tag.trim()) {
+    event.waitUntil(closeNotificationsByTag(data.tag.trim().slice(0, 80)));
+  }
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  if (event.action === "dismiss") {
+    return;
+  }
   const targetUrl = sanitizeNotificationUrl(event.notification.data?.url);
   const fullTargetUrl = new URL(targetUrl, self.location.origin).href;
 

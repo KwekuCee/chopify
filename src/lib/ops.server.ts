@@ -34,6 +34,7 @@ import {
   sendWebPushToSubscriptions,
   listAllPushSubscriptions,
 } from "./web-push.server";
+import { buildOrderTrackingPushPayload } from "./web-push";
 import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
@@ -1805,6 +1806,18 @@ export async function placeConnectedOrderAndNotify(
         tag: `vendor-order-${order.orderNumber}`,
       });
     }
+    if (order.customerAccountId) {
+      void sendWebPushToAccount(
+        order.customerAccountId,
+        buildOrderTrackingPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "placed",
+          vendorName: order.vendorName,
+          dropPoint: order.dropPoint,
+          handoverCode: order.handoverCode,
+        }),
+      );
+    }
   }
 
   const smsAuditNote =
@@ -1959,6 +1972,18 @@ export async function cancelCustomerConnectedOrder(
   );
   await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
+  if (order.customerAccountId) {
+    void sendWebPushToAccount(
+      order.customerAccountId,
+      buildOrderTrackingPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "cancelled",
+        vendorName: order.vendorName,
+        dropPoint: order.dropPoint,
+        handoverCode: order.handoverCode,
+      }),
+    );
+  }
   return order;
 }
 
@@ -2375,6 +2400,18 @@ export async function notifyVendorAfterKorapayOrderPaid(
     await updateLiveOrder(order, previousUpdatedAt);
   }
   writeOpsDb(db);
+  if (order.customerAccountId) {
+    void sendWebPushToAccount(
+      order.customerAccountId,
+      buildOrderTrackingPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "placed",
+        vendorName: order.vendorName,
+        dropPoint: order.dropPoint,
+        handoverCode: order.handoverCode,
+      }),
+    );
+  }
   return { notified: true };
 }
 
@@ -3072,12 +3109,17 @@ async function notifyCustomerOrderStatus(
   }
 
   if (order.customerAccountId) {
-    const pushRes = await sendWebPushToAccount(order.customerAccountId, {
-      title: stageTitle,
-      body: msg.replace(/^Chopify:\s*/i, ""),
-      url: "/orders",
-      tag: `order-${order.orderNumber}-${status}`,
-    });
+    const pushRes = await sendWebPushToAccount(
+      order.customerAccountId,
+      buildOrderTrackingPushPayload({
+        orderNumber: order.orderNumber,
+        stage: status,
+        vendorName: order.vendorName,
+        dropPoint: order.dropPoint,
+        handoverCode: order.handoverCode,
+        courierName: order.assignedCourierName,
+      }),
+    );
     if (pushRes.channel === "web_push" && pushRes.sentCount > 0) {
       notified = true;
     }

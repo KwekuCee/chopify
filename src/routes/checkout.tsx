@@ -19,6 +19,7 @@ import {
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
 import { ActiveDeliveryCard } from "@/components/chopgate/delivery-tracker";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import {
   BRAND_NAME,
   catalogOptions,
@@ -577,6 +578,13 @@ function Checkout() {
               createdAt: order.created_at,
             }}
             catalogItems={catalog?.items}
+          />
+        </div>
+        <div className="w-full max-w-xl text-left">
+          <WebPushCard
+            isAuthenticated={Boolean(account || user)}
+            roleLabel="live pinned order tracking"
+            compact
           />
         </div>
         <Link to="/orders" search={{ order: order.order_number }} className="primary-button">

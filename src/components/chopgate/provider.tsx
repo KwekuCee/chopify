@@ -12,6 +12,7 @@ import type {
 } from "@/lib/auth-types";
 import { setMemoryAuthToken } from "@/lib/auth-memory";
 import { getMyAccountFn, signOutSessionFn } from "@/lib/auth.functions";
+import { syncExistingWebPushSubscription } from "@/hooks/use-web-push";
 import type { SupportTicketCategory } from "@/lib/ops-types";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
@@ -149,11 +150,13 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     if (payload.role === "admin") {
       setAdminAuthenticated(true);
       setActiveRole("admin");
+      void syncExistingWebPushSubscription();
       return;
     }
     if (payload.account) {
       setAccount(payload.account);
       setActiveRole(payload.account.role);
+      void syncExistingWebPushSubscription();
     }
     setAuthOpen(false);
   };
@@ -188,10 +191,12 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
           setAdminAuthenticated(true);
           setActiveRoleState("admin");
           writeStoredRole("admin");
+          void syncExistingWebPushSubscription();
         } else if (savedSession?.account) {
           setAccount(savedSession.account);
           setActiveRoleState(savedSession.account.role);
           writeStoredRole(savedSession.account.role);
+          void syncExistingWebPushSubscription();
         }
       } catch (error) {
         if (!cancelled) {

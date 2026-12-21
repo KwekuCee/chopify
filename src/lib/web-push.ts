@@ -1,8 +1,21 @@
+export type WebPushAction = {
+  action: string;
+  title: string;
+};
+
+export type OrderTrackingPushStage =
+  "placed" | "preparing" | "ready" | "picked_up" | "at_gate" | "delivered" | "cancelled";
+
 export type WebPushPayload = {
   title: string;
   body: string;
   url?: string;
   tag?: string;
+  requireInteraction?: boolean;
+  renotify?: boolean;
+  clearOnClose?: boolean;
+  autoCloseMs?: number;
+  actions?: WebPushAction[];
 };
 
 export type WebPushSubscriptionInput = {
@@ -114,12 +127,157 @@ export function safeNotificationUrl(rawUrl: string | undefined): string {
   return trimmed.slice(0, 300);
 }
 
+/**
+ * Stable notification tag shared across every stage of one order so browsers
+ * replace/update a single persistent tracking card in-place instead of stacking.
+ */
+export function getOrderTrackingTag(orderNumber: string): string {
+  const cleaned = orderNumber
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "");
+  return `order-track-${cleaned || "live"}`.slice(0, 80);
+}
+
+function buildProgressBar(step: number, totalSteps: number): string {
+  const clamped = Math.max(0, Math.min(totalSteps, step));
+  return `${"■".repeat(clamped)}${"□".repeat(totalSteps - clamped)}`;
+}
+
+export function buildOrderTrackingPushPayload(input: {
+  orderNumber: string;
+  stage: OrderTrackingPushStage;
+  vendorName: string;
+  dropPoint: string;
+  handoverCode: string;
+  courierName?: string | null;
+}): WebPushPayload {
+  const orderNumber = input.orderNumber.trim();
+  const tag = getOrderTrackingTag(orderNumber);
+  const url = `/orders?order=${encodeURIComponent(orderNumber)}`;
+  const vendor = input.vendorName.trim() || "your kitchen";
+  const drop = input.dropPoint.trim() || "your drop point";
+  const code = input.handoverCode.trim();
+  const courier = input.courierName?.trim() || "Your Chopify courier";
+
+  if (input.stage === "placed") {
+    return {
+      title: `Order placed · ${orderNumber}`,
+      body: `${buildProgressBar(1, 5)} Sent to ${vendor}. This tracker stays updated until delivery.${code ? ` PIN: ${code}` : ""}`,
+      url,
+      tag,
+      requireInteraction: true,
+      renotify: false,
+      actions: [{ action: "track", title: "Track order" }],
+    };
+  }
+  if (input.stage === "preparing") {
+    return {
+      title: `Cooking now · ${orderNumber}`,
+      body: `${buildProgressBar(2, 5)} ${vendor} is preparing your meal. We'll update this when it's ready.`,
+      url,
+      tag,
+      requireInteraction: true,
+      renotify: true,
+      actions: [{ action: "track", title: "Track order" }],
+    };
+  }
+  if (input.stage === "ready") {
+    return {
+      title: `Ready for pickup · ${orderNumber}`,
+      body: `${buildProgressBar(3, 5)} Packed at ${vendor} and waiting for a courier.${code ? ` Handover PIN: ${code}` : ""}`,
+      url,
+      tag,
+      requireInteraction: true,
+      renotify: true,
+      actions: [{ action: "track", title: "Track order" }],
+    };
+  }
+  if (input.stage === "picked_up") {
+    return {
+      title: `On the way · ${orderNumber}`,
+      body: `${buildProgressBar(4, 5)} ${courier} picked up your order and is heading to ${drop}.${code ? ` PIN: ${code}` : ""}`,
+      url,
+      tag,
+      requireInteraction: true,
+      renotify: true,
+      actions: [{ action: "track", title: "Track live" }],
+    };
+  }
+  if (input.stage === "at_gate") {
+    return {
+      title: `Courier arrived · ${orderNumber}`,
+      body: `${buildProgressBar(5, 5)} ${courier} is at ${drop}.${code ? ` Share handover PIN: ${code}` : ""}`,
+      url,
+      tag,
+      requireInteraction: true,
+      renotify: true,
+      actions: [{ action: "track", title: "Show PIN" }],
+    };
+  }
+  if (input.stage === "cancelled") {
+    return {
+      title: `Order cancelled · ${orderNumber}`,
+      body: `Your order from ${vendor} has been cancelled. This tracker will clear shortly.`,
+      url,
+      tag,
+      requireInteraction: false,
+      renotify: true,
+      clearOnClose: true,
+      autoCloseMs: 8000,
+      actions: [{ action: "dismiss", title: "Clear" }],
+    };
+  }
+  return {
+    title: `Order delivered · ${orderNumber}`,
+    body: "You have been Chopified! Thanks for eating with Chopify — enjoy your meal!",
+    url,
+    tag,
+    requireInteraction: false,
+    renotify: true,
+    clearOnClose: true,
+    autoCloseMs: 12000,
+    actions: [
+      { action: "track", title: "Rate & receipt" },
+      { action: "dismiss", title: "Clear" },
+    ],
+  };
+}
+
+function sanitizeActions(raw: WebPushAction[] | undefined): WebPushAction[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item) =>
+        item &&
+        typeof item.action === "string" &&
+        typeof item.title === "string" &&
+        item.action.trim() &&
+        item.title.trim(),
+    )
+    .slice(0, 2)
+    .map((item) => ({
+      action: item.action.trim().slice(0, 32),
+      title: item.title.trim().slice(0, 40),
+    }));
+}
+
 export function buildWebPushPayload(input: WebPushPayload): string {
+  const autoCloseMs =
+    typeof input.autoCloseMs === "number" && Number.isFinite(input.autoCloseMs)
+      ? Math.max(3000, Math.min(25000, Math.round(input.autoCloseMs)))
+      : undefined;
+  const actions = sanitizeActions(input.actions);
   return JSON.stringify({
     title: (input.title || "Chopify order update").trim().slice(0, 120),
     body: (input.body || "Open Chopify to view your update.").trim().slice(0, 320),
     url: safeNotificationUrl(input.url),
     tag: (input.tag || "chopify-alert").trim().slice(0, 80),
+    requireInteraction: Boolean(input.requireInteraction),
+    renotify: input.renotify !== false,
+    clearOnClose: Boolean(input.clearOnClose),
+    ...(autoCloseMs ? { autoCloseMs } : {}),
+    ...(actions.length > 0 ? { actions } : {}),
   });
 }
 

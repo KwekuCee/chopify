@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildOrderTrackingPushPayload,
   buildWebPushPayload,
+  getOrderTrackingTag,
   isValidPushEndpointUrl,
   maskPushEndpoint,
   safeNotificationUrl,
@@ -112,19 +114,91 @@ describe("safeNotificationUrl", () => {
   });
 });
 
-describe("buildWebPushPayload", () => {
-  it("serializes sanitized JSON with defaults", () => {
+describe("order tracking persistent notifications", () => {
+  it("shares one exact tag across every stage so notifications update in-place", () => {
+    const tag = getOrderTrackingTag("CH-1042");
+    assert.equal(tag, "order-track-ch-1042");
+
+    const placed = buildOrderTrackingPushPayload({
+      orderNumber: "CH-1042",
+      stage: "placed",
+      vendorName: "Mama Tee Kitchen",
+      dropPoint: "Main Gate",
+      handoverCode: "4829",
+    });
+    const cooking = buildOrderTrackingPushPayload({
+      orderNumber: "CH-1042",
+      stage: "preparing",
+      vendorName: "Mama Tee Kitchen",
+      dropPoint: "Main Gate",
+      handoverCode: "4829",
+    });
+    const delivered = buildOrderTrackingPushPayload({
+      orderNumber: "CH-1042",
+      stage: "delivered",
+      vendorName: "Mama Tee Kitchen",
+      dropPoint: "Main Gate",
+      handoverCode: "4829",
+    });
+    const cancelled = buildOrderTrackingPushPayload({
+      orderNumber: "CH-1042",
+      stage: "cancelled",
+      vendorName: "Mama Tee Kitchen",
+      dropPoint: "Main Gate",
+      handoverCode: "4829",
+    });
+
+    assert.equal(placed.tag, tag);
+    assert.equal(cooking.tag, tag);
+    assert.equal(delivered.tag, tag);
+    assert.equal(cancelled.tag, tag);
+
+    assert.equal(placed.requireInteraction, true);
+    assert.equal(cooking.requireInteraction, true);
+    assert.equal(cooking.renotify, true);
+    assert.match(cooking.body, /■■□□□/);
+    assert.equal(placed.url, "/orders?order=CH-1042");
+
+    assert.equal(delivered.requireInteraction, false);
+    assert.equal(delivered.clearOnClose, true);
+    assert.match(delivered.body, /Chopified/);
+    assert.equal(cancelled.clearOnClose, true);
+    assert.equal(cancelled.requireInteraction, false);
+  });
+
+  it("serializes and clamps persistent flags safely in buildWebPushPayload", () => {
     const raw = buildWebPushPayload({
       title: "Order ready",
       body: "Your food is ready for pickup",
       url: "https://evil.example/redirect",
-      tag: "order-1",
+      tag: "order-track-ch-1042",
+      requireInteraction: true,
+      renotify: true,
+      clearOnClose: true,
+      autoCloseMs: 999999,
+      actions: [
+        { action: "track", title: "Track order" },
+        { action: "dismiss", title: "Clear" },
+        { action: "extra", title: "Dropped" },
+      ],
     });
-    const parsed = JSON.parse(raw) as { title: string; body: string; url: string; tag: string };
-    assert.equal(parsed.title, "Order ready");
-    assert.equal(parsed.body, "Your food is ready for pickup");
+    const parsed = JSON.parse(raw) as {
+      title: string;
+      body: string;
+      url: string;
+      tag: string;
+      requireInteraction: boolean;
+      renotify: boolean;
+      clearOnClose: boolean;
+      autoCloseMs: number;
+      actions: Array<{ action: string; title: string }>;
+    };
     assert.equal(parsed.url, "/orders");
-    assert.equal(parsed.tag, "order-1");
+    assert.equal(parsed.requireInteraction, true);
+    assert.equal(parsed.renotify, true);
+    assert.equal(parsed.clearOnClose, true);
+    assert.equal(parsed.autoCloseMs, 25000);
+    assert.equal(parsed.actions.length, 2);
   });
 });
 
