@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildOrderTrackingPushPayload,
+  buildVendorOrderAlertPushPayload,
   buildWebPushPayload,
   getOrderTrackingTag,
+  getVendorOrderAlertTag,
   isValidPushEndpointUrl,
   maskPushEndpoint,
   safeNotificationUrl,
@@ -199,6 +201,83 @@ describe("order tracking persistent notifications", () => {
     assert.equal(parsed.clearOnClose, true);
     assert.equal(parsed.autoCloseMs, 25000);
     assert.equal(parsed.actions.length, 2);
+  });
+});
+
+describe("vendor persistent urgent order alerts", () => {
+  it("uses one stable tag across new, receipt_uploaded, accepted, and cancelled stages", () => {
+    const tag = getVendorOrderAlertTag("CH-2055");
+    assert.equal(tag, "vendor-order-ch-2055");
+
+    const newOrder = buildVendorOrderAlertPushPayload({
+      orderNumber: "CH-2055",
+      stage: "new",
+      itemsSummary: "2x Jollof Rice",
+      foodTotalPesewas: 7000,
+      paidLabel: "KoraPay Paid",
+    });
+    const receipt = buildVendorOrderAlertPushPayload({
+      orderNumber: "CH-2055",
+      stage: "receipt_uploaded",
+      foodTotalPesewas: 7000,
+      customerName: "Kofi",
+    });
+    const accepted = buildVendorOrderAlertPushPayload({
+      orderNumber: "CH-2055",
+      stage: "accepted",
+    });
+    const cancelled = buildVendorOrderAlertPushPayload({
+      orderNumber: "CH-2055",
+      stage: "cancelled",
+    });
+
+    assert.equal(newOrder.tag, tag);
+    assert.equal(receipt.tag, tag);
+    assert.equal(accepted.tag, tag);
+    assert.equal(cancelled.tag, tag);
+
+    assert.equal(newOrder.requireInteraction, true);
+    assert.equal(newOrder.urgent, true);
+    assert.equal(newOrder.repeatAlert, true);
+    assert.equal(newOrder.renotify, true);
+    assert.equal(newOrder.url, "/vendor");
+    assert.match(newOrder.body, /GH¢70\.00/);
+    assert.match(newOrder.body, /KoraPay Paid/);
+
+    assert.equal(receipt.urgent, true);
+    assert.equal(receipt.repeatAlert, true);
+
+    assert.equal(accepted.stopAlert, true);
+    assert.equal(accepted.clearOnClose, true);
+    assert.equal(accepted.requireInteraction, false);
+
+    assert.equal(cancelled.stopAlert, true);
+    assert.equal(cancelled.clearOnClose, true);
+  });
+
+  it("serializes urgent, repeatAlert, stopAlert, and orderNumber safely", () => {
+    const raw = buildWebPushPayload(
+      buildVendorOrderAlertPushPayload({
+        orderNumber: "CH-2055",
+        stage: "new",
+        itemsSummary: "1x Waakye",
+        foodTotalPesewas: 4500,
+      }),
+    );
+    const parsed = JSON.parse(raw) as {
+      orderNumber?: string;
+      urgent?: boolean;
+      repeatAlert?: boolean;
+      stopAlert?: boolean;
+      requireInteraction?: boolean;
+      url?: string;
+    };
+    assert.equal(parsed.orderNumber, "CH-2055");
+    assert.equal(parsed.urgent, true);
+    assert.equal(parsed.repeatAlert, true);
+    assert.equal(parsed.stopAlert, false);
+    assert.equal(parsed.requireInteraction, true);
+    assert.equal(parsed.url, "/vendor");
   });
 });
 

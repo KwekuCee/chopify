@@ -32,6 +32,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
+import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
 import {
   ALL_WEEKDAYS,
   BRAND_NAME,
@@ -132,75 +133,6 @@ type BatchOrder = {
   source: "connected" | "live_preview";
 };
 
-function getWebAudioConstructor(): typeof AudioContext | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    AudioContext?: typeof AudioContext;
-    webkitAudioContext?: typeof AudioContext;
-  };
-  return w.AudioContext ?? w.webkitAudioContext ?? null;
-}
-
-async function playLoudOrderAlertChime(existingCtx?: AudioContext | null): Promise<{
-  played: boolean;
-  ctx: AudioContext | null;
-}> {
-  const Ctx = getWebAudioConstructor();
-  if (!Ctx) return { played: false, ctx: null };
-  try {
-    const ctx = existingCtx ?? new Ctx();
-    if (ctx.state === "suspended") {
-      await ctx.resume();
-    }
-    if (ctx.state !== "running") {
-      return { played: false, ctx };
-    }
-
-    const now = ctx.currentTime;
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.setValueAtTime(-12, now);
-    compressor.knee.setValueAtTime(10, now);
-    compressor.ratio.setValueAtTime(8, now);
-    compressor.connect(ctx.destination);
-
-    // Distinct loud kitchen chime: rising triad + sharp attention double-bell
-    const notes = [
-      { freq: 880, start: 0.0, dur: 0.16, gain: 0.55 },
-      { freq: 1174.66, start: 0.16, dur: 0.16, gain: 0.6 },
-      { freq: 1567.98, start: 0.32, dur: 0.28, gain: 0.7 },
-      { freq: 1567.98, start: 0.68, dur: 0.34, gain: 0.75 },
-    ];
-
-    for (const n of notes) {
-      const osc = ctx.createOscillator();
-      const subOsc = ctx.createOscillator();
-      const gainNode = ctx.createGain();
-
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(n.freq, now + n.start);
-      subOsc.type = "sine";
-      subOsc.frequency.setValueAtTime(n.freq * 2, now + n.start);
-
-      gainNode.gain.setValueAtTime(0.001, now + n.start);
-      gainNode.gain.exponentialRampToValueAtTime(n.gain, now + n.start + 0.015);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
-
-      osc.connect(gainNode);
-      subOsc.connect(gainNode);
-      gainNode.connect(compressor);
-
-      osc.start(now + n.start);
-      subOsc.start(now + n.start);
-      osc.stop(now + n.start + n.dur + 0.02);
-      subOsc.stop(now + n.start + n.dur + 0.02);
-    }
-
-    return { played: true, ctx };
-  } catch {
-    return { played: false, ctx: existingCtx ?? null };
-  }
-}
-
 export const Route = createFileRoute("/vendor")({
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
@@ -256,11 +188,18 @@ function VendorPortal() {
   const [settledCashIds, setSettledCashIds] = useState<Record<string, boolean>>({});
   const [orderFilter, setOrderFilter] = useState<"all" | "action" | "cooking" | "ready">("all");
   const [orderQuery, setOrderQuery] = useState("");
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [audioBlockedNotice, setAudioBlockedNotice] = useState(false);
-  const [unacknowledgedOrderAlert, setUnacknowledgedOrderAlert] = useState<string | null>(null);
-  const seenIncomingOrderIdsRef = useRef<Set<string> | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const {
+    soundEnabled,
+    keepAwake,
+    wakeLockSupported,
+    wakeLockActive,
+    audioBlocked: audioBlockedNotice,
+    toggleSound,
+    toggleKeepAwake,
+    testChime,
+    unlockAudioAndRing,
+    clearOrderAlertNow,
+  } = useVendorLiveAlert();
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [menuMode, setMenuMode] = useState<VendorMenuMode>(() =>
     vendorId
@@ -437,67 +376,8 @@ function VendorPortal() {
       toast.error(error instanceof Error ? error.message : "Could not start KoraPay checkout."),
   });
 
-  useEffect(() => {
-    if (!isSignedInVendor || !vendorId) return;
-    const channel = supabase
-      .channel(`vendor-order-events:${vendorId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "chopgate_order_events",
-          filter: `vendor_id=eq.${vendorId}`,
-        },
-        () => {
-          void queryClient.invalidateQueries({
-            queryKey: ["vendor-portal-data", vendorId],
-          });
-        },
-      )
-      .subscribe();
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [isSignedInVendor, vendorId, queryClient]);
-
-  const triggerVendorChime = async () => {
-    const res = await playLoudOrderAlertChime(audioCtxRef.current);
-    if (res.ctx) {
-      audioCtxRef.current = res.ctx;
-    }
-    setAudioBlockedNotice(!res.played);
-    return res.played;
-  };
-
-  useEffect(() => {
-    if (!isSignedInVendor || !vendorId || !vendorPortalData) return;
-    const incoming = (vendorPortalData.orders ?? []).filter(
-      (o) => o.vendorId === vendorId && (o.status === "placed" || o.status === "awaiting_payment"),
-    );
-
-    if (seenIncomingOrderIdsRef.current === null) {
-      seenIncomingOrderIdsRef.current = new Set(incoming.map((o) => o.id));
-      return;
-    }
-
-    const newlyArrived = incoming.filter((o) => !seenIncomingOrderIdsRef.current!.has(o.id));
-    if (newlyArrived.length > 0) {
-      for (const o of newlyArrived) {
-        seenIncomingOrderIdsRef.current.add(o.id);
-      }
-      const latest = newlyArrived[0]!;
-      setUnacknowledgedOrderAlert(
-        `${latest.orderNumber} from ${latest.customerName} (${money(latest.foodTotalPesewas)})`,
-      );
-      toast.info(`New order received: ${latest.orderNumber} · ${latest.customerName}`, {
-        duration: 8000,
-      });
-      if (soundEnabled) {
-        void triggerVendorChime();
-      }
-    }
-  }, [isSignedInVendor, vendorId, vendorPortalData, soundEnabled]);
+  // Continuous loud chime, persistent notifications, and realtime sync are
+  // managed globally by VendorLiveAlertProvider so alerts fire on every route.
 
   // Strict Vendor Auth Gate — never expose vendor menu/orders/controls when logged out
   if (!isSignedInVendor) {
@@ -872,6 +752,9 @@ function VendorPortal() {
         return;
       }
     }
+    if (["accepted", "preparing", "ready", "rejected"].includes(next)) {
+      void clearOrderAlertNow(order.orderNumber);
+    }
     toast.success(label);
   };
 
@@ -901,6 +784,7 @@ function VendorPortal() {
         return;
       }
     }
+    void clearOrderAlertNow(order.orderNumber);
     toast.success(`MoMo confirmed for ${order.orderNumber} — moved to Accepted.`);
   };
 
@@ -1106,6 +990,7 @@ function VendorPortal() {
                     : {}),
                 },
               });
+              void clearOrderAlertNow(order.orderNumber);
               await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
               toast.success(`${order.orderNumber} accepted!`);
             } catch (err) {
@@ -1172,40 +1057,24 @@ function VendorPortal() {
             <Headphones size={15} />
             Contact Support
           </button>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => {
-              const next = !soundEnabled;
-              setSoundEnabled(next);
-              if (next) {
-                void triggerVendorChime().then((ok) => {
-                  if (ok) toast.success("Loud order alert chime enabled.");
-                });
-              } else {
-                toast.info("Vendor order alert chime muted.");
-              }
-            }}
-          >
+          <button type="button" className="outline-button" onClick={() => void toggleSound()}>
             {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            {soundEnabled ? "Order chime: ON" : "Order chime: Muted"}
+            {soundEnabled ? "Order alarm: ON (loops)" : "Order alarm: Muted"}
           </button>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => {
-              void triggerVendorChime().then((ok) => {
-                if (ok) {
-                  toast.success("Test chime played — your kitchen speaker is ready.");
-                } else {
-                  toast.error("Browser blocked audio playback. Check device volume/permissions.");
-                }
-              });
-            }}
-          >
+          <button type="button" className="outline-button" onClick={() => void testChime()}>
             <BellRing size={15} />
-            Test alert beep
+            Test alert chime
           </button>
+          {wakeLockSupported && (
+            <button type="button" className="outline-button" onClick={toggleKeepAwake}>
+              <Smartphone size={15} />
+              {keepAwake
+                ? wakeLockActive
+                  ? "Screen awake: Active"
+                  : "Keep awake: ON"
+                : "Keep awake: OFF"}
+            </button>
+          )}
           <button
             type="button"
             className={vendorIsActive ? "outline-button" : "primary-button"}
@@ -1237,39 +1106,18 @@ function VendorPortal() {
       {audioBlockedNotice && soundEnabled && (
         <div className="preview-alert flex flex-wrap items-center justify-between gap-3">
           <div>
-            <strong>Enable kitchen order alert sound</strong>
+            <strong>Enable loud looping kitchen order alarm</strong>
             <p className="small">
-              Click “Enable sound” once so this browser plays a loud chime whenever a new order
-              arrives.
+              Tap “Enable sound” once so this device keeps chiming loudly whenever a new order
+              arrives until you accept it.
             </p>
           </div>
           <button
             type="button"
             className="primary-button shrink-0"
-            onClick={() => void triggerVendorChime()}
+            onClick={() => void unlockAudioAndRing()}
           >
             <Volume2 size={15} /> Enable sound
-          </button>
-        </div>
-      )}
-
-      {unacknowledgedOrderAlert && (
-        <div className="portal-auth-banner border-2 border-primary bg-primary/10" role="alert">
-          <div>
-            <strong className="flex items-center gap-2 text-primary">
-              <BellRing size={16} /> NEW LUNCH ORDER RECEIVED
-            </strong>
-            <p>
-              {unacknowledgedOrderAlert} — Accept and prepare this order, then mark{" "}
-              <strong>Ready for delivery</strong> to alert approved couriers via SMS.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="primary-button shrink-0"
-            onClick={() => setUnacknowledgedOrderAlert(null)}
-          >
-            Acknowledge order
           </button>
         </div>
       )}

@@ -51,16 +51,34 @@ async function closeNotificationsByTag(tag) {
   }
 }
 
-self.addEventListener("push", (event) => {
-  let payload = {};
-  if (event.data) {
-    try {
-      payload = event.data.json();
-    } catch {
-      payload = { body: event.data.text() };
+async function broadcastToClients(message) {
+  if (!self.clients || !self.clients.matchAll) return;
+  try {
+    const windowClients = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    for (const client of windowClients) {
+      if (client.url.startsWith(self.location.origin)) {
+        client.postMessage(message);
+      }
     }
+  } catch {
+    // Ignore broadcast failures on restricted browsers.
   }
+}
 
+async function hasOpenNotificationByTag(tag) {
+  if (!self.registration.getNotifications) return false;
+  try {
+    const existing = await self.registration.getNotifications({ tag });
+    return existing.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeNotificationOptions(payload) {
   const title =
     typeof payload.title === "string" && payload.title.trim()
       ? payload.title.trim().slice(0, 120)
@@ -74,36 +92,107 @@ self.addEventListener("push", (event) => {
     typeof payload.tag === "string" && payload.tag.trim()
       ? payload.tag.trim().slice(0, 80)
       : "chopify-alert";
-  const clearOnClose = Boolean(payload.clearOnClose);
-  const requireInteraction = clearOnClose ? false : Boolean(payload.requireInteraction);
-  const renotify = payload.renotify !== false;
+  const orderNumber =
+    typeof payload.orderNumber === "string" && payload.orderNumber.trim()
+      ? payload.orderNumber.trim().slice(0, 48)
+      : "";
+  const stopAlert = Boolean(payload.stopAlert);
+  const clearOnClose = Boolean(payload.clearOnClose) || stopAlert;
+  const urgent = clearOnClose ? false : Boolean(payload.urgent);
+  const repeatAlert = clearOnClose ? false : Boolean(payload.repeatAlert);
+  const requireInteraction = clearOnClose
+    ? false
+    : Boolean(payload.requireInteraction || urgent || repeatAlert);
+  const renotify = stopAlert ? false : payload.renotify !== false;
   const actions = sanitizeActions(payload.actions);
   const autoCloseMs =
     typeof payload.autoCloseMs === "number" && Number.isFinite(payload.autoCloseMs)
       ? Math.max(3000, Math.min(25000, Math.round(payload.autoCloseMs)))
       : 12000;
+  const vibrate = urgent || repeatAlert ? [320, 120, 320, 120, 520, 140, 320] : [180, 80, 180];
 
-  const options = {
-    body,
-    icon: "/pwa-192x192.png?v=2",
-    badge: "/pwa-192x192.png?v=2",
+  return {
+    title,
     tag,
-    renotify,
-    requireInteraction,
-    vibrate: [180, 80, 180],
-    data: { url: targetUrl, clearOnClose },
-    ...(actions.length > 0 ? { actions } : {}),
+    orderNumber,
+    stopAlert,
+    clearOnClose,
+    urgent,
+    repeatAlert,
+    autoCloseMs,
+    options: {
+      body,
+      icon: "/pwa-192x192.png?v=2",
+      badge: "/pwa-192x192.png?v=2",
+      tag,
+      renotify,
+      requireInteraction,
+      vibrate,
+      data: { url: targetUrl, clearOnClose, urgent, repeatAlert, orderNumber },
+      ...(actions.length > 0 ? { actions } : {}),
+    },
   };
+}
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { body: event.data.text() };
+    }
+  }
+
+  const normalized = normalizeNotificationOptions(payload);
 
   event.waitUntil(
     (async () => {
-      if (clearOnClose) {
-        await closeNotificationsByTag(tag);
+      if (normalized.clearOnClose) {
+        await closeNotificationsByTag(normalized.tag);
+        await broadcastToClients({
+          type: normalized.stopAlert ? "VENDOR_ORDER_CLEARED" : "ORDER_NOTIFICATION_CLEARED",
+          tag: normalized.tag,
+          orderNumber: normalized.orderNumber,
+        });
+        if (normalized.stopAlert) {
+          return;
+        }
       }
-      await self.registration.showNotification(title, options);
-      if (clearOnClose) {
-        await new Promise((resolve) => setTimeout(resolve, autoCloseMs));
-        await closeNotificationsByTag(tag);
+
+      await self.registration.showNotification(normalized.title, normalized.options);
+
+      if (normalized.urgent || normalized.repeatAlert) {
+        await broadcastToClients({
+          type: "VENDOR_ORDER_ALERT",
+          tag: normalized.tag,
+          orderNumber: normalized.orderNumber,
+        });
+      }
+
+      if (normalized.clearOnClose) {
+        await new Promise((resolve) => setTimeout(resolve, normalized.autoCloseMs));
+        await closeNotificationsByTag(normalized.tag);
+        return;
+      }
+
+      // Keep pulsing urgent vendor order alerts safely within the service worker
+      // wake window until accepted or dismissed. Foreground PWA handles infinite looping.
+      if (normalized.repeatAlert) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 12000));
+          const stillOpen = await hasOpenNotificationByTag(normalized.tag);
+          if (!stillOpen) break;
+          await self.registration.showNotification(normalized.title, {
+            ...normalized.options,
+            renotify: true,
+          });
+          await broadcastToClients({
+            type: "VENDOR_ORDER_ALERT",
+            tag: normalized.tag,
+            orderNumber: normalized.orderNumber,
+          });
+        }
       }
     })(),
   );
@@ -114,6 +203,28 @@ self.addEventListener("message", (event) => {
   if (!data || typeof data !== "object") return;
   if (data.type === "CLEAR_ORDER_NOTIFICATION" && typeof data.tag === "string" && data.tag.trim()) {
     event.waitUntil(closeNotificationsByTag(data.tag.trim().slice(0, 80)));
+    return;
+  }
+  if (
+    data.type === "CLEAR_VENDOR_ORDER_NOTIFICATION" &&
+    typeof data.tag === "string" &&
+    data.tag.trim()
+  ) {
+    event.waitUntil(closeNotificationsByTag(data.tag.trim().slice(0, 80)));
+    return;
+  }
+  if (
+    data.type === "SHOW_VENDOR_ORDER_NOTIFICATION" &&
+    data.payload &&
+    typeof data.payload === "object"
+  ) {
+    const normalized = normalizeNotificationOptions({
+      ...data.payload,
+      urgent: true,
+      requireInteraction: true,
+      renotify: data.renotify !== false,
+    });
+    event.waitUntil(self.registration.showNotification(normalized.title, normalized.options));
   }
 });
 

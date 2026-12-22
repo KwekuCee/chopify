@@ -38,7 +38,7 @@ import {
   sendWebPushToSubscriptions,
   listAllPushSubscriptions,
 } from "./web-push.server";
-import { buildOrderTrackingPushPayload } from "./web-push";
+import { buildOrderTrackingPushPayload, buildVendorOrderAlertPushPayload } from "./web-push";
 import {
   listNotificationDeliveryLogs,
   recordNotificationDeliveryLog,
@@ -1980,12 +1980,22 @@ export async function placeConnectedOrderAndNotify(
       db.smsAlerts = db.smsAlerts.slice(0, 150);
     }
     if (vendor?.id) {
-      void sendWebPushToAccount(vendor.id, {
-        title: `New Order · ${order.orderNumber}`,
-        body: `${itemsSummary} · GH¢${(order.foodTotalPesewas / 100).toFixed(2)}. Open Vendor Portal to prepare.`,
-        url: "/vendor",
-        tag: `vendor-order-${order.orderNumber}`,
-      });
+      void sendWebPushToAccount(
+        vendor.id,
+        buildVendorOrderAlertPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "new",
+          itemsSummary,
+          foodTotalPesewas: order.foodTotalPesewas,
+          customerName: order.customerName,
+          paidLabel:
+            order.paymentMode === "momo"
+              ? order.momoConfirmed
+                ? "Paid"
+                : "Verify MoMo"
+              : "Cash on delivery",
+        }),
+      );
     }
     if (order.customerAccountId) {
       void sendWebPushToAccount(
@@ -2162,6 +2172,15 @@ export async function cancelCustomerConnectedOrder(
         vendorName: order.vendorName,
         dropPoint: order.dropPoint,
         handoverCode: order.handoverCode,
+      }),
+    );
+  }
+  if (order.vendorId) {
+    void sendWebPushToAccount(
+      order.vendorId,
+      buildVendorOrderAlertPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "cancelled",
       }),
     );
   }
@@ -2590,6 +2609,19 @@ export async function notifyVendorAfterKorapayOrderPaid(
         vendorName: order.vendorName,
         dropPoint: order.dropPoint,
         handoverCode: order.handoverCode,
+      }),
+    );
+  }
+  if (order.vendorId) {
+    void sendWebPushToAccount(
+      order.vendorId,
+      buildVendorOrderAlertPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "new",
+        itemsSummary,
+        foodTotalPesewas: order.foodTotalPesewas,
+        customerName: order.customerName,
+        paidLabel: "KoraPay Paid",
       }),
     );
   }
@@ -4260,6 +4292,22 @@ export async function updateVendorConnectedOrder(
       await syncCourierStateFromSupabase(db, accounts);
       await dispatchReadyForDeliverySmsToCouriers(db, accounts, order);
     }
+  }
+
+  const wasUnaccepted = previousStatus === "placed" || previousStatus === "awaiting_payment";
+  if (
+    wasUnaccepted &&
+    previousStatus !== order.status &&
+    ["accepted", "preparing", "ready", "cancelled"].includes(order.status) &&
+    order.vendorId
+  ) {
+    void sendWebPushToAccount(
+      order.vendorId,
+      buildVendorOrderAlertPushPayload({
+        orderNumber: order.orderNumber,
+        stage: order.status === "cancelled" ? "cancelled" : "accepted",
+      }),
+    );
   }
 
   writeOpsDb(db);
@@ -7435,12 +7483,15 @@ export async function uploadOrderPaymentScreenshot(
   await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
 
-  void sendWebPushToAccount(order.vendorId, {
-    title: `Receipt uploaded · ${order.orderNumber}`,
-    body: `${order.customerName} attached a MoMo payment screenshot. Open to verify and accept.`,
-    url: "/vendor",
-    tag: `vendor-receipt-${order.orderNumber}`,
-  });
+  void sendWebPushToAccount(
+    order.vendorId,
+    buildVendorOrderAlertPushPayload({
+      orderNumber: order.orderNumber,
+      stage: "receipt_uploaded",
+      foodTotalPesewas: order.foodTotalPesewas,
+      customerName: order.customerName,
+    }),
+  );
 
   return {
     orderId: order.id,

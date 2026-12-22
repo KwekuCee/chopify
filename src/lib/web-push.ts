@@ -6,13 +6,19 @@ export type WebPushAction = {
 export type OrderTrackingPushStage =
   "placed" | "preparing" | "ready" | "picked_up" | "at_gate" | "delivered" | "cancelled";
 
+export type VendorOrderPushStage = "new" | "receipt_uploaded" | "accepted" | "cancelled";
+
 export type WebPushPayload = {
   title: string;
   body: string;
   url?: string;
   tag?: string;
+  orderNumber?: string;
   requireInteraction?: boolean;
   renotify?: boolean;
+  urgent?: boolean;
+  repeatAlert?: boolean;
+  stopAlert?: boolean;
   clearOnClose?: boolean;
   autoCloseMs?: number;
   actions?: WebPushAction[];
@@ -137,6 +143,96 @@ export function getOrderTrackingTag(orderNumber: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "");
   return `order-track-${cleaned || "live"}`.slice(0, 80);
+}
+
+/**
+ * Stable notification tag for an incoming vendor order alert so updates
+ * (receipt uploaded, accepted, cancelled) replace or clear the exact card.
+ */
+export function getVendorOrderAlertTag(orderNumber: string): string {
+  const cleaned = orderNumber
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "");
+  return `vendor-order-${cleaned || "live"}`.slice(0, 80);
+}
+
+export function buildVendorOrderAlertPushPayload(input: {
+  orderNumber: string;
+  stage: VendorOrderPushStage;
+  itemsSummary?: string;
+  foodTotalPesewas?: number;
+  customerName?: string;
+  paidLabel?: string;
+}): WebPushPayload {
+  const orderNumber = input.orderNumber.trim();
+  const tag = getVendorOrderAlertTag(orderNumber);
+  const items = input.itemsSummary?.trim() || "New lunch order";
+  const customer = input.customerName?.trim() || "A customer";
+  const totalText =
+    typeof input.foodTotalPesewas === "number" && Number.isFinite(input.foodTotalPesewas)
+      ? `GH¢${(Math.max(0, Math.round(input.foodTotalPesewas)) / 100).toFixed(2)}`
+      : "";
+  const paidNote = input.paidLabel?.trim() ? ` · ${input.paidLabel.trim()}` : "";
+
+  if (input.stage === "accepted") {
+    return {
+      title: `Accepted · ${orderNumber}`,
+      body: "Order accepted. Alarm cleared.",
+      url: "/vendor",
+      tag,
+      orderNumber,
+      requireInteraction: false,
+      renotify: false,
+      urgent: false,
+      repeatAlert: false,
+      stopAlert: true,
+      clearOnClose: true,
+      autoCloseMs: 3500,
+    };
+  }
+  if (input.stage === "cancelled") {
+    return {
+      title: `Cancelled · ${orderNumber}`,
+      body: "Order was cancelled. Alarm cleared.",
+      url: "/vendor",
+      tag,
+      orderNumber,
+      requireInteraction: false,
+      renotify: false,
+      urgent: false,
+      repeatAlert: false,
+      stopAlert: true,
+      clearOnClose: true,
+      autoCloseMs: 4000,
+    };
+  }
+  if (input.stage === "receipt_uploaded") {
+    return {
+      title: `URGENT Receipt · ${orderNumber}`,
+      body: `${customer} uploaded a MoMo payment screenshot${totalText ? ` (${totalText})` : ""}. Tap to verify and accept now.`,
+      url: "/vendor",
+      tag,
+      orderNumber,
+      requireInteraction: true,
+      renotify: true,
+      urgent: true,
+      repeatAlert: true,
+      actions: [{ action: "open", title: "Verify & Accept" }],
+    };
+  }
+  return {
+    title: `NEW ORDER · ${orderNumber}`,
+    body: `${items}${totalText ? ` · ${totalText}` : ""}${paidNote}. Tap to accept immediately.`,
+    url: "/vendor",
+    tag,
+    orderNumber,
+    requireInteraction: true,
+    renotify: true,
+    urgent: true,
+    repeatAlert: true,
+    actions: [{ action: "open", title: "Accept Order" }],
+  };
 }
 
 function buildProgressBar(step: number, totalSteps: number): string {
@@ -268,13 +364,21 @@ export function buildWebPushPayload(input: WebPushPayload): string {
       ? Math.max(3000, Math.min(25000, Math.round(input.autoCloseMs)))
       : undefined;
   const actions = sanitizeActions(input.actions);
+  const orderNumber =
+    typeof input.orderNumber === "string" && input.orderNumber.trim()
+      ? input.orderNumber.trim().slice(0, 48)
+      : undefined;
   return JSON.stringify({
     title: (input.title || "Chopify order update").trim().slice(0, 120),
     body: (input.body || "Open Chopify to view your update.").trim().slice(0, 320),
     url: safeNotificationUrl(input.url),
     tag: (input.tag || "chopify-alert").trim().slice(0, 80),
+    ...(orderNumber ? { orderNumber } : {}),
     requireInteraction: Boolean(input.requireInteraction),
     renotify: input.renotify !== false,
+    urgent: Boolean(input.urgent),
+    repeatAlert: Boolean(input.repeatAlert),
+    stopAlert: Boolean(input.stopAlert),
     clearOnClose: Boolean(input.clearOnClose),
     ...(autoCloseMs ? { autoCloseMs } : {}),
     ...(actions.length > 0 ? { actions } : {}),

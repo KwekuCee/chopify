@@ -1,15 +1,21 @@
 import { useState } from "react";
 import {
+  BellRing,
   CheckCircle2,
   ClipboardList,
   Image as ImageIcon,
   LayoutDashboard,
   PackageCheck,
+  Smartphone,
+  Volume2,
+  VolumeX,
   Wallet,
 } from "lucide-react";
 import { money } from "@/lib/money";
 import type { ConnectedOrder } from "@/lib/ops-types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { WebPushCard } from "@/components/chopgate/web-push-controls";
+import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
 
 export function VendorTechSurveyModal({
   open,
@@ -111,6 +117,15 @@ export function VendorSimpleDashboard({
 }) {
   const [tab, setTab] = useState<SimpleTab>("orders");
   const [previewReceipt, setPreviewReceipt] = useState<ConnectedOrder | null>(null);
+  const {
+    soundEnabled,
+    keepAwake,
+    wakeLockSupported,
+    wakeLockActive,
+    toggleSound,
+    toggleKeepAwake,
+    testChime,
+  } = useVendorLiveAlert();
 
   const incomingOrders = orders.filter(
     (o) => o.status === "placed" || o.status === "awaiting_payment",
@@ -136,6 +151,45 @@ export function VendorSimpleDashboard({
       </header>
 
       {/* Big 3-action top summary */}
+      <div className="space-y-2.5 rounded-2xl border border-border bg-card p-3.5">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => void toggleSound()}
+            className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold transition ${
+              soundEnabled
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-muted text-foreground"
+            }`}
+          >
+            {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+            {soundEnabled ? "Alarm: ON" : "Alarm: Muted"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void testChime()}
+            className="outline-button min-h-[48px] justify-center text-sm font-bold"
+          >
+            <BellRing size={17} /> Test chime
+          </button>
+        </div>
+        {wakeLockSupported && (
+          <button
+            type="button"
+            onClick={toggleKeepAwake}
+            className="outline-button min-h-[44px] w-full justify-center text-xs font-bold"
+          >
+            <Smartphone size={15} />
+            {keepAwake
+              ? wakeLockActive
+                ? "Screen staying awake for orders"
+                : "Keep screen awake: ON"
+              : "Keep screen awake: OFF"}
+          </button>
+        )}
+        <WebPushCard isAuthenticated roleLabel="persistent loud order alerts" compact />
+      </div>
+
       <div className="grid grid-cols-3 gap-2.5">
         <button
           type="button"

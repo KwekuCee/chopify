@@ -15,6 +15,7 @@ import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { MobileSplashScreen } from "@/components/chopgate/mobile-splash";
+import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
 import { BRAND_NAME } from "@/lib/catalog";
 
 function NotFoundComponent() {
@@ -154,11 +155,13 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <ChopGateProvider>
-        <Shell>
-          <Outlet />
-        </Shell>
-        <Toaster />
-        <MobileSplashScreen />
+        <VendorLiveAlertProvider>
+          <Shell>
+            <Outlet />
+          </Shell>
+          <Toaster />
+          <MobileSplashScreen />
+        </VendorLiveAlertProvider>
       </ChopGateProvider>
     </QueryClientProvider>
   );
