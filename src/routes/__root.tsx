@@ -14,6 +14,7 @@ import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
+import { MobileSplashScreen } from "@/components/chopgate/mobile-splash";
 import { BRAND_NAME } from "@/lib/catalog";
 
 function NotFoundComponent() {
@@ -117,9 +118,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "manifest", href: "/manifest.webmanifest" },
-      { rel: "icon", href: "/favicon.png", type: "image/png", sizes: "210x210" },
-      { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" },
+      { rel: "manifest", href: "/manifest.webmanifest?v=2" },
+      { rel: "icon", href: "/favicon.png", type: "image/png", sizes: "any" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png?v=2", sizes: "180x180" },
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap",
@@ -157,6 +158,7 @@ function RootComponent() {
           <Outlet />
         </Shell>
         <Toaster />
+        <MobileSplashScreen />
       </ChopGateProvider>
     </QueryClientProvider>
   );
