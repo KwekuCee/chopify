@@ -2,14 +2,12 @@ import { useState } from "react";
 import {
   BellRing,
   CheckCircle2,
-  ClipboardList,
   Image as ImageIcon,
   LayoutDashboard,
   PackageCheck,
   Smartphone,
   Volume2,
   VolumeX,
-  Wallet,
 } from "lucide-react";
 import { money } from "@/lib/money";
 import type { ConnectedOrder } from "@/lib/ops-types";
@@ -102,6 +100,7 @@ export function VendorSimpleDashboard({
   moneyReceivedPesewas,
   availableBalancePesewas,
   busyOrderId,
+  switchingMode = false,
   onAcceptOrder,
   onMarkReady,
   onSwitchToFull,
@@ -111,6 +110,7 @@ export function VendorSimpleDashboard({
   moneyReceivedPesewas: number;
   availableBalancePesewas: number;
   busyOrderId: string | null;
+  switchingMode?: boolean;
   onAcceptOrder: (order: ConnectedOrder) => void;
   onMarkReady: (order: ConnectedOrder) => void;
   onSwitchToFull: () => void;
@@ -136,17 +136,28 @@ export function VendorSimpleDashboard({
   );
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-28">
+    <div className="mx-auto max-w-2xl space-y-5 pb-12">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5">
-        <div>
+        <div className="min-w-0">
           <span className="eyebrow">SIMPLE KITCHEN VIEW</span>
           <h1 className="mt-1 text-2xl font-extrabold text-foreground">{vendorName}</h1>
         </div>
-        <div className="text-right">
-          <div className="text-xs font-medium text-muted-foreground">Money received</div>
-          <div className="text-2xl font-extrabold tabular-nums text-foreground">
-            {money(moneyReceivedPesewas)}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="text-right">
+            <div className="text-xs font-medium text-muted-foreground">Money received</div>
+            <div className="text-2xl font-extrabold tabular-nums text-foreground">
+              {money(moneyReceivedPesewas)}
+            </div>
           </div>
+          <button
+            type="button"
+            disabled={switchingMode}
+            onClick={onSwitchToFull}
+            className="outline-button min-h-[44px] text-xs font-bold whitespace-nowrap"
+          >
+            <LayoutDashboard size={15} />
+            {switchingMode ? "Switching…" : "Full dashboard"}
+          </button>
         </div>
       </header>
 
@@ -401,52 +412,17 @@ export function VendorSimpleDashboard({
           </div>
           <button
             type="button"
+            disabled={switchingMode}
             onClick={onSwitchToFull}
             className="outline-button min-h-[48px] w-full justify-center text-sm font-bold"
           >
-            <LayoutDashboard size={17} /> Open full dashboard (menu, payouts &amp; settings)
+            <LayoutDashboard size={17} />
+            {switchingMode
+              ? "Opening full dashboard…"
+              : "Open full dashboard (menu, payouts & settings)"}
           </button>
         </section>
       )}
-
-      {/* Persistent calm bottom nav bar for simple vendor view */}
-      <nav
-        aria-label="Simple kitchen navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur"
-      >
-        <div className="mx-auto grid max-w-2xl grid-cols-3 gap-1 p-2">
-          <button
-            type="button"
-            onClick={() => setTab("orders")}
-            className={`flex min-h-[54px] flex-col items-center justify-center rounded-xl text-xs font-bold ${
-              tab === "orders" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-            }`}
-          >
-            <ClipboardList size={19} />
-            Orders ({incomingOrders.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("ready")}
-            className={`flex min-h-[54px] flex-col items-center justify-center rounded-xl text-xs font-bold ${
-              tab === "ready" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-            }`}
-          >
-            <PackageCheck size={19} />
-            Ready ({acceptedOrders.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("money")}
-            className={`flex min-h-[54px] flex-col items-center justify-center rounded-xl text-xs font-bold ${
-              tab === "money" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-            }`}
-          >
-            <Wallet size={19} />
-            Money
-          </button>
-        </div>
-      </nav>
 
       <Dialog
         open={Boolean(previewReceipt)}

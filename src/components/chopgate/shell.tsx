@@ -47,7 +47,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BRAND_NAME, PILOT_SITE } from "@/lib/catalog";
-import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
+import {
+  getAdminDashboardDataFn,
+  getCourierPortalDataFn,
+  getMyConnectedOrdersFn,
+  getPublicOpsConfigFn,
+  getVendorPortalDataFn,
+  setVendorDashboardModeFn,
+} from "@/lib/ops.functions";
+import { findOverdueUnacceptedOrders } from "@/lib/growth";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   buildCustomerOrderNotifications,
   formatShortUserName,
@@ -153,6 +162,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         ? isSignedInVendor
         : isSignedInCustomer;
 
+  const queryClient = useQueryClient();
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: isCustomerPath && isSignedInCustomer,
@@ -160,6 +170,52 @@ export function Shell({ children }: { children: React.ReactNode }) {
     staleTime: 10_000,
     refetchInterval: 15_000,
   });
+
+  const { data: vendorNavData } = useQuery({
+    queryKey: ["vendor-portal-data", isSignedInVendor ? account.id : "guest"],
+    enabled: isVendorPath && isSignedInVendor,
+    queryFn: () => getVendorPortalDataFn(),
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+  });
+
+  const { data: courierNavData } = useQuery({
+    queryKey: ["courier-portal-data", account?.id ?? "guest"],
+    enabled: isCourierPath && isSignedInCourier,
+    queryFn: () => getCourierPortalDataFn(),
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+  });
+
+  const { data: adminNavData } = useQuery({
+    queryKey: ["admin-dashboard-data"],
+    enabled: isAdminPath && adminAuthenticated,
+    queryFn: () => getAdminDashboardDataFn(),
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+  });
+
+  const vendorActionableOrdersCount = (vendorNavData?.orders ?? []).filter(
+    (o) =>
+      (!isSignedInVendor || o.vendorId === account.id) &&
+      (o.status === "placed" ||
+        (o.status === "awaiting_payment" && o.paymentProvider !== "korapay")),
+  ).length;
+  const vendorDashboardMode: "simple" | "full" = vendorNavData?.dashboardMode ?? "full";
+
+  const courierLiveRunsCount = (courierNavData?.orders ?? []).filter(
+    (o) =>
+      o.status === "ready" ||
+      ((o.status === "picked_up" || o.status === "at_gate") && o.assignedCourierId === account?.id),
+  ).length;
+
+  const adminOverdueAlertsCount = adminNavData
+    ? findOverdueUnacceptedOrders(adminNavData.orders).length
+    : 0;
+  const adminPendingCount = adminNavData
+    ? adminNavData.couriers.filter((c) => c.status === "pending").length +
+      adminNavData.accountDeletionRequests.filter((r) => r.status === "pending").length
+    : 0;
 
   const activeHandoverPoints = publicOps?.handoverPoints ?? [];
   const primaryHandoverLabel = activeHandoverPoints[0]?.name ?? PILOT_SITE;
@@ -200,8 +256,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
       label: "Track",
       icon: Navigation,
       active: path === "/orders",
-      badge: 0,
-      ariaLabel: "Track orders",
+      badge: activeNotificationCount,
+      ariaLabel:
+        activeNotificationCount > 0
+          ? `Track orders, ${activeNotificationCount} active`
+          : "Track orders",
     },
     {
       key: "basket",
@@ -501,6 +560,40 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     Manage shop profile <ArrowUpRight size={14} />
                   </button>
                 </div>
+                {isSignedInVendor && (
+                  <button
+                    type="button"
+                    className="outline-button w-full"
+                    onClick={async () => {
+                      const nextMode: "simple" | "full" =
+                        vendorDashboardMode === "simple" ? "full" : "simple";
+                      const key = ["vendor-portal-data", account.id] as const;
+                      const prev = queryClient.getQueryData<typeof vendorNavData>(key);
+                      if (prev) {
+                        queryClient.setQueryData(key, { ...prev, dashboardMode: nextMode });
+                      }
+                      try {
+                        await setVendorDashboardModeFn({ data: { mode: nextMode } });
+                        await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                        toast.success(
+                          nextMode === "simple"
+                            ? "Switched to Simple View."
+                            : "Switched to Full Dashboard.",
+                        );
+                      } catch (err) {
+                        if (prev) queryClient.setQueryData(key, prev);
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not switch dashboard view.",
+                        );
+                      }
+                    }}
+                  >
+                    <LayoutDashboard size={15} />
+                    {vendorDashboardMode === "simple"
+                      ? "Switch to Full Dashboard"
+                      : "Switch to Simple View"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="support-link w-full justify-start"
@@ -874,22 +967,88 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
 
         {isAdminPath ? (
-          <nav className="mobile-nav" aria-label="Admin mobile navigation">
-            {[
-              { key: "board" as AdminTab, label: "Board", icon: LayoutDashboard },
-              { key: "dispatch" as AdminTab, label: "Alerts", icon: BellRing },
-              { key: "handover" as AdminTab, label: "Points", icon: MapPin },
-              { key: "ledger" as AdminTab, label: "Ledger", icon: ReceiptText },
-              { key: "settings" as AdminTab, label: "Settings", icon: SlidersHorizontal },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <button key={item.key} type="button" onClick={() => setAdminTab(item.key)}>
-                  <Icon size={18} />
-                  {item.label}
-                </button>
-              );
-            })}
+          <nav className="mobile-nav mobile-nav-customer" aria-label="Admin mobile navigation">
+            {adminAuthenticated ? (
+              [
+                {
+                  key: "board" as AdminTab,
+                  label: "Board",
+                  icon: LayoutDashboard,
+                  badge: adminPendingCount,
+                },
+                {
+                  key: "dispatch" as AdminTab,
+                  label: "Alerts",
+                  icon: BellRing,
+                  badge: adminOverdueAlertsCount,
+                },
+                { key: "handover" as AdminTab, label: "Points", icon: MapPin, badge: 0 },
+                { key: "ledger" as AdminTab, label: "Ledger", icon: ReceiptText, badge: 0 },
+                {
+                  key: "settings" as AdminTab,
+                  label: "Settings",
+                  icon: SlidersHorizontal,
+                  badge: 0,
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                const active = adminTab === item.key;
+                return (
+                  <motion.div
+                    key={item.key}
+                    layout
+                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                    className={`mobile-nav-slot ${active ? "active" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      aria-label={item.label}
+                      aria-current={active ? "page" : undefined}
+                      className={`mobile-nav-item ${active ? "active" : ""}`}
+                      onClick={() => setAdminTab(item.key)}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="admin-mobile-nav-pill"
+                          className="mobile-nav-circle"
+                          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                        />
+                      )}
+                      <span className="mobile-nav-icon-slot">
+                        <Icon size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                        {item.badge > 0 && (
+                          <b className="mobile-nav-count tabular-nums">{item.badge}</b>
+                        )}
+                      </span>
+                      <AnimatePresence initial={false} mode="popLayout">
+                        {active && (
+                          <motion.span
+                            key={`admin-${item.key}-label`}
+                            initial={{ opacity: 0, x: -6 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -6 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            className="mobile-nav-text"
+                          >
+                            {item.label}
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </button>
+                  </motion.div>
+                );
+              })
+            ) : (
+              <div className="mobile-nav-slot active">
+                <Link to="/" aria-label="Home" className="mobile-nav-item active">
+                  <span className="mobile-nav-circle" />
+                  <span className="mobile-nav-icon-slot">
+                    <Home size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                  </span>
+                  <span className="mobile-nav-text">Home</span>
+                </Link>
+              </div>
+            )}
           </nav>
         ) : isCourierPath ? (
           <nav className="mobile-nav mobile-nav-customer" aria-label="Courier mobile navigation">
@@ -897,6 +1056,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               COURIER_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = courierTab === item.key;
+                const badge = item.key === "runs" ? courierLiveRunsCount : 0;
                 return (
                   <motion.div
                     key={item.key}
@@ -920,6 +1080,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       )}
                       <span className="mobile-nav-icon-slot">
                         <Icon size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                        {badge > 0 && <b className="mobile-nav-count tabular-nums">{badge}</b>}
                       </span>
                       <AnimatePresence initial={false} mode="popLayout">
                         {active && (
@@ -952,22 +1113,65 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </nav>
         ) : isVendorPath ? (
-          <nav className="mobile-nav" aria-label="Vendor mobile navigation">
+          <nav className="mobile-nav mobile-nav-customer" aria-label="Vendor mobile navigation">
             {isSignedInVendor ? (
               VENDOR_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
+                const active = vendorTab === item.key;
+                const badge = item.key === "orders" ? vendorActionableOrdersCount : 0;
                 return (
-                  <button key={item.key} type="button" onClick={() => setVendorTab(item.key)}>
-                    <Icon size={18} />
-                    {item.shortLabel}
-                  </button>
+                  <motion.div
+                    key={item.key}
+                    layout
+                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                    className={`mobile-nav-slot ${active ? "active" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      aria-label={item.shortLabel}
+                      aria-current={active ? "page" : undefined}
+                      className={`mobile-nav-item ${active ? "active" : ""}`}
+                      onClick={() => setVendorTab(item.key)}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="vendor-mobile-nav-pill"
+                          className="mobile-nav-circle"
+                          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                        />
+                      )}
+                      <span className="mobile-nav-icon-slot">
+                        <Icon size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                        {badge > 0 && <b className="mobile-nav-count tabular-nums">{badge}</b>}
+                      </span>
+                      <AnimatePresence initial={false} mode="popLayout">
+                        {active && (
+                          <motion.span
+                            key={`vendor-${item.key}-label`}
+                            initial={{ opacity: 0, x: -6 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -6 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            className="mobile-nav-text"
+                          >
+                            {item.shortLabel}
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
+                    </button>
+                  </motion.div>
                 );
               })
             ) : (
-              <Link to="/">
-                <Home size={18} />
-                Home
-              </Link>
+              <div className="mobile-nav-slot active">
+                <Link to="/" aria-label="Home" className="mobile-nav-item active">
+                  <span className="mobile-nav-circle" />
+                  <span className="mobile-nav-icon-slot">
+                    <Home size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                  </span>
+                  <span className="mobile-nav-text">Home</span>
+                </Link>
+              </div>
             )}
           </nav>
         ) : (

@@ -3093,6 +3093,23 @@ a.role-pill:hover {
     place-items: center;
     border: 1.5px solid oklch(0.11 0.01 25);
   }
+  @media (max-width: 390px) {
+    .mobile-nav.mobile-nav-customer {
+      min-width: 0;
+      gap: 3px;
+      padding: 6px;
+    }
+    .mobile-nav.mobile-nav-customer a.mobile-nav-item,
+    .mobile-nav.mobile-nav-customer button.mobile-nav-item {
+      min-width: 40px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+    .mobile-nav.mobile-nav-customer a.mobile-nav-item.active,
+    .mobile-nav.mobile-nav-customer button.mobile-nav-item.active {
+      padding: 0 12px;
+    }
+  }
   .simple-page {
     padding: 30px 18px;
     min-height: 70vh;
@@ -3642,7 +3659,7 @@ a.role-pill:hover {
 }
 @media (max-width: 700px) {
   .dashboard-page {
-    padding: 22px 16px;
+    padding: 22px 16px 104px;
   }
   .dashboard-hero {
     gap: 20px;

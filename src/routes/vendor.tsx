@@ -213,6 +213,7 @@ function VendorPortal() {
       : "daily",
   );
   const [savingMenuMode, setSavingMenuMode] = useState(false);
+  const [switchingDashboardMode, setSwitchingDashboardMode] = useState(false);
 
   // Add dish state
   const [newItemName, setNewItemName] = useState("");
@@ -381,6 +382,50 @@ function VendorPortal() {
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "Could not start KoraPay checkout."),
   });
+
+  useEffect(() => {
+    if (
+      !isSignedInVendor ||
+      !vendorPortalData?.authenticated ||
+      vendorPortalData.dashboardMode !== "simple" ||
+      !vendorPortalData.techSurveyCompletedAt ||
+      switchingDashboardMode ||
+      (tab !== "menu" && tab !== "statements" && tab !== "profile")
+    ) {
+      return;
+    }
+    const queryKey = ["vendor-portal-data", vendorId || "guest"] as const;
+    const prev = queryClient.getQueryData<typeof vendorPortalData>(queryKey);
+    let cancelled = false;
+    setSwitchingDashboardMode(true);
+    if (prev) {
+      queryClient.setQueryData(queryKey, { ...prev, dashboardMode: "full" });
+    }
+    void setVendorDashboardModeFn({ data: { mode: "full" } })
+      .then(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+        if (!cancelled) {
+          toast.success("Switched to Full View.");
+        }
+      })
+      .catch((err) => {
+        if (prev) {
+          queryClient.setQueryData(queryKey, prev);
+        }
+        if (!cancelled) {
+          toast.error(err instanceof Error ? err.message : "Could not change dashboard view.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSwitchingDashboardMode(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   // Continuous loud chime, persistent notifications, and realtime sync are
   // managed globally by VendorLiveAlertProvider so alerts fire on every route.
@@ -964,12 +1009,26 @@ function VendorPortal() {
   };
 
   const handleSwitchDashboardMode = async (mode: "simple" | "full") => {
+    const queryKey = ["vendor-portal-data", vendorId || "guest"] as const;
+    const prev = queryClient.getQueryData<typeof vendorPortalData>(queryKey);
+    setSwitchingDashboardMode(true);
+    if (mode === "simple") {
+      setTab("orders");
+    }
+    if (prev) {
+      queryClient.setQueryData(queryKey, { ...prev, dashboardMode: mode });
+    }
     try {
       await setVendorDashboardModeFn({ data: { mode } });
       await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       toast.success(mode === "simple" ? "Switched to Simple View." : "Switched to Full View.");
     } catch (err) {
+      if (prev) {
+        queryClient.setQueryData(queryKey, prev);
+      }
       toast.error(err instanceof Error ? err.message : "Could not change dashboard view.");
+    } finally {
+      setSwitchingDashboardMode(false);
     }
   };
 
@@ -987,6 +1046,7 @@ function VendorPortal() {
           moneyReceivedPesewas={simpleMoneyReceivedPesewas}
           availableBalancePesewas={walletSummary?.availablePesewas ?? 0}
           busyOrderId={busySimpleOrderId}
+          switchingMode={switchingDashboardMode}
           onAcceptOrder={async (order) => {
             setBusySimpleOrderId(order.id);
             try {
@@ -1053,9 +1113,10 @@ function VendorPortal() {
             <button
               type="button"
               className="outline-button"
+              disabled={switchingDashboardMode}
               onClick={() => void handleSwitchDashboardMode("simple")}
             >
-              Simple View
+              {switchingDashboardMode ? "Switching…" : "Simple View"}
             </button>
           )}
           <button
