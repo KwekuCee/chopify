@@ -1,14 +1,28 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Utensils, Bike, MapPin, ArrowRight } from "lucide-react";
-import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
+import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, CHOPIFY_FAQ_ITEMS } from "@/lib/seo";
+
 export const Route = createFileRoute("/how-it-works")({
   head: () =>
     pageHead(
-      `How ${BRAND_NAME} works`,
-      "Choose a local lunch, pre-order before 11:30 and meet your courier at Parliament House main gate.",
+      `How ${BRAND_NAME} Works · Accra Lunch Batch Ordering`,
+      "Pre-order fresh Ghanaian lunch before 11:30 AM at walk-in shop prices for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.",
+      foodImages["waakye"],
+      "/how-it-works",
+      {
+        jsonLd: [
+          buildFaqPageJsonLd(CHOPIFY_FAQ_ITEMS),
+          buildBreadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "How It Works", path: "/how-it-works" },
+          ]),
+        ],
+      },
     ),
   component: How,
 });
+
 function How() {
   return (
     <div className="simple-page">
@@ -44,9 +58,18 @@ function How() {
         ))}
       </div>
       <div className="checkout-info">
-        Pay food directly to the vendor by MoMo, or cash to the courier where available. No platform
-        fee. Current screens are a pilot preview; no real lunch is dispatched.
+        Pay food by Mobile Money (MTN, Telecel, AT) or card via KoraPay, or pay Cash on Delivery up
+        to GH¢300.00. No customer platform fee.
       </div>
+      <section className="faq-list" aria-label="Common lunch delivery questions">
+        <h2>Quick answers</h2>
+        {CHOPIFY_FAQ_ITEMS.map(({ question, answer }) => (
+          <details key={question}>
+            <summary>{question}</summary>
+            <p>{answer}</p>
+          </details>
+        ))}
+      </section>
       <Link to="/" className="primary-button">
         Explore the kitchens
         <ArrowRight size={18} />

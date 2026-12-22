@@ -62,6 +62,9 @@ export const Route = createFileRoute("/checkout")({
     pageHead(
       "Your lunch checkout",
       "Choose a handover point or enter your office floor and contact, review your lunch, and place your order.",
+      undefined,
+      "/checkout",
+      { noindex: true },
     ),
   component: Checkout,
 });

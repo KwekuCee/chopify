@@ -58,6 +58,9 @@ export const Route = createFileRoute("/orders")({
     pageHead(
       "Live delivery tracking & orders",
       "Track your Chopify kitchen prep, live courier route, courier contact, and 4-digit handover code.",
+      undefined,
+      "/orders",
+      { noindex: true },
     ),
   component: Orders,
 });

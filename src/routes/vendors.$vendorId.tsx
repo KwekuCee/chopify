@@ -19,6 +19,7 @@ import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
 import { getPublicOpsConfigFn } from "@/lib/ops.functions";
+import { buildBreadcrumbJsonLd, buildVendorJsonLd } from "@/lib/seo";
 export const Route = createFileRoute("/vendors/$vendorId")({
   loader: async ({ context, params }) => {
     const [data] = await Promise.all([
@@ -32,12 +33,35 @@ export const Route = createFileRoute("/vendors/$vendorId")({
     if (!data.vendors.some((v) => v.id === params.vendorId)) throw notFound();
     return data.vendors.find((v) => v.id === params.vendorId);
   },
-  head: ({ loaderData }) =>
-    pageHead(
-      loaderData?.name ?? "Kitchen menu",
-      "Explore fresh local lunch dishes at the same prices as the shop.",
-      loaderData ? vendorImage(loaderData.id) : undefined,
-    ),
+  head: ({ loaderData, params }) => {
+    const heroImage = loaderData ? vendorImage(loaderData.id) : undefined;
+    const vendorPath = `/vendors/${loaderData?.id ?? params.vendorId}`;
+    const vendorName = loaderData?.name ?? "Kitchen menu";
+    const description = loaderData
+      ? `Pre-order ${loaderData.cuisine} lunch from ${loaderData.name} at walk-in shop prices for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.`
+      : "Explore fresh Ghanaian lunch dishes at local kitchen prices delivered to Parliament House and central Accra offices.";
+    const jsonLd = loaderData
+      ? [
+          buildBreadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: loaderData.name, path: vendorPath },
+          ]),
+          buildVendorJsonLd({
+            id: loaderData.id,
+            name: loaderData.name,
+            cuisine: loaderData.cuisine,
+            description: loaderData.description || description,
+            image: heroImage,
+            rating: loaderData.rating ? Number(loaderData.rating) : undefined,
+            reviewCount: loaderData.review_count,
+          }),
+        ]
+      : undefined;
+
+    return pageHead(vendorName, description, heroImage, vendorPath, {
+      ...(jsonLd ? { jsonLd } : {}),
+    });
+  },
   component: Menu,
   errorComponent: () => (
     <div className="simple-page">This menu could not load. Please refresh.</div>

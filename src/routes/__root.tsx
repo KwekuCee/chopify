@@ -77,26 +77,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: `${BRAND_NAME} · Your lunch, sorted` },
+      { title: `${BRAND_NAME} · Accra Lunch Delivery` },
       {
         name: "description",
-        content: "Local favourites at shop prices, delivered to Parliament House main gate.",
+        content:
+          "Pre-order Ghanaian lunch favourites at local kitchen prices for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.",
       },
       { name: "author", content: BRAND_NAME },
-      { property: "og:title", content: `${BRAND_NAME} · Your lunch, sorted` },
-      {
-        property: "og:description",
-        content: "Local favourites at shop prices, delivered to Parliament House main gate.",
-      },
       { property: "og:site_name", content: BRAND_NAME },
-      { property: "og:url", content: "https://chopify.shop/" },
       { property: "og:type", content: "website" },
-      { property: "og:image", content: "https://chopify.shop/pwa-512x512.png" },
-      { property: "og:image:type", content: "image/png" },
-      { property: "og:image:width", content: "512" },
-      { property: "og:image:height", content: "512" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:image", content: "https://chopify.shop/pwa-512x512.png" },
       { name: "theme-color", content: "#9e2a2b" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -114,10 +104,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
           applicationCategory: "FoodDeliveryApplication",
           operatingSystem: "Any",
           description:
-            "Local Ghanaian favourites at walk-in shop prices, pre-ordered by 11:30 AM and delivered to Parliament House main gate.",
+            "Pre-order Ghanaian lunch favourites at walk-in shop prices by 11:30 AM for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge in Accra.",
           areaServed: {
-            "@type": "Country",
-            name: "Ghana",
+            "@type": "AdministrativeArea",
+            name: "Accra, Ghana",
           },
         }),
       },

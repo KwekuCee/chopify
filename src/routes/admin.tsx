@@ -115,6 +115,9 @@ export const Route = createFileRoute("/admin")({
     pageHead(
       "Coordinator operations dashboard",
       "Admin 2FA sign-in, finances, ongoing orders, handover points, office delivery controls, live mNotify BMS SMS alerts, maintenance, and audit trail.",
+      undefined,
+      "/admin",
+      { noindex: true },
     ),
   component: AdminRouteGate,
 });

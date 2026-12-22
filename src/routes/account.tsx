@@ -42,6 +42,9 @@ export const Route = createFileRoute("/account")({
     pageHead(
       "My account",
       `Manage your ${BRAND_NAME} account, saved handover point, and office delivery preferences.`,
+      undefined,
+      "/account",
+      { noindex: true },
     ),
   component: Account,
 });

@@ -35,15 +35,18 @@ import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
 import { matchesDishSearch } from "@/lib/ui-helpers";
+import { buildHomeJsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional(), category: z.string().optional() }),
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
     pageHead(
-      "Lunch, without the long walk",
-      "Pre-order local Ghanaian favourites at shop prices and collect your lunch at Parliament House main gate or your office floor.",
+      "Accra Lunch Delivery · Parliament House, Ministries, Osu & Ridge",
+      "Pre-order Ghanaian lunch favourites at local kitchen prices by 11:30 AM for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.",
       foodImages["jollof"],
+      "/",
+      { jsonLd: [buildHomeJsonLd(foodImages["jollof"])] },
     ),
   component: Home,
   errorComponent: ({ reset }) => (

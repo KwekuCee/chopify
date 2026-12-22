@@ -3,14 +3,26 @@ import { Headphones, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useChopGate } from "@/components/chopgate/provider";
-import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
+import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, CHOPIFY_FAQ_ITEMS } from "@/lib/seo";
 import { submitSupportTicketFn } from "@/lib/ops.functions";
 
 export const Route = createFileRoute("/help")({
   head: () =>
     pageHead(
-      "A little help with lunch",
-      `Answers about lunch slots, gate collection, shop prices and the ${BRAND_NAME} pilot preview.`,
+      `Help & FAQ · ${BRAND_NAME} Accra Lunch Delivery`,
+      "Answers on Chopify 11:30 AM cut-off, 12:30 PM Parliament House & Accra office drops, GH¢5.00 delivery fees, MoMo/KoraPay payments, and order tracking.",
+      foodImages["jollof"],
+      "/help",
+      {
+        jsonLd: [
+          buildFaqPageJsonLd(CHOPIFY_FAQ_ITEMS),
+          buildBreadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "Help & FAQ", path: "/help" },
+          ]),
+        ],
+      },
     ),
   component: Help,
 });
@@ -42,22 +54,7 @@ function Help() {
       <p className="page-intro">A few things worth knowing before your first lunch.</p>
       <div className="faq-list">
         {[
-          [
-            `Is ${BRAND_NAME} taking real orders?`,
-            "Not yet. This version lets you explore sample kitchens and save preview orders. No money is collected, and no vendor or courier is notified.",
-          ],
-          [
-            "What time do I collect my lunch?",
-            "The planned lunch handover is 12:30 PM, with orders closing at 11:30 AM. Live opening dates and slot availability will be confirmed for the pilot.",
-          ],
-          [
-            "Who do I pay?",
-            "Food is paid directly to the vendor by MoMo, or in cash to the courier where offered. Delivery is GH¢5.00 cash to your courier during the 12:00 PM – 1:00 PM break. Deliveries outside break time use pooled per-person rates (1–3 orders: GH¢8.00 each, 4–6 orders: GH¢7.00 each, 7+ orders: GH¢6.00 each). There is no customer platform fee.",
-          ],
-          [
-            "Where do I meet my courier?",
-            "The planned pilot handover point is Parliament House main gate, subject to administration and security approval.",
-          ],
+          ...CHOPIFY_FAQ_ITEMS.map((item) => [item.question, item.answer] as const),
           [
             "Can I order from two kitchens?",
             "Each order is from one kitchen. Clear your basket before choosing a different one.",

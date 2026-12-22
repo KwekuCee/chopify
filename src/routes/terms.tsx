@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, Bike, Headphones, Scale, Store, Utensils } from "lucide-react";
-import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
+import { buildBreadcrumbJsonLd } from "@/lib/seo";
 import {
   DELIVERY_FEE_PESEWAS,
   RIDER_CASH_CAP_PESEWAS,
@@ -13,8 +14,18 @@ import {
 export const Route = createFileRoute("/terms")({
   head: () =>
     pageHead(
-      "Terms of Service",
-      `Platform terms, ordering policies, delivery rules, and partner standards for ${BRAND_NAME}.`,
+      "Terms of Service · Accra Lunch Delivery Rules",
+      `Ordering cut-off times, GH¢5.00 break delivery fees, cash caps, kitchen price parity, and partner terms for ${BRAND_NAME} in Accra, Ghana.`,
+      foodImages["jollof"],
+      "/terms",
+      {
+        jsonLd: [
+          buildBreadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "Terms of Service", path: "/terms" },
+          ]),
+        ],
+      },
     ),
   component: TermsOfServicePage,
 });

@@ -8,15 +8,26 @@ import {
   Lock,
   ShieldCheck,
 } from "lucide-react";
-import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { RIDER_CASH_CAP_PESEWAS, money } from "@/lib/money";
 import { useChopGate } from "@/components/chopgate/provider";
+import { buildBreadcrumbJsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/privacy")({
   head: () =>
     pageHead(
-      "Privacy Policy",
-      `Privacy policy and data handling standards for ${BRAND_NAME} customers, vendors, and couriers.`,
+      "Privacy Policy · Ghana Data Protection Act (Act 843)",
+      `How ${BRAND_NAME} protects customer, partner kitchen, and courier data for lunch delivery across Accra under the Ghana Data Protection Act, 2012.`,
+      foodImages["jollof"],
+      "/privacy",
+      {
+        jsonLd: [
+          buildBreadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "Privacy Policy", path: "/privacy" },
+          ]),
+        ],
+      },
     ),
   component: PrivacyPolicyPage,
 });

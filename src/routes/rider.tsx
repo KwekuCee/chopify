@@ -6,6 +6,12 @@ export const Route = createFileRoute("/rider")({
     throw redirect({ to: "/courier", replace: true });
   },
   head: () =>
-    pageHead("Courier dispatch portal", "Redirecting to the Chopify courier dispatch portal."),
+    pageHead(
+      "Courier dispatch portal",
+      "Redirecting to the Chopify courier dispatch portal.",
+      undefined,
+      "/rider",
+      { noindex: true },
+    ),
   component: () => null,
 });

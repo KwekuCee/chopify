@@ -5,6 +5,9 @@ import jollof from "@/assets/jollof.webp.asset.json";
 import waakye from "@/assets/waakye.webp.asset.json";
 import fufu from "@/assets/fufu.webp.asset.json";
 import banku from "@/assets/banku.webp.asset.json";
+import { buildPageHead, SITE_URL } from "./seo";
+
+export { SITE_URL };
 
 /**
  * Centralized public brand name.
@@ -239,23 +242,23 @@ export function getCutOffCountdown(now = new Date()): {
   };
 }
 
-export function pageHead(title: string, description: string, image?: string) {
-  const absoluteImage =
-    image && image.startsWith("https://") && !image.endsWith(".webp") ? image : undefined;
-  return {
-    meta: [
-      { title: `${title} | ${BRAND_NAME}` },
-      { name: "description", content: description },
-      { property: "og:title", content: `${title} | ${BRAND_NAME}` },
-      { property: "og:description", content: description },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-      ...(absoluteImage
-        ? [
-            { property: "og:image", content: absoluteImage },
-            { name: "twitter:image", content: absoluteImage },
-          ]
-        : []),
-    ],
-  };
+export function pageHead(
+  title: string,
+  description: string,
+  image?: string,
+  path?: string,
+  options?: {
+    noindex?: boolean;
+    jsonLd?: Array<Record<string, unknown>>;
+  },
+) {
+  return buildPageHead({
+    title,
+    description,
+    image,
+    path,
+    brandName: BRAND_NAME,
+    noindex: options?.noindex,
+    jsonLd: options?.jsonLd,
+  });
 }

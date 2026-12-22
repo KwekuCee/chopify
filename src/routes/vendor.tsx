@@ -199,6 +199,9 @@ export const Route = createFileRoute("/vendor")({
     pageHead(
       "Vendor kitchen portal",
       "Manage incoming lunch batch orders, shop profile & location autocomplete, weekly/daily menus, A6 tickets, and weekly commission statements.",
+      undefined,
+      "/vendor",
+      { noindex: true },
     ),
   component: VendorPortal,
 });
