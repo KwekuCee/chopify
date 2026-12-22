@@ -23,6 +23,7 @@ import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VendorRouteImport } from './routes/vendor'
 import { Route as VendorsVendorIdRouteImport } from './routes/vendors.$vendorId'
 import { Route as ApiKorapayWebhookRouteImport } from './routes/api.korapay.webhook'
+import { Route as ApiOpsReconcileRouteImport } from './routes/api.ops.reconcile'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -94,6 +95,11 @@ const ApiKorapayWebhookRoute = ApiKorapayWebhookRouteImport.update({
   path: '/api/korapay/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOpsReconcileRoute = ApiOpsReconcileRouteImport.update({
+  id: '/api/ops/reconcile',
+  path: '/api/ops/reconcile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -110,6 +116,7 @@ export interface FileRoutesByFullPath {
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
+  '/api/ops/reconcile': typeof ApiOpsReconcileRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -126,6 +133,7 @@ export interface FileRoutesByTo {
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
+  '/api/ops/reconcile': typeof ApiOpsReconcileRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -143,6 +151,7 @@ export interface FileRoutesById {
   '/vendor': typeof VendorRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
+  '/api/ops/reconcile': typeof ApiOpsReconcileRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -161,6 +170,7 @@ export interface FileRouteTypes {
     | '/vendor'
     | '/vendors/$vendorId'
     | '/api/korapay/webhook'
+    | '/api/ops/reconcile'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -177,6 +187,7 @@ export interface FileRouteTypes {
     | '/vendor'
     | '/vendors/$vendorId'
     | '/api/korapay/webhook'
+    | '/api/ops/reconcile'
   id:
     | '__root__'
     | '/'
@@ -193,6 +204,7 @@ export interface FileRouteTypes {
     | '/vendor'
     | '/vendors/$vendorId'
     | '/api/korapay/webhook'
+    | '/api/ops/reconcile'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -210,6 +222,7 @@ export interface RootRouteChildren {
   VendorRoute: typeof VendorRoute
   VendorsVendorIdRoute: typeof VendorsVendorIdRoute
   ApiKorapayWebhookRoute: typeof ApiKorapayWebhookRoute
+  ApiOpsReconcileRoute: typeof ApiOpsReconcileRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -312,6 +325,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiKorapayWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ops/reconcile': {
+      id: '/api/ops/reconcile'
+      path: '/api/ops/reconcile'
+      fullPath: '/api/ops/reconcile'
+      preLoaderRoute: typeof ApiOpsReconcileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -330,6 +350,7 @@ const rootRouteChildren: RootRouteChildren = {
   VendorRoute: VendorRoute,
   VendorsVendorIdRoute: VendorsVendorIdRoute,
   ApiKorapayWebhookRoute: ApiKorapayWebhookRoute,
+  ApiOpsReconcileRoute: ApiOpsReconcileRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
