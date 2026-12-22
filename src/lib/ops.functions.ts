@@ -55,6 +55,8 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       customerName?: string;
       orderNumber?: string;
       handoverCode?: string;
+      promoCode?: string;
+      applyReferralCredit?: boolean;
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -636,6 +638,7 @@ export const createBlueGatePickupFn = createServerFn({ method: "POST" })
       deliveryDestination: string;
       customerPhone?: string;
       notes?: string;
+      feePaymentMode?: "cash_on_delivery" | "korapay";
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -657,7 +660,12 @@ export const claimBlueGatePickupFn = createServerFn({ method: "POST" })
 
 export const updateBlueGatePickupStatusFn = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { pickupId: string; status: "picked_up" | "delivered"; handoverCode?: string }) => data,
+    (data: {
+      pickupId: string;
+      status: "picked_up" | "delivered";
+      handoverCode?: string;
+      pickupProofPhotoUrl?: string;
+    }) => data,
   )
   .handler(async ({ data }) => {
     const { updateBlueGatePickupStatus } = await import("./ops.server");
@@ -683,4 +691,114 @@ export const setVendorDashboardModeFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { setVendorDashboardMode } = await import("./ops.server");
     return setVendorDashboardMode(extractBearerToken(), data);
+  });
+
+export const checkVendorOrderSlaAdminFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { checkVendorOrderSlaAdmin } = await import("./ops.server");
+  return checkVendorOrderSlaAdmin(extractBearerToken());
+});
+
+export const sendMorningLunchReminderAdminFn = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { sendMorningLunchReminderAdmin } = await import("./ops.server");
+    return sendMorningLunchReminderAdmin(extractBearerToken());
+  },
+);
+
+export const updateMorningReminderSettingAdminFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { enabled: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { updateMorningReminderSettingAdmin } = await import("./ops.server");
+    return updateMorningReminderSettingAdmin(extractBearerToken(), data.enabled);
+  });
+
+export const submitVendorCustomOrderQuoteFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; quotePesewas: number; note?: string }) => data)
+  .handler(async ({ data }) => {
+    const { submitVendorCustomOrderQuote } = await import("./ops.server");
+    return submitVendorCustomOrderQuote(extractBearerToken(), data);
+  });
+
+export const respondToCustomOrderQuoteFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; action: "approve" | "decline" }) => data)
+  .handler(async ({ data }) => {
+    const { respondToCustomOrderQuote } = await import("./ops.server");
+    return respondToCustomOrderQuote(extractBearerToken(), data);
+  });
+
+export const beginBlueGateFeeKorapayFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { pickupId: string }) => data)
+  .handler(async ({ data }) => {
+    const { beginBlueGateFeeKorapay } = await import("./ops.server");
+    return beginBlueGateFeeKorapay(extractBearerToken(), data.pickupId);
+  });
+
+export const getMySavedDeliverySpotsFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getMySavedDeliverySpots } = await import("./ops.server");
+  return getMySavedDeliverySpots(extractBearerToken());
+});
+
+export const saveMyDeliverySpotFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      label: string;
+      deliveryType: "handover_point" | "office";
+      dropPoint: string;
+      officeFloor?: string;
+      officeRoom?: string;
+      notes?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { saveMyDeliverySpot } = await import("./ops.server");
+    return saveMyDeliverySpot(extractBearerToken(), data);
+  });
+
+export const deleteMyDeliverySpotFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { spotId: string }) => data)
+  .handler(async ({ data }) => {
+    const { deleteMyDeliverySpot } = await import("./ops.server");
+    return deleteMyDeliverySpot(extractBearerToken(), data.spotId);
+  });
+
+export const listPromoCodesAdminFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { listPromoCodesAdmin } = await import("./ops.server");
+  return listPromoCodesAdmin(extractBearerToken());
+});
+
+export const createPromoCodeAdminFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      code: string;
+      discountType: "flat" | "percent";
+      value: number;
+      minOrderPesewas?: number;
+      maxDiscountPesewas?: number;
+      maxUses?: number;
+      expiresAt?: string;
+      description?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { createPromoCodeAdmin } = await import("./ops.server");
+    return createPromoCodeAdmin(extractBearerToken(), data);
+  });
+
+export const togglePromoCodeAdminFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string; active: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { togglePromoCodeAdmin } = await import("./ops.server");
+    return togglePromoCodeAdmin(extractBearerToken(), data);
+  });
+
+export const getMyReferralSummaryFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getMyReferralSummary } = await import("./ops.server");
+  return getMyReferralSummary(extractBearerToken());
+});
+
+export const previewPromoOrReferralFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { code: string; foodTotalPesewas: number }) => data)
+  .handler(async ({ data }) => {
+    const { previewPromoOrReferral } = await import("./ops.server");
+    return previewPromoOrReferral(extractBearerToken(), data);
   });

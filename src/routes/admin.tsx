@@ -53,6 +53,7 @@ import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
+import { AdminGrowthControls } from "@/components/chopgate/admin-growth-controls";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -947,6 +948,7 @@ function AdminDashboard() {
 
       {adminTab === "board" && (
         <>
+          <AdminGrowthControls data={adminData} />
           <section className="checkout-section">
             <div className="section-heading">
               <h2>

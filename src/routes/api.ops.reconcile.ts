@@ -21,6 +21,14 @@ export const Route = createFileRoute("/api/ops/reconcile")({
           return Response.json({ error: "Unauthorized" }, { status: 401 });
         }
 
+        const nowIso = new Date().toISOString();
+        const { escalateOverdueVendorOrders, maybeSendMorningLunchReminder } =
+          await import("@/lib/ops.server");
+        const [slaResult, reminderResult] = await Promise.allSettled([
+          escalateOverdueVendorOrders(nowIso),
+          maybeSendMorningLunchReminder({ now: new Date(nowIso) }),
+        ]);
+
         const supabase = getSupabaseAdminClient();
         if (!supabase) {
           return Response.json({
@@ -28,10 +36,12 @@ export const Route = createFileRoute("/api/ops/reconcile")({
             mode: "preview",
             staleAwaitingPaymentCount: 0,
             expiredOtpsDeleted: 0,
+            slaEscalation: slaResult.status === "fulfilled" ? slaResult.value : { error: true },
+            morningReminder:
+              reminderResult.status === "fulfilled" ? reminderResult.value : { error: true },
           });
         }
 
-        const nowIso = new Date().toISOString();
         const staleCutoffIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
 
         // Clean up expired OTP challenges so otp_challenges stays lean.
@@ -72,6 +82,9 @@ export const Route = createFileRoute("/api/ops/reconcile")({
           staleAwaitingPaymentCount,
           staleOrderNumbers: staleOrderNumbers.slice(0, 25),
           expiredOtpsDeleted,
+          slaEscalation: slaResult.status === "fulfilled" ? slaResult.value : { error: true },
+          morningReminder:
+            reminderResult.status === "fulfilled" ? reminderResult.value : { error: true },
         });
       },
     },

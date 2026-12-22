@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ReceiptText,
@@ -31,6 +31,7 @@ import {
   getPublicOpsConfigFn,
   rateOrderCourierFn,
   rateOrderVendorFn,
+  respondToCustomOrderQuoteFn,
   submitCustomerMomoReferenceFn,
   uploadOrderPaymentScreenshotFn,
 } from "@/lib/ops.functions";
@@ -69,6 +70,7 @@ export const Route = createFileRoute("/orders")({
 });
 
 function Orders() {
+  const navigate = useNavigate();
   const { user, account, openAuthForRole, signOutSession, add } = useChopGate();
   const routeSearch = Route.useSearch();
   const isCustomerSession = account?.role === "customer" || (!account && Boolean(user));
@@ -1005,6 +1007,87 @@ function Orders() {
                                     <span>Receipt screenshot attached for vendor review.</span>
                                   </div>
                                 )}
+                                {focusedConnected.customQuoteStatus === "quoted" &&
+                                  focusedConnected.customQuotePesewas && (
+                                    <div className="rounded-xl border border-border bg-muted/60 p-3.5 text-sm space-y-2.5">
+                                      <div>
+                                        <strong className="block text-foreground">
+                                          Kitchen sent a price quote:{" "}
+                                          <span className="tabular-nums">
+                                            {money(focusedConnected.customQuotePesewas)}
+                                          </span>
+                                        </strong>
+                                        <span className="text-xs text-muted-foreground">
+                                          Your estimate:{" "}
+                                          <span className="tabular-nums">
+                                            {money(
+                                              focusedConnected.customOrderBudgetPesewas ??
+                                                focusedConnected.foodTotalPesewas,
+                                            )}
+                                          </span>
+                                          {focusedConnected.customQuoteNote
+                                            ? ` · "${focusedConnected.customQuoteNote}"`
+                                            : ""}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap gap-2">
+                                        <button
+                                          type="button"
+                                          className="primary-button min-h-[42px] flex-1 text-xs"
+                                          onClick={async () => {
+                                            try {
+                                              await respondToCustomOrderQuoteFn({
+                                                data: {
+                                                  orderId: focusedConnected.id,
+                                                  action: "approve",
+                                                },
+                                              });
+                                              await queryClient.invalidateQueries({
+                                                queryKey: ["connected-orders"],
+                                              });
+                                              toast.success(
+                                                "Quote approved! Kitchen will now prepare your order.",
+                                              );
+                                            } catch (err) {
+                                              toast.error(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : "Could not approve quote.",
+                                              );
+                                            }
+                                          }}
+                                        >
+                                          Approve {money(focusedConnected.customQuotePesewas)} quote
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="outline-button min-h-[42px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+                                          onClick={async () => {
+                                            try {
+                                              await respondToCustomOrderQuoteFn({
+                                                data: {
+                                                  orderId: focusedConnected.id,
+                                                  action: "decline",
+                                                },
+                                              });
+                                              await queryClient.invalidateQueries({
+                                                queryKey: ["connected-orders"],
+                                              });
+                                              toast.success("Quote declined and order cancelled.");
+                                            } catch (err) {
+                                              toast.error(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : "Could not decline quote.",
+                                              );
+                                            }
+                                          }}
+                                        >
+                                          Decline &amp; cancel
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
                                 <button
                                   type="button"
                                   className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}
@@ -1417,6 +1500,32 @@ function Orders() {
                       )}
 
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className="primary-button flex-1 min-h-[44px]"
+                          onClick={() => {
+                            let added = 0;
+                            for (const item of focusedOrder.items) {
+                              const catalogItem = catalog?.items.find(
+                                (entry) => entry.id === item.id,
+                              );
+                              if (catalogItem) {
+                                for (let c = 0; c < Math.max(1, item.quantity); c += 1) {
+                                  add(catalogItem);
+                                  added += 1;
+                                }
+                              }
+                            }
+                            if (added > 0) {
+                              toast.success("Items added to your basket!");
+                              void navigate({ to: "/checkout" });
+                            } else {
+                              toast.error("Those dishes are not on today's live menu.");
+                            }
+                          }}
+                        >
+                          <RotateCcw size={14} /> Reorder full order
+                        </button>
                         {focusedOrder.items.map((item) => (
                           <button
                             type="button"

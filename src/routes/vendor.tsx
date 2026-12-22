@@ -30,6 +30,7 @@ import {
   Wallet,
   CreditCard,
   ArrowUpRight,
+  Download,
 } from "lucide-react";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
@@ -71,6 +72,7 @@ import {
   saveVendorTechSurveyFn,
   sendVendorA6TicketEmailFn,
   setVendorDashboardModeFn,
+  submitVendorCustomOrderQuoteFn,
   toggleVendorOwnOpenStatusFn,
   updateVendorConnectedOrderFn,
   updateVendorMenuItemFn,
@@ -78,6 +80,7 @@ import {
   updateVendorPayoutModeFn,
   uploadVendorDishImageFn,
 } from "@/lib/ops.functions";
+import { buildCsvDocument, downloadCsvFile, pesewasToCsvGhs } from "@/lib/csv-export";
 import {
   VendorSimpleDashboard,
   VendorTechSurveyModal,
@@ -105,6 +108,9 @@ type BatchOrder = {
   momoPaymentReference?: string | undefined;
   paymentScreenshotUrl?: string | null | undefined;
   isCustomOrder?: boolean | undefined;
+  customQuotePesewas?: number | undefined;
+  customQuoteNote?: string | undefined;
+  customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | undefined;
   customerMarkedPaidAt?: string | undefined;
   customerEmailRegistered?: boolean | undefined;
   dropPoint?: string;
@@ -471,6 +477,9 @@ function VendorPortal() {
       assignedCourierRatingCount: o.assignedCourierRatingCount ?? 0,
       paymentScreenshotUrl: o.paymentScreenshotUrl ?? null,
       isCustomOrder: o.isCustomOrder,
+      customQuotePesewas: o.customQuotePesewas,
+      customQuoteNote: o.customQuoteNote,
+      customQuoteStatus: o.customQuoteStatus,
       items: o.items,
       foodTotalPesewas: o.foodTotalPesewas,
       paymentMode: o.paymentMode,
@@ -1825,9 +1834,77 @@ function VendorPortal() {
                       </p>
 
                       {order.isCustomOrder && (
-                        <p className="text-xs font-semibold text-foreground">
-                          Custom off-menu request — confirm details and budget before cooking.
-                        </p>
+                        <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
+                          <p className="text-xs font-semibold text-foreground">
+                            Custom off-menu request
+                            {order.customQuoteStatus === "quoted" && order.customQuotePesewas
+                              ? ` · Waiting for customer approval (${money(order.customQuotePesewas)})`
+                              : order.customQuoteStatus === "approved"
+                                ? " · Customer approved quote"
+                                : " — send a price quote if the final price differs from their estimate."}
+                          </p>
+                          {order.customQuoteStatus !== "approved" &&
+                            order.status !== "rejected" &&
+                            order.status !== "ready" && (
+                              <form
+                                className="flex flex-wrap items-center gap-2"
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  const formData = new FormData(e.currentTarget);
+                                  const ghs = Number(formData.get("quoteGhs"));
+                                  const note = String(formData.get("quoteNote") ?? "").trim();
+                                  if (!Number.isFinite(ghs) || ghs <= 0) {
+                                    toast.error("Enter a valid quote amount in GH¢.");
+                                    return;
+                                  }
+                                  try {
+                                    await submitVendorCustomOrderQuoteFn({
+                                      data: {
+                                        orderId: order.id,
+                                        quotePesewas: Math.round(ghs * 100),
+                                        ...(note ? { note } : {}),
+                                      },
+                                    });
+                                    await queryClient.invalidateQueries({
+                                      queryKey: ["vendor-portal-data"],
+                                    });
+                                    toast.success(
+                                      `Quote sent to customer for ${order.orderNumber}.`,
+                                    );
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Could not send price quote.",
+                                    );
+                                  }
+                                }}
+                              >
+                                <input
+                                  name="quoteGhs"
+                                  type="number"
+                                  step="0.5"
+                                  min="5"
+                                  placeholder={(order.foodTotalPesewas / 100).toFixed(2)}
+                                  className="auth-text-input w-28 tabular-nums text-xs"
+                                  required
+                                />
+                                <input
+                                  name="quoteNote"
+                                  type="text"
+                                  maxLength={140}
+                                  placeholder="Note (e.g. extra meat)"
+                                  className="auth-text-input min-w-[140px] flex-1 text-xs"
+                                />
+                                <button
+                                  type="submit"
+                                  className="outline-button min-h-[40px] text-xs"
+                                >
+                                  Send price quote
+                                </button>
+                              </form>
+                            )}
+                        </div>
                       )}
 
                       {order.paymentScreenshotUrl && (
@@ -2563,7 +2640,44 @@ function VendorPortal() {
                   <CreditCard size={18} className="inline mr-2 text-primary" />
                   KoraPay settlement wallet
                 </h2>
-                <span className="subtle-tag">KEEP {keepPct}% · FEES BORNE BY CHOPIFY</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="subtle-tag">KEEP {keepPct}% · FEES BORNE BY CHOPIFY</span>
+                  <button
+                    type="button"
+                    className="outline-button min-h-[40px] text-xs"
+                    onClick={() => {
+                      const csv = buildCsvDocument(
+                        [
+                          "Order Number",
+                          "Date",
+                          "Entry Type",
+                          "Gross Food (GHS)",
+                          "Commission (GHS)",
+                          "Net Vendor Share (GHS)",
+                          "Reference",
+                          "Note",
+                        ],
+                        (vendorPortalData?.walletEntries ?? []).map((entry) => [
+                          entry.orderNumber,
+                          entry.createdAt,
+                          entry.entryType,
+                          pesewasToCsvGhs(entry.grossFoodPesewas),
+                          pesewasToCsvGhs(entry.commissionPesewas),
+                          pesewasToCsvGhs(entry.netAmountPesewas),
+                          entry.reference,
+                          entry.note,
+                        ]),
+                      );
+                      downloadCsvFile(
+                        `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
+                        csv,
+                      );
+                      toast.success("Vendor earnings CSV exported.");
+                    }}
+                  >
+                    <Download size={14} /> Export Earnings CSV
+                  </button>
+                </div>
               </div>
 
               <div className="my-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

@@ -1886,25 +1886,27 @@
   font-size: 12px;
   margin: 10px 0 20px;
 }
-.outline-button,
-.google-button {
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--foreground);
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 46px;
-  padding: 0 15px;
-  font-weight: 500;
-  font-size: 12px;
-}
-.google-button {
-  border-color: var(--google-border);
-  color: var(--google-text);
-  font-size: 14px;
+@layer components {
+  .outline-button,
+  .google-button {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 46px;
+    padding: 0 15px;
+    font-weight: 500;
+    font-size: 12px;
+  }
+  .google-button {
+    border-color: var(--google-border);
+    color: var(--google-text);
+    font-size: 14px;
+  }
 }
 .account-row {
   display: flex;

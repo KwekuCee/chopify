@@ -13,8 +13,10 @@ import {
   MapPin,
   Building2,
   BellRing,
+  BookmarkPlus,
   Clock3,
   AlertCircle,
+  Tag,
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
@@ -40,8 +42,12 @@ import {
 } from "@/lib/money";
 import {
   beginCustomerOrderKorapayFn,
+  getMyReferralSummaryFn,
+  getMySavedDeliverySpotsFn,
   getPublicOpsConfigFn,
   placeConnectedOrderAndNotifyFn,
+  previewPromoOrReferralFn,
+  saveMyDeliverySpotFn,
   submitCustomerMomoReferenceFn,
   uploadOrderPaymentScreenshotFn,
 } from "@/lib/ops.functions";
@@ -129,6 +135,15 @@ function Checkout() {
   const [korapayRedirecting, setKorapayRedirecting] = useState(false);
   const [smsDispatchInfo, setSmsDispatchInfo] = useState<SmsDispatchAlert | null>(null);
   const [consent, setConsent] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    label: string;
+    discountPesewas: number;
+  } | null>(null);
+  const [promoFeedback, setPromoFeedback] = useState<string | null>(null);
+  const [applyReferralCredit, setApplyReferralCredit] = useState(false);
+  const [savingSpot, setSavingSpot] = useState(false);
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
   const vendorId = cart[0]?.vendor_id ?? "";
@@ -141,6 +156,29 @@ function Checkout() {
     "your selected kitchen";
   const isSignedIn = account?.role === "customer" || (!account && Boolean(user));
   const isWrongRole = Boolean(account && account.role !== "customer");
+
+  const { data: savedSpots = [] } = useQuery({
+    queryKey: ["my-saved-delivery-spots", account?.id ?? "guest"],
+    queryFn: () => getMySavedDeliverySpotsFn(),
+    enabled: isSignedIn && Boolean(account?.id),
+  });
+  const { data: referralSummary } = useQuery({
+    queryKey: ["my-referral-summary", account?.id ?? "guest"],
+    queryFn: () => getMyReferralSummaryFn(),
+    enabled: isSignedIn && Boolean(account?.id),
+  });
+  const availableCreditPesewas = referralSummary?.creditBalancePesewas ?? 0;
+  const estimatedCreditUsedPesewas =
+    applyReferralCredit && availableCreditPesewas > 0
+      ? Math.min(
+          availableCreditPesewas,
+          Math.max(0, subtotal - (appliedPromo?.discountPesewas ?? 0) - 100),
+        )
+      : 0;
+  const effectiveFoodTotalPesewas = Math.max(
+    0,
+    subtotal - (appliedPromo?.discountPesewas ?? 0) - estimatedCreditUsedPesewas,
+  );
 
   useEffect(() => {
     if (!selectedHandoverId && activeHandoverPoints.length > 0) {
@@ -223,6 +261,8 @@ function Checkout() {
           officeAddress: deliveryType === "office" ? officeAddress.trim() : "",
           deliveryContactPhone: deliveryContactPhone.trim(),
           customerName: account?.fullName || user?.email || "Customer",
+          ...(appliedPromo?.code ? { promoCode: appliedPromo.code } : {}),
+          ...(applyReferralCredit ? { applyReferralCredit: true } : {}),
         },
       });
 
@@ -828,6 +868,70 @@ function Checkout() {
                   onChange={(e) => setDeliveryContactPhone(e.target.value)}
                 />
               </div>
+              {isSignedIn && officeAddress.trim().length >= 4 && (
+                <div className="md:col-span-2 flex justify-end">
+                  <button
+                    type="button"
+                    className="outline-button min-h-[40px] text-xs"
+                    disabled={savingSpot}
+                    onClick={async () => {
+                      setSavingSpot(true);
+                      try {
+                        await saveMyDeliverySpotFn({
+                          data: {
+                            label: officeAddress.trim().slice(0, 32),
+                            deliveryType: "office",
+                            dropPoint: officeAddress.trim(),
+                          },
+                        });
+                        await qc.invalidateQueries({
+                          queryKey: ["my-saved-delivery-spots", account?.id ?? "guest"],
+                        });
+                        toast.success("Office saved for 1-tap checkout!");
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Could not save office.");
+                      } finally {
+                        setSavingSpot(false);
+                      }
+                    }}
+                  >
+                    <BookmarkPlus size={14} /> {savingSpot ? "Saving…" : "Save this office"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {savedSpots.length > 0 && (
+            <div className="mt-4 border-t border-border pt-3 space-y-2">
+              <div className="text-xs font-semibold text-muted-foreground">
+                Quick pick saved office
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {savedSpots.map((spot) => (
+                  <button
+                    key={spot.id}
+                    type="button"
+                    className="outline-button min-h-[38px] px-3 text-xs"
+                    onClick={() => {
+                      setDeliveryType(spot.deliveryType);
+                      if (spot.deliveryType === "office") {
+                        const full = [spot.dropPoint, spot.officeFloor, spot.officeRoom]
+                          .filter(Boolean)
+                          .join(", ");
+                        setOfficeAddress(full);
+                      } else {
+                        const match = activeHandoverPoints.find((hp) =>
+                          hp.name.toLowerCase().includes(spot.dropPoint.toLowerCase()),
+                        );
+                        if (match) setSelectedHandoverId(match.id);
+                      }
+                      toast.success(`Selected ${spot.label}.`);
+                    }}
+                  >
+                    <MapPin size={12} /> {spot.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </section>
@@ -905,10 +1009,86 @@ function Checkout() {
             <ShieldCheck size={19} />
             <span>
               {isInstantMomoVendor
-                ? `${vendorName} accepts instant MoMo transfers directly. After placing your order, send ${money(subtotal)} to their MoMo number and mark it paid — the kitchen confirms receipt and starts preparing.`
+                ? `${vendorName} accepts instant MoMo transfers directly. After placing your order, send ${money(effectiveFoodTotalPesewas)} to their MoMo number and mark it paid — the kitchen confirms receipt and starts preparing.`
                 : `${BRAND_NAME} verifies KoraPay food payments automatically before alerting ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
             </span>
           </div>
+
+          {isSignedIn && (
+            <div className="mt-4 space-y-3 rounded-xl border border-border bg-muted/40 p-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Tag size={15} className="text-primary" />
+                <strong className="text-sm text-foreground">
+                  Promo or colleague referral code
+                </strong>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="auth-text-input min-w-[180px] flex-1 uppercase"
+                  placeholder="e.g. CHOP-XXXX-1234"
+                  value={promoInput}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value);
+                    setPromoFeedback(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="outline-button min-h-[44px]"
+                  onClick={async () => {
+                    try {
+                      const res = await previewPromoOrReferralFn({
+                        data: { code: promoInput, foodTotalPesewas: subtotal },
+                      });
+                      if (!res.ok) {
+                        setAppliedPromo(null);
+                        setPromoFeedback(res.message ?? "Code could not be applied.");
+                        return;
+                      }
+                      setAppliedPromo({
+                        code: res.code,
+                        label: res.label,
+                        discountPesewas: res.discountPesewas,
+                      });
+                      setPromoFeedback(`Applied ${res.label} (−${money(res.discountPesewas)}).`);
+                    } catch (err) {
+                      setAppliedPromo(null);
+                      setPromoFeedback(
+                        err instanceof Error ? err.message : "Could not check code.",
+                      );
+                    }
+                  }}
+                >
+                  Apply code
+                </button>
+              </div>
+              {promoFeedback && (
+                <p className="text-xs font-medium text-foreground">{promoFeedback}</p>
+              )}
+              {availableCreditPesewas > 0 && (
+                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={applyReferralCredit}
+                    onChange={(e) => setApplyReferralCredit(e.target.checked)}
+                  />
+                  Use my referral credit ({money(availableCreditPesewas)} available)
+                </label>
+              )}
+              {(appliedPromo || estimatedCreditUsedPesewas > 0) && (
+                <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-2 text-xs font-semibold tabular-nums text-foreground">
+                  <span>Estimated food payable after discounts</span>
+                  <span>
+                    {money(effectiveFoodTotalPesewas)}{" "}
+                    <span className="text-muted-foreground font-normal">
+                      (saved{" "}
+                      {money((appliedPromo?.discountPesewas ?? 0) + estimatedCreditUsedPesewas)})
+                    </span>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <section className="checkout-section">

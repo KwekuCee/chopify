@@ -279,6 +279,8 @@ export type KorapayOrderChargeResolution =
 export function resolveKorapayOrderCharge(order: {
   foodTotalPesewas: number;
   deliveryFeePesewas: number;
+  discountPesewas?: number;
+  referralCreditUsedPesewas?: number;
   paymentMode: "momo" | "cash";
   paymentProvider?: "korapay" | "manual_momo" | "cash";
   momoConfirmed: boolean;
@@ -293,7 +295,10 @@ export function resolveKorapayOrderCharge(order: {
   if (["cancelled", "delivered", "locked"].includes(order.status)) {
     return { payable: false, reason: "This order can no longer be paid online." };
   }
-  const chargePesewas = Math.round(order.foodTotalPesewas);
+  const discountTotal =
+    Math.max(0, Math.round(order.discountPesewas ?? 0)) +
+    Math.max(0, Math.round(order.referralCreditUsedPesewas ?? 0));
+  const chargePesewas = Math.max(0, Math.round(order.foodTotalPesewas) - discountTotal);
   if (!Number.isSafeInteger(chargePesewas) || chargePesewas <= 0) {
     return { payable: false, reason: "Order food total is invalid for online payment." };
   }

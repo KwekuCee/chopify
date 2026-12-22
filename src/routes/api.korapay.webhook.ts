@@ -124,6 +124,24 @@ export const Route = createFileRoute("/api/korapay/webhook")({
               console.error("[KoraPay] Courier tip auto-disbursement failed:", tipError);
             }
           }
+          if (
+            isRecord(result) &&
+            result["ok"] === true &&
+            result["duplicate"] !== true &&
+            result["status"] === "succeeded" &&
+            result["purpose"] === "blue_gate_fee" &&
+            typeof result["reference"] === "string"
+          ) {
+            try {
+              const { settleBlueGateFeeAfterKorapayPaid } = await import("@/lib/ops.server");
+              await settleBlueGateFeeAfterKorapayPaid({
+                pickupId: typeof result["orderId"] === "string" ? result["orderId"] : "",
+                reference: result["reference"],
+              });
+            } catch (bgError) {
+              console.error("[KoraPay] Blue Gate fee settlement failed:", bgError);
+            }
+          }
           return Response.json({ ok: true, result });
         } catch (error) {
           console.error("[KoraPay] Could not process signed webhook:", error);

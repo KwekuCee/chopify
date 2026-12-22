@@ -1,3 +1,7 @@
+import type { PromoCodeRecord, SavedDeliverySpot } from "./growth";
+
+export type { PromoCodeRecord, SavedDeliverySpot };
+
 export type HandoverPoint = {
   id: string;
   name: string;
@@ -29,6 +33,8 @@ export type OpsSettings = {
   notifySenderId: string;
   adminNotificationEmail: string;
   adminNotificationPhone: string;
+  morningReminderEnabled?: boolean;
+  lastMorningReminderDate?: string;
 };
 
 export type ConnectedOrderStatus =
@@ -147,6 +153,14 @@ export type ConnectedOrder = {
   customerMarkedPaidAt?: string;
   isCustomOrder?: boolean;
   customOrderBudgetPesewas?: number;
+  customQuotePesewas?: number;
+  customQuoteNote?: string;
+  customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined";
+  customQuoteUpdatedAt?: string;
+  promoCode?: string;
+  discountPesewas?: number;
+  referralCreditUsedPesewas?: number;
+  vendorSlaEscalatedAt?: string;
   commissionPesewas?: number;
   vendorNetPesewas?: number;
   commissionDeductedAtSource?: boolean;
@@ -225,6 +239,11 @@ export type BlueGatePickupRecord = {
   pickupGate: "Blue Gate";
   deliveryDestination: string;
   deliveryFeePesewas: number;
+  feePaymentMode?: "cash_on_delivery" | "korapay";
+  feePaymentStatus?: "unpaid" | "awaiting_korapay" | "paid";
+  feePaymentReference?: string;
+  pickupProofPhotoUrl?: string | null;
+  pickupProofUploadedAt?: string | null;
   handoverCode: string;
   assignedCourierId: string | null;
   assignedCourierName: string | null;
@@ -541,6 +560,7 @@ export type AdminDashboardData = {
   vendorWalletOverview?: AdminVendorWalletOverview;
   blueGatePickups?: BlueGatePickupRecord[];
   courierTips?: CourierTipRecord[];
+  promoCodes?: PromoCodeRecord[];
   financialAdjustments: FinancialAdjustment[];
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;

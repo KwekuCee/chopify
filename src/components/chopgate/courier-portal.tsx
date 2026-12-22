@@ -1627,7 +1627,23 @@ export function CourierPortal() {
                           Blue Gate → {pickup.deliveryDestination}
                           {pickup.outsideRiderName ? ` · Rider: ${pickup.outsideRiderName}` : ""}
                           {pickup.outsideRiderPhone ? ` (${pickup.outsideRiderPhone})` : ""}
+                          {" · "}
+                          <strong className="text-foreground">
+                            {pickup.feePaymentStatus === "paid"
+                              ? "Fee prepaid online (no cash to collect)"
+                              : "Collect GH¢7.00 cash on delivery"}
+                          </strong>
                         </p>
+                        {pickup.pickupProofPhotoUrl && (
+                          <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-2 text-xs text-muted-foreground">
+                            <img
+                              src={pickup.pickupProofPhotoUrl}
+                              alt={`Pickup proof for ${pickup.bookingNumber}`}
+                              className="h-10 w-10 rounded object-cover"
+                            />
+                            <span>Pickup proof photo saved.</span>
+                          </div>
+                        )}
                         {pickup.status === "open" && !pickup.assignedCourierId && (
                           <button
                             type="button"
@@ -1652,27 +1668,67 @@ export function CourierPortal() {
                           </button>
                         )}
                         {isMine && pickup.status === "accepted" && (
-                          <button
-                            type="button"
-                            className="primary-button min-h-[42px]"
-                            onClick={async () => {
-                              try {
-                                await updateBlueGatePickupStatusFn({
-                                  data: { pickupId: pickup.id, status: "picked_up" },
-                                });
-                                await queryClient.invalidateQueries({
-                                  queryKey: ["courier-portal-data"],
-                                });
-                                toast.success("Marked picked up from Blue Gate.");
-                              } catch (err) {
-                                toast.error(
-                                  err instanceof Error ? err.message : "Could not update pickup.",
-                                );
-                              }
-                            }}
-                          >
-                            <PackageCheck size={15} /> Mark picked up from Blue Gate
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="outline-button min-h-[42px] cursor-pointer text-xs">
+                              <Camera size={14} /> Upload pickup photo &amp; mark picked up
+                              <input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                className="sr-only"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const prepared = await prepareLowDataWebpUpload(file, {
+                                      maxDimension: 900,
+                                      quality: 0.72,
+                                    });
+                                    await updateBlueGatePickupStatusFn({
+                                      data: {
+                                        pickupId: pickup.id,
+                                        status: "picked_up",
+                                        pickupProofPhotoUrl: prepared.base64Data,
+                                      },
+                                    });
+                                    await queryClient.invalidateQueries({
+                                      queryKey: ["courier-portal-data"],
+                                    });
+                                    toast.success("Pickup proof uploaded and marked picked up!");
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Could not upload pickup photo.",
+                                    );
+                                  } finally {
+                                    e.target.value = "";
+                                  }
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="primary-button min-h-[42px]"
+                              onClick={async () => {
+                                try {
+                                  await updateBlueGatePickupStatusFn({
+                                    data: { pickupId: pickup.id, status: "picked_up" },
+                                  });
+                                  await queryClient.invalidateQueries({
+                                    queryKey: ["courier-portal-data"],
+                                  });
+                                  toast.success("Marked picked up from Blue Gate.");
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error ? err.message : "Could not update pickup.",
+                                  );
+                                }
+                              }}
+                            >
+                              <PackageCheck size={15} /> Mark picked up (no photo)
+                            </button>
+                          </div>
                         )}
                         {isMine && pickup.status === "picked_up" && (
                           <form
@@ -1692,7 +1748,11 @@ export function CourierPortal() {
                                 await queryClient.invalidateQueries({
                                   queryKey: ["courier-portal-data"],
                                 });
-                                toast.success("Blue Gate delivery completed! Collect GH¢7.00.");
+                                toast.success(
+                                  pickup.feePaymentStatus === "paid"
+                                    ? "Blue Gate delivery completed! Fee was prepaid online."
+                                    : "Blue Gate delivery completed! Collect GH¢7.00.",
+                                );
                               } catch (err) {
                                 toast.error(
                                   err instanceof Error ? err.message : "Invalid handover PIN.",

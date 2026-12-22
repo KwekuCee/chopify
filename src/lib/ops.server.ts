@@ -102,6 +102,18 @@ import {
   settleCourierDeliveryCharge,
   upsertVendorCommissionStatement,
 } from "./korapay.server";
+import {
+  findOverdueUnacceptedOrders,
+  generateReferralCode,
+  normalizePromoCode,
+  REFERRAL_REWARD_PESEWAS,
+  shouldSendMorningLunchReminder,
+  validateAndCalculatePromoDiscount,
+  validateCustomQuoteInput,
+  type PromoCodeRecord,
+  type PromoDiscountType,
+  type SavedDeliverySpot,
+} from "./growth";
 import type {
   AccountDeletionRequestRecord,
   AccountDeletionStatus,
@@ -205,6 +217,10 @@ type OpsDatabase = {
   accountDeletionRequests: AccountDeletionRequestRecord[];
   courierTips: CourierTipRecord[];
   blueGatePickups: BlueGatePickupRecord[];
+  promoCodes: PromoCodeRecord[];
+  savedDeliverySpots: Record<string, SavedDeliverySpot[]>;
+  referralCreditsPesewas: Record<string, number>;
+  redeemedReferrals: Record<string, string>;
 };
 
 const DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -251,6 +267,7 @@ function defaultOpsDatabase(): OpsDatabase {
         "Chopify",
       adminNotificationEmail: process.env["ADMIN_EMAIL"]?.trim() || "",
       adminNotificationPhone: rawAdminPhone ? normalizeGhanaPhone(rawAdminPhone) : "",
+      morningReminderEnabled: true,
     },
     handoverPoints: [
       {
@@ -305,6 +322,10 @@ function defaultOpsDatabase(): OpsDatabase {
     accountDeletionRequests: [],
     courierTips: [],
     blueGatePickups: [],
+    promoCodes: [],
+    savedDeliverySpots: {},
+    referralCreditsPesewas: {},
+    redeemedReferrals: {},
   };
 }
 
@@ -380,6 +401,19 @@ function readOpsDb(): OpsDatabase {
           : [],
         courierTips: Array.isArray(parsed.courierTips) ? parsed.courierTips : [],
         blueGatePickups: Array.isArray(parsed.blueGatePickups) ? parsed.blueGatePickups : [],
+        promoCodes: Array.isArray(parsed.promoCodes) ? parsed.promoCodes : [],
+        savedDeliverySpots:
+          parsed.savedDeliverySpots && typeof parsed.savedDeliverySpots === "object"
+            ? parsed.savedDeliverySpots
+            : {},
+        referralCreditsPesewas:
+          parsed.referralCreditsPesewas && typeof parsed.referralCreditsPesewas === "object"
+            ? parsed.referralCreditsPesewas
+            : {},
+        redeemedReferrals:
+          parsed.redeemedReferrals && typeof parsed.redeemedReferrals === "object"
+            ? parsed.redeemedReferrals
+            : {},
       };
       return memoryOpsDb;
     }
@@ -485,6 +519,16 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
     }
     if (Array.isArray(parsed.courierTips)) db.courierTips = parsed.courierTips;
     if (Array.isArray(parsed.blueGatePickups)) db.blueGatePickups = parsed.blueGatePickups;
+    if (Array.isArray(parsed.promoCodes)) db.promoCodes = parsed.promoCodes;
+    if (parsed.savedDeliverySpots && typeof parsed.savedDeliverySpots === "object") {
+      db.savedDeliverySpots = parsed.savedDeliverySpots;
+    }
+    if (parsed.referralCreditsPesewas && typeof parsed.referralCreditsPesewas === "object") {
+      db.referralCreditsPesewas = parsed.referralCreditsPesewas;
+    }
+    if (parsed.redeemedReferrals && typeof parsed.redeemedReferrals === "object") {
+      db.redeemedReferrals = parsed.redeemedReferrals;
+    }
   } catch {
     // Non-fatal hydration fallback
   }
@@ -1667,6 +1711,8 @@ export async function placeConnectedOrderAndNotify(
     customerName?: string;
     orderNumber?: string;
     handoverCode?: string;
+    promoCode?: string;
+    applyReferralCredit?: boolean;
   },
 ): Promise<{
   order: ConnectedOrder;
@@ -1870,6 +1916,63 @@ export async function placeConnectedOrderAndNotify(
     .replace(/\s+/g, " ")
     .slice(0, 80);
 
+  const customerAccountId = caller?.account?.id ?? "";
+  let appliedPromoCode = "";
+  let promoDiscountPesewas = 0;
+  let awardedReferrerId = "";
+  const rawPromoInput = normalizePromoCode(input.promoCode ?? "");
+  if (rawPromoInput) {
+    const matchedPromo = db.promoCodes.find((p) => p.code === rawPromoInput);
+    if (matchedPromo) {
+      const checked = validateAndCalculatePromoDiscount({
+        promo: matchedPromo,
+        foodTotalPesewas,
+      });
+      if (!checked.ok) {
+        throw new Error(checked.message);
+      }
+      appliedPromoCode = matchedPromo.code;
+      promoDiscountPesewas = Math.min(checked.discountPesewas, Math.max(0, foodTotalPesewas - 100));
+      matchedPromo.usesCount += 1;
+    } else {
+      const referrerAccount = registeredAccounts.find(
+        (acc) =>
+          acc.role === "customer" &&
+          acc.id !== customerAccountId &&
+          generateReferralCode(acc.id, acc.fullName) === rawPromoInput,
+      );
+      if (!referrerAccount) {
+        throw new Error("Promo or referral code not found.");
+      }
+      const alreadyReferred = Boolean(db.redeemedReferrals[customerAccountId]);
+      const previousOrderCount = db.orders.filter(
+        (o) => o.customerAccountId === customerAccountId && o.status !== "cancelled",
+      ).length;
+      if (alreadyReferred || previousOrderCount > 0) {
+        throw new Error("Referral codes apply to a colleague's first Chopify order only.");
+      }
+      appliedPromoCode = rawPromoInput;
+      promoDiscountPesewas = Math.min(REFERRAL_REWARD_PESEWAS, Math.max(0, foodTotalPesewas - 100));
+      awardedReferrerId = referrerAccount.id;
+      db.redeemedReferrals[customerAccountId] = referrerAccount.id;
+      db.referralCreditsPesewas[referrerAccount.id] =
+        (db.referralCreditsPesewas[referrerAccount.id] ?? 0) + REFERRAL_REWARD_PESEWAS;
+    }
+  }
+
+  let referralCreditUsedPesewas = 0;
+  if (input.applyReferralCredit && customerAccountId) {
+    const availableCredit = Math.max(
+      0,
+      Math.round(db.referralCreditsPesewas[customerAccountId] ?? 0),
+    );
+    const remainingFoodPayable = Math.max(0, foodTotalPesewas - promoDiscountPesewas - 100);
+    referralCreditUsedPesewas = Math.min(availableCredit, remainingFoodPayable);
+    if (referralCreditUsedPesewas > 0) {
+      db.referralCreditsPesewas[customerAccountId] = availableCredit - referralCreditUsedPesewas;
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const order: ConnectedOrder = {
     id: `ord-${randomUUID()}`,
@@ -1902,7 +2005,12 @@ export async function placeConnectedOrderAndNotify(
       ? { paymentScreenshotUrl: cleanedScreenshot, paymentScreenshotUploadedAt: nowIso }
       : {}),
     ...(cleanedMomoRef || cleanedScreenshot ? { customerMarkedPaidAt: nowIso } : {}),
-    ...(hasCustomOrderItem ? { isCustomOrder: true, customOrderBudgetPesewas } : {}),
+    ...(hasCustomOrderItem
+      ? { isCustomOrder: true, customOrderBudgetPesewas, customQuoteStatus: "pending_vendor" }
+      : {}),
+    ...(appliedPromoCode ? { promoCode: appliedPromoCode } : {}),
+    ...(promoDiscountPesewas > 0 ? { discountPesewas: promoDiscountPesewas } : {}),
+    ...(referralCreditUsedPesewas > 0 ? { referralCreditUsedPesewas } : {}),
     vendorCashSettled: input.paymentMode === "momo",
     notes: input.notes.slice(0, 180),
     handoverCode,
@@ -1918,6 +2026,15 @@ export async function placeConnectedOrderAndNotify(
     createdAt: nowIso,
     updatedAt: nowIso,
   };
+
+  if (awardedReferrerId) {
+    void sendWebPushToAccount(awardedReferrerId, {
+      title: "You earned GH¢5.00 referral credit!",
+      body: `${customerName} placed their first Chopify order using your referral code.`,
+      url: "/account",
+      tag: `referral-${order.orderNumber}`,
+    });
+  }
 
   const previousOutsideBreakFees = new Map(
     db.orders.map((existing) => [existing.id, existing.deliveryFeePesewas]),
@@ -4744,6 +4861,7 @@ export async function getAdminDashboardData(
     vendorWalletOverview: computeAdminVendorWalletOverview(db),
     blueGatePickups: db.blueGatePickups,
     courierTips: db.courierTips,
+    promoCodes: db.promoCodes,
     financialAdjustments: db.financialAdjustments,
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
@@ -7741,6 +7859,7 @@ export async function createBlueGatePickup(
     deliveryDestination: string;
     customerPhone?: string;
     notes?: string;
+    feePaymentMode?: "cash_on_delivery" | "korapay";
   },
 ): Promise<BlueGatePickupRecord> {
   const caller = await getAccountFromToken(token);
@@ -7797,6 +7916,10 @@ export async function createBlueGatePickup(
     deliveryDestination,
     // Strictly server-enforced flat fee: GH¢7.00 (700 pesewas)
     deliveryFeePesewas: BLUE_GATE_PICKUP_FEE_PESEWAS,
+    feePaymentMode: input.feePaymentMode === "korapay" ? "korapay" : "cash_on_delivery",
+    feePaymentStatus: input.feePaymentMode === "korapay" ? "awaiting_korapay" : "unpaid",
+    pickupProofPhotoUrl: null,
+    pickupProofUploadedAt: null,
     handoverCode: String(randomInt(0, 10000)).padStart(4, "0"),
     assignedCourierId: null,
     assignedCourierName: null,
@@ -7887,6 +8010,7 @@ export async function updateBlueGatePickupStatus(
     pickupId: string;
     status: "picked_up" | "delivered";
     handoverCode?: string;
+    pickupProofPhotoUrl?: string;
   },
 ): Promise<BlueGatePickupRecord> {
   const caller = await getAccountFromToken(token);
@@ -7910,16 +8034,33 @@ export async function updateBlueGatePickupStatus(
       throw new Error("Enter the customer's exact 4-digit handover PIN to complete delivery.");
     }
   }
+  const cleanedPhoto = input.pickupProofPhotoUrl?.trim() ?? "";
+  if (cleanedPhoto) {
+    if (!isSafePaymentScreenshotUrl(cleanedPhoto)) {
+      throw new Error(
+        "Pickup photo proof must be a valid HTTPS image or compressed JPG/PNG/WebP photo.",
+      );
+    }
+    pickup.pickupProofPhotoUrl = cleanedPhoto;
+    pickup.pickupProofUploadedAt = new Date().toISOString();
+  }
   pickup.status = input.status;
   pickup.updatedAt = new Date().toISOString();
+  if (input.status === "delivered" && pickup.feePaymentMode !== "korapay") {
+    pickup.feePaymentStatus = "paid";
+  }
   appendAudit(
     db,
     caller.account?.fullName || "Courier",
     pickup.bookingNumber,
     `Blue Gate pickup ${input.status}`,
     input.status === "delivered"
-      ? "Handover PIN verified. Flat GH¢7.00 fee collected."
-      : "Picked up package from outside rider at Blue Gate.",
+      ? pickup.feePaymentMode === "korapay" && pickup.feePaymentStatus === "paid"
+        ? "Handover PIN verified. GH¢7.00 fee was prepaid via KoraPay."
+        : "Handover PIN verified. Flat GH¢7.00 fee collected."
+      : cleanedPhoto
+        ? "Picked up package from outside rider at Blue Gate with photo proof."
+        : "Picked up package from outside rider at Blue Gate.",
   );
   writeOpsDb(db);
   void sendWebPushToAccount(pickup.customerAccountId, {
@@ -8006,4 +8147,617 @@ export async function setVendorDashboardMode(
   const mode: "simple" | "full" = input.mode === "simple" ? "simple" : "full";
   await setVendorAccountDashboardMode(caller.account.id, mode);
   return { dashboardMode: mode };
+}
+
+// ============================================================================
+// Upgrade v7: SLA Escalation, Morning Reminders, Custom Quotes,
+// Blue Gate KoraPay Prepayment, Saved Offices, Promo Codes & Referrals
+// ============================================================================
+
+export async function escalateOverdueVendorOrders(nowIso = new Date().toISOString()): Promise<{
+  escalatedCount: number;
+  orderNumbers: string[];
+}> {
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const nowMs = Date.parse(nowIso) || Date.now();
+  const overdue = findOverdueUnacceptedOrders(db.orders, nowMs);
+  if (overdue.length === 0) {
+    return { escalatedCount: 0, orderNumbers: [] };
+  }
+  const escalatedNumbers: string[] = [];
+  for (const order of overdue) {
+    const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+    order.vendorSlaEscalatedAt = nowIso;
+    order.updatedAt = nowIso;
+    escalatedNumbers.push(order.orderNumber);
+    await updateLiveOrder(order, previousUpdatedAt);
+    appendAudit(
+      db,
+      "SLA Monitor",
+      order.orderNumber,
+      "Escalated overdue unaccepted order (>3 min)",
+      `${order.vendorName} has not accepted ${order.orderNumber} after 3 minutes.`,
+    );
+  }
+  writeOpsDb(db);
+
+  const summary = escalatedNumbers.slice(0, 5).join(", ");
+  const moreSuffix = escalatedNumbers.length > 5 ? ` (+${escalatedNumbers.length - 5} more)` : "";
+  const alertText = `Chopify SLA Alert: ${escalatedNumbers.length} order(s) waiting >3 min for kitchen acceptance: ${summary}${moreSuffix}. Open Admin -> Live Orders.`;
+
+  const adminPhone = db.settings.adminNotificationPhone?.trim();
+  if (adminPhone) {
+    const smsRes = await sendNotifySmsBatch({
+      recipients: [adminPhone],
+      message: alertText,
+      senderId: db.settings.notifySenderId,
+    });
+    db.smsAlerts.unshift(
+      buildSmsDispatchAlert({
+        orderId: overdue[0]?.id ?? "sla-alert",
+        orderNumber: escalatedNumbers[0] ?? "SLA",
+        title: `SLA Escalation · ${escalatedNumbers.length} overdue order(s)`,
+        message: alertText,
+        res: smsRes,
+        createdAt: nowIso,
+      }),
+    );
+    writeOpsDb(db);
+  }
+
+  void sendWebPushToRole("admin", {
+    title: `SLA Alert: ${escalatedNumbers.length} order(s) unaccepted >3m`,
+    body: `${summary}${moreSuffix}. Follow up with the kitchen now.`,
+    url: "/admin",
+    tag: `sla-${escalatedNumbers[0] ?? "alert"}`,
+  });
+
+  const adminEmail =
+    db.settings.adminNotificationEmail?.trim() || process.env["ADMIN_EMAIL"]?.trim() || "";
+  if (adminEmail) {
+    const logoHeader = buildEmailLogoHeaderHtml();
+    void sendTransactionalEmail({
+      to: adminEmail,
+      subject: `[Chopify SLA] ${escalatedNumbers.length} order(s) waiting >3 min`,
+      text: alertText,
+      html: `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;">${logoHeader}<h2 style="color:#9e2a2b;margin:0 0 12px;">Kitchen SLA Alert</h2><p style="font-size:14px;line-height:1.6;color:#222;">${alertText}</p><p style="margin-top:20px;"><a href="https://chopify.shop/admin" style="display:inline-block;background:#9e2a2b;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:600;">Open Admin Console</a></p></div>`,
+    });
+  }
+
+  return { escalatedCount: escalatedNumbers.length, orderNumbers: escalatedNumbers };
+}
+
+export async function checkVendorOrderSlaAdmin(
+  token: string | null | undefined,
+): Promise<{ escalatedCount: number; orderNumbers: string[] }> {
+  requireAdmin(token);
+  return escalateOverdueVendorOrders();
+}
+
+export async function maybeSendMorningLunchReminder(opts?: {
+  force?: boolean;
+  now?: Date;
+}): Promise<{ sent: boolean; reason?: string; dateKey: string; sentCount?: number }> {
+  const db = readOpsDb();
+  const now = opts?.now ?? new Date();
+  const check = shouldSendMorningLunchReminder({
+    now,
+    enabled: Boolean(db.settings.morningReminderEnabled ?? true),
+    lastSentDate: db.settings.lastMorningReminderDate,
+  });
+  if (!opts?.force && !check.shouldSend) {
+    return {
+      sent: false,
+      dateKey: check.dateKey,
+      ...(check.reason ? { reason: check.reason } : {}),
+    };
+  }
+  const pushResult = await sendWebPushToRole("customer", {
+    title: "Lunch orders close at 11:30 AM",
+    body: "Pre-order from Parliament-area kitchens now for smooth 12:30 PM handover.",
+    url: "/",
+    tag: `morning-lunch-${check.dateKey}`,
+  });
+  db.settings.lastMorningReminderDate = check.dateKey;
+  appendAudit(
+    db,
+    opts?.force ? "Admin" : "Scheduler",
+    "MORNING-REMINDER",
+    "Sent daily lunch reminder push alert",
+    `Date ${check.dateKey} · ${pushResult.sentCount} device(s) notified.`,
+  );
+  writeOpsDb(db);
+  return { sent: true, dateKey: check.dateKey, sentCount: pushResult.sentCount };
+}
+
+export async function sendMorningLunchReminderAdmin(
+  token: string | null | undefined,
+): Promise<{ sent: boolean; reason?: string; dateKey: string; sentCount?: number }> {
+  requireAdmin(token);
+  return maybeSendMorningLunchReminder({ force: true });
+}
+
+export function updateMorningReminderSettingAdmin(
+  token: string | null | undefined,
+  enabled: boolean,
+): OpsSettings {
+  requireAdmin(token);
+  const db = readOpsDb();
+  db.settings.morningReminderEnabled = Boolean(enabled);
+  appendAudit(
+    db,
+    "Admin",
+    "SETTINGS",
+    "Updated morning lunch reminder",
+    enabled ? "Enabled daily weekday push alerts." : "Paused daily weekday push alerts.",
+  );
+  writeOpsDb(db);
+  return db.settings;
+}
+
+export async function submitVendorCustomOrderQuote(
+  token: string | null | undefined,
+  input: { orderId: string; quotePesewas: number; note?: string },
+): Promise<ConnectedOrder> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account || caller.role !== "vendor") {
+    throw new Error("Sign in as the Vendor to send a custom order quote.");
+  }
+  const validated = validateCustomQuoteInput(input.quotePesewas, input.note);
+  if (!validated.ok) {
+    throw new Error(validated.message);
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (order.vendorId !== caller.account.id) {
+    throw new Error("You can only quote custom orders sent to your kitchen.");
+  }
+  if (!order.isCustomOrder) {
+    throw new Error("Counter-quotes are only available for custom off-menu orders.");
+  }
+  if (order.status === "cancelled" || order.status === "delivered" || order.status === "locked") {
+    throw new Error(`Cannot quote an order that is already ${order.status}.`);
+  }
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  const nowIso = new Date().toISOString();
+  order.customQuotePesewas = validated.foodTotalPesewas;
+  if (validated.note) {
+    order.customQuoteNote = validated.note;
+  }
+  order.customQuoteStatus = "quoted";
+  order.customQuoteUpdatedAt = nowIso;
+  order.updatedAt = nowIso;
+  await updateLiveOrder(order, previousUpdatedAt);
+  appendAudit(
+    db,
+    caller.account.fullName || order.vendorName,
+    order.orderNumber,
+    "Custom order counter-quote sent",
+    `Quoted GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}${validated.note ? ` · ${validated.note}` : ""}`,
+  );
+  writeOpsDb(db);
+
+  if (order.customerAccountId) {
+    void sendWebPushToAccount(order.customerAccountId, {
+      title: `Price quote for ${order.orderNumber}`,
+      body: `${order.vendorName} quoted GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}. Review and approve to start cooking.`,
+      url: `/orders?order=${encodeURIComponent(order.orderNumber)}`,
+      tag: `quote-${order.orderNumber}`,
+    });
+  }
+  return order;
+}
+
+export async function respondToCustomOrderQuote(
+  token: string | null | undefined,
+  input: { orderId: string; action: "approve" | "decline" },
+): Promise<ConnectedOrder> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account || caller.role !== "customer") {
+    throw new Error("Sign in as the Customer to respond to a price quote.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (order.customerAccountId !== caller.account.id) {
+    throw new Error("You can only respond to quotes on your own order.");
+  }
+  if (order.customQuoteStatus !== "quoted" || !order.customQuotePesewas) {
+    throw new Error("There is no pending kitchen price quote to respond to.");
+  }
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  const nowIso = new Date().toISOString();
+  if (input.action === "approve") {
+    order.foodTotalPesewas = Math.round(order.customQuotePesewas);
+    order.customQuoteStatus = "approved";
+    order.customQuoteUpdatedAt = nowIso;
+    if (order.status === "awaiting_payment" && order.paymentMode === "cash") {
+      order.status = "placed";
+    }
+    order.updatedAt = nowIso;
+    await updateLiveOrder(order, previousUpdatedAt);
+    appendAudit(
+      db,
+      caller.account.fullName || order.customerName,
+      order.orderNumber,
+      "Custom order quote approved",
+      `Customer approved GH¢${(order.foodTotalPesewas / 100).toFixed(2)}.`,
+    );
+    writeOpsDb(db);
+    void sendWebPushToAccount(
+      order.vendorId,
+      buildVendorOrderAlertPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "new",
+        itemsSummary: order.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
+        foodTotalPesewas: order.foodTotalPesewas,
+        customerName: order.customerName,
+        paidLabel: "Quote Approved",
+      }),
+    );
+  } else {
+    order.customQuoteStatus = "declined";
+    order.customQuoteUpdatedAt = nowIso;
+    order.status = "cancelled";
+    order.updatedAt = nowIso;
+    await updateLiveOrder(order, previousUpdatedAt);
+    appendAudit(
+      db,
+      caller.account.fullName || order.customerName,
+      order.orderNumber,
+      "Custom order quote declined",
+      "Customer declined the kitchen counter-quote and cancelled the order.",
+    );
+    writeOpsDb(db);
+    void sendWebPushToAccount(order.vendorId, {
+      title: `Order cancelled · ${order.orderNumber}`,
+      body: "Customer declined the custom price quote.",
+      url: "/vendor",
+      tag: `order-${order.orderNumber}`,
+    });
+  }
+  return order;
+}
+
+export async function beginBlueGateFeeKorapay(
+  token: string | null | undefined,
+  pickupId: string,
+): Promise<{ checkoutUrl: string; reference: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account || caller.role !== "customer") {
+    throw new Error("Sign in as a Customer to prepay the Blue Gate pickup fee.");
+  }
+  if (!isKorapayConfigured()) {
+    throw new Error("Online KoraPay payment is not enabled yet. Pay GH¢7.00 on delivery instead.");
+  }
+  const db = readOpsDb();
+  const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
+  if (!pickup) throw new Error("Blue Gate booking not found.");
+  if (pickup.customerAccountId !== caller.account.id) {
+    throw new Error("You can only pay for your own Blue Gate pickup booking.");
+  }
+  if (pickup.status === "cancelled" || pickup.status === "delivered") {
+    throw new Error(`This booking is already ${pickup.status}.`);
+  }
+  if (pickup.feePaymentStatus === "paid") {
+    throw new Error("The GH¢7.00 Blue Gate pickup fee is already paid.");
+  }
+  const customerEmail = (caller.account.email ?? "").trim().toLowerCase();
+  if (!customerEmail) {
+    throw new Error("Add an email address to your account before paying online.");
+  }
+
+  const checkout = await createKorapayCheckout({
+    accountId: caller.account.id,
+    amountPesewas: BLUE_GATE_PICKUP_FEE_PESEWAS,
+    customerEmail,
+    customerName: caller.account.fullName || pickup.customerName,
+    purpose: "blue_gate_fee",
+    orderId: pickup.id,
+    returnPath: "/account",
+    narration: `Chopify Blue Gate pickup fee (${pickup.bookingNumber})`,
+    channels: ["mobile_money", "card"],
+  });
+  pickup.feePaymentMode = "korapay";
+  pickup.feePaymentStatus = "awaiting_korapay";
+  pickup.feePaymentReference = checkout.reference;
+  pickup.updatedAt = new Date().toISOString();
+  writeOpsDb(db);
+  return { checkoutUrl: checkout.checkoutUrl, reference: checkout.reference };
+}
+
+export async function settleBlueGateFeeAfterKorapayPaid(input: {
+  pickupId: string;
+  reference: string;
+}): Promise<boolean> {
+  const db = readOpsDb();
+  const pickup = db.blueGatePickups.find(
+    (p) => p.feePaymentReference === input.reference || p.id === input.pickupId,
+  );
+  if (!pickup) return false;
+  if (pickup.feePaymentStatus === "paid") return true;
+  pickup.feePaymentMode = "korapay";
+  pickup.feePaymentStatus = "paid";
+  pickup.feePaymentReference = input.reference;
+  pickup.updatedAt = new Date().toISOString();
+  appendAudit(
+    db,
+    "KoraPay",
+    pickup.bookingNumber,
+    "Blue Gate pickup fee paid online",
+    `GH¢7.00 settled via KoraPay (${input.reference}).`,
+  );
+  writeOpsDb(db);
+  void sendWebPushToAccount(pickup.customerAccountId, {
+    title: `GH¢7.00 Blue Gate fee paid · ${pickup.bookingNumber}`,
+    body: "Your courier fee is confirmed. No fee is due on handover.",
+    url: "/account",
+    tag: `blue-gate-${pickup.bookingNumber}`,
+  });
+  return true;
+}
+
+export async function getMySavedDeliverySpots(
+  token: string | null | undefined,
+): Promise<SavedDeliverySpot[]> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) return [];
+  const db = readOpsDb();
+  return db.savedDeliverySpots[caller.account.id] ?? [];
+}
+
+export async function saveMyDeliverySpot(
+  token: string | null | undefined,
+  input: {
+    label: string;
+    deliveryType: "handover_point" | "office";
+    dropPoint: string;
+    officeFloor?: string;
+    officeRoom?: string;
+    notes?: string;
+  },
+): Promise<SavedDeliverySpot[]> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to save delivery offices.");
+  }
+  const label = (input.label ?? "").trim().slice(0, 40);
+  const dropPoint = (input.dropPoint ?? "").trim().slice(0, 120);
+  if (label.length < 2) throw new Error("Enter a short label (e.g. Main Office, Job 600).");
+  if (dropPoint.length < 3) throw new Error("Enter a valid drop point or office building.");
+
+  const db = readOpsDb();
+  const list = [...(db.savedDeliverySpots[caller.account.id] ?? [])];
+  if (list.length >= 8) {
+    throw new Error("You can save up to 8 delivery offices. Remove one to add another.");
+  }
+  const spot: SavedDeliverySpot = {
+    id: `spot-${randomUUID().slice(0, 8)}`,
+    label,
+    deliveryType: input.deliveryType === "office" ? "office" : "handover_point",
+    dropPoint,
+    ...(input.officeFloor?.trim() ? { officeFloor: input.officeFloor.trim().slice(0, 30) } : {}),
+    ...(input.officeRoom?.trim() ? { officeRoom: input.officeRoom.trim().slice(0, 30) } : {}),
+    ...(input.notes?.trim() ? { notes: input.notes.trim().slice(0, 120) } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  list.unshift(spot);
+  db.savedDeliverySpots[caller.account.id] = list;
+  writeOpsDb(db);
+  return list;
+}
+
+export async function deleteMyDeliverySpot(
+  token: string | null | undefined,
+  spotId: string,
+): Promise<SavedDeliverySpot[]> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to manage saved delivery offices.");
+  }
+  const db = readOpsDb();
+  const next = (db.savedDeliverySpots[caller.account.id] ?? []).filter((s) => s.id !== spotId);
+  db.savedDeliverySpots[caller.account.id] = next;
+  writeOpsDb(db);
+  return next;
+}
+
+export function listPromoCodesAdmin(token: string | null | undefined): PromoCodeRecord[] {
+  requireAdmin(token);
+  return readOpsDb().promoCodes;
+}
+
+export function createPromoCodeAdmin(
+  token: string | null | undefined,
+  input: {
+    code: string;
+    discountType: PromoDiscountType;
+    value: number;
+    minOrderPesewas?: number;
+    maxDiscountPesewas?: number;
+    maxUses?: number;
+    expiresAt?: string;
+    description?: string;
+  },
+): PromoCodeRecord[] {
+  requireAdmin(token);
+  const code = normalizePromoCode(input.code);
+  if (code.length < 3) {
+    throw new Error("Promo code must be at least 3 characters.");
+  }
+  const discountType: PromoDiscountType = input.discountType === "percent" ? "percent" : "flat";
+  const value = Math.round(Number(input.value));
+  if (discountType === "percent" && (value < 1 || value > 50)) {
+    throw new Error("Percent discount must be between 1% and 50%.");
+  }
+  if (discountType === "flat" && (value < 100 || value > 20_000)) {
+    throw new Error("Flat discount must be between GH¢1.00 and GH¢200.00.");
+  }
+
+  const db = readOpsDb();
+  if (db.promoCodes.some((p) => p.code === code)) {
+    throw new Error(`Promo code ${code} already exists.`);
+  }
+  const promo: PromoCodeRecord = {
+    id: `promo-${randomUUID().slice(0, 8)}`,
+    code,
+    discountType,
+    value,
+    minOrderPesewas: Math.max(0, Math.round(Number(input.minOrderPesewas ?? 0))),
+    maxDiscountPesewas: Math.max(0, Math.round(Number(input.maxDiscountPesewas ?? 0))),
+    maxUses: Math.max(0, Math.round(Number(input.maxUses ?? 0))),
+    usesCount: 0,
+    active: true,
+    ...(input.expiresAt?.trim() ? { expiresAt: input.expiresAt.trim() } : {}),
+    ...(input.description?.trim() ? { description: input.description.trim().slice(0, 120) } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  db.promoCodes.unshift(promo);
+  appendAudit(db, "Admin", promo.code, "Created promo code", `${discountType} ${value}`);
+  writeOpsDb(db);
+  return db.promoCodes;
+}
+
+export function togglePromoCodeAdmin(
+  token: string | null | undefined,
+  input: { id: string; active: boolean },
+): PromoCodeRecord[] {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const target = db.promoCodes.find((p) => p.id === input.id);
+  if (!target) throw new Error("Promo code not found.");
+  target.active = Boolean(input.active);
+  appendAudit(
+    db,
+    "Admin",
+    target.code,
+    target.active ? "Activated promo code" : "Paused promo code",
+    "Updated via Admin Console.",
+  );
+  writeOpsDb(db);
+  return db.promoCodes;
+}
+
+export async function getMyReferralSummary(token: string | null | undefined): Promise<{
+  referralCode: string;
+  creditBalancePesewas: number;
+  referredCount: number;
+  rewardPerReferralPesewas: number;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    return {
+      referralCode: "",
+      creditBalancePesewas: 0,
+      referredCount: 0,
+      rewardPerReferralPesewas: REFERRAL_REWARD_PESEWAS,
+    };
+  }
+  const db = readOpsDb();
+  const referredCount = Object.values(db.redeemedReferrals).filter(
+    (referrerId) => referrerId === caller.account!.id,
+  ).length;
+  return {
+    referralCode: generateReferralCode(caller.account.id, caller.account.fullName),
+    creditBalancePesewas: Math.max(0, db.referralCreditsPesewas[caller.account.id] ?? 0),
+    referredCount,
+    rewardPerReferralPesewas: REFERRAL_REWARD_PESEWAS,
+  };
+}
+
+export async function previewPromoOrReferral(
+  token: string | null | undefined,
+  input: { code: string; foodTotalPesewas: number },
+): Promise<{
+  ok: boolean;
+  discountPesewas: number;
+  code: string;
+  label: string;
+  message?: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    return {
+      ok: false,
+      discountPesewas: 0,
+      code: "",
+      label: "",
+      message: "Sign in to apply a code.",
+    };
+  }
+  const cleanCode = normalizePromoCode(input.code);
+  if (!cleanCode) {
+    return {
+      ok: false,
+      discountPesewas: 0,
+      code: "",
+      label: "",
+      message: "Enter a promo or referral code.",
+    };
+  }
+  const db = readOpsDb();
+  const promo = db.promoCodes.find((p) => p.code === cleanCode);
+  if (promo) {
+    const res = validateAndCalculatePromoDiscount({
+      promo,
+      foodTotalPesewas: input.foodTotalPesewas,
+    });
+    if (!res.ok) {
+      return { ok: false, discountPesewas: 0, code: cleanCode, label: "", message: res.message };
+    }
+    return {
+      ok: true,
+      discountPesewas: Math.min(
+        res.discountPesewas,
+        Math.max(0, Math.round(input.foodTotalPesewas) - 100),
+      ),
+      code: promo.code,
+      label: res.label,
+    };
+  }
+  const accounts = await listRegisteredAccountsInternal();
+  const referrer = accounts.find(
+    (acc) =>
+      acc.role === "customer" &&
+      acc.id !== caller.account!.id &&
+      generateReferralCode(acc.id, acc.fullName) === cleanCode,
+  );
+  if (!referrer) {
+    return {
+      ok: false,
+      discountPesewas: 0,
+      code: cleanCode,
+      label: "",
+      message: "Code not found.",
+    };
+  }
+  await loadLiveOrders(db);
+  const alreadyReferred = Boolean(db.redeemedReferrals[caller.account.id]);
+  const priorOrders = db.orders.filter(
+    (o) => o.customerAccountId === caller.account!.id && o.status !== "cancelled",
+  ).length;
+  if (alreadyReferred || priorOrders > 0) {
+    return {
+      ok: false,
+      discountPesewas: 0,
+      code: cleanCode,
+      label: "",
+      message: "Referral codes work on a colleague's first Chopify order only.",
+    };
+  }
+  return {
+    ok: true,
+    discountPesewas: Math.min(
+      REFERRAL_REWARD_PESEWAS,
+      Math.max(0, Math.round(input.foodTotalPesewas) - 100),
+    ),
+    code: cleanCode,
+    label: `Referral (${cleanCode}) · GH¢5.00 off`,
+  };
 }

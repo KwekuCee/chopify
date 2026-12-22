@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bike, MapPin, PackageCheck, Phone, Trash2 } from "lucide-react";
+import { Bike, CreditCard, MapPin, PackageCheck, Phone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { BLUE_GATE_PICKUP_FEE_PESEWAS, money } from "@/lib/money";
 import {
+  beginBlueGateFeeKorapayFn,
   cancelBlueGatePickupFn,
   createBlueGatePickupFn,
   listMyBlueGatePickupsFn,
@@ -42,6 +43,10 @@ export function BlueGateBookingSection({
   const [itemPaymentStatus, setItemPaymentStatus] = useState<BlueGateItemPaymentStatus>("prepaid");
   const [deliveryDestination, setDeliveryDestination] = useState(defaultDestination ?? "");
   const [customerPhone, setCustomerPhone] = useState(defaultPhone ?? "");
+  const [feePaymentMode, setFeePaymentMode] = useState<"cash_on_delivery" | "korapay">(
+    "cash_on_delivery",
+  );
+  const [payingPickupId, setPayingPickupId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
 
   const { data: bookings = [] } = useQuery({
@@ -66,6 +71,7 @@ export function BlueGateBookingSection({
           deliveryDestination: deliveryDestination.trim(),
           customerPhone: customerPhone.trim(),
           notes: notes.trim(),
+          feePaymentMode,
         },
       });
     },
@@ -223,10 +229,25 @@ export function BlueGateBookingSection({
             onChange={(e) => setNotes(e.target.value)}
           />
         </label>
+        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          How do you want to pay the GH¢7.00 courier fee?
+          <select
+            className="auth-text-input mt-1"
+            value={feePaymentMode}
+            onChange={(e) =>
+              setFeePaymentMode(e.target.value === "korapay" ? "korapay" : "cash_on_delivery")
+            }
+          >
+            <option value="cash_on_delivery">Pay GH¢7.00 cash on delivery</option>
+            <option value="korapay">Prepay GH¢7.00 online via KoraPay (MoMo / Card)</option>
+          </select>
+        </label>
         <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-xs text-muted-foreground">
             Delivery fee is <strong className="tabular-nums text-foreground">GH¢7.00 flat</strong>{" "}
-            paid cash to your Chopify courier at handover.
+            {feePaymentMode === "korapay"
+              ? "— prepay safely via KoraPay after booking."
+              : "— paid cash to your Chopify courier at handover."}
           </span>
           <button
             type="submit"
@@ -276,26 +297,71 @@ export function BlueGateBookingSection({
                 </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                {PAYMENT_STATUS_LABEL[booking.itemPaymentStatus]}
+                {PAYMENT_STATUS_LABEL[booking.itemPaymentStatus]} ·{" "}
+                <strong className="text-foreground">
+                  {booking.feePaymentStatus === "paid"
+                    ? "GH¢7.00 fee paid"
+                    : booking.feePaymentMode === "korapay"
+                      ? "GH¢7.00 fee awaiting KoraPay"
+                      : "GH¢7.00 fee due on delivery"}
+                </strong>
               </p>
+              {booking.pickupProofPhotoUrl && (
+                <div className="mt-2 flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-2 text-xs text-muted-foreground">
+                  <img
+                    src={booking.pickupProofPhotoUrl}
+                    alt={`Blue Gate pickup proof for ${booking.bookingNumber}`}
+                    className="h-12 w-12 rounded object-cover"
+                  />
+                  <span>Courier uploaded pickup proof photo from Blue Gate.</span>
+                </div>
+              )}
               {booking.assignedCourierName && (
                 <p className="mt-1 text-xs font-medium text-foreground">
                   Chopify courier: {booking.assignedCourierName}
                   {booking.assignedCourierPhone ? ` · ${booking.assignedCourierPhone}` : ""}
                 </p>
               )}
-              {booking.status === "open" && (
-                <div className="mt-2 flex justify-end">
+              <div className="mt-2 flex flex-wrap justify-end gap-2">
+                {booking.status !== "cancelled" &&
+                  booking.status !== "delivered" &&
+                  booking.feePaymentStatus !== "paid" && (
+                    <button
+                      type="button"
+                      className="primary-button min-h-[42px] text-xs"
+                      disabled={payingPickupId === booking.id}
+                      onClick={async () => {
+                        setPayingPickupId(booking.id);
+                        try {
+                          const res = await beginBlueGateFeeKorapayFn({
+                            data: { pickupId: booking.id },
+                          });
+                          window.location.assign(res.checkoutUrl);
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error
+                              ? err.message
+                              : "Could not start KoraPay checkout.",
+                          );
+                          setPayingPickupId(null);
+                        }
+                      }}
+                    >
+                      <CreditCard size={13} />
+                      {payingPickupId === booking.id ? "Opening KoraPay…" : "Pay GH¢7.00 now"}
+                    </button>
+                  )}
+                {booking.status === "open" && (
                   <button
                     type="button"
-                    className="outline-button text-xs"
+                    className="outline-button min-h-[42px] text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
                     disabled={cancelMutation.isPending}
                     onClick={() => cancelMutation.mutate(booking.id)}
                   >
                     <Trash2 size={13} /> Cancel booking
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           ))}
         </div>
