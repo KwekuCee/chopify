@@ -15,6 +15,7 @@ import {
 import {
   advanceCourierOrderStatus,
   beginCustomerOrderKorapay,
+  broadcastVendorMarketingCampaign,
   claimCourierOrder,
   createVendorMenuItem,
   getAdminDashboardData,
@@ -37,6 +38,7 @@ import {
   setCourierOnlineStatus,
   submitCourierIdentityVerification,
   submitCustomerMomoReference,
+  submitVendorCustomOrderQuote,
   updateAdminOrder,
   updateAdminSupportTicket,
   updatePartnerManagement,
@@ -1035,5 +1037,155 @@ describe("Comprehensive Upgrade v3 features", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("broadcasts vendor marketing spotlight via Email (Resend) & SMS (mNotify BMS) together and restricts to Admin", async () => {
+    snapshotFiles();
+    const { emailPayloads, smsPayloads } = setupMockResendAndMnotify();
+    const adminSession = await signInAsTestAdmin();
+    const suffix = `71${String(Date.now()).slice(-5)}`;
+    const { vendorSession, custSession } = await registerCustomerAndVendor(suffix, smsPayloads);
+
+    await expect(
+      broadcastVendorMarketingCampaign(custSession.token, {
+        vendorId: vendorSession.account!.id,
+      }),
+    ).rejects.toThrow("Admin authentication required");
+
+    const emailCountBefore = emailPayloads.length;
+    const smsCountBefore = smsPayloads.length;
+
+    const result = await broadcastVendorMarketingCampaign(adminSession.token, {
+      vendorId: vendorSession.account!.id,
+      headline: "Meet Chop Kitchen Today!",
+      description: "Fresh <script>alert(1)</script> Jollof, sausage, and spicy waakye.",
+    });
+
+    expect(result.campaign.vendorId).toBe(vendorSession.account!.id);
+    expect(result.campaign.headline).toBe("Meet Chop Kitchen Today!");
+    expect(result.campaign.emailRecipientCount).toBeGreaterThanOrEqual(1);
+    expect(result.campaign.emailSentCount).toBeGreaterThanOrEqual(1);
+    expect(result.campaign.smsRecipientCount).toBeGreaterThanOrEqual(1);
+    expect(result.campaign.smsChannel).toBe("notify");
+
+    const dispatchedEmails = emailPayloads.slice(emailCountBefore);
+    expect(dispatchedEmails.length).toBeGreaterThanOrEqual(1);
+    const campaignEmail = dispatchedEmails[dispatchedEmails.length - 1]!;
+    expect(campaignEmail.bcc).toContain(`customer+${suffix}@example.com`);
+    expect(campaignEmail.html).toContain(`/vendors/${vendorSession.account!.id}`);
+    expect(campaignEmail.html).not.toContain("<script>");
+    expect(campaignEmail.html).toContain("&lt;script&gt;");
+
+    const dispatchedSms = smsPayloads.slice(smsCountBefore);
+    expect(dispatchedSms.length).toBeGreaterThanOrEqual(1);
+    expect(dispatchedSms[dispatchedSms.length - 1]!.message).toContain(
+      `/vendors/${vendorSession.account!.id}`,
+    );
+
+    const adminDash = await getAdminDashboardData(adminSession.token);
+    expect(adminDash.marketingCampaigns?.some((c) => c.id === result.campaign.id)).toBe(true);
+  });
+
+  it("holds custom orders for itemized vendor quote before KoraPay checkout or kitchen acceptance", async () => {
+    snapshotFiles();
+    const { emailPayloads, smsPayloads } = setupMockResendAndMnotify();
+    const suffix = `82${String(Date.now()).slice(-5)}`;
+    const { vendorSession, custSession } = await registerCustomerAndVendor(suffix, smsPayloads);
+
+    const smsBeforeOrder = smsPayloads.length;
+    const customPlaced = await placeConnectedOrderAndNotify(custSession.token, {
+      vendorId: vendorSession.account!.id,
+      items: [
+        {
+          id: "custom-order-request",
+          name: "Plain rice, Sausage, Egg",
+          quantity: 1,
+          price_pesewas: 2500,
+          isCustom: true,
+        },
+      ],
+      paymentMode: "momo",
+      paymentProvider: "korapay",
+      notes: "2 sausages + 1 fried egg",
+      deliveryType: "handover_point",
+    });
+
+    expect(customPlaced.order.isCustomOrder).toBe(true);
+    expect(customPlaced.order.customQuoteStatus).toBe("pending_vendor");
+    expect(customPlaced.order.status).toBe("awaiting_payment");
+    expect(customPlaced.order.momoConfirmed).toBe(false);
+
+    // Vendor gets quote-needed SMS immediately so they see the request
+    const vendorAlertSms = smsPayloads
+      .slice(smsBeforeOrder)
+      .find((s) => s.message.includes(customPlaced.order.orderNumber));
+    expect(vendorAlertSms?.message).toContain("Custom order");
+    expect(vendorAlertSms?.message).toContain("set item prices");
+
+    // Kitchen cannot accept before customer pays the quote
+    await expect(
+      updateVendorConnectedOrder(vendorSession.token, {
+        orderId: customPlaced.order.id,
+        status: "accepted",
+      }),
+    ).rejects.toThrow();
+
+    // Wait: KoraPay checkout must be blocked while pending_vendor
+    await expect(
+      beginCustomerOrderKorapay(custSession.token, {
+        orderId: customPlaced.order.id,
+        customerEmail: `customer+${suffix}@example.com`,
+      }),
+    ).rejects.toThrow();
+
+    // Vendor submits itemized pricing -> calculates total GH¢40.00 (4000 pesewas) & notifies customer
+    const emailBeforeQuote = emailPayloads.length;
+    const smsBeforeQuote = smsPayloads.length;
+    const quotedOrder = await submitVendorCustomOrderQuote(vendorSession.token, {
+      orderId: customPlaced.order.id,
+      quotePesewas: 100, // server recalculates strictly from breakdown items
+      breakdown: [
+        { name: "Plain rice", pricePesewas: 2000 },
+        { name: "Sausage", pricePesewas: 1500 },
+        { name: "Egg", pricePesewas: 500 },
+      ],
+      note: "2 sausages + 1 egg",
+    });
+
+    expect(quotedOrder.customQuoteStatus).toBe("quoted");
+    expect(quotedOrder.customQuotePesewas).toBe(4000);
+    expect(quotedOrder.customQuoteBreakdown).toHaveLength(3);
+
+    // Allow microtask/void notification promises to flush cleanly
+    await new Promise((r) => setTimeout(r, 25));
+    expect(smsPayloads.slice(smsBeforeQuote).some((s) => s.message.includes("GH¢40.00"))).toBe(
+      true,
+    );
+    expect(emailPayloads.slice(emailBeforeQuote).some((e) => e.html?.includes("Plain rice"))).toBe(
+      true,
+    );
+
+    // Still blocked until customer actually pays via KoraPay
+    await expect(
+      updateVendorConnectedOrder(vendorSession.token, {
+        orderId: customPlaced.order.id,
+        status: "accepted",
+      }),
+    ).rejects.toThrow();
+
+    // Verified KoraPay webhook payment locks quoted total (4000 pesewas), approves quote, and moves order to placed
+    const paidRes = await notifyVendorAfterKorapayOrderPaid(
+      customPlaced.order.id,
+      `KPY-CUSTOM-${suffix}`,
+    );
+    expect(paidRes.notified).toBe(true);
+
+    const acceptedCustom = await updateVendorConnectedOrder(vendorSession.token, {
+      orderId: customPlaced.order.id,
+      status: "accepted",
+    });
+    expect(acceptedCustom.status).toBe("accepted");
+    expect(acceptedCustom.foodTotalPesewas).toBe(4000);
+    expect(acceptedCustom.customQuoteStatus).toBe("approved");
   });
 });

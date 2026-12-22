@@ -175,3 +175,77 @@ export function shouldSendMorningLunchReminder(input: {
   }
   return { shouldSend: true, dateKey };
 }
+
+export type CustomQuoteBreakdownEntry = {
+  name: string;
+  pricePesewas: number;
+};
+
+export function calculateCustomQuoteBreakdownTotal(
+  rawItems: CustomQuoteBreakdownEntry[],
+):
+  | { ok: true; totalPesewas: number; items: CustomQuoteBreakdownEntry[] }
+  | { ok: false; message: string } {
+  const cleaned: CustomQuoteBreakdownEntry[] = [];
+  for (const row of rawItems) {
+    const name = (row.name ?? "").trim().replace(/\s+/g, " ").slice(0, 80);
+    const pricePesewas = Math.round(Number(row.pricePesewas));
+    if (!name && (!Number.isFinite(pricePesewas) || pricePesewas <= 0)) {
+      continue;
+    }
+    if (name.length < 2) {
+      return { ok: false, message: "Enter a name for every priced ingredient or item." };
+    }
+    if (!Number.isSafeInteger(pricePesewas) || pricePesewas <= 0) {
+      return { ok: false, message: `Enter a positive price for "${name}".` };
+    }
+    cleaned.push({ name, pricePesewas });
+  }
+  if (cleaned.length === 0) {
+    return { ok: false, message: "Add at least one priced item or enter a total quote." };
+  }
+  const totalPesewas = cleaned.reduce((sum, item) => sum + item.pricePesewas, 0);
+  if (totalPesewas < MIN_CUSTOM_QUOTE_PESEWAS) {
+    return { ok: false, message: "Itemized total must be at least GH¢5.00." };
+  }
+  if (totalPesewas > MAX_CUSTOM_QUOTE_PESEWAS) {
+    return { ok: false, message: "Itemized total cannot exceed GH¢5,000.00." };
+  }
+  return { ok: true, totalPesewas, items: cleaned };
+}
+
+export function buildVendorSpotlightCopy(input: {
+  vendorName: string;
+  cuisine?: string;
+  headline?: string;
+  description?: string;
+  vendorId: string;
+  siteUrl?: string;
+}): {
+  headline: string;
+  description: string;
+  smsMessage: string;
+  emailSubject: string;
+  menuUrl: string;
+} {
+  const cleanName = input.vendorName.trim() || "Featured Kitchen";
+  const cleanCuisine = (input.cuisine ?? "Ghanaian").trim();
+  const baseUrl = (input.siteUrl ?? "https://chopify.shop").replace(/\/+$/, "");
+  const menuUrl = `${baseUrl}/vendors/${encodeURIComponent(input.vendorId)}`;
+  const headline =
+    (input.headline ?? "").trim().replace(/\s+/g, " ").slice(0, 120) ||
+    `New Kitchen on Chopify: ${cleanName}!`;
+  const description =
+    (input.description ?? "").trim().replace(/\s+/g, " ").slice(0, 320) ||
+    `Now serving fresh ${cleanCuisine} meals at walk-in shop prices for Parliament & central Accra lunch delivery.`;
+  const emailSubject = `${headline} · Explore menu on Chopify`;
+  const smsSnippet = description.length > 140 ? `${description.slice(0, 137)}...` : description;
+  const smsMessage = `Chopify: ${cleanName} is now live! ${smsSnippet} Explore menu & order: ${menuUrl}`;
+  return {
+    headline,
+    description,
+    smsMessage,
+    emailSubject,
+    menuUrl,
+  };
+}

@@ -184,10 +184,42 @@ export function resolveDishImage(imageKey?: string | null): string {
   return foodImages[clean] ?? foodImages["jollof"]!;
 }
 
+export type CatalogPayload = {
+  vendors: Vendor[];
+  items: MenuItem[];
+  vendorSchedules: Record<string, VendorMenuMode>;
+  itemDays: Record<string, WeekdayKey[]>;
+};
+
+export const EMPTY_CATALOG: CatalogPayload = {
+  vendors: [],
+  items: [],
+  vendorSchedules: {},
+  itemDays: {},
+};
+
 export const catalogOptions = queryOptions({
   queryKey: ["catalog"],
-  queryFn: () => getCatalog(),
-  staleTime: 30_000,
+  queryFn: async (): Promise<CatalogPayload> => {
+    try {
+      return await getCatalog();
+    } catch (error) {
+      if (typeof window !== "undefined") {
+        // Retry once cleanly before falling back to an empty catalog shell so slow/flaky mobile
+        // transitions don't flash "This page didn't load" before data arrives.
+        await new Promise((resolve) => window.setTimeout(resolve, 350));
+        try {
+          return await getCatalog();
+        } catch {
+          console.warn("[Chopify] Transient catalog fetch failure, using empty fallback:", error);
+          return EMPTY_CATALOG;
+        }
+      }
+      throw error;
+    }
+  },
+  staleTime: 15_000,
+  retry: 2,
 });
 
 export const vendorImage = (id: string) =>

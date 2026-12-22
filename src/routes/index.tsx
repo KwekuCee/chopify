@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   catalogOptions,
+  EMPTY_CATALOG,
   foodImages,
   getGhanaWeekdayKey,
   getVendorMenuMode,
@@ -36,7 +37,8 @@ import { buildHomeJsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional() }),
-  loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG),
   head: () =>
     pageHead(
       "Accra Lunch Delivery · Parliament House, Ministries, Osu & Ridge",
@@ -48,11 +50,10 @@ export const Route = createFileRoute("/")({
   component: Home,
   errorComponent: ({ reset }) => (
     <div className="simple-page">
-      <h1>The kitchens could not load.</h1>
+      <h1>The kitchens are loading slowly.</h1>
       <button
         className="primary-button"
         onClick={() => {
-          window.location.reload();
           reset();
         }}
       >

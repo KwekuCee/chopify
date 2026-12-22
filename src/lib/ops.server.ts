@@ -16,8 +16,10 @@ import {
   resolvePublicAppUrl,
   sanitizeCourierPhotoUrl,
   sendChopifiedDeliveredEmail,
+  sendCustomQuoteCustomerEmail,
   sendNotifySmsBatch,
   sendTransactionalEmail,
+  sendVendorSpotlightEmailCampaign,
   setCourierAccountProfilePhoto,
   setCustomerAccountProfilePhoto,
   setVendorAccountDashboardMode,
@@ -103,6 +105,8 @@ import {
   upsertVendorCommissionStatement,
 } from "./korapay.server";
 import {
+  buildVendorSpotlightCopy,
+  calculateCustomQuoteBreakdownTotal,
   findOverdueUnacceptedOrders,
   generateReferralCode,
   normalizePromoCode,
@@ -132,11 +136,13 @@ import type {
   CourierSecurityBondStatus,
   CourierSecuritySnapshot,
   CourierTipRecord,
+  CustomQuoteBreakdownItem,
   DeliveryProofMethod,
   DishRatingRecord,
   DishRatingSummary,
   FinancialAdjustment,
   HandoverPoint,
+  MarketingCampaignRecord,
   MomoNetwork,
   OpsAuditEntry,
   OpsIncident,
@@ -218,6 +224,7 @@ type OpsDatabase = {
   courierTips: CourierTipRecord[];
   blueGatePickups: BlueGatePickupRecord[];
   promoCodes: PromoCodeRecord[];
+  marketingCampaigns: MarketingCampaignRecord[];
   savedDeliverySpots: Record<string, SavedDeliverySpot[]>;
   referralCreditsPesewas: Record<string, number>;
   redeemedReferrals: Record<string, string>;
@@ -323,6 +330,7 @@ function defaultOpsDatabase(): OpsDatabase {
     courierTips: [],
     blueGatePickups: [],
     promoCodes: [],
+    marketingCampaigns: [],
     savedDeliverySpots: {},
     referralCreditsPesewas: {},
     redeemedReferrals: {},
@@ -402,6 +410,9 @@ function readOpsDb(): OpsDatabase {
         courierTips: Array.isArray(parsed.courierTips) ? parsed.courierTips : [],
         blueGatePickups: Array.isArray(parsed.blueGatePickups) ? parsed.blueGatePickups : [],
         promoCodes: Array.isArray(parsed.promoCodes) ? parsed.promoCodes : [],
+        marketingCampaigns: Array.isArray(parsed.marketingCampaigns)
+          ? parsed.marketingCampaigns
+          : [],
         savedDeliverySpots:
           parsed.savedDeliverySpots && typeof parsed.savedDeliverySpots === "object"
             ? parsed.savedDeliverySpots
@@ -520,6 +531,7 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
     if (Array.isArray(parsed.courierTips)) db.courierTips = parsed.courierTips;
     if (Array.isArray(parsed.blueGatePickups)) db.blueGatePickups = parsed.blueGatePickups;
     if (Array.isArray(parsed.promoCodes)) db.promoCodes = parsed.promoCodes;
+    if (Array.isArray(parsed.marketingCampaigns)) db.marketingCampaigns = parsed.marketingCampaigns;
     if (parsed.savedDeliverySpots && typeof parsed.savedDeliverySpots === "object") {
       db.savedDeliverySpots = parsed.savedDeliverySpots;
     }
@@ -1999,7 +2011,7 @@ export async function placeConnectedOrderAndNotify(
         : (vendorMatch?.payoutMode ?? "korapay_next_day") === "instant_momo"
           ? "manual_momo"
           : "korapay",
-    momoConfirmed: input.paymentMode === "cash",
+    momoConfirmed: hasCustomOrderItem ? false : input.paymentMode === "cash",
     ...(cleanedMomoRef ? { momoPaymentReference: cleanedMomoRef } : {}),
     ...(cleanedScreenshot
       ? { paymentScreenshotUrl: cleanedScreenshot, paymentScreenshotUploadedAt: nowIso }
@@ -2014,7 +2026,7 @@ export async function placeConnectedOrderAndNotify(
     vendorCashSettled: input.paymentMode === "momo",
     notes: input.notes.slice(0, 180),
     handoverCode,
-    status: input.paymentMode === "momo" ? "awaiting_payment" : "placed",
+    status: hasCustomOrderItem || input.paymentMode === "momo" ? "awaiting_payment" : "placed",
     assignedCourierId: null,
     assignedCourierName: null,
     assignedCourierPhone: null,
@@ -2062,10 +2074,43 @@ export async function placeConnectedOrderAndNotify(
   const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
   const windowPart =
     deliveryWindow === "outside_break" ? ` Requested time: ${requestedDeliveryTime}.` : "";
-  const smsMessage = `Chopify: New order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Total GH¢${(order.foodTotalPesewas / 100).toFixed(2)}.${windowPart} Open the Vendor Portal to accept and prepare.`;
+  const smsMessage = hasCustomOrderItem
+    ? `Chopify: Custom order ${order.orderNumber} for ${order.vendorName}: ${itemsSummary}.${windowPart} Open the Vendor Portal to set item prices & send quote so customer can pay.`
+    : `Chopify: New order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Total GH¢${(order.foodTotalPesewas / 100).toFixed(2)}.${windowPart} Open the Vendor Portal to accept and prepare.`;
 
   let smsAlert: SmsDispatchAlert;
-  if (order.paymentProvider === "korapay" && !order.momoConfirmed) {
+  if (hasCustomOrderItem) {
+    const smsRes = await sendNotifySmsBatch({
+      recipients: vendor?.phone ? [vendor.phone] : [],
+      message: smsMessage,
+      senderId: db.settings.notifySenderId,
+    });
+    smsAlert = buildSmsDispatchAlert({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      title: `Custom Order (Quote Needed) · ${order.orderNumber}`,
+      message: smsMessage,
+      res: smsRes,
+      createdAt: order.createdAt,
+    });
+    db.smsAlerts.unshift(smsAlert);
+    if (db.smsAlerts.length > 150) {
+      db.smsAlerts = db.smsAlerts.slice(0, 150);
+    }
+    if (vendor?.id) {
+      void sendWebPushToAccount(
+        vendor.id,
+        buildVendorOrderAlertPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "new",
+          itemsSummary,
+          foodTotalPesewas: order.foodTotalPesewas,
+          customerName: order.customerName,
+          paidLabel: "Set Custom Price",
+        }),
+      );
+    }
+  } else if (order.paymentProvider === "korapay" && !order.momoConfirmed) {
     smsAlert = {
       id: `sms-${randomUUID().slice(0, 8)}`,
       orderId: order.id,
@@ -2622,6 +2667,16 @@ export async function beginCustomerOrderKorapay(
   });
 
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  if (
+    order.isCustomOrder &&
+    order.customQuoteStatus === "quoted" &&
+    typeof order.customQuotePesewas === "number" &&
+    order.customQuotePesewas > 0
+  ) {
+    order.foodTotalPesewas = Math.round(order.customQuotePesewas);
+    order.customQuoteStatus = "approved";
+    order.customQuoteUpdatedAt = new Date().toISOString();
+  }
   order.paymentProvider = "korapay";
   order.korapayReference = checkout.reference;
   order.updatedAt = new Date().toISOString();
@@ -2652,6 +2707,16 @@ export async function notifyVendorAfterKorapayOrderPaid(
   const paidAtIso = order.korapayPaidAt ?? nowIso;
   let mutated = false;
   if (!order.momoConfirmed) {
+    if (
+      order.isCustomOrder &&
+      order.customQuoteStatus === "quoted" &&
+      typeof order.customQuotePesewas === "number" &&
+      order.customQuotePesewas > 0
+    ) {
+      order.foodTotalPesewas = Math.round(order.customQuotePesewas);
+      order.customQuoteStatus = "approved";
+      order.customQuoteUpdatedAt = paidAtIso;
+    }
     order.momoConfirmed = true;
     order.vendorCashSettled = true;
     order.paymentProvider = "korapay";
@@ -2779,6 +2844,19 @@ export async function submitCustomerMomoReference(
   }
   if (order.momoConfirmed) {
     throw new Error("The vendor has already confirmed payment for this order.");
+  }
+  if (order.isCustomOrder && order.customQuoteStatus === "pending_vendor") {
+    throw new Error("Wait for the kitchen to send your custom order price before paying.");
+  }
+  if (
+    order.isCustomOrder &&
+    order.customQuoteStatus === "quoted" &&
+    typeof order.customQuotePesewas === "number" &&
+    order.customQuotePesewas > 0
+  ) {
+    order.foodTotalPesewas = Math.round(order.customQuotePesewas);
+    order.customQuoteStatus = "approved";
+    order.customQuoteUpdatedAt = new Date().toISOString();
   }
 
   const nowIso = new Date().toISOString();
@@ -4359,6 +4437,16 @@ export async function updateVendorConnectedOrder(
     throw new Error("Wait for verified KoraPay payment confirmation before preparing this order.");
   }
   if (
+    order.isCustomOrder &&
+    order.customQuoteStatus !== "approved" &&
+    input.status &&
+    ["accepted", "preparing", "ready"].includes(input.status)
+  ) {
+    throw new Error(
+      "Send your price quote and wait for the customer to pay or approve before preparing this custom order.",
+    );
+  }
+  if (
     order.paymentMode === "momo" &&
     order.paymentProvider === "manual_momo" &&
     !order.momoConfirmed &&
@@ -4862,6 +4950,7 @@ export async function getAdminDashboardData(
     blueGatePickups: db.blueGatePickups,
     courierTips: db.courierTips,
     promoCodes: db.promoCodes,
+    marketingCampaigns: db.marketingCampaigns,
     financialAdjustments: db.financialAdjustments,
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
@@ -8298,13 +8387,30 @@ export function updateMorningReminderSettingAdmin(
 
 export async function submitVendorCustomOrderQuote(
   token: string | null | undefined,
-  input: { orderId: string; quotePesewas: number; note?: string },
+  input: {
+    orderId: string;
+    quotePesewas: number;
+    note?: string;
+    breakdown?: CustomQuoteBreakdownItem[];
+  },
 ): Promise<ConnectedOrder> {
   const caller = await getAccountFromToken(token);
   if (!caller || !caller.account || caller.role !== "vendor") {
     throw new Error("Sign in as the Vendor to send a custom order quote.");
   }
-  const validated = validateCustomQuoteInput(input.quotePesewas, input.note);
+
+  let resolvedTotalPesewas = input.quotePesewas;
+  let cleanedBreakdown: CustomQuoteBreakdownItem[] | undefined;
+  if (Array.isArray(input.breakdown) && input.breakdown.length > 0) {
+    const breakdownCheck = calculateCustomQuoteBreakdownTotal(input.breakdown);
+    if (!breakdownCheck.ok) {
+      throw new Error(breakdownCheck.message);
+    }
+    resolvedTotalPesewas = breakdownCheck.totalPesewas;
+    cleanedBreakdown = breakdownCheck.items;
+  }
+
+  const validated = validateCustomQuoteInput(resolvedTotalPesewas, input.note);
   if (!validated.ok) {
     throw new Error(validated.message);
   }
@@ -8325,6 +8431,11 @@ export async function submitVendorCustomOrderQuote(
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const nowIso = new Date().toISOString();
   order.customQuotePesewas = validated.foodTotalPesewas;
+  if (cleanedBreakdown) {
+    order.customQuoteBreakdown = cleanedBreakdown;
+  } else {
+    delete order.customQuoteBreakdown;
+  }
   if (validated.note) {
     order.customQuoteNote = validated.note;
   }
@@ -8336,19 +8447,49 @@ export async function submitVendorCustomOrderQuote(
     db,
     caller.account.fullName || order.vendorName,
     order.orderNumber,
-    "Custom order counter-quote sent",
-    `Quoted GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}${validated.note ? ` · ${validated.note}` : ""}`,
+    "Custom order price sent",
+    `Quoted GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}${
+      cleanedBreakdown
+        ? ` (${cleanedBreakdown.map((b) => `${b.name}: GH¢${(b.pricePesewas / 100).toFixed(2)}`).join(", ")})`
+        : ""
+    }${validated.note ? ` · ${validated.note}` : ""}`,
   );
   writeOpsDb(db);
 
+  const ordersUrl = `${resolvePublicAppUrl()}/orders?order=${encodeURIComponent(order.orderNumber)}`;
   if (order.customerAccountId) {
     void sendWebPushToAccount(order.customerAccountId, {
       title: `Price quote for ${order.orderNumber}`,
-      body: `${order.vendorName} quoted GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}. Review and approve to start cooking.`,
+      body: `${order.vendorName} priced your custom order at GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}. Tap to pay and start cooking.`,
       url: `/orders?order=${encodeURIComponent(order.orderNumber)}`,
       tag: `quote-${order.orderNumber}`,
     });
   }
+  if (order.customerPhone) {
+    void sendNotifySmsBatch({
+      recipients: [order.customerPhone],
+      message: `Chopify: ${order.vendorName} priced your custom order ${order.orderNumber} at GH¢${(validated.foodTotalPesewas / 100).toFixed(2)}. View & pay to process: ${ordersUrl}`,
+      senderId: db.settings.notifySenderId,
+    }).catch(() => undefined);
+  }
+  void resolveCustomerEmailForOrder({
+    accountId: order.customerAccountId,
+    phone: order.customerPhone,
+  })
+    .then((email) => {
+      if (!email) return;
+      return sendCustomQuoteCustomerEmail({
+        toEmail: email,
+        customerName: order.customerName,
+        orderNumber: order.orderNumber,
+        vendorName: order.vendorName,
+        quotePesewas: validated.foodTotalPesewas,
+        ...(validated.note ? { note: validated.note } : {}),
+        ...(cleanedBreakdown ? { breakdown: cleanedBreakdown } : {}),
+      });
+    })
+    .catch(() => undefined);
+
   return order;
 }
 
@@ -8377,8 +8518,11 @@ export async function respondToCustomOrderQuote(
     order.foodTotalPesewas = Math.round(order.customQuotePesewas);
     order.customQuoteStatus = "approved";
     order.customQuoteUpdatedAt = nowIso;
-    if (order.status === "awaiting_payment" && order.paymentMode === "cash") {
-      order.status = "placed";
+    if (order.paymentMode === "cash") {
+      order.momoConfirmed = true;
+      if (order.status === "awaiting_payment") {
+        order.status = "placed";
+      }
     }
     order.updatedAt = nowIso;
     await updateLiveOrder(order, previousUpdatedAt);
@@ -8390,6 +8534,17 @@ export async function respondToCustomOrderQuote(
       `Customer approved GH¢${(order.foodTotalPesewas / 100).toFixed(2)}.`,
     );
     writeOpsDb(db);
+    if (order.paymentMode === "cash") {
+      const accounts = await listRegisteredAccountsInternal();
+      const vendor = getMergedVendors(db, accounts).find((v) => v.id === order.vendorId);
+      if (vendor?.phone) {
+        void sendNotifySmsBatch({
+          recipients: [vendor.phone],
+          message: `Chopify: Custom order ${order.orderNumber} quote GH¢${(order.foodTotalPesewas / 100).toFixed(2)} APPROVED (Cash on delivery). Accept & start preparing in Vendor Portal.`,
+          senderId: db.settings.notifySenderId,
+        }).catch(() => undefined);
+      }
+    }
     void sendWebPushToAccount(
       order.vendorId,
       buildVendorOrderAlertPushPayload({
@@ -8398,7 +8553,7 @@ export async function respondToCustomOrderQuote(
         itemsSummary: order.items.map((i) => `${i.quantity}x ${i.name}`).join(", "),
         foodTotalPesewas: order.foodTotalPesewas,
         customerName: order.customerName,
-        paidLabel: "Quote Approved",
+        paidLabel: order.paymentMode === "cash" ? "Quote Approved · Cash" : "Quote Approved",
       }),
     );
   } else {
@@ -8760,4 +8915,93 @@ export async function previewPromoOrReferral(
     code: cleanCode,
     label: `Referral (${cleanCode}) · GH¢5.00 off`,
   };
+}
+
+export async function broadcastVendorMarketingCampaign(
+  token: string | null | undefined,
+  input: { vendorId: string; headline?: string; description?: string },
+): Promise<{ campaign: MarketingCampaignRecord; smsAlert: SmsDispatchAlert }> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  const vendor = getMergedVendors(db, accounts).find((v) => v.id === input.vendorId);
+  if (!vendor) {
+    throw new Error("Selected kitchen was not found.");
+  }
+
+  const copy = buildVendorSpotlightCopy({
+    vendorId: vendor.id,
+    vendorName: vendor.name,
+    cuisine: vendor.cuisine,
+    ...(input.headline ? { headline: input.headline } : {}),
+    ...(input.description ? { description: input.description } : {}),
+    siteUrl: resolvePublicAppUrl(),
+  });
+
+  const customers = getRegisteredCustomers(db, accounts);
+  const customerPhones = customers.map((c) => c.phone).filter(Boolean);
+  const customerEmails = customers.map((c) => c.email).filter(Boolean);
+
+  const [smsRes, emailRes] = await Promise.all([
+    sendNotifySmsBatch({
+      recipients: customerPhones,
+      message: copy.smsMessage,
+      senderId: db.settings.notifySenderId,
+    }),
+    sendVendorSpotlightEmailCampaign({
+      emails: customerEmails,
+      vendorId: vendor.id,
+      vendorName: vendor.name,
+      cuisine: vendor.cuisine,
+      headline: copy.headline,
+      description: copy.description,
+      subject: copy.emailSubject,
+      menuUrl: copy.menuUrl,
+    }),
+  ]);
+
+  const nowIso = new Date().toISOString();
+  const campaign: MarketingCampaignRecord = {
+    id: `mkt-${randomUUID().slice(0, 8)}`,
+    vendorId: vendor.id,
+    vendorName: vendor.name,
+    headline: copy.headline,
+    description: copy.description,
+    smsRecipientCount: smsRes.recipientCount,
+    smsChannel: smsRes.channel,
+    emailRecipientCount: emailRes.totalRecipients,
+    emailSentCount: emailRes.sentCount,
+    emailChannel: emailRes.channel,
+    sentBy: "Admin",
+    createdAt: nowIso,
+  };
+
+  const smsAlert = buildSmsDispatchAlert({
+    orderId: campaign.id,
+    orderNumber: `MKT-${vendor.id.slice(0, 8).toUpperCase()}`,
+    title: `Marketing Spotlight · ${vendor.name}`,
+    message: copy.smsMessage,
+    res: smsRes,
+    createdAt: nowIso,
+  });
+
+  db.marketingCampaigns.unshift(campaign);
+  if (db.marketingCampaigns.length > 100) {
+    db.marketingCampaigns = db.marketingCampaigns.slice(0, 100);
+  }
+  db.smsAlerts.unshift(smsAlert);
+  if (db.smsAlerts.length > 150) {
+    db.smsAlerts = db.smsAlerts.slice(0, 150);
+  }
+
+  appendAudit(
+    db,
+    "Admin",
+    vendor.name,
+    "Sent vendor marketing spotlight",
+    `Email (${emailRes.sentCount}/${emailRes.totalRecipients}) & SMS (${smsRes.recipientCount} ${smsRes.channel}) sent to customers.`,
+  );
+  writeOpsDb(db);
+
+  return { campaign, smsAlert };
 }

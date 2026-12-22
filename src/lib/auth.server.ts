@@ -2556,6 +2556,202 @@ export async function sendTransactionalEmail(input: {
   };
 }
 
+function extractBareEmailAddress(fromHeader: string): string {
+  const angleMatch = /<([^>\s]+@[^>\s]+)>/.exec(fromHeader);
+  if (angleMatch?.[1]) return angleMatch[1].trim().toLowerCase();
+  const bareMatch = /[^\s<]+@[^\s>]+/.exec(fromHeader);
+  return bareMatch?.[0]?.trim().toLowerCase() || "welcome@chopify.shop";
+}
+
+export async function sendVendorSpotlightEmailCampaign(input: {
+  emails: string[];
+  vendorId: string;
+  vendorName: string;
+  cuisine: string;
+  headline: string;
+  description: string;
+  subject: string;
+  menuUrl: string;
+}): Promise<{
+  totalRecipients: number;
+  sentCount: number;
+  channel: "resend" | "preview";
+}> {
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const uniqueEmails = Array.from(
+    new Set(input.emails.map((e) => e.trim().toLowerCase()).filter((e) => emailPattern.test(e))),
+  );
+  if (uniqueEmails.length === 0) {
+    return {
+      totalRecipients: 0,
+      sentCount: 0,
+      channel: resolveResendConfig().apiKey ? "resend" : "preview",
+    };
+  }
+
+  const safeHeadline = escapeHtml(input.headline);
+  const safeVendorName = escapeHtml(input.vendorName);
+  const safeCuisine = escapeHtml(input.cuisine || "Ghanaian cuisine");
+  const safeDescription = escapeHtml(input.description);
+  const safeMenuUrl = escapeHtml(input.menuUrl);
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${escapeHtml(input.subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#faf6f1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f1916;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" style="max-width:560px;background-color:#ffffff;border-radius:16px;border:1px solid #eadfd5;overflow:hidden;">
+            <tr>
+              <td style="background-color:#9e2a2b;padding:22px 26px;text-align:center;">
+                ${buildEmailLogoHeaderHtml("New Kitchen Spotlight")}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:26px;">
+                <p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#9e2a2b;">
+                  ${safeCuisine}
+                </p>
+                <h1 style="margin:0 0 12px;font-size:22px;line-height:1.25;color:#1f1916;">
+                  ${safeHeadline}
+                </h1>
+                <p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:#4a3f38;">
+                  ${safeDescription}
+                </p>
+                <div style="background-color:#faf6f1;border:1px solid #eadfd5;border-radius:12px;padding:14px 16px;margin-bottom:22px;">
+                  <strong style="display:block;font-size:14px;color:#1f1916;">${safeVendorName}</strong>
+                  <span style="display:block;margin-top:4px;font-size:13px;color:#6b5c52;">
+                    Walk-in shop prices · Pre-order before 11:30 AM for 12:30 PM delivery
+                  </span>
+                </div>
+                <table role="presentation" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td style="background-color:#9e2a2b;border-radius:10px;">
+                      <a href="${safeMenuUrl}" style="display:inline-block;padding:13px 22px;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;">
+                        Explore Menu &amp; Order
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:16px 26px;background-color:#faf6f1;border-top:1px solid #eadfd5;font-size:12px;color:#7a6a60;">
+                Sent by Chopify · Accra Lunch Delivery
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const text = `${input.headline}\n\n${input.vendorName} (${input.cuisine})\n${input.description}\n\nExplore menu & order: ${input.menuUrl}`;
+
+  const cfg = resolveResendConfig();
+  if (!cfg.apiKey) {
+    return {
+      totalRecipients: uniqueEmails.length,
+      sentCount: 0,
+      channel: "preview",
+    };
+  }
+
+  const senderEmail = extractBareEmailAddress(cfg.fromEmail);
+  let sentCount = 0;
+  const BATCH_SIZE = 45;
+  for (let i = 0; i < uniqueEmails.length; i += BATCH_SIZE) {
+    const batch = uniqueEmails.slice(i, i + BATCH_SIZE);
+    const res = await sendTransactionalEmail({
+      to: [senderEmail],
+      bcc: batch,
+      subject: input.subject,
+      html,
+      text,
+    });
+    if (res.sent) {
+      sentCount += batch.length;
+    }
+  }
+  return {
+    totalRecipients: uniqueEmails.length,
+    sentCount,
+    channel: "resend",
+  };
+}
+
+export async function sendCustomQuoteCustomerEmail(input: {
+  toEmail: string;
+  customerName: string;
+  orderNumber: string;
+  vendorName: string;
+  quotePesewas: number;
+  note?: string;
+  breakdown?: Array<{ name: string; pricePesewas: number }>;
+}): Promise<void> {
+  const email = input.toEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+  const safeName = escapeHtml(input.customerName || "Lunch Lover");
+  const safeOrder = escapeHtml(input.orderNumber);
+  const safeVendor = escapeHtml(input.vendorName);
+  const safeTotal = escapeHtml(`GH¢${(input.quotePesewas / 100).toFixed(2)}`);
+  const safeNote = input.note ? escapeHtml(input.note) : "";
+  const ordersUrl = `${resolvePublicAppUrl()}/orders?order=${encodeURIComponent(input.orderNumber)}`;
+  const safeOrdersUrl = escapeHtml(ordersUrl);
+
+  const breakdownRows = (input.breakdown ?? [])
+    .map(
+      (item) =>
+        `<tr><td style="padding:6px 0;border-bottom:1px solid #eadfd5;font-size:13px;">${escapeHtml(item.name)}</td><td align="right" style="padding:6px 0;border-bottom:1px solid #eadfd5;font-size:13px;font-weight:700;">GH¢${(item.pricePesewas / 100).toFixed(2)}</td></tr>`,
+    )
+    .join("");
+
+  const subject = `Price ready for custom order ${input.orderNumber}: GH¢${(input.quotePesewas / 100).toFixed(2)}`;
+  const html = `<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:24px 16px;background-color:#faf6f1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f1916;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" style="max-width:520px;background-color:#ffffff;border-radius:16px;border:1px solid #eadfd5;overflow:hidden;">
+            <tr>
+              <td style="background-color:#9e2a2b;padding:20px 24px;text-align:center;">
+                ${buildEmailLogoHeaderHtml("Custom Order Price Ready", true)}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:24px;">
+                <p style="margin:0 0 10px;font-size:15px;">Hi ${safeName},</p>
+                <p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#4a3f38;">
+                  <strong>${safeVendor}</strong> has priced your custom order <strong>${safeOrder}</strong> at <strong>${safeTotal}</strong>. Pay or approve in your Orders page so the kitchen can start cooking right away.
+                </p>
+                ${
+                  breakdownRows
+                    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:14px;">${breakdownRows}</table>`
+                    : ""
+                }
+                ${safeNote ? `<p style="margin:0 0 16px;font-size:13px;color:#6b5c52;">Kitchen note: ${safeNote}</p>` : ""}
+                <a href="${safeOrdersUrl}" style="display:inline-block;padding:12px 20px;background-color:#9e2a2b;color:#ffffff;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;">
+                  View Price &amp; Pay Now
+                </a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+  const text = `Hi ${input.customerName || "there"}, ${input.vendorName} priced custom order ${input.orderNumber} at GH¢${(input.quotePesewas / 100).toFixed(2)}. View price & pay: ${ordersUrl}`;
+  await sendTransactionalEmail({ to: email, subject, html, text }).catch(() => undefined);
+}
+
 export async function setVendorAccountMenuMode(
   accountId: string,
   menuMode: "daily" | "weekly",

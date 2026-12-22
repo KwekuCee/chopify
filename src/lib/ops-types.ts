@@ -154,6 +154,7 @@ export type ConnectedOrder = {
   isCustomOrder?: boolean;
   customOrderBudgetPesewas?: number;
   customQuotePesewas?: number;
+  customQuoteBreakdown?: Array<{ name: string; pricePesewas: number }>;
   customQuoteNote?: string;
   customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined";
   customQuoteUpdatedAt?: string;
@@ -561,6 +562,7 @@ export type AdminDashboardData = {
   blueGatePickups?: BlueGatePickupRecord[];
   courierTips?: CourierTipRecord[];
   promoCodes?: PromoCodeRecord[];
+  marketingCampaigns?: MarketingCampaignRecord[];
   financialAdjustments: FinancialAdjustment[];
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;
@@ -643,4 +645,24 @@ export type VendorPortalData = {
   ratingCount?: number;
   recentReviews?: PublicVendorReview[];
   orders: ConnectedOrder[];
+};
+
+export type CustomQuoteBreakdownItem = {
+  name: string;
+  pricePesewas: number;
+};
+
+export type MarketingCampaignRecord = {
+  id: string;
+  vendorId: string;
+  vendorName: string;
+  headline: string;
+  description: string;
+  smsRecipientCount: number;
+  smsChannel: "notify" | "preview";
+  emailRecipientCount: number;
+  emailSentCount: number;
+  emailChannel: "resend" | "preview";
+  sentBy: string;
+  createdAt: string;
 };

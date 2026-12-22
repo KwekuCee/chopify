@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {
   catalogOptions,
+  EMPTY_CATALOG,
   getGhanaWeekdayKey,
   getVendorMenuMode,
   getVendorMenuSchedule,
@@ -22,14 +23,23 @@ import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { buildBreadcrumbJsonLd, buildVendorJsonLd } from "@/lib/seo";
 export const Route = createFileRoute("/vendors/$vendorId")({
   loader: async ({ context, params }) => {
-    const [data] = await Promise.all([
-      context.queryClient.ensureQueryData(catalogOptions),
-      context.queryClient.ensureQueryData({
-        queryKey: ["public-ops-config"],
-        queryFn: () => getPublicOpsConfigFn(),
-        staleTime: 10_000,
-      }),
+    const [initialData] = await Promise.all([
+      context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG),
+      context.queryClient
+        .ensureQueryData({
+          queryKey: ["public-ops-config"],
+          queryFn: () => getPublicOpsConfigFn(),
+          staleTime: 10_000,
+        })
+        .catch(() => null),
     ]);
+    let data = initialData;
+    if (!data.vendors.some((v) => v.id === params.vendorId)) {
+      // Force fresh catalog fetch in case this kitchen was just registered or Spotlight-linked
+      data = await context.queryClient
+        .fetchQuery({ ...catalogOptions, staleTime: 0 })
+        .catch(() => data);
+    }
     if (!data.vendors.some((v) => v.id === params.vendorId)) throw notFound();
     return data.vendors.find((v) => v.id === params.vendorId);
   },
@@ -63,8 +73,13 @@ export const Route = createFileRoute("/vendors/$vendorId")({
     });
   },
   component: Menu,
-  errorComponent: () => (
-    <div className="simple-page">This menu could not load. Please refresh.</div>
+  errorComponent: ({ reset }) => (
+    <div className="simple-page">
+      <h1>Could not load this kitchen right now.</h1>
+      <button type="button" className="primary-button" onClick={() => reset()}>
+        Try again
+      </button>
+    </div>
   ),
   notFoundComponent: () => (
     <div className="simple-page">

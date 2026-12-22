@@ -24,6 +24,7 @@ export type AdminTab =
   | "handover"
   | "vendors"
   | "couriers"
+  | "marketing"
   | "ledger"
   | "approvals"
   | "tickets"
@@ -180,14 +181,22 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const fetchSavedSessionWithRetry = async () => {
+      try {
+        return await getMyAccountFn();
+      } catch {
+        await new Promise((resolve) => window.setTimeout(resolve, 350));
+        return getMyAccountFn();
+      }
+    };
     const restoreSession = async () => {
       try {
-        const [{ data }, savedSession] = await Promise.all([
-          supabase.auth.getSession(),
-          getMyAccountFn(),
+        const [sessionRes, savedSession] = await Promise.all([
+          supabase.auth.getSession().catch(() => ({ data: { session: null } })),
+          fetchSavedSessionWithRetry(),
         ]);
         if (cancelled) return;
-        setUser(data.session?.user ?? null);
+        setUser(sessionRes.data.session?.user ?? null);
         if (savedSession?.role === "admin") {
           setAdminAuthenticated(true);
           setActiveRoleState("admin");
@@ -199,14 +208,8 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
           writeStoredRole(savedSession.account.role);
           void syncExistingWebPushSubscription();
         }
-      } catch (error) {
-        if (!cancelled) {
-          toast.error(
-            error instanceof Error
-              ? `Your saved sign-in could not be restored: ${error.message}`
-              : "Your saved sign-in could not be restored.",
-          );
-        }
+      } catch {
+        // Leave guest state cleanly without alarming toast during initial hydration
       } finally {
         if (!cancelled) setReady(true);
       }

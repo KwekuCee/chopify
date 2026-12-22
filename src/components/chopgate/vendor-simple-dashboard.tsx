@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   BellRing,
   CheckCircle2,
@@ -14,6 +15,7 @@ import type { ConnectedOrder } from "@/lib/ops-types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
+import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
 
 export function VendorTechSurveyModal({
   open,
@@ -115,6 +117,7 @@ export function VendorSimpleDashboard({
   onMarkReady: (order: ConnectedOrder) => void;
   onSwitchToFull: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState<SimpleTab>("orders");
   const [previewReceipt, setPreviewReceipt] = useState<ConnectedOrder | null>(null);
   const {
@@ -129,6 +132,11 @@ export function VendorSimpleDashboard({
 
   const incomingOrders = orders.filter(
     (o) => o.status === "placed" || o.status === "awaiting_payment",
+  );
+  const nextAcceptableOrder = incomingOrders.find(
+    (o) =>
+      !(o.paymentProvider === "korapay" && !o.momoConfirmed) &&
+      !(o.isCustomOrder && o.customQuoteStatus !== "approved"),
   );
   const acceptedOrders = orders.filter((o) => o.status === "accepted" || o.status === "preparing");
   const readyOrDoneOrders = orders.filter((o) =>
@@ -246,16 +254,13 @@ export function VendorSimpleDashboard({
         <section className="space-y-3" aria-label="New incoming orders">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-extrabold">New Orders ({incomingOrders.length})</h2>
-            {incomingOrders.length > 1 && (
+            {incomingOrders.length > 1 && nextAcceptableOrder && (
               <button
                 type="button"
                 className="outline-button min-h-[44px] text-sm font-bold"
                 disabled={busyOrderId !== null}
                 onClick={() => {
-                  const next = incomingOrders.find(
-                    (o) => !(o.paymentProvider === "korapay" && !o.momoConfirmed),
-                  );
-                  if (next) onAcceptOrder(next);
+                  onAcceptOrder(nextAcceptableOrder);
                 }}
               >
                 Accept next
@@ -269,6 +274,9 @@ export function VendorSimpleDashboard({
           ) : (
             incomingOrders.map((order) => {
               const awaitingKorapay = order.paymentProvider === "korapay" && !order.momoConfirmed;
+              const awaitingCustomQuote = Boolean(
+                order.isCustomOrder && order.customQuoteStatus !== "approved",
+              );
               return (
                 <article
                   key={order.id}
@@ -298,6 +306,22 @@ export function VendorSimpleDashboard({
                       Note: {order.notes}
                     </p>
                   )}
+                  {order.isCustomOrder && (
+                    <VendorCustomQuoteComposer
+                      compact
+                      orderId={order.id}
+                      orderNumber={order.orderNumber}
+                      items={order.items}
+                      currentFoodTotalPesewas={order.foodTotalPesewas}
+                      existingBreakdown={order.customQuoteBreakdown}
+                      existingNote={order.customQuoteNote}
+                      customQuoteStatus={order.customQuoteStatus}
+                      customQuotePesewas={order.customQuotePesewas}
+                      onSuccess={async () => {
+                        await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                      }}
+                    />
+                  )}
                   {order.paymentScreenshotUrl && (
                     <button
                       type="button"
@@ -309,18 +333,22 @@ export function VendorSimpleDashboard({
                   )}
                   <button
                     type="button"
-                    disabled={awaitingKorapay || busyOrderId === order.id}
+                    disabled={awaitingKorapay || awaitingCustomQuote || busyOrderId === order.id}
                     onClick={() => onAcceptOrder(order)}
                     className="primary-button min-h-[54px] w-full text-base font-extrabold"
                   >
                     <CheckCircle2 size={20} />
-                    {awaitingKorapay
-                      ? "Waiting for KoraPay payment…"
-                      : busyOrderId === order.id
-                        ? "Accepting…"
-                        : order.paymentMode === "momo" && !order.momoConfirmed
-                          ? "Confirm payment & Accept order"
-                          : "Accept order"}
+                    {awaitingCustomQuote
+                      ? order.customQuoteStatus === "quoted"
+                        ? "Waiting for customer payment…"
+                        : "Set item prices above first"
+                      : awaitingKorapay
+                        ? "Waiting for KoraPay payment…"
+                        : busyOrderId === order.id
+                          ? "Accepting…"
+                          : order.paymentMode === "momo" && !order.momoConfirmed
+                            ? "Confirm payment & Accept order"
+                            : "Accept order"}
                   </button>
                 </article>
               );

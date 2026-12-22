@@ -23,7 +23,12 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { PILOT_SITE, resolveDishImage, vendorImage, type MenuItem } from "@/lib/catalog";
 import { isSafeDeliveryProofUrl, money } from "@/lib/money";
-import type { ConnectedOrder, DeliveryProofMethod, OrderPaymentProvider } from "@/lib/ops-types";
+import type {
+  ConnectedOrder,
+  CustomQuoteBreakdownItem,
+  DeliveryProofMethod,
+  OrderPaymentProvider,
+} from "@/lib/ops-types";
 import { toast } from "sonner";
 
 export type TrackingOrderView = {
@@ -64,6 +69,12 @@ export type TrackingOrderView = {
   vendorRating?: number | null | undefined;
   vendorRatingComment?: string | undefined;
   dishRatings?: Record<string, number> | undefined;
+  isCustomOrder?: boolean | undefined;
+  customOrderBudgetPesewas?: number | undefined;
+  customQuotePesewas?: number | undefined;
+  customQuoteBreakdown?: CustomQuoteBreakdownItem[] | undefined;
+  customQuoteNote?: string | undefined;
+  customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | undefined;
 };
 
 export type TrackingStageMeta = {
@@ -954,6 +965,18 @@ export function DeliveryDetailsPanel({
               </dd>
             </div>
           )}
+          {order.customQuoteBreakdown && order.customQuoteBreakdown.length > 0 && (
+            <div>
+              <dt>Itemized kitchen price</dt>
+              <dd className="space-y-0.5 text-right">
+                {order.customQuoteBreakdown.map((item, idx) => (
+                  <div key={`${item.name}-${idx}`} className="text-xs tabular-nums">
+                    {item.name}: <strong>{money(item.pricePesewas)}</strong>
+                  </div>
+                ))}
+              </dd>
+            </div>
+          )}
           {order.notes && (
             <div>
               <dt>Kitchen note</dt>
@@ -1031,5 +1054,11 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     vendorRating: order.vendorRating,
     vendorRatingComment: order.vendorRatingComment,
     dishRatings: order.dishRatings,
+    isCustomOrder: order.isCustomOrder,
+    customOrderBudgetPesewas: order.customOrderBudgetPesewas,
+    customQuotePesewas: order.customQuotePesewas,
+    customQuoteBreakdown: order.customQuoteBreakdown,
+    customQuoteNote: order.customQuoteNote,
+    customQuoteStatus: order.customQuoteStatus,
   };
 }

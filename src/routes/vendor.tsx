@@ -38,6 +38,7 @@ import {
   ALL_WEEKDAYS,
   BRAND_NAME,
   catalogOptions,
+  EMPTY_CATALOG,
   getCutOffCountdown,
   getGhanaWeekdayKey,
   getVendorMenuMode,
@@ -72,7 +73,6 @@ import {
   saveVendorTechSurveyFn,
   sendVendorA6TicketEmailFn,
   setVendorDashboardModeFn,
-  submitVendorCustomOrderQuoteFn,
   toggleVendorOwnOpenStatusFn,
   updateVendorConnectedOrderFn,
   updateVendorMenuItemFn,
@@ -85,8 +85,10 @@ import {
   VendorSimpleDashboard,
   VendorTechSurveyModal,
 } from "@/components/chopgate/vendor-simple-dashboard";
+import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
 import type {
   ConnectedOrderStatus,
+  CustomQuoteBreakdownItem,
   DeliveryProofMethod,
   MomoNetwork,
   OrderPaymentProvider,
@@ -109,6 +111,7 @@ type BatchOrder = {
   paymentScreenshotUrl?: string | null | undefined;
   isCustomOrder?: boolean | undefined;
   customQuotePesewas?: number | undefined;
+  customQuoteBreakdown?: CustomQuoteBreakdownItem[] | undefined;
   customQuoteNote?: string | undefined;
   customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | undefined;
   customerMarkedPaidAt?: string | undefined;
@@ -140,7 +143,8 @@ type BatchOrder = {
 };
 
 export const Route = createFileRoute("/vendor")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG),
   head: () =>
     pageHead(
       "Vendor kitchen portal",
@@ -159,6 +163,7 @@ function VendorPortal() {
   const {
     user,
     account,
+    ready,
     openAuthForRole,
     openSupportModal,
     updateAccountProfile,
@@ -430,6 +435,19 @@ function VendorPortal() {
   // Continuous loud chime, persistent notifications, and realtime sync are
   // managed globally by VendorLiveAlertProvider so alerts fire on every route.
 
+  if (!ready && !isSignedInVendor) {
+    return (
+      <div className="simple-page dashboard-page dashboard-vendor">
+        <div className="checkout-section flex min-h-[220px] items-center justify-center text-center">
+          <div>
+            <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <p className="text-sm font-medium text-muted-foreground">Opening kitchen workspace…</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Strict Vendor Auth Gate — never expose vendor menu/orders/controls when logged out
   if (!isSignedInVendor) {
     return (
@@ -523,6 +541,7 @@ function VendorPortal() {
       paymentScreenshotUrl: o.paymentScreenshotUrl ?? null,
       isCustomOrder: o.isCustomOrder,
       customQuotePesewas: o.customQuotePesewas,
+      customQuoteBreakdown: o.customQuoteBreakdown,
       customQuoteNote: o.customQuoteNote,
       customQuoteStatus: o.customQuoteStatus,
       items: o.items,
@@ -778,6 +797,14 @@ function VendorPortal() {
   };
 
   const updateOrderStatus = async (order: BatchOrder, next: VendorOrderStatus, label: string) => {
+    if (order.isCustomOrder && order.customQuoteStatus !== "approved" && next !== "rejected") {
+      toast.error(
+        order.customQuoteStatus === "quoted"
+          ? "Wait for the customer to pay your price quote before accepting this custom order."
+          : "Set item prices and wait for customer payment before accepting this custom order.",
+      );
+      return;
+    }
     if (order.paymentProvider === "korapay" && !order.momoConfirmed && next !== "rejected") {
       toast.error("Wait for KoraPay to verify this customer's food payment before preparing it.");
       return;
@@ -813,6 +840,14 @@ function VendorPortal() {
   };
 
   const confirmMomo = async (order: BatchOrder) => {
+    if (order.isCustomOrder && order.customQuoteStatus !== "approved") {
+      toast.error(
+        order.customQuoteStatus === "quoted"
+          ? "Wait for the customer to approve and pay your custom price quote first."
+          : "Send the itemized price quote to the customer first.",
+      );
+      return;
+    }
     if (order.paymentProvider === "korapay") {
       toast.error("KoraPay orders are verified automatically when payment settles.");
       return;
@@ -1895,77 +1930,21 @@ function VendorPortal() {
                       </p>
 
                       {order.isCustomOrder && (
-                        <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
-                          <p className="text-xs font-semibold text-foreground">
-                            Custom off-menu request
-                            {order.customQuoteStatus === "quoted" && order.customQuotePesewas
-                              ? ` · Waiting for customer approval (${money(order.customQuotePesewas)})`
-                              : order.customQuoteStatus === "approved"
-                                ? " · Customer approved quote"
-                                : " — send a price quote if the final price differs from their estimate."}
-                          </p>
-                          {order.customQuoteStatus !== "approved" &&
-                            order.status !== "rejected" &&
-                            order.status !== "ready" && (
-                              <form
-                                className="flex flex-wrap items-center gap-2"
-                                onSubmit={async (e) => {
-                                  e.preventDefault();
-                                  const formData = new FormData(e.currentTarget);
-                                  const ghs = Number(formData.get("quoteGhs"));
-                                  const note = String(formData.get("quoteNote") ?? "").trim();
-                                  if (!Number.isFinite(ghs) || ghs <= 0) {
-                                    toast.error("Enter a valid quote amount in GH¢.");
-                                    return;
-                                  }
-                                  try {
-                                    await submitVendorCustomOrderQuoteFn({
-                                      data: {
-                                        orderId: order.id,
-                                        quotePesewas: Math.round(ghs * 100),
-                                        ...(note ? { note } : {}),
-                                      },
-                                    });
-                                    await queryClient.invalidateQueries({
-                                      queryKey: ["vendor-portal-data"],
-                                    });
-                                    toast.success(
-                                      `Quote sent to customer for ${order.orderNumber}.`,
-                                    );
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not send price quote.",
-                                    );
-                                  }
-                                }}
-                              >
-                                <input
-                                  name="quoteGhs"
-                                  type="number"
-                                  step="0.5"
-                                  min="5"
-                                  placeholder={(order.foodTotalPesewas / 100).toFixed(2)}
-                                  className="auth-text-input w-28 tabular-nums text-xs"
-                                  required
-                                />
-                                <input
-                                  name="quoteNote"
-                                  type="text"
-                                  maxLength={140}
-                                  placeholder="Note (e.g. extra meat)"
-                                  className="auth-text-input min-w-[140px] flex-1 text-xs"
-                                />
-                                <button
-                                  type="submit"
-                                  className="outline-button min-h-[40px] text-xs"
-                                >
-                                  Send price quote
-                                </button>
-                              </form>
-                            )}
-                        </div>
+                        <VendorCustomQuoteComposer
+                          orderId={order.id}
+                          orderNumber={order.orderNumber}
+                          items={order.items}
+                          currentFoodTotalPesewas={order.foodTotalPesewas}
+                          existingBreakdown={order.customQuoteBreakdown}
+                          existingNote={order.customQuoteNote}
+                          customQuoteStatus={order.customQuoteStatus}
+                          customQuotePesewas={order.customQuotePesewas}
+                          onSuccess={async () => {
+                            await queryClient.invalidateQueries({
+                              queryKey: ["vendor-portal-data"],
+                            });
+                          }}
+                        />
                       )}
 
                       {order.paymentScreenshotUrl && (
@@ -2004,7 +1983,8 @@ function VendorPortal() {
                         {order.paymentMode === "momo" &&
                           order.paymentProvider !== "korapay" &&
                           !order.momoConfirmed &&
-                          order.status !== "rejected" && (
+                          order.status !== "rejected" &&
+                          !(order.isCustomOrder && order.customQuoteStatus !== "approved") && (
                             <button
                               type="button"
                               className="primary-button"
@@ -2018,13 +1998,22 @@ function VendorPortal() {
                             <button
                               type="button"
                               className="primary-button"
-                              disabled={order.paymentMode === "momo" && !order.momoConfirmed}
+                              disabled={
+                                (order.paymentMode === "momo" && !order.momoConfirmed) ||
+                                Boolean(
+                                  order.isCustomOrder && order.customQuoteStatus !== "approved",
+                                )
+                              }
                               title={
-                                order.paymentProvider === "korapay" && !order.momoConfirmed
-                                  ? "Unlocked automatically when KoraPay confirms customer payment."
-                                  : order.paymentMode === "momo" && !order.momoConfirmed
-                                    ? "Tap Confirm MoMo received first once you verify payment on your phone."
-                                    : undefined
+                                order.isCustomOrder && order.customQuoteStatus !== "approved"
+                                  ? order.customQuoteStatus === "quoted"
+                                    ? "Waiting for customer to pay your price quote."
+                                    : "Send itemized prices to the customer first."
+                                  : order.paymentProvider === "korapay" && !order.momoConfirmed
+                                    ? "Unlocked automatically when KoraPay confirms customer payment."
+                                    : order.paymentMode === "momo" && !order.momoConfirmed
+                                      ? "Tap Confirm MoMo received first once you verify payment on your phone."
+                                      : undefined
                               }
                               onClick={() =>
                                 void updateOrderStatus(
@@ -2034,7 +2023,11 @@ function VendorPortal() {
                                 )
                               }
                             >
-                              Accept order
+                              {order.isCustomOrder && order.customQuoteStatus !== "approved"
+                                ? order.customQuoteStatus === "quoted"
+                                  ? "Waiting for customer payment"
+                                  : "Send price above first"
+                                : "Accept order"}
                             </button>
                             <button
                               type="button"

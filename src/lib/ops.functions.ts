@@ -713,10 +713,24 @@ export const updateMorningReminderSettingAdminFn = createServerFn({ method: "POS
   });
 
 export const submitVendorCustomOrderQuoteFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { orderId: string; quotePesewas: number; note?: string }) => data)
+  .inputValidator(
+    (data: {
+      orderId: string;
+      quotePesewas: number;
+      note?: string;
+      breakdown?: Array<{ name: string; pricePesewas: number }>;
+    }) => data,
+  )
   .handler(async ({ data }) => {
     const { submitVendorCustomOrderQuote } = await import("./ops.server");
     return submitVendorCustomOrderQuote(extractBearerToken(), data);
+  });
+
+export const broadcastVendorMarketingCampaignFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { vendorId: string; headline?: string; description?: string }) => data)
+  .handler(async ({ data }) => {
+    const { broadcastVendorMarketingCampaign } = await import("./ops.server");
+    return broadcastVendorMarketingCampaign(extractBearerToken(), data);
   });
 
 export const respondToCustomOrderQuoteFn = createServerFn({ method: "POST" })

@@ -285,6 +285,9 @@ export function resolveKorapayOrderCharge(order: {
   paymentProvider?: "korapay" | "manual_momo" | "cash";
   momoConfirmed: boolean;
   status: string;
+  isCustomOrder?: boolean;
+  customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | string;
+  customQuotePesewas?: number;
 }): KorapayOrderChargeResolution {
   if (order.paymentMode === "cash" || order.paymentProvider === "cash") {
     return { payable: false, reason: "Cash-on-delivery orders are paid directly to the courier." };
@@ -295,10 +298,28 @@ export function resolveKorapayOrderCharge(order: {
   if (["cancelled", "delivered", "locked"].includes(order.status)) {
     return { payable: false, reason: "This order can no longer be paid online." };
   }
+  if (order.isCustomOrder) {
+    if (order.customQuoteStatus === "pending_vendor") {
+      return {
+        payable: false,
+        reason: "Waiting for the kitchen to send your custom order price first.",
+      };
+    }
+    if (order.customQuoteStatus === "declined") {
+      return { payable: false, reason: "This custom order quote was declined." };
+    }
+  }
+  const baseFoodPesewas =
+    order.isCustomOrder &&
+    order.customQuoteStatus === "quoted" &&
+    typeof order.customQuotePesewas === "number" &&
+    Number.isFinite(order.customQuotePesewas)
+      ? Math.round(order.customQuotePesewas)
+      : Math.round(order.foodTotalPesewas);
   const discountTotal =
     Math.max(0, Math.round(order.discountPesewas ?? 0)) +
     Math.max(0, Math.round(order.referralCreditUsedPesewas ?? 0));
-  const chargePesewas = Math.max(0, Math.round(order.foodTotalPesewas) - discountTotal);
+  const chargePesewas = Math.max(0, baseFoodPesewas - discountTotal);
   if (!Number.isSafeInteger(chargePesewas) || chargePesewas <= 0) {
     return { payable: false, reason: "Order food total is invalid for online payment." };
   }

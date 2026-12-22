@@ -110,6 +110,7 @@ export function CourierPortal() {
   const {
     user,
     account,
+    ready,
     openAuthForRole,
     openSupportModal,
     updateAccountProfile,
@@ -760,6 +761,19 @@ export function CourierPortal() {
   };
 
   const smsAlerts = courierData?.smsAlerts ?? [];
+
+  if (!ready && !isCourierAccount) {
+    return (
+      <div className="simple-page dashboard-page dashboard-courier">
+        <div className="checkout-section flex min-h-[220px] items-center justify-center text-center">
+          <div>
+            <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <p className="text-sm font-medium text-muted-foreground">Opening courier workspace…</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!isCourierAccount) {
     return (

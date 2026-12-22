@@ -55,6 +55,7 @@ function Account() {
   const {
     user,
     account,
+    ready,
     activeRole,
     openAuthForRole,
     openSupportModal,
@@ -309,7 +310,9 @@ function Account() {
               ? `Your customer account is connected (${activeRole} mode${account?.phone ? ` · ${account.phone}` : ""}).`
               : "Sign in or register as a customer using your Ghana phone number, email, or Google."}
         </p>
-        {isWrongRole && account ? (
+        {!ready && !isSignedIn && !isWrongRole ? (
+          <p className="small muted">Restoring your account…</p>
+        ) : isWrongRole && account ? (
           <div className="ops-actions mt-0 flex-wrap">
             <Link
               to={account.role === "vendor" ? "/vendor" : "/courier"}

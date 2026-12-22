@@ -33,6 +33,7 @@ import {
   UserPlus,
   MessageSquareText,
   UserX,
+  Megaphone,
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
@@ -81,6 +82,7 @@ const ADMIN_NAV_GROUPS: Array<{
     items: [
       { key: "vendors", label: "Vendors & kitchens", icon: Store },
       { key: "couriers", label: "Couriers & fleet", icon: Bike },
+      { key: "marketing", label: "Marketing & Ads", icon: Megaphone },
     ],
   },
   {
@@ -983,6 +985,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   badge: adminOverdueAlertsCount,
                 },
                 { key: "handover" as AdminTab, label: "Points", icon: MapPin, badge: 0 },
+                { key: "marketing" as AdminTab, label: "Ads", icon: Megaphone, badge: 0 },
                 { key: "ledger" as AdminTab, label: "Ledger", icon: ReceiptText, badge: 0 },
                 {
                   key: "settings" as AdminTab,

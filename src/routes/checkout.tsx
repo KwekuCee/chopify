@@ -126,6 +126,7 @@ function Checkout() {
   const [mode, setMode] = useState<"momo" | "cash">("momo");
   const [korapayEmail, setKorapayEmail] = useState(account?.email ?? user?.email ?? "");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
+  const [placedIsCustomPendingQuote, setPlacedIsCustomPendingQuote] = useState(false);
   const [placedPaymentProvider, setPlacedPaymentProvider] = useState<OrderPaymentProvider>("cash");
   const [placedVendorMomo, setPlacedVendorMomo] = useState("");
   const [placedVendorMomoName, setPlacedVendorMomoName] = useState("");
@@ -284,9 +285,13 @@ function Checkout() {
 
       const paymentProvider: OrderPaymentProvider =
         connectedRes.order.paymentProvider ?? requestedProvider;
+      const isCustomPendingQuote = Boolean(
+        connectedRes.order.isCustomOrder &&
+        connectedRes.order.customQuoteStatus === "pending_vendor",
+      );
       let checkoutUrl: string | null = null;
       let initError: string | null = null;
-      if (paymentProvider === "korapay") {
+      if (paymentProvider === "korapay" && !isCustomPendingQuote) {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
           initError = "Enter a valid receipt email below to open KoraPay checkout.";
         } else {
@@ -306,6 +311,7 @@ function Checkout() {
 
       return {
         order: resolvedOrder,
+        isCustomPendingQuote,
         paymentProvider,
         vendorMomo: selectedVendorSummary?.momoNumber || getVendorMomoNumber(vendorId),
         vendorMomoName: selectedVendorSummary?.momoAccountName || vendorName,
@@ -316,6 +322,7 @@ function Checkout() {
     },
     onSuccess: ({
       order: placedOrder,
+      isCustomPendingQuote,
       paymentProvider,
       vendorMomo,
       vendorMomoName,
@@ -324,6 +331,7 @@ function Checkout() {
       initError,
     }) => {
       setOrder(placedOrder);
+      setPlacedIsCustomPendingQuote(isCustomPendingQuote);
       setPlacedPaymentProvider(paymentProvider);
       setPlacedVendorMomo(vendorMomo);
       setPlacedVendorMomoName(vendorMomoName);
@@ -338,6 +346,13 @@ function Checkout() {
       void qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
+
+      if (isCustomPendingQuote) {
+        toast.success(
+          `Custom order ${placedOrder.order_number} sent to ${vendorName}! You can pay once the kitchen sets your price in Orders.`,
+        );
+        return;
+      }
 
       if (paymentProvider === "korapay") {
         if (checkoutUrl) {
@@ -417,14 +432,21 @@ function Checkout() {
     const totalPesewas = order.food_total_pesewas + order.delivery_fee_pesewas;
     const confirmedVendor =
       catalog?.vendors.find((v) => v.id === order.vendor_id)?.name ?? vendorName;
+    const isAwaitingCustomQuote = placedIsCustomPendingQuote && order.status === "awaiting_payment";
     const isAwaitingKorapay =
-      placedPaymentProvider === "korapay" && order.status === "awaiting_payment";
+      !isAwaitingCustomQuote &&
+      placedPaymentProvider === "korapay" &&
+      order.status === "awaiting_payment";
     const isAwaitingDirectMomo =
-      placedPaymentProvider === "manual_momo" && order.status === "awaiting_payment";
+      !isAwaitingCustomQuote &&
+      placedPaymentProvider === "manual_momo" &&
+      order.status === "awaiting_payment";
     return (
       <div className="simple-page confirmation">
         <span className="confirmation-icon">
-          {isAwaitingKorapay ? (
+          {isAwaitingCustomQuote ? (
+            <Clock3 size={42} />
+          ) : isAwaitingKorapay ? (
             <CreditCard size={42} />
           ) : isAwaitingDirectMomo && !markedPaidAt ? (
             <Smartphone size={42} />
@@ -433,29 +455,35 @@ function Checkout() {
           )}
         </span>
         <span className="eyebrow">
-          {isAwaitingKorapay
-            ? "ORDER SAVED · AWAITING KORAPAY PAYMENT"
-            : isAwaitingDirectMomo
-              ? markedPaidAt
-                ? "MARKED PAID · AWAITING VENDOR CONFIRMATION"
-                : "ORDER SAVED · SEND MOMO TO VENDOR"
-              : "ORDER SAVED · KITCHEN NOTIFIED"}
+          {isAwaitingCustomQuote
+            ? "CUSTOM ORDER SENT · WAITING FOR KITCHEN PRICE"
+            : isAwaitingKorapay
+              ? "ORDER SAVED · AWAITING KORAPAY PAYMENT"
+              : isAwaitingDirectMomo
+                ? markedPaidAt
+                  ? "MARKED PAID · AWAITING VENDOR CONFIRMATION"
+                  : "ORDER SAVED · SEND MOMO TO VENDOR"
+                : "ORDER SAVED · KITCHEN NOTIFIED"}
         </span>
         <h1>
-          {isAwaitingKorapay
-            ? "Complete payment to alert the kitchen."
-            : isAwaitingDirectMomo
-              ? markedPaidAt
-                ? "Payment marked — waiting on kitchen."
-                : "Send MoMo to the vendor & mark paid."
-              : "Your lunch order is placed."}
+          {isAwaitingCustomQuote
+            ? "Waiting for kitchen to price your items."
+            : isAwaitingKorapay
+              ? "Complete payment to alert the kitchen."
+              : isAwaitingDirectMomo
+                ? markedPaidAt
+                  ? "Payment marked — waiting on kitchen."
+                  : "Send MoMo to the vendor & mark paid."
+                : "Your lunch order is placed."}
         </h1>
         <p>
-          {isAwaitingKorapay
-            ? "Your order is saved, and the kitchen will be alerted automatically as soon as KoraPay verifies your food payment. Delivery stays cash to your courier."
-            : isAwaitingDirectMomo
-              ? `Send the food subtotal directly to ${confirmedVendor}'s MoMo number below and tap “I have paid”. Once ${confirmedVendor} confirms receipt, they will prepare your meal.`
-              : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
+          {isAwaitingCustomQuote
+            ? `${confirmedVendor} has received your custom order request and will set the price for each item right now. Once the kitchen sends your price, you can review the itemized quote and pay in Orders before cooking begins.`
+            : isAwaitingKorapay
+              ? "Your order is saved, and the kitchen will be alerted automatically as soon as KoraPay verifies your food payment. Delivery stays cash to your courier."
+              : isAwaitingDirectMomo
+                ? `Send the food subtotal directly to ${confirmedVendor}'s MoMo number below and tap “I have paid”. Once ${confirmedVendor} confirms receipt, they will prepare your meal.`
+                : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
         </p>
 
         {smsDispatchInfo && !isAwaitingKorapay && (
@@ -470,7 +498,17 @@ function Checkout() {
           </div>
         )}
 
-        {isAwaitingKorapay ? (
+        {isAwaitingCustomQuote ? (
+          <div className="pay-vendor-card">
+            <span className="eyebrow">CUSTOM ORDER · ITEMIZED QUOTE COMING SOON</span>
+            <h2 className="tabular-nums">Estimate: {money(order.food_total_pesewas)}</h2>
+            <p>
+              No payment is taken yet. As soon as <strong>{confirmedVendor}</strong> prices the
+              ingredients for order <strong>{order.order_number}</strong>, we&apos;ll notify you by
+              push, SMS, and email so you can pay in <strong>Track live delivery</strong>.
+            </p>
+          </div>
+        ) : isAwaitingKorapay ? (
           <div className="pay-vendor-card">
             <span className="eyebrow">VERIFIED KORAPAY CHECKOUT · FOOD ONLY</span>
             <h2 className="tabular-nums">{money(order.food_total_pesewas)}</h2>

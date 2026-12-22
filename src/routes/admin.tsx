@@ -42,7 +42,7 @@ import {
   Mail,
   Star,
 } from "lucide-react";
-import { catalogOptions, pageHead, PILOT_SITE } from "@/lib/catalog";
+import { catalogOptions, EMPTY_CATALOG, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
   commission,
   isCourierBondEligible,
@@ -54,6 +54,7 @@ import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 import { AdminGrowthControls } from "@/components/chopgate/admin-growth-controls";
+import { AdminMarketingPanel } from "@/components/chopgate/admin-marketing-panel";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -111,7 +112,8 @@ import type {
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/admin")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG),
   head: () =>
     pageHead(
       "Coordinator operations dashboard",
@@ -393,7 +395,21 @@ function AdminLoginGate() {
 }
 
 function AdminRouteGate() {
-  const { adminAuthenticated } = useChopGate();
+  const { adminAuthenticated, ready } = useChopGate();
+  if (!ready && !adminAuthenticated) {
+    return (
+      <div className="simple-page dashboard-page admin-login-page">
+        <div className="checkout-section flex min-h-[220px] items-center justify-center text-center">
+          <div>
+            <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <p className="text-sm font-medium text-muted-foreground">
+              Opening coordinator console…
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!adminAuthenticated) {
     return <AdminLoginGate />;
   }
@@ -556,6 +572,7 @@ function AdminDashboard() {
       "handover",
       "vendors",
       "couriers",
+      "marketing",
       "ledger",
       "approvals",
       "tickets",
@@ -832,17 +849,19 @@ function AdminDashboard() {
                   ? "Vendors & kitchen locations"
                   : adminTab === "couriers"
                     ? "Couriers & SMS dispatch roster"
-                    : adminTab === "ledger"
-                      ? "Finances & commission ledger"
-                      : adminTab === "approvals"
-                        ? "Approvals, customers & incidents"
-                        : adminTab === "tickets"
-                          ? "Support tickets & inbox routing"
-                          : adminTab === "deletions"
-                            ? "Account deletion requests"
-                            : adminTab === "audit"
-                              ? "Audit trail & KPI reports"
-                              : "Maintenance & mNotify BMS settings"
+                    : adminTab === "marketing"
+                      ? "Marketing & vendor spotlight ads"
+                      : adminTab === "ledger"
+                        ? "Finances & commission ledger"
+                        : adminTab === "approvals"
+                          ? "Approvals, customers & incidents"
+                          : adminTab === "tickets"
+                            ? "Support tickets & inbox routing"
+                            : adminTab === "deletions"
+                              ? "Account deletion requests"
+                              : adminTab === "audit"
+                                ? "Audit trail & KPI reports"
+                                : "Maintenance & mNotify BMS settings"
         }
         description="Live oversight of orders, partner finances, dispatch alerts, handover points and platform health."
       >
@@ -2407,6 +2426,8 @@ function AdminDashboard() {
           </section>
         </>
       )}
+
+      {adminTab === "marketing" && <AdminMarketingPanel data={adminData} />}
 
       {adminTab === "ledger" && (
         <>

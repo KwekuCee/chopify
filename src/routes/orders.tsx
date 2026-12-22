@@ -71,7 +71,7 @@ export const Route = createFileRoute("/orders")({
 
 function Orders() {
   const navigate = useNavigate();
-  const { user, account, openAuthForRole, signOutSession, add } = useChopGate();
+  const { user, account, ready, openAuthForRole, signOutSession, add } = useChopGate();
   const routeSearch = Route.useSearch();
   const isCustomerSession = account?.role === "customer" || (!account && Boolean(user));
   const isWrongRole = Boolean(account && account.role !== "customer");
@@ -199,6 +199,12 @@ function Orders() {
         vendorRating: connected?.vendorRating,
         vendorRatingComment: connected?.vendorRatingComment,
         dishRatings: connected?.dishRatings,
+        isCustomOrder: connected?.isCustomOrder,
+        customOrderBudgetPesewas: connected?.customOrderBudgetPesewas,
+        customQuotePesewas: connected?.customQuotePesewas,
+        customQuoteBreakdown: connected?.customQuoteBreakdown,
+        customQuoteNote: connected?.customQuoteNote,
+        customQuoteStatus: connected?.customQuoteStatus,
       });
     }
 
@@ -242,6 +248,12 @@ function Orders() {
           vendorRating: co.vendorRating,
           vendorRatingComment: co.vendorRatingComment,
           dishRatings: co.dishRatings,
+          isCustomOrder: co.isCustomOrder,
+          customOrderBudgetPesewas: co.customOrderBudgetPesewas,
+          customQuotePesewas: co.customQuotePesewas,
+          customQuoteBreakdown: co.customQuoteBreakdown,
+          customQuoteNote: co.customQuoteNote,
+          customQuoteStatus: co.customQuoteStatus,
         });
       }
     }
@@ -463,7 +475,14 @@ function Orders() {
         </div>
       )}
 
-      {!isCustomerSession ? (
+      {!ready && !isCustomerSession && !isWrongRole ? (
+        <div className="checkout-section flex min-h-[200px] items-center justify-center text-center">
+          <div>
+            <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <p className="text-sm font-medium text-muted-foreground">Loading your orders…</p>
+          </div>
+        </div>
+      ) : !isCustomerSession ? (
         <div className="empty-state">
           <ReceiptText size={40} />
           <h2>
@@ -834,9 +853,178 @@ function Orders() {
                   order={focusedOrder}
                   extraActions={
                     <>
+                      {focusedConnected?.isCustomOrder &&
+                        focusedConnected.customQuoteStatus === "pending_vendor" &&
+                        !["cancelled", "delivered"].includes(focusedConnected.status) && (
+                          <div className="cg-kv-card space-y-2 border-primary/25 bg-primary/5">
+                            <strong className="block text-xs text-foreground">
+                              Waiting for {focusedConnected.vendorName} to set item prices
+                            </strong>
+                            <p className="small">
+                              Your custom order request is with the kitchen. Once they price each
+                              item/material, the itemized total will appear right here so you can
+                              pay and start kitchen preparation.
+                            </p>
+                          </div>
+                        )}
+
+                      {focusedConnected?.customQuoteStatus === "quoted" &&
+                        focusedConnected.customQuotePesewas &&
+                        !["cancelled", "delivered"].includes(focusedConnected.status) && (
+                          <div className="cg-kv-card space-y-3 border-primary/35 bg-muted/50">
+                            <div>
+                              <span className="eyebrow">CUSTOM ORDER QUOTE RECEIVED</span>
+                              <strong className="mt-1 block text-base text-foreground tabular-nums">
+                                Kitchen price: {money(focusedConnected.customQuotePesewas)}
+                              </strong>
+                              <span className="text-xs text-muted-foreground">
+                                Your initial estimate:{" "}
+                                <span className="tabular-nums">
+                                  {money(
+                                    focusedConnected.customOrderBudgetPesewas ??
+                                      focusedConnected.foodTotalPesewas,
+                                  )}
+                                </span>
+                                {focusedConnected.customQuoteNote
+                                  ? ` · "${focusedConnected.customQuoteNote}"`
+                                  : ""}
+                              </span>
+                            </div>
+
+                            {focusedConnected.customQuoteBreakdown &&
+                              focusedConnected.customQuoteBreakdown.length > 0 && (
+                                <ul className="space-y-1 rounded-xl border border-border bg-background p-3 text-xs">
+                                  {focusedConnected.customQuoteBreakdown.map((item, idx) => (
+                                    <li
+                                      key={`${item.name}-${idx}`}
+                                      className="flex items-center justify-between gap-2"
+                                    >
+                                      <span className="text-foreground font-medium">
+                                        {item.name}
+                                      </span>
+                                      <strong className="tabular-nums text-foreground">
+                                        {money(item.pricePesewas)}
+                                      </strong>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+
+                            {focusedConnected.paymentProvider === "korapay" &&
+                              !account?.email &&
+                              !user?.email && (
+                                <input
+                                  type="email"
+                                  aria-label="Receipt email for KoraPay"
+                                  placeholder="Receipt email (e.g. you@example.com)"
+                                  value={korapayEmailDrafts[focusedConnected.id] ?? ""}
+                                  onChange={(event) =>
+                                    setKorapayEmailDrafts((drafts) => ({
+                                      ...drafts,
+                                      [focusedConnected.id]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              )}
+
+                            <div className="flex flex-wrap gap-2">
+                              {focusedConnected.paymentProvider === "korapay" ? (
+                                <button
+                                  type="button"
+                                  className="primary-button min-h-[44px] flex-1 text-xs"
+                                  disabled={payKorapayMutation.isPending}
+                                  onClick={() =>
+                                    payKorapayMutation.mutate({
+                                      orderId: focusedConnected.id,
+                                      customerEmail:
+                                        korapayEmailDrafts[focusedConnected.id] ??
+                                        account?.email ??
+                                        user?.email ??
+                                        "",
+                                    })
+                                  }
+                                >
+                                  <CreditCard size={15} />
+                                  {payKorapayMutation.isPending
+                                    ? "Opening KoraPay…"
+                                    : `Pay ${money(focusedConnected.customQuotePesewas)} with KoraPay`}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="primary-button min-h-[44px] flex-1 text-xs"
+                                  onClick={async () => {
+                                    try {
+                                      await respondToCustomOrderQuoteFn({
+                                        data: {
+                                          orderId: focusedConnected.id,
+                                          action: "approve",
+                                        },
+                                      });
+                                      await queryClient.invalidateQueries({
+                                        queryKey: ["connected-orders"],
+                                      });
+                                      toast.success(
+                                        focusedConnected.paymentMode === "cash"
+                                          ? "Price approved! Kitchen has been alerted to start cooking."
+                                          : "Price approved! Send MoMo below to complete payment.",
+                                      );
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not approve price quote.",
+                                      );
+                                    }
+                                  }}
+                                >
+                                  <CheckCircle2 size={15} />
+                                  {focusedConnected.paymentMode === "cash"
+                                    ? `Approve ${money(focusedConnected.customQuotePesewas)} (Cash on delivery)`
+                                    : `Approve ${money(focusedConnected.customQuotePesewas)} & pay MoMo below`}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="outline-button min-h-[44px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+                                onClick={async () => {
+                                  try {
+                                    await respondToCustomOrderQuoteFn({
+                                      data: {
+                                        orderId: focusedConnected.id,
+                                        action: "decline",
+                                      },
+                                    });
+                                    await queryClient.invalidateQueries({
+                                      queryKey: ["connected-orders"],
+                                    });
+                                    toast.success("Quote declined and order cancelled.");
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Could not decline quote.",
+                                    );
+                                  }
+                                }}
+                              >
+                                Decline &amp; cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
                       {focusedConnected?.paymentMode === "momo" &&
                         !focusedConnected.momoConfirmed &&
                         !["cancelled", "delivered"].includes(focusedConnected.status) &&
+                        !(
+                          focusedConnected.isCustomOrder &&
+                          focusedConnected.customQuoteStatus === "pending_vendor"
+                        ) &&
+                        !(
+                          focusedConnected.paymentProvider === "korapay" &&
+                          focusedConnected.customQuoteStatus === "quoted"
+                        ) &&
                         (focusedConnected.paymentProvider === "korapay" ? (
                           <div className="cg-kv-card space-y-2">
                             <strong className="block text-xs">
@@ -1007,87 +1195,6 @@ function Orders() {
                                     <span>Receipt screenshot attached for vendor review.</span>
                                   </div>
                                 )}
-                                {focusedConnected.customQuoteStatus === "quoted" &&
-                                  focusedConnected.customQuotePesewas && (
-                                    <div className="rounded-xl border border-border bg-muted/60 p-3.5 text-sm space-y-2.5">
-                                      <div>
-                                        <strong className="block text-foreground">
-                                          Kitchen sent a price quote:{" "}
-                                          <span className="tabular-nums">
-                                            {money(focusedConnected.customQuotePesewas)}
-                                          </span>
-                                        </strong>
-                                        <span className="text-xs text-muted-foreground">
-                                          Your estimate:{" "}
-                                          <span className="tabular-nums">
-                                            {money(
-                                              focusedConnected.customOrderBudgetPesewas ??
-                                                focusedConnected.foodTotalPesewas,
-                                            )}
-                                          </span>
-                                          {focusedConnected.customQuoteNote
-                                            ? ` · "${focusedConnected.customQuoteNote}"`
-                                            : ""}
-                                        </span>
-                                      </div>
-                                      <div className="flex flex-wrap gap-2">
-                                        <button
-                                          type="button"
-                                          className="primary-button min-h-[42px] flex-1 text-xs"
-                                          onClick={async () => {
-                                            try {
-                                              await respondToCustomOrderQuoteFn({
-                                                data: {
-                                                  orderId: focusedConnected.id,
-                                                  action: "approve",
-                                                },
-                                              });
-                                              await queryClient.invalidateQueries({
-                                                queryKey: ["connected-orders"],
-                                              });
-                                              toast.success(
-                                                "Quote approved! Kitchen will now prepare your order.",
-                                              );
-                                            } catch (err) {
-                                              toast.error(
-                                                err instanceof Error
-                                                  ? err.message
-                                                  : "Could not approve quote.",
-                                              );
-                                            }
-                                          }}
-                                        >
-                                          Approve {money(focusedConnected.customQuotePesewas)} quote
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="outline-button min-h-[42px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
-                                          onClick={async () => {
-                                            try {
-                                              await respondToCustomOrderQuoteFn({
-                                                data: {
-                                                  orderId: focusedConnected.id,
-                                                  action: "decline",
-                                                },
-                                              });
-                                              await queryClient.invalidateQueries({
-                                                queryKey: ["connected-orders"],
-                                              });
-                                              toast.success("Quote declined and order cancelled.");
-                                            } catch (err) {
-                                              toast.error(
-                                                err instanceof Error
-                                                  ? err.message
-                                                  : "Could not decline quote.",
-                                              );
-                                            }
-                                          }}
-                                        >
-                                          Decline &amp; cancel
-                                        </button>
-                                      </div>
-                                    </div>
-                                  )}
                                 <button
                                   type="button"
                                   className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}

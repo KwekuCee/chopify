@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCsvDocument, escapeCsvCell, pesewasToCsvGhs } from "../lib/csv-export";
 import {
+  buildVendorSpotlightCopy,
+  calculateCustomQuoteBreakdownTotal,
   findOverdueUnacceptedOrders,
   generateReferralCode,
   getGhanaDateKey,
@@ -13,6 +15,7 @@ import {
   VENDOR_ACCEPT_SLA_MS,
   type PromoCodeRecord,
 } from "../lib/growth";
+import { resolveKorapayOrderCharge } from "../lib/money";
 
 const basePromo = (overrides: Partial<PromoCodeRecord> = {}): PromoCodeRecord => ({
   id: "promo-1",
@@ -56,6 +59,71 @@ test("validateCustomQuoteInput enforces GH¢5 to GH¢5,000 range and cleans note
     assert.equal(ok.foodTotalPesewas, 4550);
     assert.equal(ok.note, "extra fried plantain");
   }
+});
+
+test("calculateCustomQuoteBreakdownTotal sums itemized ingredients and rejects invalid rows", () => {
+  const ok = calculateCustomQuoteBreakdownTotal([
+    { name: "  Plain rice ", pricePesewas: 1500 },
+    { name: "Sausage", pricePesewas: 1000 },
+    { name: "Egg", pricePesewas: 500 },
+  ]);
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.totalPesewas, 3000);
+    assert.equal(ok.items.length, 3);
+    assert.equal(ok.items[0]?.name, "Plain rice");
+  }
+
+  const missingName = calculateCustomQuoteBreakdownTotal([{ name: "", pricePesewas: 1200 }]);
+  assert.equal(missingName.ok, false);
+
+  const tooLow = calculateCustomQuoteBreakdownTotal([{ name: "Egg", pricePesewas: 300 }]);
+  assert.equal(tooLow.ok, false);
+});
+
+test("resolveKorapayOrderCharge holds unquoted custom orders and unlocks quoted custom orders", () => {
+  const pending = resolveKorapayOrderCharge({
+    foodTotalPesewas: 3500,
+    deliveryFeePesewas: 500,
+    paymentMode: "momo",
+    paymentProvider: "korapay",
+    momoConfirmed: false,
+    status: "awaiting_payment",
+    isCustomOrder: true,
+    customQuoteStatus: "pending_vendor",
+  });
+  assert.equal(pending.payable, false);
+
+  const quoted = resolveKorapayOrderCharge({
+    foodTotalPesewas: 3500,
+    deliveryFeePesewas: 500,
+    paymentMode: "momo",
+    paymentProvider: "korapay",
+    momoConfirmed: false,
+    status: "awaiting_payment",
+    isCustomOrder: true,
+    customQuoteStatus: "quoted",
+    customQuotePesewas: 4800,
+  });
+  assert.equal(quoted.payable, true);
+  if (quoted.payable) {
+    assert.equal(quoted.chargePesewas, 4800);
+    assert.equal(quoted.cashDueToCourierPesewas, 500);
+  }
+});
+
+test("buildVendorSpotlightCopy produces direct kitchen URL, SMS copy, and email subject", () => {
+  const copy = buildVendorSpotlightCopy({
+    vendorId: "v-new-1",
+    vendorName: "Auntie Ama Kitchen",
+    cuisine: "Waakye & Grill",
+    headline: "Meet Auntie Ama Kitchen!",
+    description: "Hot waakye, grilled chicken, and office platters now open.",
+  });
+  assert.equal(copy.menuUrl, "https://chopify.shop/vendors/v-new-1");
+  assert.match(copy.emailSubject, /Meet Auntie Ama Kitchen!/);
+  assert.match(copy.smsMessage, /Auntie Ama Kitchen/);
+  assert.match(copy.smsMessage, /https:\/\/chopify\.shop\/vendors\/v-new-1/);
 });
 
 test("validateAndCalculatePromoDiscount handles flat, percent, cap, expiry, min-order, and uses", () => {

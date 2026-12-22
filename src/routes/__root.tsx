@@ -8,7 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
@@ -43,6 +43,53 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
+  const [recovering, setRecovering] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      setRecovering(false);
+      return undefined;
+    }
+    const key = `chopify_route_recover:${window.location.pathname}`;
+    const alreadyTried = window.sessionStorage.getItem(key) === "1";
+    if (!alreadyTried) {
+      window.sessionStorage.setItem(key, "1");
+      const msg = error instanceof Error ? error.message : String(error ?? "");
+      if (
+        msg.includes("Failed to fetch dynamically imported module") ||
+        msg.includes("Importing a module script failed") ||
+        msg.includes("ChunkLoadError")
+      ) {
+        window.location.reload();
+        return undefined;
+      }
+      const timer = window.setTimeout(() => {
+        void router.invalidate();
+        reset();
+      }, 150);
+      const fallbackTimer = window.setTimeout(() => {
+        setRecovering(false);
+      }, 1500);
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(fallbackTimer);
+      };
+    }
+    setRecovering(false);
+    return undefined;
+  }, [error, reset, router]);
+
+  if (recovering) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center bg-background px-4">
+        <div className="max-w-sm text-center">
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-sm font-medium text-muted-foreground">Opening {BRAND_NAME}…</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -55,7 +102,12 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
-              router.invalidate();
+              if (typeof window !== "undefined") {
+                window.sessionStorage.removeItem(
+                  `chopify_route_recover:${window.location.pathname}`,
+                );
+              }
+              void router.invalidate();
               reset();
             }}
             className="primary-button"
