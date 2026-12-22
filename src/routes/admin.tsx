@@ -1454,6 +1454,92 @@ function AdminDashboard() {
 
       {adminTab === "dispatch" && (
         <>
+          {((adminData?.blueGatePickups?.length ?? 0) > 0 ||
+            (adminData?.courierTips?.length ?? 0) > 0) && (
+            <section className="checkout-section space-y-4">
+              {(adminData?.blueGatePickups?.length ?? 0) > 0 && (
+                <div className="space-y-2">
+                  <div className="section-heading mb-1">
+                    <h2>Blue Gate outside pickups (GH¢7.00 flat)</h2>
+                    <span className="subtle-tag tabular-nums">
+                      {adminData?.blueGatePickups?.length ?? 0} BOOKINGS
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground">
+                          <th className="py-2 pr-3">Booking</th>
+                          <th className="py-2 pr-3">Item</th>
+                          <th className="py-2 pr-3">Outside rider</th>
+                          <th className="py-2 pr-3">Destination</th>
+                          <th className="py-2 pr-3">Fee</th>
+                          <th className="py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(adminData?.blueGatePickups ?? []).slice(0, 15).map((pickup) => (
+                          <tr key={pickup.id} className="border-b border-border/50">
+                            <td className="py-2 pr-3 font-bold tabular-nums">
+                              {pickup.bookingNumber}
+                            </td>
+                            <td className="py-2 pr-3">{pickup.itemDescription}</td>
+                            <td className="py-2 pr-3">
+                              {pickup.outsideRiderName} ({pickup.outsideRiderPhone})
+                            </td>
+                            <td className="py-2 pr-3">{pickup.deliveryDestination}</td>
+                            <td className="py-2 pr-3 font-semibold tabular-nums">
+                              {money(pickup.deliveryFeePesewas)}
+                            </td>
+                            <td className="py-2 capitalize">{pickup.status.replace("_", " ")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {(adminData?.courierTips?.length ?? 0) > 0 && (
+                <div className="space-y-2 pt-2 border-t border-border">
+                  <div className="section-heading mb-1">
+                    <h2>Courier tips (KoraPay MoMo payouts)</h2>
+                    <span className="subtle-tag tabular-nums">
+                      {adminData?.courierTips?.length ?? 0} TIPS
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground">
+                          <th className="py-2 pr-3">Order</th>
+                          <th className="py-2 pr-3">Courier</th>
+                          <th className="py-2 pr-3">MoMo</th>
+                          <th className="py-2 pr-3">Amount</th>
+                          <th className="py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(adminData?.courierTips ?? []).slice(0, 15).map((tip) => (
+                          <tr key={tip.id} className="border-b border-border/50">
+                            <td className="py-2 pr-3 font-bold tabular-nums">{tip.orderNumber}</td>
+                            <td className="py-2 pr-3">{tip.courierName}</td>
+                            <td className="py-2 pr-3 tabular-nums">
+                              {tip.courierPhone} ({tip.courierNetwork.toUpperCase()})
+                            </td>
+                            <td className="py-2 pr-3 font-semibold tabular-nums">
+                              {money(tip.amountPesewas)}
+                            </td>
+                            <td className="py-2 capitalize">{tip.status.replaceAll("_", " ")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
           <section className="checkout-section">
             <div className="section-heading">
               <h2>

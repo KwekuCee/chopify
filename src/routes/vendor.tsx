@@ -67,7 +67,9 @@ import {
   beginVendorCommissionPaymentFn,
   getVendorPortalDataFn,
   requestVendorPayoutFn,
+  saveVendorTechSurveyFn,
   sendVendorA6TicketEmailFn,
+  setVendorDashboardModeFn,
   toggleVendorOwnOpenStatusFn,
   updateVendorConnectedOrderFn,
   updateVendorMenuItemFn,
@@ -75,6 +77,10 @@ import {
   updateVendorPayoutModeFn,
   uploadVendorDishImageFn,
 } from "@/lib/ops.functions";
+import {
+  VendorSimpleDashboard,
+  VendorTechSurveyModal,
+} from "@/components/chopgate/vendor-simple-dashboard";
 import type {
   ConnectedOrderStatus,
   DeliveryProofMethod,
@@ -96,6 +102,8 @@ type BatchOrder = {
   vendorId: string;
   customerLabel: string;
   momoPaymentReference?: string | undefined;
+  paymentScreenshotUrl?: string | null | undefined;
+  isCustomOrder?: boolean | undefined;
   customerMarkedPaidAt?: string | undefined;
   customerEmailRegistered?: boolean | undefined;
   dropPoint?: string;
@@ -329,6 +337,10 @@ function VendorPortal() {
     lng: account?.vendorProfile?.shopLng ?? null,
   });
   const [savingShop, setSavingShop] = useState(false);
+  const [savingSurvey, setSavingSurvey] = useState(false);
+  const [busySimpleOrderId, setBusySimpleOrderId] = useState<string | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [receiptPreviewOrderNumber, setReceiptPreviewOrderNumber] = useState<string>("");
 
   useEffect(() => {
     if (!account) return;
@@ -577,6 +589,8 @@ function VendorPortal() {
       assignedCourierPhotoUrl: o.assignedCourierPhotoUrl ?? null,
       assignedCourierRating: o.assignedCourierRating ?? null,
       assignedCourierRatingCount: o.assignedCourierRatingCount ?? 0,
+      paymentScreenshotUrl: o.paymentScreenshotUrl ?? null,
+      isCustomOrder: o.isCustomOrder,
       items: o.items,
       foodTotalPesewas: o.foodTotalPesewas,
       paymentMode: o.paymentMode,
@@ -1026,8 +1040,107 @@ function VendorPortal() {
     }
   };
 
+  const needsTechSurvey = Boolean(
+    isSignedInVendor && vendorPortalData?.authenticated && !vendorPortalData.techSurveyCompletedAt,
+  );
+  const currentDashboardMode: "simple" | "full" = vendorPortalData?.dashboardMode ?? "full";
+  const rawConnectedOrdersForSimple = (vendorPortalData?.orders ?? []).filter(
+    (o) => !isSignedInVendor || o.vendorId === account.id,
+  );
+  const simpleMoneyReceivedPesewas =
+    walletSummary?.totalEarnedNetPesewas ??
+    rawConnectedOrdersForSimple
+      .filter((o) => o.momoConfirmed || o.status === "delivered")
+      .reduce((sum, o) => sum + o.foodTotalPesewas, 0);
+
+  const handleSaveTechSurvey = async (score: number) => {
+    setSavingSurvey(true);
+    try {
+      const res = await saveVendorTechSurveyFn({ data: { score } });
+      await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+      toast.success(
+        res.dashboardMode === "simple"
+          ? "Simple View enabled — big, clear buttons for orders and money."
+          : "Full View enabled — you can switch to Simple View anytime.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save survey response.");
+    } finally {
+      setSavingSurvey(false);
+    }
+  };
+
+  const handleSwitchDashboardMode = async (mode: "simple" | "full") => {
+    try {
+      await setVendorDashboardModeFn({ data: { mode } });
+      await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+      toast.success(mode === "simple" ? "Switched to Simple View." : "Switched to Full View.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not change dashboard view.");
+    }
+  };
+
+  if (
+    isSignedInVendor &&
+    vendorPortalData?.authenticated &&
+    currentDashboardMode === "simple" &&
+    !needsTechSurvey
+  ) {
+    return (
+      <div className="simple-page dashboard-page dashboard-vendor">
+        <VendorSimpleDashboard
+          vendorName={kitchenTitle}
+          orders={rawConnectedOrdersForSimple}
+          moneyReceivedPesewas={simpleMoneyReceivedPesewas}
+          availableBalancePesewas={walletSummary?.availablePesewas ?? 0}
+          busyOrderId={busySimpleOrderId}
+          onAcceptOrder={async (order) => {
+            setBusySimpleOrderId(order.id);
+            try {
+              await updateVendorConnectedOrderFn({
+                data: {
+                  orderId: order.id,
+                  status: "accepted",
+                  ...(order.paymentMode === "momo" && order.paymentProvider !== "korapay"
+                    ? { momoConfirmed: true }
+                    : {}),
+                },
+              });
+              await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+              toast.success(`${order.orderNumber} accepted!`);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : "Could not accept order.");
+            } finally {
+              setBusySimpleOrderId(null);
+            }
+          }}
+          onMarkReady={async (order) => {
+            setBusySimpleOrderId(order.id);
+            try {
+              await updateVendorConnectedOrderFn({
+                data: { orderId: order.id, status: "ready" },
+              });
+              await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+              toast.success(`${order.orderNumber} marked ready — couriers alerted!`);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : "Could not mark order ready.");
+            } finally {
+              setBusySimpleOrderId(null);
+            }
+          }}
+          onSwitchToFull={() => void handleSwitchDashboardMode("full")}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="simple-page dashboard-page dashboard-vendor">
+      <VendorTechSurveyModal
+        open={needsTechSurvey}
+        submitting={savingSurvey}
+        onSubmit={(score) => void handleSaveTechSurvey(score)}
+      />
       <DashboardHero
         tone="vendor"
         icon={Store}
@@ -1041,6 +1154,15 @@ function VendorPortal() {
               <Star size={14} fill="currentColor" />
               {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
             </span>
+          )}
+          {isSignedInVendor && (
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => void handleSwitchDashboardMode("simple")}
+            >
+              Simple View
+            </button>
           )}
           <button
             type="button"
@@ -1853,6 +1975,32 @@ function VendorPortal() {
                           </>
                         )}
                       </p>
+
+                      {order.isCustomOrder && (
+                        <p className="text-xs font-semibold text-foreground">
+                          Custom off-menu request — confirm details and budget before cooking.
+                        </p>
+                      )}
+
+                      {order.paymentScreenshotUrl && (
+                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-2">
+                          <img
+                            src={order.paymentScreenshotUrl}
+                            alt={`Payment screenshot for ${order.orderNumber}`}
+                            className="h-12 w-12 rounded object-cover"
+                          />
+                          <button
+                            type="button"
+                            className="outline-button text-xs"
+                            onClick={() => {
+                              setReceiptPreviewUrl(order.paymentScreenshotUrl ?? null);
+                              setReceiptPreviewOrderNumber(order.orderNumber);
+                            }}
+                          >
+                            View payment screenshot
+                          </button>
+                        </div>
+                      )}
 
                       {order.deliveryProofMethod && (
                         <div className="flex flex-wrap items-center gap-2">
@@ -2950,6 +3098,38 @@ function VendorPortal() {
             </div>
           </section>
         </>
+      )}
+      {receiptPreviewUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Payment screenshot for ${receiptPreviewOrderNumber}`}
+          onClick={() => setReceiptPreviewUrl(null)}
+        >
+          <div
+            className="max-w-md w-full space-y-3 rounded-2xl bg-card p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <strong className="text-sm font-extrabold">
+                Receipt · {receiptPreviewOrderNumber}
+              </strong>
+              <button
+                type="button"
+                className="outline-button text-xs"
+                onClick={() => setReceiptPreviewUrl(null)}
+              >
+                Close
+              </button>
+            </div>
+            <img
+              src={receiptPreviewUrl}
+              alt={`Payment screenshot for ${receiptPreviewOrderNumber}`}
+              className="max-h-[70vh] w-full rounded-xl border border-border object-contain"
+            />
+          </div>
+        </div>
       )}
     </div>
   );

@@ -17,12 +17,14 @@ import {
   Utensils,
 } from "lucide-react";
 import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { money } from "@/lib/money";
+import { COURIER_TIP_PRESETS_PESEWAS, money, validateCourierTipPesewas } from "@/lib/money";
+import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { clearOrderTrackingNotifications } from "@/hooks/use-web-push";
 import {
+  beginCourierTipKorapayFn,
   beginCustomerOrderKorapayFn,
   cancelCustomerConnectedOrderFn,
   getMyConnectedOrdersFn,
@@ -30,6 +32,7 @@ import {
   rateOrderCourierFn,
   rateOrderVendorFn,
   submitCustomerMomoReferenceFn,
+  uploadOrderPaymentScreenshotFn,
 } from "@/lib/ops.functions";
 import {
   ActiveDeliveryCard,
@@ -85,6 +88,9 @@ function Orders() {
   const [searchQuery, setSearchQuery] = useState(routeSearch.q ?? "");
   const [selectedOrderNumber, setSelectedOrderNumber] = useState<string>(routeSearch.order ?? "");
   const [momoReferenceDrafts, setMomoReferenceDrafts] = useState<Record<string, string>>({});
+  const [tipDraftGhs, setTipDraftGhs] = useState<Record<string, string>>({});
+  const [tippingOrderId, setTippingOrderId] = useState<string | null>(null);
+  const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
   const [korapayEmailDrafts, setKorapayEmailDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -942,6 +948,63 @@ function Orders() {
                                     }))
                                   }
                                 />
+                                <label className="block pt-1 text-xs font-semibold text-foreground">
+                                  Upload MoMo screenshot (optional)
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp"
+                                    disabled={uploadingReceiptId === focusedConnected.id}
+                                    className="mt-1 block w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground"
+                                    onChange={async (event) => {
+                                      const file = event.target.files?.[0];
+                                      if (!file) return;
+                                      setUploadingReceiptId(focusedConnected.id);
+                                      try {
+                                        const prepared = await prepareLowDataWebpUpload(file, {
+                                          maxDimension: 900,
+                                          quality: 0.72,
+                                        });
+                                        const refValue = (
+                                          momoReferenceDrafts[focusedConnected.id] ??
+                                          focusedConnected.momoPaymentReference ??
+                                          ""
+                                        ).trim();
+                                        await uploadOrderPaymentScreenshotFn({
+                                          data: {
+                                            orderId: focusedConnected.id,
+                                            screenshotUrl: prepared.base64Data,
+                                            ...(refValue ? { reference: refValue } : {}),
+                                          },
+                                        });
+                                        await queryClient.invalidateQueries({
+                                          queryKey: ["connected-orders"],
+                                        });
+                                        toast.success(
+                                          "Payment screenshot uploaded! Kitchen can now verify it.",
+                                        );
+                                      } catch (err) {
+                                        toast.error(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Could not upload screenshot.",
+                                        );
+                                      } finally {
+                                        setUploadingReceiptId(null);
+                                        event.target.value = "";
+                                      }
+                                    }}
+                                  />
+                                </label>
+                                {focusedConnected.paymentScreenshotUrl && (
+                                  <div className="flex items-center gap-2 rounded-lg border border-border bg-background p-2 text-xs text-muted-foreground">
+                                    <img
+                                      src={focusedConnected.paymentScreenshotUrl}
+                                      alt="Uploaded payment receipt"
+                                      className="h-12 w-12 rounded object-cover"
+                                    />
+                                    <span>Receipt screenshot attached for vendor review.</span>
+                                  </div>
+                                )}
                                 <button
                                   type="button"
                                   className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}
@@ -1094,6 +1157,116 @@ function Orders() {
                                 </div>
                               </>
                             )}
+                          </div>
+                        )}
+
+                      {focusedOrder.status === "delivered" &&
+                        focusedConnected?.assignedCourierId &&
+                        focusedConnected.assignedCourierId !== "admin" && (
+                          <div className="cg-kv-card space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-foreground">
+                                Tip your courier (optional)
+                                {focusedConnected.assignedCourierName
+                                  ? ` · ${focusedConnected.assignedCourierName}`
+                                  : ""}
+                              </span>
+                              {focusedConnected.courierTipStatus &&
+                                focusedConnected.courierTipPesewas != null && (
+                                  <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">
+                                    {money(focusedConnected.courierTipPesewas)} ·{" "}
+                                    {focusedConnected.courierTipStatus === "disbursed"
+                                      ? "Sent to courier MoMo"
+                                      : focusedConnected.courierTipStatus === "paid_pending_payout"
+                                        ? "Paid · releasing to MoMo"
+                                        : focusedConnected.courierTipStatus === "pending_payment"
+                                          ? "Awaiting KoraPay"
+                                          : "Payout failed"}
+                                  </span>
+                                )}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              100% of your tip is sent to the courier&apos;s Mobile Money number
+                              after KoraPay confirms payment.
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {COURIER_TIP_PRESETS_PESEWAS.map((preset) => {
+                                const presetGhs = String(preset / 100);
+                                const selected =
+                                  (tipDraftGhs[focusedConnected.id] ?? "5") === presetGhs;
+                                return (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() =>
+                                      setTipDraftGhs((prev) => ({
+                                        ...prev,
+                                        [focusedConnected.id]: presetGhs,
+                                      }))
+                                    }
+                                    className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-bold tabular-nums ${
+                                      selected
+                                        ? "border-primary bg-primary text-primary-foreground"
+                                        : "border-border bg-background text-foreground"
+                                    }`}
+                                  >
+                                    {money(preset)}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="ops-form">
+                              <input
+                                type="number"
+                                min={1}
+                                max={500}
+                                step="0.5"
+                                aria-label="Custom courier tip amount in Ghana cedis"
+                                placeholder="Custom GH¢"
+                                value={tipDraftGhs[focusedConnected.id] ?? "5"}
+                                onChange={(e) =>
+                                  setTipDraftGhs((prev) => ({
+                                    ...prev,
+                                    [focusedConnected.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="primary-button shrink-0"
+                                disabled={tippingOrderId === focusedConnected.id}
+                                onClick={async () => {
+                                  const raw = Number(tipDraftGhs[focusedConnected.id] ?? "5");
+                                  const checked = validateCourierTipPesewas(Math.round(raw * 100));
+                                  if (!checked.ok) {
+                                    toast.error(checked.reason);
+                                    return;
+                                  }
+                                  setTippingOrderId(focusedConnected.id);
+                                  try {
+                                    const res = await beginCourierTipKorapayFn({
+                                      data: {
+                                        orderId: focusedConnected.id,
+                                        amountPesewas: checked.amountPesewas,
+                                        ...(account?.email ? { customerEmail: account.email } : {}),
+                                      },
+                                    });
+                                    window.location.href = res.checkoutUrl;
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Could not start KoraPay tip checkout.",
+                                    );
+                                  } finally {
+                                    setTippingOrderId(null);
+                                  }
+                                }}
+                              >
+                                <CreditCard size={14} />
+                                {tippingOrderId === focusedConnected.id ? "Opening…" : "Send tip"}
+                              </button>
+                            </div>
                           </div>
                         )}
 

@@ -9,8 +9,6 @@ import {
   Utensils,
   ChevronRight,
   Navigation,
-  Plus,
-  SlidersHorizontal,
   ShieldCheck,
   X,
   Headphones,
@@ -34,11 +32,10 @@ import {
 import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
-import { matchesDishSearch } from "@/lib/ui-helpers";
 import { buildHomeJsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
-  validateSearch: z.object({ q: z.string().optional(), category: z.string().optional() }),
+  validateSearch: z.object({ q: z.string().optional() }),
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogOptions),
   head: () =>
     pageHead(
@@ -68,7 +65,7 @@ export const Route = createFileRoute("/")({
 
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
-  const { user, account, add, openSupportModal } = useChopGate();
+  const { user, account, openSupportModal } = useChopGate();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const routerNavigate = useRouterNavigate();
@@ -119,19 +116,6 @@ function Home() {
     );
   });
 
-  const todayDishes = openVendors.flatMap((vendor) =>
-    getVendorTodayItems(vendor.id)
-      .filter((item) => item.available)
-      .map((item) => ({ item, vendor })),
-  );
-  const categories = [...new Set(todayDishes.map(({ item }) => item.category))].filter(Boolean);
-  const selectedCategory = categories.includes(search.category ?? "")
-    ? (search.category ?? "")
-    : "";
-  const matchingDishes = todayDishes.filter(({ item, vendor }) =>
-    matchesDishSearch(item, vendor.name, search.q, selectedCategory),
-  );
-
   return (
     <MotionConfig reducedMotion="user">
       <div className="customer-layout customer-layout-single cg-polished-home">
@@ -177,12 +161,8 @@ function Home() {
                 })
               }
             />
-            <a
-              href={todayDishes.length ? "#dish-discovery" : "#kitchens"}
-              className="cg-discovery-jump"
-              aria-label="Browse dish categories"
-            >
-              <SlidersHorizontal size={19} />
+            <a href="#kitchens" className="cg-discovery-jump" aria-label="Browse kitchens">
+              <ArrowRight size={18} />
             </a>
             {search.q && /^#?ch-/i.test(search.q.trim()) && (
               <button type="submit" className="cg-hero-search-go">
@@ -332,119 +312,6 @@ function Home() {
               Contact Support
             </button>
           </div>
-
-          {todayDishes.length > 0 && (
-            <section
-              id="dish-discovery"
-              className="cg-dish-discovery"
-              aria-label="Discover lunch dishes"
-            >
-              <div className="cg-food-categories" aria-label="Dish categories">
-                <button
-                  type="button"
-                  aria-pressed={!selectedCategory}
-                  onClick={() =>
-                    navigate({
-                      to: ".",
-                      search: (prev) => ({ ...prev, category: undefined }),
-                      replace: true,
-                    })
-                  }
-                >
-                  <span className="cg-category-photo">
-                    <Utensils size={28} />
-                  </span>
-                  <strong>All dishes</strong>
-                </button>
-                {categories.map((category) => {
-                  const sample = todayDishes.find(({ item }) => item.category === category);
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      aria-pressed={selectedCategory === category}
-                      onClick={() =>
-                        navigate({
-                          to: ".",
-                          search: (prev) => ({ ...prev, category }),
-                          replace: true,
-                        })
-                      }
-                    >
-                      <span className="cg-category-photo">
-                        <img
-                          src={resolveDishImage(sample?.item.image_key)}
-                          alt=""
-                          width={72}
-                          height={72}
-                          loading="lazy"
-                        />
-                      </span>
-                      <strong>{category}</strong>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="section-heading">
-                <div>
-                  <span className="eyebrow">FIND YOUR NEXT FAVOURITE</span>
-                  <h2>{selectedCategory || "On the menu today"}</h2>
-                  <p>Made by local kitchens. Priced just like in the shop.</p>
-                </div>
-                <span className="subtle-tag" role="status">
-                  {matchingDishes.length} dishes
-                </span>
-              </div>
-              <div className="cg-dish-grid">
-                {matchingDishes.slice(0, 8).map(({ item, vendor }) => (
-                  <article className="cg-dish-card" key={item.id}>
-                    <Link
-                      to="/vendors/$vendorId"
-                      params={{ vendorId: vendor.id }}
-                      className="cg-dish-image-link"
-                      aria-label={`View ${item.name} at ${vendor.name}`}
-                    >
-                      <img
-                        src={resolveDishImage(item.image_key)}
-                        alt={item.name}
-                        width={400}
-                        height={300}
-                        loading="lazy"
-                      />
-                      <span className="cg-dish-badge">{item.category}</span>
-                    </Link>
-                    <div className="cg-dish-card-body">
-                      <h3>{item.name}</h3>
-                      <p>{vendor.name}</p>
-                      <div className="cg-dish-card-bottom">
-                        <strong>{money(item.price_pesewas)}</strong>
-                        <button
-                          type="button"
-                          onClick={() => add(item)}
-                          aria-label={`Add ${item.name} to basket`}
-                        >
-                          <Plus size={19} />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {matchingDishes.length === 0 && (
-                <div className="empty-results">
-                  <Search size={24} />
-                  <h3>No dishes match this craving.</h3>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => navigate({ to: ".", search: {}, replace: true })}
-                  >
-                    Clear dish filters
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
 
           <section id="kitchens" className="kitchens-section">
             <div className="section-heading">

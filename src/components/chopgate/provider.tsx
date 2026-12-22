@@ -38,6 +38,7 @@ export type CartLine = MenuItem & {
   quantity: number;
   options?: string[];
   itemNotes?: string;
+  isCustom?: boolean;
 };
 
 const ROLE_STORAGE_KEY = "chopgate_portal_role";
@@ -70,7 +71,7 @@ type Store = {
   cart: CartLine[];
   notes: string;
   setNotes: (notes: string) => void;
-  add: (item: MenuItem & { options?: string[]; itemNotes?: string }) => void;
+  add: (item: MenuItem & { options?: string[]; itemNotes?: string; isCustom?: boolean }) => void;
   change: (id: string, delta: number) => void;
   clear: () => void;
   authOpen: boolean;
@@ -297,33 +298,32 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [cart, notes, user]);
 
-  const add = (item: MenuItem & { options?: string[]; itemNotes?: string }) => {
+  const add = (item: MenuItem & { options?: string[]; itemNotes?: string; isCustom?: boolean }) => {
     if (!item.available) return;
     if (cart[0] && cart[0].vendor_id !== item.vendor_id) {
       toast.info("One kitchen per order. Clear your basket to try another.");
       return;
     }
-    const existing = cart.find(
-      (line) =>
-        line.id === item.id &&
-        JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
-        (line.itemNotes ?? "") === (item.itemNotes ?? ""),
-    );
-    if (existing && existing.quantity >= 20) {
-      toast.info("Maximum 20 of one meal.");
-      return;
-    }
-    setCart((prev) =>
-      existing
+    setCart((prev) => {
+      const existing = prev.find(
+        (line) =>
+          line.id === item.id &&
+          JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
+          (line.itemNotes ?? "") === (item.itemNotes ?? ""),
+      );
+      if (existing && existing.quantity >= 20) {
+        return prev;
+      }
+      return existing
         ? prev.map((line) =>
             line.id === item.id &&
             JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
             (line.itemNotes ?? "") === (item.itemNotes ?? "")
-              ? { ...line, quantity: line.quantity + 1 }
+              ? { ...line, quantity: Math.min(20, line.quantity + 1) }
               : line,
           )
-        : [...prev, { ...item, quantity: 1 }],
-    );
+        : [...prev, { ...item, quantity: 1 }];
+    });
     toast.success(`${item.name} added to your basket`);
   };
 

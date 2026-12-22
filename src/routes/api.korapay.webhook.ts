@@ -39,7 +39,8 @@ export const Route = createFileRoute("/api/korapay/webhook")({
               typeof result["reference"] === "string"
             ) {
               try {
-                const { syncVendorPayoutWebhookLocal } = await import("@/lib/ops.server");
+                const { syncCourierTipTransferWebhookLocal, syncVendorPayoutWebhookLocal } =
+                  await import("@/lib/ops.server");
                 const rawFee = Number(body["data"]["fee"]);
                 const feePesewas =
                   Number.isFinite(rawFee) && rawFee > 0 ? Math.round(rawFee * 100) : 0;
@@ -56,6 +57,12 @@ export const Route = createFileRoute("/api/korapay/webhook")({
                   providerReference: providerRef,
                   nextStatus: event === "transfer.success" ? "paid" : "failed",
                   transferFeePesewas: feePesewas,
+                  reason,
+                });
+                syncCourierTipTransferWebhookLocal({
+                  reference: result["reference"],
+                  providerReference: providerRef,
+                  nextStatus: event === "transfer.success" ? "paid" : "failed",
                   reason,
                 });
               } catch (syncError) {
@@ -97,6 +104,24 @@ export const Route = createFileRoute("/api/korapay/webhook")({
               );
             } catch (notifyError) {
               console.error("[KoraPay] Paid order vendor alert failed:", notifyError);
+            }
+          }
+          if (
+            isRecord(result) &&
+            result["ok"] === true &&
+            result["duplicate"] !== true &&
+            result["status"] === "succeeded" &&
+            result["purpose"] === "courier_tip" &&
+            typeof result["reference"] === "string"
+          ) {
+            try {
+              const { settleCourierTipAfterKorapayPaid } = await import("@/lib/ops.server");
+              await settleCourierTipAfterKorapayPaid({
+                orderId: typeof result["orderId"] === "string" ? result["orderId"] : "",
+                reference: result["reference"],
+              });
+            } catch (tipError) {
+              console.error("[KoraPay] Courier tip auto-disbursement failed:", tipError);
             }
           }
           return Response.json({ ok: true, result });

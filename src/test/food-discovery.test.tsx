@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 
@@ -65,21 +65,23 @@ afterEach(() => {
   state.search = {};
   vi.clearAllMocks();
 });
-describe("Food discovery controls", () => {
-  it("quick-adds the selected dish and sends category changes to URL navigation", () => {
+describe("Kitchen discovery homepage", () => {
+  it("renders kitchens without dish quick-add buttons or category filters", () => {
     render(createElement(Home));
-    fireEvent.click(screen.getByRole("button", { name: "Add Jollof rice to basket" }));
-    expect(state.add).toHaveBeenCalledWith(rice);
-    fireEvent.click(screen.getByRole("button", { name: "Soups" }));
-    const navigation = state.navigate.mock.calls[0]?.[0];
-    expect(navigation.search({ q: "fufu" })).toEqual({ q: "fufu", category: "Soups" });
-  });
-  it("shows only dishes matching both category and search", () => {
-    state.search = { category: "Rice", q: "jollof" };
-    render(createElement(Home));
-    expect(screen.getByRole("button", { name: "Add Jollof rice to basket" })).toBeInTheDocument();
+    expect(screen.getByText("Ama Kitchen")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Add Fufu soup to basket" }),
+      screen.queryByRole("button", { name: "Add Jollof rice to basket" }),
     ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Soups" })).not.toBeInTheDocument();
+  });
+  it("filters kitchens by matching query and hides non-matching kitchens", () => {
+    state.search = { q: "jollof" };
+    render(createElement(Home));
+    expect(screen.getByText("Ama Kitchen")).toBeInTheDocument();
+
+    cleanup();
+    state.search = { q: "banku-not-sold" };
+    render(createElement(Home));
+    expect(screen.queryByText("Ama Kitchen")).not.toBeInTheDocument();
   });
 });

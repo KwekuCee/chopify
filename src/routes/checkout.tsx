@@ -43,7 +43,9 @@ import {
   getPublicOpsConfigFn,
   placeConnectedOrderAndNotifyFn,
   submitCustomerMomoReferenceFn,
+  uploadOrderPaymentScreenshotFn,
 } from "@/lib/ops.functions";
+import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import type { OrderPaymentProvider, SmsDispatchAlert } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -205,6 +207,7 @@ function Checkout() {
             name: i.name,
             quantity: i.quantity,
             price_pesewas: i.price_pesewas,
+            ...(i.isCustom ? { isCustom: true } : {}),
           })),
           paymentMode: mode,
           paymentProvider: requestedProvider,
@@ -525,6 +528,40 @@ function Checkout() {
                   placeholder="e.g. 2418920341"
                   value={momoRefInput}
                   onChange={(e) => setMomoRefInput(e.target.value)}
+                />
+                <label className="auth-phone-label block pt-1" htmlFor="direct-momo-screenshot">
+                  Upload payment screenshot (optional, recommended)
+                </label>
+                <input
+                  id="direct-momo-screenshot"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const prepared = await prepareLowDataWebpUpload(file, {
+                        maxDimension: 900,
+                        quality: 0.72,
+                      });
+                      await uploadOrderPaymentScreenshotFn({
+                        data: {
+                          orderId: order.id,
+                          screenshotUrl: prepared.base64Data,
+                          ...(momoRefInput.trim() ? { reference: momoRefInput.trim() } : {}),
+                        },
+                      });
+                      setMarkedPaidAt(new Date().toISOString());
+                      toast.success("Payment screenshot uploaded! Kitchen notified to confirm.");
+                    } catch (err) {
+                      toast.error(
+                        err instanceof Error ? err.message : "Could not upload screenshot.",
+                      );
+                    } finally {
+                      e.target.value = "";
+                    }
+                  }}
                 />
                 <button
                   type="button"

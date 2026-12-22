@@ -3,6 +3,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import { AUTH_SESSION_COOKIE_NAME } from "./auth-types";
 import type { VendorMenuMode, WeekdayKey } from "./catalog";
 import type {
+  BlueGateItemPaymentStatus,
   ConnectedOrderStatus,
   FinancialAdjustment,
   MomoNetwork,
@@ -33,9 +34,17 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
   .inputValidator(
     (data: {
       vendorId: string;
-      items: Array<{ id: string; name?: string; quantity: number; price_pesewas?: number }>;
+      items: Array<{
+        id: string;
+        name?: string;
+        quantity: number;
+        price_pesewas?: number;
+        isCustom?: boolean;
+      }>;
       paymentMode: "momo" | "cash";
       paymentProvider?: "korapay" | "manual_momo" | "cash";
+      paymentScreenshotUrl?: string;
+      momoPaymentReference?: string;
       notes: string;
       deliveryType: "handover_point" | "office";
       handoverPointId?: string | null;
@@ -597,4 +606,81 @@ export const updateAdminSupportTicketFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { updateAdminSupportTicket } = await import("./ops.server");
     return updateAdminSupportTicket(extractBearerToken(), data);
+  });
+
+export const uploadOrderPaymentScreenshotFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; screenshotUrl: string; reference?: string }) => data)
+  .handler(async ({ data }) => {
+    const { uploadOrderPaymentScreenshot } = await import("./ops.server");
+    return uploadOrderPaymentScreenshot(extractBearerToken(), data);
+  });
+
+export const beginCourierTipKorapayFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { orderId: string; amountPesewas: number; customerEmail?: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { beginCourierTipKorapay } = await import("./ops.server");
+    return beginCourierTipKorapay(extractBearerToken(), data);
+  });
+
+export const createBlueGatePickupFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      outsideVendorName?: string;
+      outsideRiderName: string;
+      outsideRiderPhone: string;
+      itemDescription: string;
+      itemCostPesewas?: number;
+      itemPaymentStatus: BlueGateItemPaymentStatus;
+      deliveryDestination: string;
+      customerPhone?: string;
+      notes?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { createBlueGatePickup } = await import("./ops.server");
+    return createBlueGatePickup(extractBearerToken(), data);
+  });
+
+export const listMyBlueGatePickupsFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { listMyBlueGatePickups } = await import("./ops.server");
+  return listMyBlueGatePickups(extractBearerToken());
+});
+
+export const claimBlueGatePickupFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { pickupId: string }) => data)
+  .handler(async ({ data }) => {
+    const { claimBlueGatePickup } = await import("./ops.server");
+    return claimBlueGatePickup(extractBearerToken(), data.pickupId);
+  });
+
+export const updateBlueGatePickupStatusFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { pickupId: string; status: "picked_up" | "delivered"; handoverCode?: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updateBlueGatePickupStatus } = await import("./ops.server");
+    return updateBlueGatePickupStatus(extractBearerToken(), data);
+  });
+
+export const cancelBlueGatePickupFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { pickupId: string }) => data)
+  .handler(async ({ data }) => {
+    const { cancelBlueGatePickup } = await import("./ops.server");
+    return cancelBlueGatePickup(extractBearerToken(), data.pickupId);
+  });
+
+export const saveVendorTechSurveyFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { score: number }) => data)
+  .handler(async ({ data }) => {
+    const { saveVendorTechSurvey } = await import("./ops.server");
+    return saveVendorTechSurvey(extractBearerToken(), data);
+  });
+
+export const setVendorDashboardModeFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { mode: "simple" | "full" }) => data)
+  .handler(async ({ data }) => {
+    const { setVendorDashboardMode } = await import("./ops.server");
+    return setVendorDashboardMode(extractBearerToken(), data);
   });

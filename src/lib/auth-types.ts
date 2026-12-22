@@ -20,6 +20,9 @@ export type VendorProfileData = {
   priceParityDeclared: boolean;
   payoutMode?: "instant_momo" | "korapay_next_day";
   momoNetwork?: "" | "mtn" | "telecel" | "airteltigo";
+  techExperienceScore?: number | null;
+  dashboardMode?: "simple" | "full";
+  techSurveyCompletedAt?: string | null;
 };
 
 export type CourierProfileData = {
@@ -27,6 +30,7 @@ export type CourierProfileData = {
   plateNumber: string;
   ghanaCardId: string;
   momoNumber: string;
+  momoNetwork?: "" | "mtn" | "telecel" | "airteltigo";
   guarantorName: string;
   guarantorPhone: string;
   preferredZone: string;

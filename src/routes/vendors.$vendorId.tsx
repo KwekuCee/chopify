@@ -1,6 +1,6 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowLeft, Star, Clock3, Plus, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Star, Clock3, Plus, ShieldCheck, PencilLine } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {
@@ -17,7 +17,7 @@ import {
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
-import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
+import { DELIVERY_FEE_PESEWAS, money, validateCustomOrderRequest } from "@/lib/money";
 import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { buildBreadcrumbJsonLd, buildVendorJsonLd } from "@/lib/seo";
 export const Route = createFileRoute("/vendors/$vendorId")({
@@ -87,6 +87,11 @@ function Menu() {
   const [pepper, setPepper] = useState("Normal");
   const [extraProtein, setExtraProtein] = useState("");
   const [itemNotes, setItemNotes] = useState("");
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customDesc, setCustomDesc] = useState("");
+  const [customBudgetGhs, setCustomBudgetGhs] = useState("35");
+  const [customQty, setCustomQty] = useState(1);
+  const [customError, setCustomError] = useState("");
   useEffect(() => {
     const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
     return () => window.clearInterval(timer);
@@ -156,6 +161,29 @@ function Menu() {
             <p>{menuSchedule.subtitle}</p>
           </div>
           <span className="subtle-tag">{menuSchedule.badge}</span>
+        </div>
+
+        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground">
+              Want something not on {vendor.name}&apos;s menu?
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Place a custom off-menu order with your dish description and budget. The kitchen
+              reviews it before preparing.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="add-button shrink-0"
+            onClick={() => {
+              setCustomError("");
+              setCustomOpen(true);
+            }}
+          >
+            <PencilLine size={16} />
+            Custom order
+          </button>
         </div>
         <div className="menu-items">
           {visibleItems.length === 0 ? (
@@ -311,6 +339,92 @@ function Menu() {
               </button>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={customOpen} onOpenChange={(open) => !open && setCustomOpen(false)}>
+        <DialogContent className="item-option-dialog">
+          <DialogTitle>Custom order · {vendor.name}</DialogTitle>
+          <DialogDescription>
+            Tell this kitchen exactly what you want prepared and your estimated budget per pack.
+          </DialogDescription>
+          <label>
+            What would you like?
+            <textarea
+              maxLength={240}
+              rows={3}
+              value={customDesc}
+              onChange={(event) => setCustomDesc(event.target.value)}
+              placeholder="e.g. Plain rice with kontomire stew, fried plantain and grilled tilapia"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label>
+              Budget per pack (GH¢)
+              <input
+                type="number"
+                min={5}
+                max={1000}
+                step={1}
+                value={customBudgetGhs}
+                onChange={(event) => setCustomBudgetGhs(event.target.value)}
+              />
+            </label>
+            <label>
+              Quantity
+              <input
+                type="number"
+                min={1}
+                max={20}
+                step={1}
+                value={customQty}
+                onChange={(event) =>
+                  setCustomQty(Math.max(1, Math.min(20, Number(event.target.value) || 1)))
+                }
+              />
+            </label>
+          </div>
+          {customError && <p className="text-xs font-medium text-destructive">{customError}</p>}
+          <button
+            type="button"
+            className="primary-button tabular-nums"
+            onClick={() => {
+              const budgetPesewas = Math.round(Number(customBudgetGhs) * 100);
+              const validated = validateCustomOrderRequest({
+                description: customDesc,
+                quantity: customQty,
+                estimatedBudgetPesewas: budgetPesewas,
+              });
+              if (!validated.ok) {
+                setCustomError(validated.reason);
+                return;
+              }
+              const customId = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              for (let i = 0; i < validated.quantity; i += 1) {
+                add({
+                  id: customId,
+                  vendor_id: vendor.id,
+                  name: validated.description,
+                  description: "Custom off-menu request",
+                  category: "Custom order",
+                  price_pesewas: validated.estimatedBudgetPesewas,
+                  image_key: "jollof",
+                  available: true,
+                  stock_limit: null,
+                  isCustom: true,
+                  options: ["Custom order"],
+                  itemNotes: validated.description,
+                });
+              }
+              setCustomDesc("");
+              setCustomQty(1);
+              setCustomError("");
+              setCustomOpen(false);
+            }}
+          >
+            Add custom order ·{" "}
+            {money(Math.max(0, Math.round(Number(customBudgetGhs || 0) * 100)) * customQty)}
+          </button>
         </DialogContent>
       </Dialog>
     </div>

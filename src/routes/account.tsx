@@ -23,6 +23,7 @@ import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
+import { BlueGateBookingSection } from "@/components/chopgate/blue-gate-booking";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
@@ -266,6 +267,14 @@ function Account() {
           </Link>
         </div>
       </DashboardHero>
+
+      {isSignedIn && account && (
+        <BlueGateBookingSection
+          accountId={account.id}
+          defaultPhone={account.phone}
+          defaultDestination={account.customerPreferences?.savedOfficeAddress ?? ""}
+        />
+      )}
 
       <div className="account-card account-profile-card">
         <span className="account-icon overflow-hidden">

@@ -4,6 +4,7 @@ import {
   aggregateCourierRating,
   aggregateDishRatings,
   aggregateVendorRating,
+  BLUE_GATE_PICKUP_FEE_PESEWAS,
   computeKorapayVendorSplit,
   computeNextDaySettlementIso,
   deductBondServiceCharge,
@@ -13,10 +14,14 @@ import {
   isCourierEligibleForDispatchAlert,
   isOrderCommissionDeductedAtSource,
   isSafeDeliveryProofUrl,
+  isSafePaymentScreenshotUrl,
   normalizeMomoNetwork,
   normalizeVendorPayoutMode,
   resolveKorapayOrderCharge,
+  resolveVendorDashboardMode,
   summarizeVendorWallet,
+  validateCourierTipPesewas,
+  validateCustomOrderRequest,
   validateDeliveryProof,
 } from "../lib/money";
 
@@ -329,4 +334,71 @@ test("isOrderCommissionDeductedAtSource and payout normalizers prevent double-bi
   assert.equal(normalizeMomoNetwork("telecel"), "telecel");
   assert.equal(normalizeMomoNetwork("airteltigo"), "airteltigo");
   assert.equal(normalizeMomoNetwork("unknown"), "");
+});
+
+test("Blue Gate outside-vendor pickup fee is strictly flat GH¢7.00 (700 pesewas)", () => {
+  assert.equal(BLUE_GATE_PICKUP_FEE_PESEWAS, 700);
+});
+
+test("validateCourierTipPesewas enforces GH¢1.00–GH¢500.00 bounds", () => {
+  assert.equal(validateCourierTipPesewas(50).ok, false);
+  assert.equal(validateCourierTipPesewas(0).ok, false);
+  assert.equal(validateCourierTipPesewas(50_001).ok, false);
+  assert.equal(validateCourierTipPesewas(Number.NaN).ok, false);
+  assert.deepEqual(validateCourierTipPesewas(200), { ok: true, amountPesewas: 200 });
+  assert.deepEqual(validateCourierTipPesewas(1000), { ok: true, amountPesewas: 1000 });
+  assert.deepEqual(validateCourierTipPesewas(50_000), { ok: true, amountPesewas: 50_000 });
+});
+
+test("resolveVendorDashboardMode routes scores <= 5 to simple view and > 5 to full view", () => {
+  assert.equal(resolveVendorDashboardMode(1), "simple");
+  assert.equal(resolveVendorDashboardMode(5), "simple");
+  assert.equal(resolveVendorDashboardMode(6), "full");
+  assert.equal(resolveVendorDashboardMode(10), "full");
+  assert.equal(resolveVendorDashboardMode(null), "full");
+  assert.equal(resolveVendorDashboardMode(undefined), "full");
+});
+
+test("isSafePaymentScreenshotUrl accepts HTTPS and bounded raster data URLs only", () => {
+  assert.equal(isSafePaymentScreenshotUrl("https://cdn.chopify.shop/receipt.webp"), true);
+  assert.equal(isSafePaymentScreenshotUrl("data:image/jpeg;base64,/9j/4AAQSkZJRg=="), true);
+  assert.equal(isSafePaymentScreenshotUrl("data:image/svg+xml;base64,PHN2Zz4="), false);
+  assert.equal(isSafePaymentScreenshotUrl("javascript:alert(1)"), false);
+  assert.equal(isSafePaymentScreenshotUrl("http://insecure.example.com/r.png"), false);
+});
+
+test("validateCustomOrderRequest validates description, quantity, and integer pesewa budget", () => {
+  assert.equal(
+    validateCustomOrderRequest({ description: "hi", quantity: 1, estimatedBudgetPesewas: 2500 }).ok,
+    false,
+  );
+  assert.equal(
+    validateCustomOrderRequest({
+      description: "Extra spicy waakye with tilapia",
+      quantity: 0,
+      estimatedBudgetPesewas: 3500,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateCustomOrderRequest({
+      description: "Extra spicy waakye with tilapia",
+      quantity: 2,
+      estimatedBudgetPesewas: 300,
+    }).ok,
+    false,
+  );
+  assert.deepEqual(
+    validateCustomOrderRequest({
+      description: "  Plain rice   with kontomire & tilapia ",
+      quantity: 2,
+      estimatedBudgetPesewas: 4500,
+    }),
+    {
+      ok: true,
+      description: "Plain rice with kontomire & tilapia",
+      quantity: 2,
+      estimatedBudgetPesewas: 4500,
+    },
+  );
 });

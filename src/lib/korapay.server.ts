@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { hasSupabaseAdminConfig, resolveSupabaseAdminEnv } from "./supabase-admin.server";
 
 export type KorapayPaymentPurpose =
-  "vendor_commission" | "courier_bond" | "courier_credit_topup" | "customer_order";
+  "vendor_commission" | "courier_bond" | "courier_credit_topup" | "customer_order" | "courier_tip";
 
 export function isKorapayConfigured(): boolean {
   return Boolean(process.env["KORAPAY_SECRET_KEY"]?.trim()) && hasSupabaseAdminConfig();
@@ -162,7 +162,7 @@ export async function createKorapayCheckout(input: CheckoutInput): Promise<{
     p_vendor_id: input.vendorId ?? null,
     p_period_start: input.periodStart ?? null,
   };
-  if (input.purpose === "customer_order") {
+  if (input.purpose === "customer_order" || input.purpose === "courier_tip") {
     intentArgs["p_order_id"] = input.orderId ?? null;
   }
   await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
@@ -174,7 +174,9 @@ export async function createKorapayCheckout(input: CheckoutInput): Promise<{
         ? "Refundable Chopify courier security bond"
         : input.purpose === "customer_order"
           ? "Chopify customer lunch order"
-          : "Chopify courier credit top-up";
+          : input.purpose === "courier_tip"
+            ? "Chopify courier tip"
+            : "Chopify courier credit top-up";
 
   const response = await fetch("https://api.korapay.com/merchant/api/v1/charges/initialize", {
     method: "POST",

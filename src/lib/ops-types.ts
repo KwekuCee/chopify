@@ -48,6 +48,7 @@ export type ConnectedOrderItem = {
   name: string;
   quantity: number;
   price_pesewas: number;
+  isCustom?: boolean;
 };
 
 export type DeliveryProofMethod = "pin" | "photo";
@@ -141,7 +142,11 @@ export type ConnectedOrder = {
   korapayPaidAt?: string;
   momoConfirmed: boolean;
   momoPaymentReference?: string;
+  paymentScreenshotUrl?: string | null;
+  paymentScreenshotUploadedAt?: string | null;
   customerMarkedPaidAt?: string;
+  isCustomOrder?: boolean;
+  customOrderBudgetPesewas?: number;
   commissionPesewas?: number;
   vendorNetPesewas?: number;
   commissionDeductedAtSource?: boolean;
@@ -170,11 +175,64 @@ export type ConnectedOrder = {
   vendorRatingComment?: string;
   vendorRatedAt?: string;
   dishRatings?: Record<string, number>;
+  courierTipPesewas?: number;
+  courierTipStatus?: CourierTipStatus | null;
   commissionBpsSnapshot?: number;
   createdAt: string;
   deliveredAt?: string;
   chopifiedEmailSentAt?: string;
   updatedAt?: string;
+};
+
+export type CourierTipStatus = "pending_payment" | "paid_pending_payout" | "disbursed" | "failed";
+
+export type CourierTipRecord = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  customerAccountId: string;
+  courierAccountId: string;
+  courierName: string;
+  courierPhone: string;
+  courierNetwork: MomoNetwork;
+  amountPesewas: number;
+  korapayReference: string;
+  payoutReference: string;
+  providerReference: string;
+  status: CourierTipStatus;
+  failureReason: string;
+  paidAt?: string | null;
+  disbursedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BlueGatePickupStatus = "open" | "accepted" | "picked_up" | "delivered" | "cancelled";
+export type BlueGateItemPaymentStatus = "prepaid" | "cod_paid_by_courier" | "pay_on_arrival";
+
+export type BlueGatePickupRecord = {
+  id: string;
+  bookingNumber: string;
+  customerAccountId: string;
+  customerName: string;
+  customerPhone: string;
+  outsideVendorName: string;
+  outsideRiderName: string;
+  outsideRiderPhone: string;
+  itemDescription: string;
+  itemCostPesewas: number;
+  itemPaymentStatus: BlueGateItemPaymentStatus;
+  pickupGate: "Blue Gate";
+  deliveryDestination: string;
+  deliveryFeePesewas: number;
+  handoverCode: string;
+  assignedCourierId: string | null;
+  assignedCourierName: string | null;
+  assignedCourierPhone: string | null;
+  status: BlueGatePickupStatus;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type SmsDispatchAlert = {
@@ -481,6 +539,8 @@ export type AdminDashboardData = {
   vendorSettlements: Record<string, VendorBillingSettlement>;
   vendorPayouts?: VendorPayoutRecord[];
   vendorWalletOverview?: AdminVendorWalletOverview;
+  blueGatePickups?: BlueGatePickupRecord[];
+  courierTips?: CourierTipRecord[];
   financialAdjustments: FinancialAdjustment[];
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;
@@ -538,6 +598,10 @@ export type CourierPortalData = {
   vendors: RegisteredVendorSummary[];
   orders: ConnectedOrder[];
   smsAlerts: SmsDispatchAlert[];
+  blueGatePickups?: BlueGatePickupRecord[];
+  courierTips?: CourierTipRecord[];
+  courierTipsTotalPesewas?: number;
+  momoNetwork?: MomoNetwork | "";
 };
 
 export type VendorPortalData = {
@@ -548,6 +612,9 @@ export type VendorPortalData = {
   vendorSettlements: Record<string, VendorBillingSettlement>;
   commissionStatement?: VendorCommissionStatement;
   payoutMode?: VendorPayoutMode;
+  techExperienceScore?: number | null;
+  dashboardMode?: "simple" | "full";
+  techSurveyCompletedAt?: string | null;
   walletSummary?: VendorWalletSummaryView;
   walletEntries?: VendorWalletEntry[];
   payouts?: VendorPayoutRecord[];

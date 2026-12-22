@@ -517,3 +517,106 @@ export function isOrderCommissionDeductedAtSource(order: {
     (order.paymentProvider === "korapay" && order.momoConfirmed === true)
   );
 }
+
+/**
+ * Flat fee for picking up an outside-vendor delivery dropped at Parliament's Blue Gate.
+ * Separate from standard Chopify lunch break delivery (GH¢5.00).
+ */
+export const BLUE_GATE_PICKUP_FEE_PESEWAS = 700; // GH¢7.00 flat
+
+/**
+ * Optional post-delivery courier tip bounds in integer pesewas.
+ */
+export const MIN_COURIER_TIP_PESEWAS = 100; // GH¢1.00
+export const MAX_COURIER_TIP_PESEWAS = 50_000; // GH¢500.00
+export const COURIER_TIP_PRESETS_PESEWAS = [200, 500, 1000, 2000] as const;
+
+export function validateCourierTipPesewas(
+  rawPesewas: number,
+): { ok: true; amountPesewas: number } | { ok: false; reason: string } {
+  const amountPesewas = Math.round(Number(rawPesewas));
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas < MIN_COURIER_TIP_PESEWAS) {
+    return {
+      ok: false,
+      reason: `Minimum courier tip is ${money(MIN_COURIER_TIP_PESEWAS)}.`,
+    };
+  }
+  if (amountPesewas > MAX_COURIER_TIP_PESEWAS) {
+    return {
+      ok: false,
+      reason: `Maximum single courier tip is ${money(MAX_COURIER_TIP_PESEWAS)}.`,
+    };
+  }
+  return { ok: true, amountPesewas };
+}
+
+/**
+ * Vendor tech-comfort onboarding survey routing (1–10 scale).
+ * Scores of 5 or below default to the simplified 3-button vendor view.
+ */
+export const VENDOR_SIMPLE_MODE_MAX_SCORE = 5;
+
+export function resolveVendorDashboardMode(
+  techExperienceScore: number | null | undefined,
+): "simple" | "full" {
+  if (
+    techExperienceScore === null ||
+    techExperienceScore === undefined ||
+    !Number.isFinite(techExperienceScore)
+  ) {
+    return "full";
+  }
+  const clamped = Math.max(1, Math.min(10, Math.round(techExperienceScore)));
+  return clamped <= VENDOR_SIMPLE_MODE_MAX_SCORE ? "simple" : "full";
+}
+
+/**
+ * Validates customer-uploaded manual MoMo payment screenshots.
+ * Reuses the strict HTTPS or bounded raster data-URL rules (webp/jpeg/png, max 350 KB).
+ */
+export function isSafePaymentScreenshotUrl(raw: string | null | undefined): boolean {
+  return isSafeDeliveryProofUrl(raw);
+}
+
+/**
+ * Custom order bounds (for off-menu requests placed inside a specific kitchen).
+ */
+export const CUSTOM_ORDER_MIN_BUDGET_PESEWAS = 500; // GH¢5.00
+export const CUSTOM_ORDER_MAX_BUDGET_PESEWAS = 100_000; // GH¢1,000.00
+
+export function validateCustomOrderRequest(input: {
+  description: string;
+  quantity: number;
+  estimatedBudgetPesewas: number;
+}):
+  | { ok: true; description: string; quantity: number; estimatedBudgetPesewas: number }
+  | { ok: false; reason: string } {
+  const description = (input.description ?? "").trim().replace(/\s+/g, " ");
+  if (description.length < 4 || description.length > 240) {
+    return {
+      ok: false,
+      reason: "Describe your custom dish (4–240 characters) so the kitchen knows what to prepare.",
+    };
+  }
+  const quantity = Number(input.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+    return { ok: false, reason: "Quantity must be between 1 and 20." };
+  }
+  const estimatedBudgetPesewas = Math.round(Number(input.estimatedBudgetPesewas));
+  if (
+    !Number.isSafeInteger(estimatedBudgetPesewas) ||
+    estimatedBudgetPesewas < CUSTOM_ORDER_MIN_BUDGET_PESEWAS
+  ) {
+    return {
+      ok: false,
+      reason: `Enter a per-item budget of at least ${money(CUSTOM_ORDER_MIN_BUDGET_PESEWAS)}.`,
+    };
+  }
+  if (estimatedBudgetPesewas > CUSTOM_ORDER_MAX_BUDGET_PESEWAS) {
+    return {
+      ok: false,
+      reason: `Per-item budget cannot exceed ${money(CUSTOM_ORDER_MAX_BUDGET_PESEWAS)}.`,
+    };
+  }
+  return { ok: true, description, quantity, estimatedBudgetPesewas };
+}

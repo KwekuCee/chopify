@@ -20,8 +20,10 @@ import {
   sendTransactionalEmail,
   setCourierAccountProfilePhoto,
   setCustomerAccountProfilePhoto,
+  setVendorAccountDashboardMode,
   setVendorAccountMenuMode,
   setVendorAccountPayoutMode,
+  setVendorAccountTechSurvey,
   verifySessionToken,
 } from "./auth.server";
 import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
@@ -57,6 +59,7 @@ import {
   aggregateCourierRating,
   aggregateDishRatings,
   aggregateVendorRating,
+  BLUE_GATE_PICKUP_FEE_PESEWAS,
   computeKorapayVendorSplit,
   computeNextDaySettlementIso,
   deductBondServiceCharge,
@@ -64,13 +67,17 @@ import {
   isCourierEligibleForDispatchAlert,
   isOrderCommissionDeductedAtSource,
   isSafeDeliveryProofUrl,
+  isSafePaymentScreenshotUrl,
   isTimeInBreakWindow,
   MIN_VENDOR_PAYOUT_PESEWAS,
   normalizeMomoNetwork,
   normalizeVendorPayoutMode,
   outsideBreakDeliveryFeePesewas,
   resolveKorapayOrderCharge,
+  resolveVendorDashboardMode,
   summarizeVendorWallet,
+  validateCourierTipPesewas,
+  validateCustomOrderRequest,
   validateDeliveryProof,
 } from "./money";
 import {
@@ -101,6 +108,8 @@ import type {
   AdminDashboardData,
   AdminFinanceSummary,
   AdminVendorWalletOverview,
+  BlueGateItemPaymentStatus,
+  BlueGatePickupRecord,
   ConnectedOrder,
   ConnectedOrderStatus,
   CourierBondEntry,
@@ -110,6 +119,7 @@ import type {
   CourierRatingRecord,
   CourierSecurityBondStatus,
   CourierSecuritySnapshot,
+  CourierTipRecord,
   DeliveryProofMethod,
   DishRatingRecord,
   DishRatingSummary,
@@ -193,6 +203,8 @@ type OpsDatabase = {
   menuItemDays: Record<string, WeekdayKey[]>;
   courierCreditLedgers: Record<string, CourierCreditLedgerEntry[]>;
   accountDeletionRequests: AccountDeletionRequestRecord[];
+  courierTips: CourierTipRecord[];
+  blueGatePickups: BlueGatePickupRecord[];
 };
 
 const DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -291,6 +303,8 @@ function defaultOpsDatabase(): OpsDatabase {
     menuItemDays: {},
     courierCreditLedgers: {},
     accountDeletionRequests: [],
+    courierTips: [],
+    blueGatePickups: [],
   };
 }
 
@@ -364,6 +378,8 @@ function readOpsDb(): OpsDatabase {
         accountDeletionRequests: Array.isArray(parsed.accountDeletionRequests)
           ? parsed.accountDeletionRequests
           : [],
+        courierTips: Array.isArray(parsed.courierTips) ? parsed.courierTips : [],
+        blueGatePickups: Array.isArray(parsed.blueGatePickups) ? parsed.blueGatePickups : [],
       };
       return memoryOpsDb;
     }
@@ -467,6 +483,8 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
     if (Array.isArray(parsed.accountDeletionRequests)) {
       db.accountDeletionRequests = parsed.accountDeletionRequests;
     }
+    if (Array.isArray(parsed.courierTips)) db.courierTips = parsed.courierTips;
+    if (Array.isArray(parsed.blueGatePickups)) db.blueGatePickups = parsed.blueGatePickups;
   } catch {
     // Non-fatal hydration fallback
   }
@@ -1628,9 +1646,17 @@ export async function placeConnectedOrderAndNotify(
   token: string | null | undefined,
   input: {
     vendorId: string;
-    items: Array<{ id: string; name?: string; quantity: number; price_pesewas?: number }>;
+    items: Array<{
+      id: string;
+      name?: string;
+      quantity: number;
+      price_pesewas?: number;
+      isCustom?: boolean;
+    }>;
     paymentMode: "momo" | "cash";
     paymentProvider?: OrderPaymentProvider;
+    paymentScreenshotUrl?: string;
+    momoPaymentReference?: string;
     notes: string;
     deliveryType: "handover_point" | "office";
     handoverPointId?: string | null;
@@ -1724,7 +1750,32 @@ export async function placeConnectedOrderAndNotify(
     // Use local store fallback if Supabase read fails
   }
 
+  let hasCustomOrderItem = false;
+  let customOrderBudgetPesewas = 0;
+
   for (const line of input.items) {
+    if (line.isCustom === true || line.id.startsWith("custom-")) {
+      const checked = validateCustomOrderRequest({
+        description: line.name ?? "",
+        quantity: Number(line.quantity),
+        estimatedBudgetPesewas: Number(line.price_pesewas ?? 0),
+      });
+      if (!checked.ok) {
+        throw new Error(checked.reason);
+      }
+      hasCustomOrderItem = true;
+      customOrderBudgetPesewas += checked.estimatedBudgetPesewas * checked.quantity;
+      foodTotalPesewas += checked.estimatedBudgetPesewas * checked.quantity;
+      resolvedItems.push({
+        id: `custom-${randomUUID().slice(0, 8)}`,
+        name: `Custom: ${checked.description}`,
+        quantity: checked.quantity,
+        price_pesewas: checked.estimatedBudgetPesewas,
+        isCustom: true,
+      });
+      continue;
+    }
+
     const qty = Number(line.quantity);
     if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
       throw new Error("Each item quantity must be between 1 and 20.");
@@ -1808,6 +1859,17 @@ export async function placeConnectedOrderAndNotify(
       ? outsideBreakDeliveryFeePesewas(outsideBreakPoolAfterAdd)
       : db.settings.deliveryFeePesewas;
 
+  const cleanedScreenshot = input.paymentScreenshotUrl?.trim() || "";
+  if (cleanedScreenshot && !isSafePaymentScreenshotUrl(cleanedScreenshot)) {
+    throw new Error(
+      "Payment screenshot must be a valid HTTPS image or compressed JPG/PNG/WebP photo.",
+    );
+  }
+  const cleanedMomoRef = (input.momoPaymentReference ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, 80);
+
   const nowIso = new Date().toISOString();
   const order: ConnectedOrder = {
     id: `ord-${randomUUID()}`,
@@ -1835,8 +1897,14 @@ export async function placeConnectedOrderAndNotify(
           ? "manual_momo"
           : "korapay",
     momoConfirmed: input.paymentMode === "cash",
+    ...(cleanedMomoRef ? { momoPaymentReference: cleanedMomoRef } : {}),
+    ...(cleanedScreenshot
+      ? { paymentScreenshotUrl: cleanedScreenshot, paymentScreenshotUploadedAt: nowIso }
+      : {}),
+    ...(cleanedMomoRef || cleanedScreenshot ? { customerMarkedPaidAt: nowIso } : {}),
+    ...(hasCustomOrderItem ? { isCustomOrder: true, customOrderBudgetPesewas } : {}),
     vendorCashSettled: input.paymentMode === "momo",
-    notes: input.notes.slice(0, 140),
+    notes: input.notes.slice(0, 180),
     handoverCode,
     status: input.paymentMode === "momo" ? "awaiting_payment" : "placed",
     assignedCourierId: null,
@@ -2962,6 +3030,35 @@ export async function getCourierPortalData(
       ? db.smsAlerts
       : db.smsAlerts.filter((alert) => courierOrderIds.has(alert.orderId));
 
+  const courierBlueGatePickups =
+    claims.role === "admin"
+      ? db.blueGatePickups
+      : db.blueGatePickups
+          .filter(
+            (pickup) =>
+              pickup.assignedCourierId === claims.sub ||
+              (pickup.status === "open" && !pickup.assignedCourierId),
+          )
+          .map((pickup) =>
+            pickup.assignedCourierId === claims.sub
+              ? pickup
+              : {
+                  ...pickup,
+                  customerPhone: "",
+                  outsideRiderPhone: "",
+                  handoverCode: "",
+                },
+          );
+  const myTips =
+    claims.role === "admin"
+      ? db.courierTips
+      : db.courierTips.filter((tip) => tip.courierAccountId === claims.sub);
+  const tipsTotalPesewas = myTips
+    .filter((tip) => tip.status === "paid_pending_payout" || tip.status === "disbursed")
+    .reduce((sum, tip) => sum + tip.amountPesewas, 0);
+  const courierAccount =
+    claims.role === "courier" ? accounts.find((a) => a.id === claims.sub) : undefined;
+
   return {
     authenticated: true,
     courierStatus,
@@ -2975,6 +3072,10 @@ export async function getCourierPortalData(
     vendors,
     orders: attachCourierPhotos(courierOrders, accounts, db.courierRatings),
     smsAlerts: courierSmsAlerts,
+    blueGatePickups: courierBlueGatePickups,
+    courierTips: myTips,
+    courierTipsTotalPesewas: tipsTotalPesewas,
+    momoNetwork: normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork),
   };
 }
 
@@ -3973,6 +4074,14 @@ export async function getVendorPortalData(
       : [];
   const walletSummary =
     claims?.role === "vendor" ? summarizeVendorWallet(myWalletEntries) : undefined;
+  const myVendorAccount =
+    claims?.role === "vendor" ? accounts.find((a) => a.id === claims.sub) : undefined;
+  const techExperienceScore = myVendorAccount?.vendorProfile?.techExperienceScore ?? null;
+  const techSurveyCompletedAt = myVendorAccount?.vendorProfile?.techSurveyCompletedAt ?? null;
+  const dashboardMode: "simple" | "full" =
+    myVendorAccount?.vendorProfile?.dashboardMode ??
+    resolveVendorDashboardMode(techExperienceScore);
+
   return {
     authenticated: isVendorOrAdmin,
     settings: db.settings,
@@ -3981,6 +4090,13 @@ export async function getVendorPortalData(
     vendorSettlements: db.vendorSettlements,
     ...(commissionStatement ? { commissionStatement } : {}),
     ...(myVendor ? { payoutMode: myVendor.payoutMode } : {}),
+    ...(claims?.role === "vendor"
+      ? {
+          techExperienceScore,
+          dashboardMode,
+          techSurveyCompletedAt,
+        }
+      : {}),
     ...(walletSummary ? { walletSummary } : {}),
     ...(claims?.role === "vendor"
       ? { walletEntries: myWalletEntries.slice(0, 50), payouts: myPayouts.slice(0, 50) }
@@ -4578,6 +4694,8 @@ export async function getAdminDashboardData(
     vendorSettlements: db.vendorSettlements,
     vendorPayouts: enrichedPayouts,
     vendorWalletOverview: computeAdminVendorWalletOverview(db),
+    blueGatePickups: db.blueGatePickups,
+    courierTips: db.courierTips,
     financialAdjustments: db.financialAdjustments,
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
@@ -7252,4 +7370,589 @@ export async function updateAdminSupportTicket(
   );
   writeOpsDb(db);
   return updated;
+}
+
+// ============================================================================
+// Upgrade v6: Payment Screenshots, Courier Tips (KoraPay), Blue Gate Pickups,
+// and Vendor Tech-Comfort Survey / Simple Mode
+// ============================================================================
+
+export async function uploadOrderPaymentScreenshot(
+  token: string | null | undefined,
+  input: { orderId: string; screenshotUrl: string; reference?: string },
+): Promise<{
+  orderId: string;
+  paymentScreenshotUrl: string;
+  paymentScreenshotUploadedAt: string;
+  momoPaymentReference: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account || caller.role !== "customer") {
+    throw new Error("Sign in as the customer who placed this order to upload a receipt.");
+  }
+  const url = (input.screenshotUrl ?? "").trim();
+  if (!isSafePaymentScreenshotUrl(url)) {
+    throw new Error(
+      "Upload a valid JPG, PNG, or WebP payment screenshot under 350 KB (after compression).",
+    );
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((candidate) => candidate.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  const isOwner =
+    order.customerAccountId === caller.account.id ||
+    (!order.customerAccountId &&
+      Boolean(caller.account.phone && order.customerPhone === caller.account.phone));
+  if (!isOwner) throw new Error("You can only upload receipts for your own orders.");
+  if (order.paymentMode !== "momo") {
+    throw new Error("Payment screenshots apply to MoMo orders only.");
+  }
+  if (order.status === "cancelled" || order.status === "delivered") {
+    throw new Error("This order can no longer accept a payment screenshot.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  order.paymentScreenshotUrl = url;
+  order.paymentScreenshotUploadedAt = nowIso;
+  order.customerMarkedPaidAt = order.customerMarkedPaidAt ?? nowIso;
+  const cleanRef = (input.reference ?? "").trim().replace(/\s+/g, " ").slice(0, 80);
+  if (cleanRef) {
+    order.momoPaymentReference = cleanRef;
+  }
+  order.updatedAt = nowIso;
+
+  appendAudit(
+    db,
+    caller.account.fullName || order.customerName,
+    order.orderNumber,
+    "Payment screenshot uploaded",
+    cleanRef
+      ? `Uploaded MoMo receipt screenshot (ref: ${cleanRef}). Awaiting vendor check.`
+      : "Uploaded MoMo receipt screenshot. Awaiting vendor check.",
+  );
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+
+  void sendWebPushToAccount(order.vendorId, {
+    title: `Receipt uploaded · ${order.orderNumber}`,
+    body: `${order.customerName} attached a MoMo payment screenshot. Open to verify and accept.`,
+    url: "/vendor",
+    tag: `vendor-receipt-${order.orderNumber}`,
+  });
+
+  return {
+    orderId: order.id,
+    paymentScreenshotUrl: url,
+    paymentScreenshotUploadedAt: nowIso,
+    momoPaymentReference: order.momoPaymentReference ?? "",
+  };
+}
+
+export async function beginCourierTipKorapay(
+  token: string | null | undefined,
+  input: { orderId: string; amountPesewas: number; customerEmail?: string },
+): Promise<{
+  tip: CourierTipRecord;
+  checkoutUrl: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "customer" || !caller.account) {
+    throw new Error("Sign in as the customer who received this order to send a courier tip.");
+  }
+  const validated = validateCourierTipPesewas(input.amountPesewas);
+  if (!validated.ok) {
+    throw new Error(validated.reason);
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((candidate) => candidate.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  const isOwner =
+    order.customerAccountId === caller.account.id ||
+    (!order.customerAccountId && order.customerPhone === caller.account.phone);
+  if (!isOwner) throw new Error("You can only tip the courier for your own order.");
+  if (order.status !== "delivered") {
+    throw new Error("Tips open once your order has been marked delivered.");
+  }
+  if (!order.assignedCourierId) {
+    throw new Error("No courier is assigned to this order.");
+  }
+
+  const resolvedEmail = (input.customerEmail?.trim() || caller.account.email || "").toLowerCase();
+  if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+    throw new Error("Add a valid email address to your account before sending a tip.");
+  }
+
+  const accounts = await listRegisteredAccountsInternal();
+  const courierAccount = accounts.find((a) => a.id === order.assignedCourierId);
+  const courierPhone = normalizeGhanaPhone(
+    courierAccount?.courierProfile?.momoNumber ||
+      courierAccount?.phone ||
+      order.assignedCourierPhone ||
+      "",
+  );
+  if (!courierPhone || courierPhone.length < 13) {
+    throw new Error("This courier does not have a valid Mobile Money number saved yet.");
+  }
+  const courierNetwork: MomoNetwork =
+    normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork) || "mtn";
+
+  const checkout = await createKorapayCheckout({
+    accountId: caller.account.id,
+    amountPesewas: validated.amountPesewas,
+    customerEmail: resolvedEmail,
+    customerName: caller.account.fullName || order.customerName || "Chopify Customer",
+    purpose: "courier_tip",
+    orderId: order.id,
+    returnPath: `/orders?order=${encodeURIComponent(order.orderNumber)}`,
+    narration: `Courier tip for ${order.orderNumber}`,
+    channels: ["mobile_money", "card"],
+  });
+
+  const nowIso = new Date().toISOString();
+  const tip: CourierTipRecord = {
+    id: `tip-${randomUUID()}`,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    customerAccountId: caller.account.id,
+    courierAccountId: order.assignedCourierId,
+    courierName: order.assignedCourierName || courierAccount?.fullName || "Courier",
+    courierPhone,
+    courierNetwork,
+    amountPesewas: validated.amountPesewas,
+    korapayReference: checkout.reference,
+    payoutReference: `CHOPTIP${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`,
+    providerReference: "",
+    status: "pending_payment",
+    failureReason: "",
+    paidAt: null,
+    disbursedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  db.courierTips.unshift(tip);
+  order.courierTipPesewas = validated.amountPesewas;
+  order.courierTipStatus = "pending_payment";
+  order.updatedAt = nowIso;
+  appendAudit(
+    db,
+    caller.account.fullName || order.customerName,
+    order.orderNumber,
+    "Courier tip checkout started",
+    `GH¢${(validated.amountPesewas / 100).toFixed(2)} tip via KoraPay for ${tip.courierName} (${checkout.reference}).`,
+  );
+  writeOpsDb(db);
+  return { tip, checkoutUrl: checkout.checkoutUrl };
+}
+
+export async function settleCourierTipAfterKorapayPaid(input: {
+  orderId: string;
+  reference: string;
+}): Promise<{ settled: boolean; disbursed: boolean }> {
+  const db = readOpsDb();
+  const tip = db.courierTips.find(
+    (entry) =>
+      entry.korapayReference === input.reference ||
+      (entry.orderId === input.orderId && entry.status === "pending_payment"),
+  );
+  if (!tip) return { settled: false, disbursed: false };
+  if (tip.status === "disbursed" || tip.status === "paid_pending_payout") {
+    return { settled: true, disbursed: tip.status === "disbursed" };
+  }
+
+  const nowIso = new Date().toISOString();
+  tip.status = "paid_pending_payout";
+  tip.paidAt = nowIso;
+  tip.updatedAt = nowIso;
+
+  const order = db.orders.find((o) => o.id === tip.orderId);
+  if (order) {
+    order.courierTipPesewas = tip.amountPesewas;
+    order.courierTipStatus = "paid_pending_payout";
+    order.updatedAt = nowIso;
+  }
+
+  let disbursed = false;
+  if (isKorapayAutoPayoutsEnabled()) {
+    const res = await disburseKorapayMobileMoney({
+      reference: tip.payoutReference,
+      amountPesewas: tip.amountPesewas,
+      mobileNumber: tip.courierPhone,
+      network: tip.courierNetwork,
+      customerName: tip.courierName,
+      customerEmail: "payouts@chopify.shop",
+      narration: `Chopify customer tip (${tip.orderNumber})`,
+    });
+    if (res.ok) {
+      tip.providerReference = res.providerReference;
+      if (res.status === "success" || res.status === "paid") {
+        tip.status = "disbursed";
+        tip.disbursedAt = new Date().toISOString();
+        disbursed = true;
+      }
+      if (order) {
+        order.courierTipStatus = tip.status;
+      }
+      appendAudit(
+        db,
+        "KoraPay Tip Payout",
+        tip.orderNumber,
+        "Courier tip auto-disbursement initiated",
+        `GH¢${(tip.amountPesewas / 100).toFixed(2)} sent to ${tip.courierName} (${tip.courierPhone} · ${tip.courierNetwork.toUpperCase()}).`,
+      );
+    } else {
+      tip.failureReason = res.message.slice(0, 240);
+      if (res.permanentFailure) {
+        tip.status = "failed";
+        if (order) order.courierTipStatus = "failed";
+      }
+      appendAudit(
+        db,
+        "KoraPay Tip Payout",
+        tip.orderNumber,
+        "Courier tip auto-disbursement held",
+        res.message,
+      );
+    }
+  } else {
+    appendAudit(
+      db,
+      "KoraPay Webhook",
+      tip.orderNumber,
+      "Courier tip paid (awaiting MoMo payout)",
+      `GH¢${(tip.amountPesewas / 100).toFixed(2)} collected for ${tip.courierName}. Enable KORAPAY_PAYOUTS_ENABLED=true for automatic MoMo release.`,
+    );
+  }
+
+  writeOpsDb(db);
+  void sendWebPushToAccount(tip.courierAccountId, {
+    title: `You received a GH¢${(tip.amountPesewas / 100).toFixed(2)} tip!`,
+    body: `Order ${tip.orderNumber} customer tipped you via KoraPay${disbursed ? " — sent to your MoMo!" : " — queued for MoMo release."}`,
+    url: "/courier",
+    tag: `courier-tip-${tip.orderNumber}`,
+  });
+  return { settled: true, disbursed };
+}
+
+export function syncCourierTipTransferWebhookLocal(input: {
+  reference: string;
+  providerReference: string;
+  nextStatus: "paid" | "failed";
+  reason: string;
+}): boolean {
+  const db = readOpsDb();
+  const tip = db.courierTips.find(
+    (entry) =>
+      entry.payoutReference === input.reference ||
+      (Boolean(input.providerReference) && entry.providerReference === input.providerReference),
+  );
+  if (!tip) return false;
+  if (tip.status === "disbursed" || tip.status === "failed") return true;
+
+  const nowIso = new Date().toISOString();
+  tip.status = input.nextStatus === "paid" ? "disbursed" : "failed";
+  if (input.providerReference) tip.providerReference = input.providerReference;
+  if (input.nextStatus === "paid") {
+    tip.disbursedAt = nowIso;
+  } else {
+    tip.failureReason = input.reason.slice(0, 240) || "Transfer failed";
+  }
+  tip.updatedAt = nowIso;
+  const order = db.orders.find((o) => o.id === tip.orderId);
+  if (order) {
+    order.courierTipStatus = tip.status;
+    order.updatedAt = nowIso;
+  }
+  appendAudit(
+    db,
+    "KoraPay Webhook",
+    tip.orderNumber,
+    input.nextStatus === "paid" ? "Courier tip MoMo disbursed" : "Courier tip MoMo failed",
+    input.nextStatus === "paid"
+      ? `GH¢${(tip.amountPesewas / 100).toFixed(2)} delivered to ${tip.courierName}'s MoMo.`
+      : tip.failureReason,
+  );
+  writeOpsDb(db);
+  return true;
+}
+
+export async function createBlueGatePickup(
+  token: string | null | undefined,
+  input: {
+    outsideVendorName?: string;
+    outsideRiderName: string;
+    outsideRiderPhone: string;
+    itemDescription: string;
+    itemCostPesewas?: number;
+    itemPaymentStatus: BlueGateItemPaymentStatus;
+    deliveryDestination: string;
+    customerPhone?: string;
+    notes?: string;
+  },
+): Promise<BlueGatePickupRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account || caller.role !== "customer") {
+    throw new Error("Sign in as a customer to book a Blue Gate courier pickup.");
+  }
+  const outsideRiderName = (input.outsideRiderName ?? "").trim().slice(0, 80);
+  if (outsideRiderName.length < 2) {
+    throw new Error("Enter the outside rider's name so our courier can identify the package.");
+  }
+  const outsideRiderPhone = normalizeGhanaPhone(input.outsideRiderPhone ?? "");
+  if (!outsideRiderPhone || outsideRiderPhone.length < 13) {
+    throw new Error("Enter a valid 9-digit Ghana phone number for the outside rider.");
+  }
+  const itemDescription = (input.itemDescription ?? "").trim().slice(0, 200);
+  if (itemDescription.length < 3) {
+    throw new Error("Describe the item waiting at Blue Gate (e.g. 2 packs Waakye, parcel).");
+  }
+  const deliveryDestination = (input.deliveryDestination ?? "").trim().slice(0, 160);
+  if (deliveryDestination.length < 3) {
+    throw new Error("Enter your office building, floor, and room for final handover.");
+  }
+  const customerPhone = normalizeGhanaPhone(
+    input.customerPhone?.trim() || caller.account.phone || "",
+  );
+  if (!customerPhone || customerPhone.length < 13) {
+    throw new Error("Enter a valid Ghana contact phone number.");
+  }
+  const itemCostPesewas = Math.max(0, Math.round(Number(input.itemCostPesewas ?? 0)));
+  if (!Number.isSafeInteger(itemCostPesewas) || itemCostPesewas > 500_000) {
+    throw new Error("Enter a valid item cost (up to GH¢5,000.00).");
+  }
+  const paymentStatus: BlueGateItemPaymentStatus =
+    input.itemPaymentStatus === "cod_paid_by_courier" ||
+    input.itemPaymentStatus === "pay_on_arrival"
+      ? input.itemPaymentStatus
+      : "prepaid";
+
+  const db = readOpsDb();
+  const nowIso = new Date().toISOString();
+  const booking: BlueGatePickupRecord = {
+    id: `bg-${randomUUID()}`,
+    bookingNumber: `BG-${randomInt(1000, 9999)}-${randomBytes(1).toString("hex").toUpperCase()}`,
+    customerAccountId: caller.account.id,
+    customerName: caller.account.fullName || "Customer",
+    customerPhone,
+    outsideVendorName: (input.outsideVendorName ?? "").trim().slice(0, 100),
+    outsideRiderName,
+    outsideRiderPhone,
+    itemDescription,
+    itemCostPesewas,
+    itemPaymentStatus: paymentStatus,
+    pickupGate: "Blue Gate",
+    deliveryDestination,
+    // Strictly server-enforced flat fee: GH¢7.00 (700 pesewas)
+    deliveryFeePesewas: BLUE_GATE_PICKUP_FEE_PESEWAS,
+    handoverCode: String(randomInt(0, 10000)).padStart(4, "0"),
+    assignedCourierId: null,
+    assignedCourierName: null,
+    assignedCourierPhone: null,
+    status: "open",
+    notes: (input.notes ?? "").trim().slice(0, 200),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  db.blueGatePickups.unshift(booking);
+  appendAudit(
+    db,
+    booking.customerName,
+    booking.bookingNumber,
+    "Blue Gate pickup booked",
+    `${itemDescription} from ${outsideRiderName} -> ${deliveryDestination} (flat GH¢7.00 fee).`,
+  );
+  writeOpsDb(db);
+
+  const accounts = await listRegisteredAccountsInternal();
+  const onlineCourierIds = getMergedCouriers(db, accounts)
+    .filter((c) => {
+      const sec = getCourierSecurityRecord(db, c.id, c);
+      return c.status === "active" && Boolean(sec.isOnline);
+    })
+    .map((c) => c.id);
+  if (onlineCourierIds.length > 0) {
+    void sendWebPushToAccounts(onlineCourierIds, {
+      title: `Blue Gate Pickup · ${booking.bookingNumber}`,
+      body: `Flat GH¢7.00 fee · Pick up "${itemDescription}" from Blue Gate. Open Courier Portal to claim.`,
+      url: "/courier",
+      tag: `blue-gate-${booking.bookingNumber}`,
+    });
+  }
+  return booking;
+}
+
+export async function listMyBlueGatePickups(
+  token: string | null | undefined,
+): Promise<BlueGatePickupRecord[]> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) return [];
+  const db = readOpsDb();
+  return db.blueGatePickups
+    .filter((b) => b.customerAccountId === caller.account!.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function claimBlueGatePickup(
+  token: string | null | undefined,
+  pickupId: string,
+): Promise<BlueGatePickupRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller) throw new Error("Sign in as an approved Courier to claim a Blue Gate pickup.");
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  assertCourierApproved(db, accounts, caller);
+  const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
+  if (!pickup) throw new Error("Blue Gate booking not found.");
+  if (pickup.status !== "open" || pickup.assignedCourierId) {
+    throw new Error("This Blue Gate pickup has already been claimed.");
+  }
+  pickup.assignedCourierId = caller.account?.id ?? "admin";
+  pickup.assignedCourierName = caller.account?.fullName || "Chopify Courier";
+  pickup.assignedCourierPhone = caller.account?.phone || "";
+  pickup.status = "accepted";
+  pickup.updatedAt = new Date().toISOString();
+  appendAudit(
+    db,
+    pickup.assignedCourierName,
+    pickup.bookingNumber,
+    "Blue Gate pickup claimed",
+    `Courier heading to Blue Gate for ${pickup.itemDescription}.`,
+  );
+  writeOpsDb(db);
+  void sendWebPushToAccount(pickup.customerAccountId, {
+    title: `Courier assigned · ${pickup.bookingNumber}`,
+    body: `${pickup.assignedCourierName} is heading to Blue Gate to collect your delivery.`,
+    url: "/account",
+    tag: `blue-gate-${pickup.bookingNumber}`,
+  });
+  return pickup;
+}
+
+export async function updateBlueGatePickupStatus(
+  token: string | null | undefined,
+  input: {
+    pickupId: string;
+    status: "picked_up" | "delivered";
+    handoverCode?: string;
+  },
+): Promise<BlueGatePickupRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller) throw new Error("Sign in as an approved Courier.");
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  if (caller.role !== "admin") {
+    assertCourierApproved(db, accounts, caller);
+  }
+  const pickup = db.blueGatePickups.find((p) => p.id === input.pickupId);
+  if (!pickup) throw new Error("Blue Gate booking not found.");
+  if (caller.role !== "admin" && pickup.assignedCourierId !== caller.account?.id) {
+    throw new Error("You can only update Blue Gate pickups you claimed.");
+  }
+  if (pickup.status === "cancelled" || pickup.status === "delivered") {
+    throw new Error(`This pickup is already ${pickup.status}.`);
+  }
+  if (input.status === "delivered") {
+    const clean = (input.handoverCode ?? "").replace(/\D/g, "");
+    if (clean !== pickup.handoverCode) {
+      throw new Error("Enter the customer's exact 4-digit handover PIN to complete delivery.");
+    }
+  }
+  pickup.status = input.status;
+  pickup.updatedAt = new Date().toISOString();
+  appendAudit(
+    db,
+    caller.account?.fullName || "Courier",
+    pickup.bookingNumber,
+    `Blue Gate pickup ${input.status}`,
+    input.status === "delivered"
+      ? "Handover PIN verified. Flat GH¢7.00 fee collected."
+      : "Picked up package from outside rider at Blue Gate.",
+  );
+  writeOpsDb(db);
+  void sendWebPushToAccount(pickup.customerAccountId, {
+    title:
+      input.status === "picked_up"
+        ? `Picked up from Blue Gate · ${pickup.bookingNumber}`
+        : `Delivered · ${pickup.bookingNumber}`,
+    body:
+      input.status === "picked_up"
+        ? `Your courier has your item and is heading to ${pickup.deliveryDestination}. Share PIN ${pickup.handoverCode}.`
+        : "Your Blue Gate delivery has been completed. Thank you for using Chopify!",
+    url: "/account",
+    tag: `blue-gate-${pickup.bookingNumber}`,
+  });
+  return pickup;
+}
+
+export async function cancelBlueGatePickup(
+  token: string | null | undefined,
+  pickupId: string,
+): Promise<BlueGatePickupRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller) throw new Error("Sign in to cancel a pickup booking.");
+  const db = readOpsDb();
+  const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
+  if (!pickup) throw new Error("Blue Gate booking not found.");
+  const isOwner = caller.account?.id === pickup.customerAccountId;
+  if (caller.role !== "admin" && !isOwner) {
+    throw new Error("You can only cancel your own Blue Gate pickup booking.");
+  }
+  if (caller.role !== "admin" && pickup.status !== "open") {
+    throw new Error(
+      "Only open bookings can be cancelled. Contact support if a courier is on the way.",
+    );
+  }
+  pickup.status = "cancelled";
+  pickup.updatedAt = new Date().toISOString();
+  appendAudit(
+    db,
+    caller.account?.fullName || "Admin",
+    pickup.bookingNumber,
+    "Blue Gate pickup cancelled",
+    "Cancelled before completion.",
+  );
+  writeOpsDb(db);
+  return pickup;
+}
+
+export async function saveVendorTechSurvey(
+  token: string | null | undefined,
+  input: { score: number },
+): Promise<{
+  techExperienceScore: number;
+  dashboardMode: "simple" | "full";
+  techSurveyCompletedAt: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "vendor" || !caller.account) {
+    throw new Error("Sign in as a Vendor to complete the dashboard setup survey.");
+  }
+  const rawScore = Number(input.score);
+  if (!Number.isFinite(rawScore) || rawScore < 1 || rawScore > 10) {
+    throw new Error("Choose a score between 1 and 10.");
+  }
+  const score = Math.round(rawScore);
+  const dashboardMode = resolveVendorDashboardMode(score);
+  const updated = await setVendorAccountTechSurvey(caller.account.id, score, dashboardMode);
+  const completedAt = updated?.vendorProfile?.techSurveyCompletedAt ?? new Date().toISOString();
+  return {
+    techExperienceScore: score,
+    dashboardMode,
+    techSurveyCompletedAt: completedAt,
+  };
+}
+
+export async function setVendorDashboardMode(
+  token: string | null | undefined,
+  input: { mode: "simple" | "full" },
+): Promise<{ dashboardMode: "simple" | "full" }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "vendor" || !caller.account) {
+    throw new Error("Sign in as a Vendor to change dashboard view.");
+  }
+  const mode: "simple" | "full" = input.mode === "simple" ? "simple" : "full";
+  await setVendorAccountDashboardMode(caller.account.id, mode);
+  return { dashboardMode: mode };
 }

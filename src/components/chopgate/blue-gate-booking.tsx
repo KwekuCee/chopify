@@ -1,0 +1,305 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bike, MapPin, PackageCheck, Phone, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { BLUE_GATE_PICKUP_FEE_PESEWAS, money } from "@/lib/money";
+import {
+  cancelBlueGatePickupFn,
+  createBlueGatePickupFn,
+  listMyBlueGatePickupsFn,
+} from "@/lib/ops.functions";
+import type { BlueGateItemPaymentStatus } from "@/lib/ops-types";
+
+const STATUS_LABEL: Record<string, string> = {
+  open: "Waiting for courier",
+  accepted: "Courier heading to Blue Gate",
+  picked_up: "Picked up — on the way to you",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+};
+
+const PAYMENT_STATUS_LABEL: Record<BlueGateItemPaymentStatus, string> = {
+  prepaid: "Already paid to outside vendor",
+  pay_on_arrival: "I'll pay the outside rider directly",
+  cod_paid_by_courier: "Courier pays at Blue Gate (reimburse on handover)",
+};
+
+export function BlueGateBookingSection({
+  accountId,
+  defaultPhone,
+  defaultDestination,
+}: {
+  accountId: string;
+  defaultPhone?: string;
+  defaultDestination?: string;
+}) {
+  const queryClient = useQueryClient();
+  const [outsideVendorName, setOutsideVendorName] = useState("");
+  const [outsideRiderName, setOutsideRiderName] = useState("");
+  const [outsideRiderPhone, setOutsideRiderPhone] = useState("");
+  const [itemDescription, setItemDescription] = useState("");
+  const [itemCostGhs, setItemCostGhs] = useState("");
+  const [itemPaymentStatus, setItemPaymentStatus] = useState<BlueGateItemPaymentStatus>("prepaid");
+  const [deliveryDestination, setDeliveryDestination] = useState(defaultDestination ?? "");
+  const [customerPhone, setCustomerPhone] = useState(defaultPhone ?? "");
+  const [notes, setNotes] = useState("");
+
+  const { data: bookings = [] } = useQuery({
+    queryKey: ["my-blue-gate-pickups", accountId],
+    queryFn: () => listMyBlueGatePickupsFn(),
+    refetchInterval: 10_000,
+  });
+
+  const bookMutation = useMutation({
+    mutationFn: () => {
+      const parsedCost = Number(itemCostGhs);
+      const itemCostPesewas =
+        Number.isFinite(parsedCost) && parsedCost > 0 ? Math.round(parsedCost * 100) : 0;
+      return createBlueGatePickupFn({
+        data: {
+          outsideVendorName: outsideVendorName.trim(),
+          outsideRiderName: outsideRiderName.trim(),
+          outsideRiderPhone: outsideRiderPhone.trim(),
+          itemDescription: itemDescription.trim(),
+          itemCostPesewas,
+          itemPaymentStatus,
+          deliveryDestination: deliveryDestination.trim(),
+          customerPhone: customerPhone.trim(),
+          notes: notes.trim(),
+        },
+      });
+    },
+    onSuccess: (created) => {
+      toast.success(
+        `Blue Gate courier booked (${created.bookingNumber}). Share handover PIN ${created.handoverCode} upon delivery.`,
+      );
+      setOutsideVendorName("");
+      setOutsideRiderName("");
+      setOutsideRiderPhone("");
+      setItemDescription("");
+      setItemCostGhs("");
+      setNotes("");
+      void queryClient.invalidateQueries({ queryKey: ["my-blue-gate-pickups", accountId] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "Could not book Blue Gate pickup.");
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (pickupId: string) => cancelBlueGatePickupFn({ data: { pickupId } }),
+    onSuccess: () => {
+      toast.success("Blue Gate pickup cancelled.");
+      void queryClient.invalidateQueries({ queryKey: ["my-blue-gate-pickups", accountId] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "Could not cancel booking.");
+    },
+  });
+
+  return (
+    <section
+      id="blue-gate-pickup"
+      className="account-card space-y-4"
+      aria-labelledby="blue-gate-heading"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <span className="eyebrow">OUTSIDE DELIVERY PICKUP</span>
+          <h2 id="blue-gate-heading" className="mt-0.5 flex items-center gap-2">
+            <Bike size={20} /> Book a Courier from Blue Gate
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Ordered from an outside vendor delivering to Parliament&apos;s Blue Gate? A Chopify
+            courier will collect it from the gate and bring it straight to your office.
+          </p>
+        </div>
+        <div className="rounded-xl bg-muted px-3 py-2 text-right">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            Flat fee
+          </div>
+          <div className="text-lg font-extrabold tabular-nums text-foreground">
+            {money(BLUE_GATE_PICKUP_FEE_PESEWAS)}
+          </div>
+        </div>
+      </div>
+
+      <form
+        className="grid gap-3 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          bookMutation.mutate();
+        }}
+      >
+        <label className="text-xs font-semibold text-foreground">
+          Outside rider&apos;s name *
+          <input
+            required
+            className="auth-text-input mt-1"
+            placeholder="e.g. Kwame Boateng"
+            value={outsideRiderName}
+            onChange={(e) => setOutsideRiderName(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground">
+          Outside rider&apos;s phone *
+          <input
+            required
+            className="auth-text-input mt-1"
+            placeholder="024 000 0000"
+            value={outsideRiderPhone}
+            onChange={(e) => setOutsideRiderPhone(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground">
+          Outside vendor / restaurant (optional)
+          <input
+            className="auth-text-input mt-1"
+            placeholder="e.g. Osu Food Hub"
+            value={outsideVendorName}
+            onChange={(e) => setOutsideVendorName(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground">
+          Item cost (GH¢, optional)
+          <input
+            type="number"
+            min={0}
+            step="0.5"
+            className="auth-text-input mt-1 tabular-nums"
+            placeholder="e.g. 60.00"
+            value={itemCostGhs}
+            onChange={(e) => setItemCostGhs(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          What is being delivered? *
+          <input
+            required
+            className="auth-text-input mt-1"
+            placeholder="e.g. 2 packs fried rice and grilled chicken in a brown bag"
+            value={itemDescription}
+            onChange={(e) => setItemDescription(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground">
+          Item payment status
+          <select
+            className="auth-text-input mt-1"
+            value={itemPaymentStatus}
+            onChange={(e) => setItemPaymentStatus(e.target.value as BlueGateItemPaymentStatus)}
+          >
+            <option value="prepaid">Already paid to outside vendor</option>
+            <option value="pay_on_arrival">Pay outside rider on arrival</option>
+            <option value="cod_paid_by_courier">Courier pays at Blue Gate</option>
+          </select>
+        </label>
+        <label className="text-xs font-semibold text-foreground">
+          Your contact phone *
+          <input
+            required
+            className="auth-text-input mt-1"
+            placeholder="024 000 0000"
+            value={customerPhone}
+            onChange={(e) => setCustomerPhone(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          Deliver to (office building, floor, room) *
+          <input
+            required
+            className="auth-text-input mt-1"
+            placeholder="e.g. Job 600, 4th Floor, Room 408"
+            value={deliveryDestination}
+            onChange={(e) => setDeliveryDestination(e.target.value)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          Extra notes (optional)
+          <input
+            className="auth-text-input mt-1"
+            placeholder="e.g. Call me once you reach Blue Gate"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+        <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="text-xs text-muted-foreground">
+            Delivery fee is <strong className="tabular-nums text-foreground">GH¢7.00 flat</strong>{" "}
+            paid cash to your Chopify courier at handover.
+          </span>
+          <button
+            type="submit"
+            className="primary-button min-h-[44px]"
+            disabled={bookMutation.isPending}
+          >
+            <Bike size={16} />
+            {bookMutation.isPending ? "Booking courier…" : "Book Blue Gate pickup · GH¢7.00"}
+          </button>
+        </div>
+      </form>
+
+      {bookings.length > 0 && (
+        <div className="space-y-2.5 border-t border-border pt-4">
+          <h3 className="text-sm font-bold text-foreground">Your Blue Gate pickups</h3>
+          {bookings.map((booking) => (
+            <div
+              key={booking.id}
+              className="rounded-xl border border-border bg-background p-3.5 text-sm"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <strong className="tabular-nums">{booking.bookingNumber}</strong>{" "}
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    · {STATUS_LABEL[booking.status] ?? booking.status}
+                  </span>
+                  <p className="mt-1 font-medium text-foreground">{booking.itemDescription}</p>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs text-muted-foreground">Handover PIN</div>
+                  <div className="text-base font-extrabold tabular-nums tracking-wider text-foreground">
+                    {booking.handoverCode}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <MapPin size={12} /> Blue Gate → {booking.deliveryDestination}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Phone size={12} /> Rider: {booking.outsideRiderName} ({booking.outsideRiderPhone}
+                  )
+                </span>
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <PackageCheck size={12} /> Fee: {money(booking.deliveryFeePesewas)}
+                  {booking.itemCostPesewas > 0 ? ` · Item: ${money(booking.itemCostPesewas)}` : ""}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {PAYMENT_STATUS_LABEL[booking.itemPaymentStatus]}
+              </p>
+              {booking.assignedCourierName && (
+                <p className="mt-1 text-xs font-medium text-foreground">
+                  Chopify courier: {booking.assignedCourierName}
+                  {booking.assignedCourierPhone ? ` · ${booking.assignedCourierPhone}` : ""}
+                </p>
+              )}
+              {booking.status === "open" && (
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    className="outline-button text-xs"
+                    disabled={cancelMutation.isPending}
+                    onClick={() => cancelMutation.mutate(booking.id)}
+                  >
+                    <Trash2 size={13} /> Cancel booking
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

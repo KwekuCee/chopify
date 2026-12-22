@@ -55,10 +55,12 @@ import {
   advanceCourierOrderStatusFn,
   beginCourierBondPaymentFn,
   beginCourierCreditTopupFn,
+  claimBlueGatePickupFn,
   claimCourierOrderFn,
   getCourierPortalDataFn,
   markCourierOrderDeliveredFn,
   setCourierOnlineStatusFn,
+  updateBlueGatePickupStatusFn,
   uploadCourierProfilePhotoFn,
   uploadDeliveryProofPhotoFn,
   verifyCourierHandoverFn,
@@ -1572,11 +1574,151 @@ export function CourierPortal() {
             <DashboardMetric
               icon={Banknote}
               tone="neutral"
-              label="Net earnings & cash cap"
-              value={money(deliveredGrossEarningsPesewas)}
-              detail={`Total delivery fees from customers · ${cashCapRatio}% of ${money(effectiveCodCapPesewas)} COD cap`}
+              label="Net earnings & tips"
+              value={money(
+                deliveredGrossEarningsPesewas + (courierData?.courierTipsTotalPesewas ?? 0),
+              )}
+              detail={`Delivery fees ${money(deliveredGrossEarningsPesewas)} · Tips ${money(courierData?.courierTipsTotalPesewas ?? 0)} · ${cashCapRatio}% COD cap`}
             />
           </div>
+
+          {(courierData?.blueGatePickups?.length ?? 0) > 0 && (
+            <section
+              className="checkout-section mb-4 space-y-3"
+              aria-label="Blue Gate outside pickups"
+            >
+              <div className="section-heading mb-0">
+                <div>
+                  <h2>Blue Gate outside pickups</h2>
+                  <p>Flat GH¢7.00 fee per pickup from Parliament&apos;s Blue Gate.</p>
+                </div>
+                <span className="status-pill tabular-nums">
+                  {courierData?.blueGatePickups?.filter(
+                    (p) => p.status !== "delivered" && p.status !== "cancelled",
+                  ).length ?? 0}{" "}
+                  active
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {(courierData?.blueGatePickups ?? [])
+                  .filter((p) => p.status !== "cancelled")
+                  .map((pickup) => {
+                    const isMine = pickup.assignedCourierId === account?.id;
+                    return (
+                      <div
+                        key={pickup.id}
+                        className="rounded-xl border border-border bg-card p-4 text-sm space-y-2"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <strong className="tabular-nums">{pickup.bookingNumber}</strong>{" "}
+                            <span className="text-xs text-muted-foreground capitalize">
+                              · {pickup.status.replace("_", " ")}
+                            </span>
+                            <p className="mt-1 font-semibold text-foreground">
+                              {pickup.itemDescription}
+                            </p>
+                          </div>
+                          <strong className="tabular-nums text-foreground">
+                            {money(pickup.deliveryFeePesewas)} fee
+                          </strong>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Blue Gate → {pickup.deliveryDestination}
+                          {pickup.outsideRiderName ? ` · Rider: ${pickup.outsideRiderName}` : ""}
+                          {pickup.outsideRiderPhone ? ` (${pickup.outsideRiderPhone})` : ""}
+                        </p>
+                        {pickup.status === "open" && !pickup.assignedCourierId && (
+                          <button
+                            type="button"
+                            className="primary-button min-h-[42px]"
+                            onClick={async () => {
+                              try {
+                                await claimBlueGatePickupFn({ data: { pickupId: pickup.id } });
+                                await queryClient.invalidateQueries({
+                                  queryKey: ["courier-portal-data"],
+                                });
+                                toast.success(`Claimed Blue Gate pickup ${pickup.bookingNumber}.`);
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Could not claim Blue Gate pickup.",
+                                );
+                              }
+                            }}
+                          >
+                            <Bike size={15} /> Claim Blue Gate pickup · GH¢7.00
+                          </button>
+                        )}
+                        {isMine && pickup.status === "accepted" && (
+                          <button
+                            type="button"
+                            className="primary-button min-h-[42px]"
+                            onClick={async () => {
+                              try {
+                                await updateBlueGatePickupStatusFn({
+                                  data: { pickupId: pickup.id, status: "picked_up" },
+                                });
+                                await queryClient.invalidateQueries({
+                                  queryKey: ["courier-portal-data"],
+                                });
+                                toast.success("Marked picked up from Blue Gate.");
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error ? err.message : "Could not update pickup.",
+                                );
+                              }
+                            }}
+                          >
+                            <PackageCheck size={15} /> Mark picked up from Blue Gate
+                          </button>
+                        )}
+                        {isMine && pickup.status === "picked_up" && (
+                          <form
+                            className="flex flex-wrap items-center gap-2"
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              const formData = new FormData(e.currentTarget);
+                              const code = String(formData.get("handoverCode") ?? "");
+                              try {
+                                await updateBlueGatePickupStatusFn({
+                                  data: {
+                                    pickupId: pickup.id,
+                                    status: "delivered",
+                                    handoverCode: code,
+                                  },
+                                });
+                                await queryClient.invalidateQueries({
+                                  queryKey: ["courier-portal-data"],
+                                });
+                                toast.success("Blue Gate delivery completed! Collect GH¢7.00.");
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error ? err.message : "Invalid handover PIN.",
+                                );
+                              }
+                            }}
+                          >
+                            <input
+                              name="handoverCode"
+                              maxLength={4}
+                              inputMode="numeric"
+                              placeholder="4-digit PIN"
+                              className="auth-text-input w-32 tabular-nums"
+                              required
+                            />
+                            <button type="submit" className="primary-button min-h-[42px]">
+                              <CheckCircle2 size={15} /> Complete delivery
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
+          )}
 
           {isCourierAccount && courierStatus === "active" && bondSatisfied && !online && (
             <div

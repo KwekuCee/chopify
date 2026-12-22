@@ -2641,6 +2641,82 @@ export async function setVendorAccountPayoutMode(
   return toPublicAccount(saved);
 }
 
+export async function setVendorAccountTechSurvey(
+  accountId: string,
+  score: number,
+  dashboardMode: "simple" | "full",
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "vendor") return null;
+  const clampedScore = Math.max(1, Math.min(10, Math.round(score)));
+  const currentProfile: VendorProfileData = existing.vendorProfile ?? {
+    shopName: existing.fullName || "Partner Kitchen",
+    shopDescription: "",
+    cuisine: "Ghanaian local",
+    momoNumber: existing.phone,
+    momoAccountName: existing.fullName || "",
+    menuMode: "daily",
+    dailyCapacity: 40,
+    openingHours: "08:00 – 15:00",
+    ghanaCardId: "",
+    hygieneCertNumber: "",
+    hygieneCertExpiry: "",
+    shopAddress: "",
+    shopPlaceId: "",
+    shopLat: null,
+    shopLng: null,
+    priceParityDeclared: false,
+  };
+  const nowIso = new Date().toISOString();
+  const saved = await saveAccountToStore({
+    ...existing,
+    vendorProfile: {
+      ...currentProfile,
+      techExperienceScore: clampedScore,
+      dashboardMode,
+      techSurveyCompletedAt: nowIso,
+    },
+    updatedAt: nowIso,
+  });
+  return toPublicAccount(saved);
+}
+
+export async function setVendorAccountDashboardMode(
+  accountId: string,
+  dashboardMode: "simple" | "full",
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || existing.role !== "vendor") return null;
+  const currentProfile: VendorProfileData = existing.vendorProfile ?? {
+    shopName: existing.fullName || "Partner Kitchen",
+    shopDescription: "",
+    cuisine: "Ghanaian local",
+    momoNumber: existing.phone,
+    momoAccountName: existing.fullName || "",
+    menuMode: "daily",
+    dailyCapacity: 40,
+    openingHours: "08:00 – 15:00",
+    ghanaCardId: "",
+    hygieneCertNumber: "",
+    hygieneCertExpiry: "",
+    shopAddress: "",
+    shopPlaceId: "",
+    shopLat: null,
+    shopLng: null,
+    priceParityDeclared: false,
+  };
+  const saved = await saveAccountToStore({
+    ...existing,
+    vendorProfile: {
+      ...currentProfile,
+      dashboardMode,
+      techSurveyCompletedAt: currentProfile.techSurveyCompletedAt ?? new Date().toISOString(),
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export function sanitizeCourierPhotoUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
