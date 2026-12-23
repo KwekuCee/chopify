@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { motion } from "framer-motion";
+import { CHOPIFY_EASE, CHOPIFY_SPRING } from "./motion";
 
 type DashboardHeroProps = {
   eyebrow: string;
@@ -19,12 +21,22 @@ export function DashboardHero({
   children,
 }: DashboardHeroProps) {
   return (
-    <section className={`dashboard-hero dashboard-hero-${tone}`}>
+    <motion.section
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.36, ease: CHOPIFY_EASE }}
+      className={`dashboard-hero dashboard-hero-${tone}`}
+    >
       <div className="dashboard-hero-main">
         <div className="dashboard-hero-kicker">
-          <span className="dashboard-hero-icon">
+          <motion.span
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ ...CHOPIFY_SPRING, delay: 0.08 }}
+            className="dashboard-hero-icon"
+          >
             <Icon size={21} strokeWidth={1.8} />
-          </span>
+          </motion.span>
           <span>{eyebrow}</span>
         </div>
         <h1>
@@ -33,8 +45,17 @@ export function DashboardHero({
         </h1>
         <p>{description}</p>
       </div>
-      {children ? <div className="dashboard-hero-side">{children}</div> : null}
-    </section>
+      {children ? (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.32, delay: 0.1, ease: CHOPIFY_EASE }}
+          className="dashboard-hero-side"
+        >
+          {children}
+        </motion.div>
+      ) : null}
+    </motion.section>
   );
 }
 
@@ -54,7 +75,14 @@ export function DashboardMetric({
   tone = "green",
 }: DashboardMetricProps) {
   return (
-    <article className={`dashboard-metric dashboard-metric-${tone}`}>
+    <motion.article
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={{ y: -3, transition: CHOPIFY_SPRING }}
+      whileTap={{ scale: 0.99 }}
+      transition={{ duration: 0.32, ease: CHOPIFY_EASE }}
+      className={`dashboard-metric dashboard-metric-${tone}`}
+    >
       <div className="dashboard-metric-top">
         <span>{label}</span>
         <span className="dashboard-metric-icon">
@@ -63,6 +91,6 @@ export function DashboardMetric({
       </div>
       <strong>{value}</strong>
       <p>{detail}</p>
-    </article>
+    </motion.article>
   );
 }

@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MotionConfig } from "framer-motion";
 import {
   Outlet,
   Link,
@@ -203,17 +204,19 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <ChopGateProvider>
-        <VendorLiveAlertProvider>
-          <Shell>
-            <Outlet />
-          </Shell>
-          <Toaster />
-          <MobileSplashScreen />
-          <AppUpdateModal />
-        </VendorLiveAlertProvider>
-      </ChopGateProvider>
+      <MotionConfig reducedMotion="user">
+        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+        <ChopGateProvider>
+          <VendorLiveAlertProvider>
+            <Shell>
+              <Outlet />
+            </Shell>
+            <Toaster />
+            <MobileSplashScreen />
+            <AppUpdateModal />
+          </VendorLiveAlertProvider>
+        </ChopGateProvider>
+      </MotionConfig>
     </QueryClientProvider>
   );
 }

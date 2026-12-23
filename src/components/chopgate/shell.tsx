@@ -39,6 +39,7 @@ import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./p
 import { AuthDialog } from "./auth-dialog";
 import { BrandLogo } from "./brand-logo";
 import { ContactSupportModal } from "./contact-support-modal";
+import { MotionPageTransition } from "./motion";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -569,6 +570,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     onClick={async () => {
                       const nextMode: "simple" | "full" =
                         vendorDashboardMode === "simple" ? "full" : "simple";
+                      if (nextMode === "simple") {
+                        setVendorTab("orders");
+                      }
                       const key = ["vendor-portal-data", account.id] as const;
                       await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
                       const prev = queryClient.getQueryData<typeof vendorNavData>(key);
@@ -578,6 +582,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       try {
                         await setVendorDashboardModeFn({ data: { mode: nextMode } });
                         await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                        await queryClient.refetchQueries({ queryKey: ["vendor-portal-data"] });
                         toast.success(
                           nextMode === "simple"
                             ? "Switched to Simple View."
@@ -890,6 +895,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       onClick={async () => {
                         const nextMode: "simple" | "full" =
                           vendorDashboardMode === "simple" ? "full" : "simple";
+                        if (nextMode === "simple") {
+                          setVendorTab("orders");
+                        }
                         const key = ["vendor-portal-data", account.id] as const;
                         await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
                         const prev = queryClient.getQueryData<typeof vendorNavData>(key);
@@ -899,6 +907,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         try {
                           await setVendorDashboardModeFn({ data: { mode: nextMode } });
                           await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                          await queryClient.refetchQueries({ queryKey: ["vendor-portal-data"] });
                           toast.success(
                             nextMode === "simple"
                               ? "Switched to Simple View."
@@ -972,7 +981,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
             )}
-            {children}
+            <MotionPageTransition transitionKey={path}>{children}</MotionPageTransition>
           </main>
 
           <footer className="page-footer">

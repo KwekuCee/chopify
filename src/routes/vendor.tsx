@@ -98,7 +98,12 @@ import {
   VendorTechSurveyModal,
 } from "@/components/chopgate/vendor-simple-dashboard";
 import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
+import {
+  computeVendorSimpleSummary,
+  mergeVendorOrdersForSimpleView,
+} from "@/lib/vendor-simple-summary";
 import type {
+  ConnectedOrder,
   ConnectedOrderStatus,
   CustomQuoteBreakdownItem,
   DeliveryProofMethod,
@@ -389,7 +394,12 @@ function VendorPortal() {
     },
   });
 
-  const { data: vendorPortalData } = useQuery({
+  const {
+    data: vendorPortalData,
+    isLoading: vendorPortalLoading,
+    isFetching: vendorPortalFetching,
+    refetch: refetchVendorPortal,
+  } = useQuery({
     queryKey: ["vendor-portal-data", vendorId || "guest"],
     enabled: isSignedInVendor,
     queryFn: () => getVendorPortalDataFn(),
@@ -1037,14 +1047,48 @@ function VendorPortal() {
     isSignedInVendor && vendorPortalData?.authenticated && !vendorPortalData.techSurveyCompletedAt,
   );
   const currentDashboardMode: "simple" | "full" = vendorPortalData?.dashboardMode ?? "full";
-  const rawConnectedOrdersForSimple = (vendorPortalData?.orders ?? []).filter(
-    (o) => !isSignedInVendor || o.vendorId === account.id,
-  );
-  const simpleMoneyReceivedPesewas =
-    walletSummary?.totalEarnedNetPesewas ??
-    rawConnectedOrdersForSimple
-      .filter((o) => o.momoConfirmed || o.status === "delivered")
-      .reduce((sum, o) => sum + o.foodTotalPesewas, 0);
+  const previewOrdersAsConnected: ConnectedOrder[] = liveOrders.map((o) => ({
+    id: o.id,
+    orderNumber: o.orderNumber,
+    vendorId: o.vendorId,
+    vendorName: kitchenTitle,
+    customerName: o.customerLabel,
+    customerPhone: "",
+    deliveryType: "handover_point",
+    handoverPointId: null,
+    dropPoint: o.dropPoint || PILOT_SITE,
+    officeAddress: "",
+    deliveryContactPhone: "",
+    items: o.items,
+    foodTotalPesewas: o.foodTotalPesewas,
+    deliveryFeePesewas: 0,
+    paymentMode: o.paymentMode,
+    momoConfirmed: o.momoConfirmed,
+    vendorCashSettled: Boolean(o.vendorCashSettled),
+    status: (o.status === "rejected" ? "cancelled" : o.status) as ConnectedOrderStatus,
+    notes: o.notes ?? "",
+    handoverCode: "",
+    assignedCourierId: null,
+    assignedCourierName: null,
+    assignedCourierPhone: null,
+    failedHandoverAttempts: 0,
+    createdAt: "",
+  }));
+  const mergedOrdersForSimple = mergeVendorOrdersForSimpleView({
+    connectedOrders: vendorPortalData?.orders ?? [],
+    livePreviewOrders: previewOrdersAsConnected,
+    vendorId,
+    accountId: account.id,
+    statusOverrides,
+    confirmedMomoIds,
+    settledCashIds,
+  });
+  const simpleSummary = computeVendorSimpleSummary({
+    orders: mergedOrdersForSimple,
+    walletSummary,
+    walletEntries,
+    commissionStatement,
+  });
 
   const handleSaveTechSurvey = async (score: number) => {
     setSavingSurvey(true);
@@ -1077,6 +1121,7 @@ function VendorPortal() {
     try {
       await setVendorDashboardModeFn({ data: { mode } });
       await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+      await refetchVendorPortal();
       toast.success(mode === "simple" ? "Switched to Simple View." : "Switched to Full View.");
     } catch (err) {
       if (prev) {
@@ -1098,11 +1143,15 @@ function VendorPortal() {
       <div className="simple-page dashboard-page dashboard-vendor">
         <VendorSimpleDashboard
           vendorName={kitchenTitle}
-          orders={rawConnectedOrdersForSimple}
-          moneyReceivedPesewas={simpleMoneyReceivedPesewas}
-          availableBalancePesewas={walletSummary?.availablePesewas ?? 0}
+          summary={simpleSummary}
+          rateBps={rateBps}
           busyOrderId={busySimpleOrderId}
+          isLoading={vendorPortalLoading}
+          isFetching={vendorPortalFetching}
           switchingMode={switchingDashboardMode}
+          onRefresh={() => {
+            void refetchVendorPortal();
+          }}
           onAcceptOrder={async (order) => {
             setBusySimpleOrderId(order.id);
             try {
