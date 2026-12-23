@@ -15,8 +15,10 @@ import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { MobileSplashScreen } from "@/components/chopgate/mobile-splash";
+import { AppUpdateModal } from "@/components/chopgate/app-update-modal";
 import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
 import { BRAND_NAME } from "@/lib/catalog";
+import { isChunkLoadErrorMessage, performHardAppRefresh } from "@/lib/app-update";
 
 function NotFoundComponent() {
   return (
@@ -55,12 +57,8 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
     if (!alreadyTried) {
       window.sessionStorage.setItem(key, "1");
       const msg = error instanceof Error ? error.message : String(error ?? "");
-      if (
-        msg.includes("Failed to fetch dynamically imported module") ||
-        msg.includes("Importing a module script failed") ||
-        msg.includes("ChunkLoadError")
-      ) {
-        window.location.reload();
+      if (isChunkLoadErrorMessage(msg)) {
+        void performHardAppRefresh("chunk-error");
         return undefined;
       }
       const timer = window.setTimeout(() => {
@@ -213,6 +211,7 @@ function RootComponent() {
           </Shell>
           <Toaster />
           <MobileSplashScreen />
+          <AppUpdateModal />
         </VendorLiveAlertProvider>
       </ChopGateProvider>
     </QueryClientProvider>

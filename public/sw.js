@@ -5,7 +5,19 @@ self.addEventListener("install", () => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      if (self.caches && self.caches.keys) {
+        try {
+          const cacheNames = await self.caches.keys();
+          await Promise.all(cacheNames.map((name) => self.caches.delete(name)));
+        } catch {
+          // Ignore cache cleanup errors on restricted browsers.
+        }
+      }
+      await self.clients.claim();
+    })(),
+  );
 });
 
 function sanitizeNotificationUrl(rawUrl) {
@@ -201,6 +213,28 @@ self.addEventListener("push", (event) => {
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || typeof data !== "object") return;
+  if (data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+    return;
+  }
+  if (data.type === "CLEAR_CACHES") {
+    event.waitUntil(
+      (async () => {
+        if (self.caches && self.caches.keys) {
+          try {
+            const cacheNames = await self.caches.keys();
+            await Promise.all(cacheNames.map((name) => self.caches.delete(name)));
+          } catch {
+            // Ignore cache cleanup errors.
+          }
+        }
+        if (event.ports && event.ports[0]) {
+          event.ports[0].postMessage({ ok: true });
+        }
+      })(),
+    );
+    return;
+  }
   if (data.type === "CLEAR_ORDER_NOTIFICATION" && typeof data.tag === "string" && data.tag.trim()) {
     event.waitUntil(closeNotificationsByTag(data.tag.trim().slice(0, 80)));
     return;

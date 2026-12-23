@@ -1,5 +1,13 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+const isDevCommand = process.argv.some((arg) => arg === "dev" || arg === "serve");
+const appBuildId = isDevCommand
+  ? "dev"
+  : process.env["APP_BUILD_ID"]?.trim() ||
+    process.env["VERCEL_DEPLOYMENT_ID"]?.trim() ||
+    process.env["VERCEL_GIT_COMMIT_SHA"]?.trim() ||
+    `build-${Date.now()}`;
+
 // The Lovable wrapper owns the framework plugins and deployable Worker output.
 export default defineConfig({
   tanstackStart: {
@@ -7,6 +15,9 @@ export default defineConfig({
     server: { entry: "server" },
   },
   vite: {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(appBuildId),
+    },
     server: {
       allowedHosts: [".run.app"],
     },
