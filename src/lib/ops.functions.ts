@@ -424,6 +424,13 @@ export const testMnotifySmsFn = createServerFn({ method: "POST" })
     return testMnotifySms(extractBearerToken(), data);
   });
 
+export const testWasenderWhatsappFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { phone: string; message?: string }) => data)
+  .handler(async ({ data }) => {
+    const { testWasenderWhatsapp } = await import("./ops.server");
+    return testWasenderWhatsapp(extractBearerToken(), data);
+  });
+
 export const getWebPushConfigFn = createServerFn({ method: "GET" }).handler(async () => {
   const { getPublicWebPushConfig } = await import("./web-push.server");
   return getPublicWebPushConfig();

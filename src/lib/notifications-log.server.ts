@@ -14,9 +14,11 @@ export type NotificationEventType =
   | "chopified_email"
   | "vendor_new_order"
   | "courier_dispatch"
+  | "whatsapp_session"
+  | "whatsapp_delivery"
   | "admin_test";
 
-export type NotificationChannel = "sms" | "web_push" | "email";
+export type NotificationChannel = "sms" | "whatsapp" | "web_push" | "email";
 export type NotificationStatus = "sent" | "failed" | "preview";
 
 export type NotificationDeliveryLogEntry = {

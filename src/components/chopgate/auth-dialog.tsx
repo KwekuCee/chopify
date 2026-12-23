@@ -262,7 +262,11 @@ export function AuthDialog() {
         toast.success(`Preview code: ${res.previewCode}`);
       } else {
         setPreviewOtpCode(null);
-        toast.success("6-digit verification code sent via SMS.");
+        toast.success(
+          res.channel === "whatsapp"
+            ? "6-digit verification code sent via WhatsApp."
+            : "6-digit verification code sent via SMS.",
+        );
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Could not send verification code.";

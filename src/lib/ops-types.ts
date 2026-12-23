@@ -573,6 +573,12 @@ export type AdminDashboardData = {
   finances: AdminFinanceSummary;
   notifyConfigured: boolean;
   notifyEndpoint: string;
+  whatsappConfigured?: boolean;
+  whatsappEndpoint?: string;
+  whatsappWebhookConfigured?: boolean;
+  whatsappWebhookUrl?: string;
+  whatsappSessionStatus?: string;
+  whatsappSessionUpdatedAt?: string;
   webPush?: {
     configured: boolean;
     publicKeyPreview: string;
@@ -589,7 +595,7 @@ export type AdminDashboardData = {
     orderId: string | null;
     orderNumber: string | null;
     eventType: string;
-    channel: "sms" | "web_push" | "email";
+    channel: "sms" | "whatsapp" | "web_push" | "email";
     recipientMasked: string;
     status: "sent" | "failed" | "preview";
     providerMessage: string;

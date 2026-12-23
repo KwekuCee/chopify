@@ -46,6 +46,7 @@ import {
   recordNotificationDeliveryLog,
   type NotificationEventType,
 } from "./notifications-log.server";
+import { getWasenderStatus, sendWasenderWhatsappMessage } from "./whatsapp.server";
 import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
@@ -3734,7 +3735,7 @@ async function notifyCustomerOrderStatus(
       orderId: order.id,
       orderNumber: order.orderNumber,
       eventType: smsEventMap[status],
-      channel: "sms",
+      channel: res.deliveryChannel === "whatsapp" ? "whatsapp" : "sms",
       recipient: targetPhone,
       status: res.channel === "notify" ? "sent" : "preview",
       providerMessage: res.providerMessage,
@@ -5135,6 +5136,7 @@ export async function getAdminDashboardData(
     syncCourierStateFromSupabase(db, accounts),
   ]).then(([tickets, deletions]) => [tickets, deletions] as const);
   const notifyStatus = getNotifyConfigStatus();
+  const waStatus = getWasenderStatus();
   const mergedVendors = getMergedVendors(db, accounts);
   const vendorNameById = new Map(mergedVendors.map((v) => [v.id, v.name]));
   const enrichedPayouts: VendorPayoutRecord[] = db.vendorPayouts.map((p) => ({
@@ -5171,6 +5173,16 @@ export async function getAdminDashboardData(
     finances: computeAdminFinances(db),
     notifyConfigured: notifyStatus.configured,
     notifyEndpoint: notifyStatus.endpoint,
+    whatsappConfigured: waStatus.configured,
+    whatsappEndpoint: waStatus.endpoint,
+    whatsappWebhookConfigured: waStatus.webhookConfigured,
+    whatsappWebhookUrl: `${resolvePublicAppUrl()}/api/wasender/webhook`,
+    ...(waStatus.sessionState?.status
+      ? { whatsappSessionStatus: waStatus.sessionState.status }
+      : {}),
+    ...(waStatus.sessionState?.updatedAt
+      ? { whatsappSessionUpdatedAt: waStatus.sessionState.updatedAt }
+      : {}),
     webPush: await getWebPushDiagnostics(),
     notificationLogs: await listNotificationDeliveryLogs(40),
   };
@@ -5532,6 +5544,86 @@ export async function testMnotifySms(
   );
   writeOpsDb(db);
   return alert;
+}
+
+export async function testWasenderWhatsapp(
+  token: string | null | undefined,
+  input: { phone: string; message?: string },
+): Promise<{
+  channel: "whatsapp" | "preview";
+  recipientMasked: string;
+  messageId?: string;
+  providerMessage: string;
+}> {
+  requireAdmin(token);
+  const normalizedPhone = normalizeGhanaPhone(input.phone);
+  if (!normalizedPhone || normalizedPhone.length < 13) {
+    throw new Error("Enter a valid 9-digit Ghana phone number to test WasenderAPI WhatsApp.");
+  }
+  const recipientMasked =
+    normalizedPhone.length >= 8
+      ? `${normalizedPhone.slice(0, 6)}•••${normalizedPhone.slice(-3)}`
+      : normalizedPhone;
+
+  const text =
+    input.message?.trim() ||
+    `Chopify WasenderAPI WhatsApp live test OK (${formatGmtNow()}). OTPs and order updates are ready.`;
+
+  const waStatus = getWasenderStatus();
+  if (!waStatus.configured) {
+    void recordNotificationDeliveryLog({
+      eventType: "admin_test",
+      channel: "whatsapp",
+      recipient: normalizedPhone,
+      status: "preview",
+      providerMessage: "Preview mode (set WASSENDER_API_KEY in Environment Secrets)",
+    });
+    return {
+      channel: "preview",
+      recipientMasked,
+      providerMessage: "Preview mode (set WASSENDER_API_KEY in Environment Secrets)",
+    };
+  }
+
+  const res = await sendWasenderWhatsappMessage({
+    to: normalizedPhone,
+    text,
+    forceAttempt: true,
+  });
+
+  const db = readOpsDb();
+  if (res.ok) {
+    const providerMessage = res.messageId
+      ? `Sent live via WasenderAPI · Message ID: ${res.messageId}`
+      : "Sent live via WasenderAPI WhatsApp.";
+    void recordNotificationDeliveryLog({
+      eventType: "admin_test",
+      channel: "whatsapp",
+      recipient: normalizedPhone,
+      status: "sent",
+      providerMessage,
+    });
+    appendAudit(db, "Admin", "WA-TEST", "WasenderAPI test WhatsApp sent", providerMessage);
+    writeOpsDb(db);
+    return {
+      channel: "whatsapp",
+      recipientMasked,
+      ...(res.messageId ? { messageId: res.messageId } : {}),
+      providerMessage,
+    };
+  }
+
+  const providerMessage = (res.error || "WasenderAPI delivery failed.").slice(0, 180);
+  void recordNotificationDeliveryLog({
+    eventType: "admin_test",
+    channel: "whatsapp",
+    recipient: normalizedPhone,
+    status: "failed",
+    providerMessage,
+  });
+  appendAudit(db, "Admin", "WA-TEST", "WasenderAPI test WhatsApp failed", providerMessage);
+  writeOpsDb(db);
+  throw new Error(providerMessage);
 }
 
 export async function getMyWebPushStatus(token: string | null | undefined, endpoint?: string) {

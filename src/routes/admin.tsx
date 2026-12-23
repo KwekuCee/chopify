@@ -41,6 +41,7 @@ import {
   UserX,
   Mail,
   Star,
+  MessageCircle,
 } from "lucide-react";
 import { catalogOptions, EMPTY_CATALOG, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
@@ -92,6 +93,7 @@ import {
   resolveAdminVendorPayoutFn,
   reviewAccountDeletionFn,
   testMnotifySmsFn,
+  testWasenderWhatsappFn,
   testWebPushFn,
   updateAdminOrderFn,
   updateAdminSettingsFn,
@@ -471,6 +473,17 @@ function AdminDashboard() {
   const [lastTestResult, setLastTestResult] = useState<SmsDispatchAlert | null>(null);
   const [checkingSender, setCheckingSender] = useState(false);
 
+  // WasenderAPI WhatsApp live test state
+  const [testWhatsappPhone, setTestWhatsappPhone] = useState("");
+  const [testWhatsappMessage, setTestWhatsappMessage] = useState("");
+  const [testingWhatsapp, setTestingWhatsapp] = useState(false);
+  const [lastWhatsappTestResult, setLastWhatsappTestResult] = useState<{
+    channel: "whatsapp" | "preview";
+    recipientMasked: string;
+    messageId?: string;
+    providerMessage: string;
+  } | null>(null);
+
   // Web Push notifications test state
   const [pushTestAudience, setPushTestAudience] = useState<
     "self" | "all" | "customer" | "vendor" | "courier" | "admin"
@@ -670,6 +683,12 @@ function AdminDashboard() {
     finances,
     notifyConfigured,
     notifyEndpoint,
+    whatsappConfigured = false,
+    whatsappEndpoint = "https://www.wasenderapi.com/api/send-message",
+    whatsappWebhookConfigured = false,
+    whatsappWebhookUrl = "https://chopify.shop/api/wasender/webhook",
+    whatsappSessionStatus,
+    whatsappSessionUpdatedAt,
     webPush,
     notificationLogs = [],
   } = adminData;
@@ -3748,7 +3767,7 @@ function AdminDashboard() {
             {notificationLogs.length > 0 && (
               <div className="mt-4 rounded-xl border border-border bg-background overflow-hidden">
                 <div className="border-b border-border px-3 py-2 text-xs font-semibold">
-                  Recent delivery log (SMS, Web Push &amp; Email)
+                  Recent delivery log (WhatsApp, SMS, Web Push &amp; Email)
                 </div>
                 <div className="max-h-60 overflow-y-auto overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -3765,7 +3784,11 @@ function AdminDashboard() {
                       {notificationLogs.slice(0, 20).map((entry) => (
                         <tr key={entry.id}>
                           <td className="px-3 py-1.5 font-medium uppercase">
-                            {entry.channel === "web_push" ? "Push" : entry.channel}
+                            {entry.channel === "web_push"
+                              ? "Push"
+                              : entry.channel === "whatsapp"
+                                ? "WhatsApp"
+                                : entry.channel}
                           </td>
                           <td className="px-3 py-1.5">
                             {entry.eventType.replace(/_/g, " ")}
@@ -3795,6 +3818,128 @@ function AdminDashboard() {
                 </div>
               </div>
             )}
+          </section>
+
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <MessageCircle size={18} className="inline mr-2 text-emerald-600" />
+                WasenderAPI WhatsApp diagnostics &amp; live test
+              </h2>
+              <span className="subtle-tag">
+                {whatsappConfigured ? "API KEY ACTIVE" : "WAITING FOR SECRET KEY"}
+              </span>
+            </div>
+            <div className="checkout-info my-3">
+              <ShieldCheck size={18} />
+              <span>
+                Endpoint: <code>{whatsappEndpoint}</code> · Status:{" "}
+                <strong>
+                  {whatsappConfigured
+                    ? "WASSENDER_API_KEY detected — OTPs and small order updates (1–5 recipients) try WhatsApp first with automatic mNotify SMS backup"
+                    : "Preview mode (add WASSENDER_API_KEY in Environment Secrets to send live WhatsApp OTPs & order updates)"}
+                </strong>
+              </span>
+            </div>
+            <div className="rounded-xl border border-border bg-background p-3 my-3 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-semibold">Webhook URL (paste into WasenderAPI)</div>
+                  <div className="break-all font-mono text-muted-foreground">
+                    {whatsappWebhookUrl}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="outline-button shrink-0"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(whatsappWebhookUrl);
+                      toast.success("Webhook URL copied.");
+                    } catch {
+                      toast.error("Could not copy webhook URL.");
+                    }
+                  }}
+                >
+                  <Copy size={13} /> Copy URL
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border">
+                <span className="subtle-tag">
+                  {whatsappWebhookConfigured
+                    ? "WEBHOOK SECRET ACTIVE"
+                    : "SET WASSENDER_WEBHOOK_SECRET"}
+                </span>
+                <span className="subtle-tag">
+                  SESSION:{" "}
+                  {(whatsappSessionStatus || "awaiting webhook").replace(/_/g, " ").toUpperCase()}
+                </span>
+                {whatsappSessionUpdatedAt && (
+                  <span className="text-muted-foreground">
+                    Updated {new Date(whatsappSessionUpdatedAt).toLocaleString()}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="ops-form">
+              <input
+                placeholder="Your Ghana WhatsApp phone (e.g. 0241234567)"
+                value={testWhatsappPhone}
+                onChange={(e) => setTestWhatsappPhone(e.target.value)}
+              />
+              <input
+                placeholder="Optional custom WhatsApp test message..."
+                value={testWhatsappMessage}
+                onChange={(e) => setTestWhatsappMessage(e.target.value)}
+              />
+              <button
+                type="button"
+                className="primary-button shrink-0"
+                disabled={testingWhatsapp}
+                onClick={async () => {
+                  setTestingWhatsapp(true);
+                  try {
+                    const res = await testWasenderWhatsappFn({
+                      data: {
+                        phone: testWhatsappPhone,
+                        ...(testWhatsappMessage.trim()
+                          ? { message: testWhatsappMessage.trim() }
+                          : {}),
+                      },
+                    });
+                    setLastWhatsappTestResult(res);
+                    await refreshAll();
+                    toast.success(
+                      res.channel === "whatsapp"
+                        ? `Live WhatsApp message sent! ${res.providerMessage}`
+                        : res.providerMessage,
+                    );
+                  } catch (err) {
+                    toast.error(
+                      err instanceof Error ? err.message : "Test WhatsApp message failed.",
+                    );
+                  } finally {
+                    setTestingWhatsapp(false);
+                  }
+                }}
+              >
+                <Send size={14} /> {testingWhatsapp ? "Sending WhatsApp..." : "Send test WhatsApp"}
+              </button>
+            </div>
+            {lastWhatsappTestResult && (
+              <div className="rounded-lg border border-border bg-background p-3 mt-3 text-xs">
+                <strong>Last WhatsApp test:</strong>{" "}
+                {lastWhatsappTestResult.channel === "whatsapp"
+                  ? "Sent live via WasenderAPI"
+                  : "Preview log"}{" "}
+                · {lastWhatsappTestResult.recipientMasked} ·{" "}
+                {lastWhatsappTestResult.providerMessage}
+              </div>
+            )}
+            <p className="small muted mt-3">
+              Keep <strong>mNotify BMS SMS</strong> active below as your automatic fallback in case
+              your linked WhatsApp session temporarily disconnects or hits rate limits.
+            </p>
           </section>
 
           <section className="checkout-section">
