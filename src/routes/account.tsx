@@ -24,7 +24,10 @@ import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { BlueGateBookingSection } from "@/components/chopgate/blue-gate-booking";
-import { SavedOfficesAndReferralsSection } from "@/components/chopgate/saved-offices-and-referrals";
+import {
+  ReferralsSection,
+  SavedOfficesSection,
+} from "@/components/chopgate/saved-offices-and-referrals";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
@@ -270,17 +273,6 @@ function Account() {
         </div>
       </DashboardHero>
 
-      {isSignedIn && account && (
-        <>
-          <SavedOfficesAndReferralsSection accountId={account.id} />
-          <BlueGateBookingSection
-            accountId={account.id}
-            defaultPhone={account.phone}
-            defaultDestination={account.customerPreferences?.savedOfficeAddress ?? ""}
-          />
-        </>
-      )}
-
       <div className="account-card account-profile-card">
         <span className="account-icon overflow-hidden">
           {profilePhotoUrl ? (
@@ -521,6 +513,17 @@ function Account() {
         </section>
       )}
 
+      {isSignedIn && account && (
+        <>
+          <SavedOfficesSection accountId={account.id} />
+          <BlueGateBookingSection
+            accountId={account.id}
+            defaultPhone={account.phone}
+            defaultDestination={account.customerPreferences?.savedOfficeAddress ?? ""}
+          />
+        </>
+      )}
+
       <section className="checkout-section account-partner-panel">
         <div className="section-heading">
           <h2>Partner workspaces</h2>
@@ -541,6 +544,8 @@ function Account() {
           </Link>
         </div>
       </section>
+
+      {isSignedIn && account && <ReferralsSection accountId={account.id} />}
 
       <div className="account-quick-grid">
         <Link

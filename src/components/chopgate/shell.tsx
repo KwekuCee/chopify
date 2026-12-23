@@ -570,6 +570,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       const nextMode: "simple" | "full" =
                         vendorDashboardMode === "simple" ? "full" : "simple";
                       const key = ["vendor-portal-data", account.id] as const;
+                      await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
                       const prev = queryClient.getQueryData<typeof vendorNavData>(key);
                       if (prev) {
                         queryClient.setQueryData(key, { ...prev, dashboardMode: nextMode });
@@ -877,6 +878,44 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
               {(isSignedInCourier || isSignedInVendor) && (
                 <>
+                  {isSignedInVendor && account && (
+                    <button
+                      type="button"
+                      className="outline-button md:hidden min-h-[36px] px-2.5 text-xs shrink-0"
+                      aria-label={
+                        vendorDashboardMode === "simple"
+                          ? "Switch to Full Dashboard"
+                          : "Switch to Simple View"
+                      }
+                      onClick={async () => {
+                        const nextMode: "simple" | "full" =
+                          vendorDashboardMode === "simple" ? "full" : "simple";
+                        const key = ["vendor-portal-data", account.id] as const;
+                        await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
+                        const prev = queryClient.getQueryData<typeof vendorNavData>(key);
+                        if (prev) {
+                          queryClient.setQueryData(key, { ...prev, dashboardMode: nextMode });
+                        }
+                        try {
+                          await setVendorDashboardModeFn({ data: { mode: nextMode } });
+                          await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                          toast.success(
+                            nextMode === "simple"
+                              ? "Switched to Simple View."
+                              : "Switched to Full Dashboard.",
+                          );
+                        } catch (err) {
+                          if (prev) queryClient.setQueryData(key, prev);
+                          toast.error(
+                            err instanceof Error ? err.message : "Could not switch dashboard view.",
+                          );
+                        }
+                      }}
+                    >
+                      <LayoutDashboard size={14} />
+                      <span>{vendorDashboardMode === "simple" ? "Full View" : "Simple View"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="topbar-icon-button"

@@ -1,3 +1,4 @@
+import type { Database } from "@/integrations/supabase/types";
 import type { PromoCodeRecord, SavedDeliverySpot } from "./growth";
 
 export type { PromoCodeRecord, SavedDeliverySpot };
@@ -174,6 +175,7 @@ export type ConnectedOrder = {
   assignedCourierName: string | null;
   assignedCourierPhone: string | null;
   assignedCourierPhotoUrl?: string | null;
+  assignedCourierVerified?: boolean;
   assignedCourierRating?: number | null;
   assignedCourierRatingCount?: number;
   failedHandoverAttempts: number;
@@ -485,6 +487,7 @@ export type AdminFinanceSummary = {
   momoVolumePesewas: number;
   cashVolumePesewas: number;
   netVendorPayablePesewas: number;
+  promoAndReferralSubsidyPesewas?: number;
   adjustmentsTotalPesewas: number;
 };
 
@@ -644,6 +647,7 @@ export type VendorPortalData = {
   ratingAverage?: number | null;
   ratingCount?: number;
   recentReviews?: PublicVendorReview[];
+  myMenuItems?: Database["public"]["Tables"]["menu_items"]["Row"][];
   orders: ConnectedOrder[];
 };
 

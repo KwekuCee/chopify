@@ -67,11 +67,15 @@ import {
   deductBondServiceCharge,
   isCourierBondEligible,
   isCourierEligibleForDispatchAlert,
+  isCourierFullyVerified,
   isOrderCommissionDeductedAtSource,
   isSafeDeliveryProofUrl,
   isSafePaymentScreenshotUrl,
   isTimeInBreakWindow,
+  isVendorApprovedForCatalog,
+  mapNetworkToKorapayStkNetwork,
   MIN_VENDOR_PAYOUT_PESEWAS,
+  normalizeGhanaMomoInternationalNumber,
   normalizeMomoNetwork,
   normalizeVendorPayoutMode,
   outsideBreakDeliveryFeePesewas,
@@ -89,6 +93,8 @@ import {
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
 import {
+  applyKorapayWebhook,
+  chargeKorapayMobileMoneyStk,
   createKorapayCheckout,
   disburseKorapayMobileMoney,
   getCourierBondLedger,
@@ -103,6 +109,7 @@ import {
   setVendorSettlementStatus,
   settleCourierDeliveryCharge,
   upsertVendorCommissionStatement,
+  verifyKorapayTransaction,
 } from "./korapay.server";
 import {
   buildVendorSpotlightCopy,
@@ -228,6 +235,8 @@ type OpsDatabase = {
   savedDeliverySpots: Record<string, SavedDeliverySpot[]>;
   referralCreditsPesewas: Record<string, number>;
   redeemedReferrals: Record<string, string>;
+  deletedVendorIds: string[];
+  deletedMenuItemIds: string[];
 };
 
 const DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -334,6 +343,8 @@ function defaultOpsDatabase(): OpsDatabase {
     savedDeliverySpots: {},
     referralCreditsPesewas: {},
     redeemedReferrals: {},
+    deletedVendorIds: [],
+    deletedMenuItemIds: [],
   };
 }
 
@@ -425,6 +436,10 @@ function readOpsDb(): OpsDatabase {
           parsed.redeemedReferrals && typeof parsed.redeemedReferrals === "object"
             ? parsed.redeemedReferrals
             : {},
+        deletedVendorIds: Array.isArray(parsed.deletedVendorIds) ? parsed.deletedVendorIds : [],
+        deletedMenuItemIds: Array.isArray(parsed.deletedMenuItemIds)
+          ? parsed.deletedMenuItemIds
+          : [],
       };
       return memoryOpsDb;
     }
@@ -541,6 +556,8 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
     if (parsed.redeemedReferrals && typeof parsed.redeemedReferrals === "object") {
       db.redeemedReferrals = parsed.redeemedReferrals;
     }
+    if (Array.isArray(parsed.deletedVendorIds)) db.deletedVendorIds = parsed.deletedVendorIds;
+    if (Array.isArray(parsed.deletedMenuItemIds)) db.deletedMenuItemIds = parsed.deletedMenuItemIds;
   } catch {
     // Non-fatal hydration fallback
   }
@@ -1428,6 +1445,9 @@ function canReceiveCourierOrderAlert(
   order: ConnectedOrder,
 ): boolean {
   const sec = getCourierSecurityRecord(db, courier.id, courier);
+  if (!isCourierFullyVerified({ status: courier.status, livenessStatus: sec.livenessStatus })) {
+    return false;
+  }
   return isCourierEligibleForDispatchAlert({
     status: courier.status,
     phone: courier.phone,
@@ -1516,9 +1536,14 @@ function getMergedCouriers(
 }
 
 function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): RegisteredVendorSummary[] {
+  const deletedSet = new Set(db.deletedVendorIds);
   return accounts
     .filter(
-      (a) => a.role === "vendor" && !a.phone.startsWith("DEL_") && a.fullName !== "Deleted Account",
+      (a) =>
+        a.role === "vendor" &&
+        !a.phone.startsWith("DEL_") &&
+        a.fullName !== "Deleted Account" &&
+        !deletedSet.has(a.id),
     )
     .map<RegisteredVendorSummary>((a) => {
       const ratingStats = aggregateVendorRating(db.vendorRatings, a.id);
@@ -1626,6 +1651,10 @@ function computeAdminFinances(db: OpsDatabase): AdminFinanceSummary {
     0,
     activeOrders.reduce((sum, o) => sum + o.foodTotalPesewas, 0) - totalCommissionPesewas,
   );
+  const promoAndReferralSubsidyPesewas = activeOrders.reduce(
+    (sum, o) => sum + (o.discountPesewas ?? 0) + (o.referralCreditUsedPesewas ?? 0),
+    0,
+  );
   const adjustmentsTotalPesewas = db.financialAdjustments.reduce(
     (sum, adj) =>
       sum +
@@ -1648,6 +1677,7 @@ function computeAdminFinances(db: OpsDatabase): AdminFinanceSummary {
     momoVolumePesewas,
     cashVolumePesewas,
     netVendorPayablePesewas,
+    promoAndReferralSubsidyPesewas,
     adjustmentsTotalPesewas,
   };
 }
@@ -1886,6 +1916,9 @@ export async function placeConnectedOrderAndNotify(
 
   const vendorMatch = getMergedVendors(db, registeredAccounts).find((v) => v.id === input.vendorId);
   if (vendorMatch && vendorMatch.status !== "active") {
+    if (vendorMatch.status === "pending") {
+      throw new Error(`${vendorMatch.name} is awaiting Admin approval before accepting orders.`);
+    }
     throw new Error(`${vendorMatch.name} is currently paused for this lunch slot.`);
   }
   const vendorName = vendorMatch?.name ?? input.vendorId;
@@ -2205,7 +2238,10 @@ function attachCourierPhotos(
   ratings: CourierRatingRecord[] = [],
   vendorRatings: VendorRatingRecord[] = [],
   dishRatings: DishRatingRecord[] = [],
+  db?: OpsDatabase,
 ): ConnectedOrder[] {
+  const activeDb = db ?? readOpsDb();
+  const mergedCouriersById = new Map(getMergedCouriers(activeDb, accounts).map((c) => [c.id, c]));
   const ratingByOrder = new Map(ratings.map((r) => [r.orderId, r]));
   const vendorRatingByOrder = new Map(vendorRatings.map((r) => [r.orderId, r]));
   const dishRatingsByOrder = new Map<string, Record<string, number>>();
@@ -2219,6 +2255,16 @@ function attachCourierPhotos(
       getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
       sanitizeCourierPhotoUrl(order.assignedCourierPhotoUrl) ??
       null;
+    const assignedCourier = order.assignedCourierId
+      ? mergedCouriersById.get(order.assignedCourierId)
+      : undefined;
+    const assignedCourierVerified = Boolean(
+      assignedCourier &&
+      isCourierFullyVerified({
+        status: assignedCourier.status,
+        livenessStatus: assignedCourier.livenessStatus,
+      }),
+    );
     const stats = aggregateCourierRating(ratings, order.assignedCourierId);
     const orderCourierRating = ratingByOrder.get(order.id);
     const courierRating = order.courierRating ?? orderCourierRating?.rating ?? null;
@@ -2235,6 +2281,7 @@ function attachCourierPhotos(
     return {
       ...order,
       assignedCourierPhotoUrl: resolved,
+      assignedCourierVerified,
       assignedCourierRating: stats.average,
       assignedCourierRatingCount: stats.count,
       courierRating,
@@ -2895,15 +2942,73 @@ function assertCourierApproved(
   }
   const match = getMergedCouriers(db, accounts).find((c) => c.id === caller.account?.id);
   const status = match?.status ?? "pending";
-  if (status === "pending") {
-    throw new Error(
-      "Your courier account is pending in-person Admin verification. Runs and SMS alerts unlock after approval.",
-    );
-  }
+  const sec = getCourierSecurityRecord(db, caller.account.id, match);
   if (status === "suspended") {
     throw new Error("Your courier account is suspended. Contact the operations coordinator.");
   }
+  if (!isCourierFullyVerified({ status, livenessStatus: sec.livenessStatus })) {
+    throw new Error(
+      "Your courier account is awaiting Ghana Card verification and Admin approval. Runs and SMS alerts unlock after verification.",
+    );
+  }
   return status;
+}
+
+export async function ensureNewVendorPendingAndNotify(account: AccountProfile): Promise<{
+  pending: boolean;
+}> {
+  if (account.role !== "vendor") return { pending: false };
+  const db = readOpsDb();
+  const currentStatus = db.partnerStatuses[account.id];
+  if (currentStatus === "active" || currentStatus === "paused") {
+    return { pending: false };
+  }
+  const alreadyNotified = currentStatus === "pending";
+  db.partnerStatuses[account.id] = "pending";
+  if (!db.vendorRatesBps[account.id]) {
+    db.vendorRatesBps[account.id] = 1000;
+  }
+  const shopName =
+    account.vendorProfile?.shopName?.trim() || account.fullName || "New Partner Kitchen";
+  const shopAddress = account.vendorProfile?.shopAddress?.trim() || "Location pending";
+  const phoneDisplay = account.phone || "No phone";
+  if (!alreadyNotified) {
+    appendAudit(
+      db,
+      account.fullName || shopName,
+      account.id,
+      "New vendor awaiting admin approval",
+      `${shopName} (${phoneDisplay}) registered at ${shopAddress}. Needs admin approval before appearing to customers.`,
+    );
+  }
+  writeOpsDb(db);
+
+  if (!alreadyNotified) {
+    const adminUrl = `${resolvePublicAppUrl()}/admin`;
+    const msg = `Chopify: New vendor "${shopName}" (${phoneDisplay}) completed setup and is waiting for your approval in Admin -> Approvals before appearing in the customer menu.`;
+    if (db.settings.adminNotificationPhone) {
+      await sendNotifySmsBatch({
+        recipients: [db.settings.adminNotificationPhone],
+        message: msg,
+        senderId: db.settings.notifySenderId,
+      }).catch(() => undefined);
+    }
+    if (db.settings.adminNotificationEmail) {
+      await sendTransactionalEmail({
+        to: db.settings.adminNotificationEmail,
+        subject: `Chopify: Approve new vendor "${shopName}"`,
+        html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("New Vendor Awaiting Approval", true)}</div><div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;"><p><strong>${escapeTicketHtml(shopName)}</strong> (${escapeTicketHtml(account.fullName || "Owner")}) just registered as a vendor on Chopify.</p><p><strong>Phone:</strong> ${escapeTicketHtml(phoneDisplay)}<br/><strong>Location:</strong> ${escapeTicketHtml(shopAddress)}</p><p>This kitchen is <strong>hidden from customers</strong> until you inspect and approve it in Admin.</p><p><a href="${escapeTicketHtml(adminUrl)}" style="display:inline-block;background:#9e2a2b;color:#ffffff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:8px;">Review in Admin Portal</a></p></div></div>`,
+        text: `${msg} Review: ${adminUrl}`,
+      }).catch(() => undefined);
+    }
+    void sendWebPushToRole("admin", {
+      title: `New vendor pending · ${shopName}`,
+      body: "Review & approve in Admin before customers can browse their menu.",
+      url: "/admin",
+      tag: `pending-vendor-${account.id}`,
+    });
+  }
+  return { pending: true };
 }
 
 export async function notifyAdminOfPendingCourier(account: AccountProfile): Promise<{
@@ -3207,8 +3312,14 @@ export async function getCourierPortalData(
   };
   const bondSatisfied =
     claims.role === "admin" || (courierSecurity ? hasValidCourierBond(db, courierSecurity) : false);
+  const courierFullyVerified =
+    claims.role === "admin" ||
+    isCourierFullyVerified({
+      status: courierStatus,
+      livenessStatus: courierSecurity?.livenessStatus,
+    });
 
-  if (courierStatus !== "active" || !bondSatisfied) {
+  if (!courierFullyVerified || !bondSatisfied) {
     return {
       authenticated: true,
       courierStatus,
@@ -3222,6 +3333,7 @@ export async function getCourierPortalData(
       vendors,
       orders: [],
       smsAlerts: [],
+      blueGatePickups: [],
     };
   }
 
@@ -4309,6 +4421,36 @@ export async function getVendorPortalData(
     myVendorAccount?.vendorProfile?.dashboardMode ??
     resolveVendorDashboardMode(techExperienceScore);
 
+  let myMenuItems: MenuItemRow[] | undefined;
+  if (claims?.role === "vendor") {
+    const deletedItemsSet = new Set(db.deletedMenuItemIds);
+    const vendorItemMap = new Map<string, MenuItemRow>();
+    try {
+      const reader = getSupabaseAdminClient() ?? publicSupabase;
+      const { data } = await reader
+        .from("menu_items")
+        .select("*")
+        .eq("vendor_id", claims.sub)
+        .order("id")
+        .limit(200);
+      for (const row of data ?? []) {
+        if (deletedItemsSet.has(row.id)) continue;
+        const ov = db.menuItemOverrides[row.id];
+        vendorItemMap.set(row.id, ov ? { ...row, ...ov } : row);
+      }
+    } catch {
+      // Fall back to local custom items
+    }
+    for (const custom of db.customMenuItems) {
+      if (custom.vendor_id !== claims.sub || deletedItemsSet.has(custom.id)) continue;
+      if (!vendorItemMap.has(custom.id)) {
+        const ov = db.menuItemOverrides[custom.id];
+        vendorItemMap.set(custom.id, ov ? { ...custom, ...ov } : custom);
+      }
+    }
+    myMenuItems = Array.from(vendorItemMap.values());
+  }
+
   return {
     authenticated: isVendorOrAdmin,
     settings: db.settings,
@@ -4322,6 +4464,7 @@ export async function getVendorPortalData(
           techExperienceScore,
           dashboardMode,
           techSurveyCompletedAt,
+          ...(myMenuItems ? { myMenuItems } : {}),
         }
       : {}),
     ...(walletSummary ? { walletSummary } : {}),
@@ -4528,8 +4671,20 @@ export async function toggleVendorOwnOpenStatus(
     throw new Error("Sign in as a Vendor to change kitchen availability.");
   }
   const db = readOpsDb();
+  if (caller.role !== "admin" && db.partnerStatuses[input.vendorId] === "pending" && input.active) {
+    throw new Error("Your kitchen is awaiting Admin verification before it can open to customers.");
+  }
   const nextStatus = input.active ? "active" : "paused";
   db.partnerStatuses[input.vendorId] = nextStatus;
+  if (hasSupabaseAdminConfig()) {
+    const supabase = getSupabaseAdminClient();
+    if (supabase) {
+      await supabase
+        .from("vendors")
+        .update({ is_open: nextStatus === "active" })
+        .eq("id", input.vendorId);
+    }
+  }
   appendAudit(
     db,
     caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Vendor",
@@ -5462,6 +5617,47 @@ export async function updatePartnerManagement(
     }
   }
 
+  if (input.partnerKind === "vendor") {
+    if (input.status && hasSupabaseAdminConfig()) {
+      const supabase = getSupabaseAdminClient();
+      if (supabase) {
+        await supabase
+          .from("vendors")
+          .update({ is_open: input.status === "active" })
+          .eq("id", input.partnerId);
+      }
+    }
+    if (input.status === "active" && previousStatus !== "active") {
+      const vendorAccounts = await listRegisteredAccountsInternal();
+      const vendorAcc = vendorAccounts.find((a) => a.id === input.partnerId && a.role === "vendor");
+      const shopName =
+        vendorAcc?.vendorProfile?.shopName || vendorAcc?.fullName || "Partner Kitchen";
+      if (vendorAcc?.phone) {
+        await sendNotifySmsBatch({
+          recipients: [vendorAcc.phone],
+          message: `Chopify: Congratulations ${shopName}! Your kitchen is now approved and live on Chopify for lunch orders.`,
+          senderId: db.settings.notifySenderId,
+        }).catch(() => undefined);
+      }
+      if (vendorAcc?.email) {
+        await sendTransactionalEmail({
+          to: vendorAcc.email,
+          subject: `${shopName} Approved & Live on Chopify`,
+          html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("Kitchen Approved & Live", true)}</div><div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;"><p>Hello ${escapeTicketHtml(vendorAcc.fullName || shopName)},</p><p>Your kitchen <strong>${escapeTicketHtml(shopName)}</strong> has been verified by Chopify Admin and is now live to customers.</p></div></div>`,
+          text: `Hello ${vendorAcc.fullName || shopName}, your kitchen ${shopName} is now approved and live on Chopify.`,
+        }).catch(() => undefined);
+      }
+      if (vendorAcc?.id) {
+        void sendWebPushToAccount(vendorAcc.id, {
+          title: `${shopName} is now live!`,
+          body: "Your kitchen has been approved by Admin and is visible to customers.",
+          url: "/vendor",
+          tag: `vendor-approved-${vendorAcc.id}`,
+        });
+      }
+    }
+  }
+
   if (input.partnerKind === "courier" && input.status) {
     if (input.status === "active") {
       const sec = getCourierSecurityRecord(db, input.partnerId);
@@ -5738,7 +5934,7 @@ function buildVendorRowFromAccount(account: AccountProfile, status?: string): Ve
     hygiene_cert_number: vp?.hygieneCertNumber?.trim() || "",
     hygiene_cert_expiry: vp?.hygieneCertExpiry?.trim() || null,
     is_demo: false,
-    is_open: status ? status === "active" : true,
+    is_open: status === "active",
     billing_status: "active",
     rating: 5.0,
     review_count: 0,
@@ -5790,29 +5986,49 @@ export async function getSyncedCatalog(): Promise<{
     console.warn("[Chopify] Catalog DB read failed:", error);
   }
 
+  const deletedVendorSet = new Set(db.deletedVendorIds);
+  const deletedItemSet = new Set(db.deletedMenuItemIds);
   const vendorMap = new Map<string, VendorRow>();
   const vendorSchedules: Record<string, VendorMenuMode> = {};
   for (const v of baseVendors) {
     const partnerStatus = db.partnerStatuses[v.id];
+    const effectiveStatus = partnerStatus ?? (v.is_open ? "active" : "pending");
+    if (
+      !isVendorApprovedForCatalog({
+        status: effectiveStatus,
+        deleted: deletedVendorSet.has(v.id),
+      })
+    ) {
+      continue;
+    }
     const modeOverride = db.vendorMenuModes[v.id];
     const resolvedMode: VendorMenuMode =
       modeOverride ?? (v.menu_mode === "weekly" ? "weekly" : "daily");
     vendorSchedules[v.id] = resolvedMode;
-    vendorMap.set(
-      v.id,
-      partnerStatus
-        ? { ...v, menu_mode: resolvedMode, is_open: partnerStatus === "active" }
-        : { ...v, menu_mode: resolvedMode },
-    );
+    vendorMap.set(v.id, {
+      ...v,
+      menu_mode: resolvedMode,
+      is_open: effectiveStatus === "active",
+    });
   }
   for (const acc of accounts) {
     if (acc.role !== "vendor") continue;
+    if (acc.phone.startsWith("DEL_") || acc.fullName === "Deleted Account") continue;
+    const partnerStatus =
+      db.partnerStatuses[acc.id] ?? (acc.profileCompleted ? "active" : "pending");
+    if (
+      !isVendorApprovedForCatalog({
+        status: partnerStatus,
+        deleted: deletedVendorSet.has(acc.id),
+      })
+    ) {
+      continue;
+    }
     const modeOverride = db.vendorMenuModes[acc.id];
     const resolvedMode: VendorMenuMode =
       modeOverride ?? (acc.vendorProfile?.menuMode === "weekly" ? "weekly" : "daily");
     vendorSchedules[acc.id] = resolvedMode;
     if (!vendorMap.has(acc.id)) {
-      const partnerStatus = db.partnerStatuses[acc.id];
       const built = buildVendorRowFromAccount(acc, partnerStatus);
       vendorMap.set(acc.id, { ...built, menu_mode: resolvedMode });
     }
@@ -5821,6 +6037,7 @@ export async function getSyncedCatalog(): Promise<{
   const itemMap = new Map<string, MenuItemRow>();
   const itemDays: Record<string, WeekdayKey[]> = {};
   for (const item of baseItems) {
+    if (deletedItemSet.has(item.id) || !vendorMap.has(item.vendor_id)) continue;
     const ov = db.menuItemOverrides[item.id];
     itemMap.set(item.id, ov ? { ...item, ...ov } : item);
     const dbRowDays = normalizeWeekdayList(
@@ -5832,6 +6049,7 @@ export async function getSyncedCatalog(): Promise<{
     }
   }
   for (const customItem of db.customMenuItems) {
+    if (deletedItemSet.has(customItem.id) || !vendorMap.has(customItem.vendor_id)) continue;
     if (!itemMap.has(customItem.id)) {
       const ov = db.menuItemOverrides[customItem.id];
       itemMap.set(customItem.id, ov ? { ...customItem, ...ov } : customItem);
@@ -6587,6 +6805,133 @@ export async function updateVendorMenuItem(
   }
   writeOpsDb(db);
   return { ok: true };
+}
+
+export async function deleteVendorMenuItem(
+  token: string | null | undefined,
+  itemId: string,
+): Promise<{ ok: true; deletedItemId: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "vendor" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Vendor to remove dishes from your menu.");
+  }
+  const cleanId = itemId.trim();
+  if (!cleanId) {
+    throw new Error("Menu item ID is required.");
+  }
+
+  const db = readOpsDb();
+  let targetVendorId: string | undefined;
+  let itemName = cleanId;
+
+  const supabaseAdmin = getSupabaseAdminClient();
+  if (supabaseAdmin) {
+    const { data: existing, error: fetchError } = await supabaseAdmin
+      .from("menu_items")
+      .select("id, vendor_id, name")
+      .eq("id", cleanId)
+      .maybeSingle();
+    if (fetchError) {
+      throw new Error(fetchError.message || "Could not locate dish.");
+    }
+    if (existing) {
+      targetVendorId = existing.vendor_id;
+      itemName = existing.name;
+      assertVendorCanManage(caller, existing.vendor_id);
+      const { error: deleteError } = await supabaseAdmin
+        .from("menu_items")
+        .delete()
+        .eq("id", cleanId);
+      if (deleteError) {
+        throw new Error(deleteError.message || "Could not remove dish from menu.");
+      }
+    }
+  }
+
+  const customIndex = db.customMenuItems.findIndex((i) => i.id === cleanId);
+  if (customIndex >= 0) {
+    const customItem = db.customMenuItems[customIndex]!;
+    assertVendorCanManage(caller, customItem.vendor_id);
+    targetVendorId = targetVendorId ?? customItem.vendor_id;
+    itemName = customItem.name;
+    db.customMenuItems.splice(customIndex, 1);
+  }
+
+  if (!targetVendorId) {
+    throw new Error("Menu dish not found.");
+  }
+
+  if (!db.deletedMenuItemIds.includes(cleanId)) {
+    db.deletedMenuItemIds.push(cleanId);
+  }
+  delete db.menuItemOverrides[cleanId];
+  delete db.menuItemDays[cleanId];
+
+  appendAudit(
+    db,
+    caller.account?.vendorProfile?.shopName || caller.account?.fullName || "Vendor",
+    targetVendorId,
+    "Menu dish deleted",
+    `Removed "${itemName}" (${cleanId}) from menu.`,
+  );
+  writeOpsDb(db);
+  return { ok: true, deletedItemId: cleanId };
+}
+
+export async function deleteVendorAdmin(
+  token: string | null | undefined,
+  vendorId: string,
+): Promise<{ ok: true; deletedVendorId: string }> {
+  requireAdmin(token);
+  const cleanId = vendorId.trim();
+  if (!cleanId) {
+    throw new Error("Vendor ID is required.");
+  }
+
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  const vendorAcc = accounts.find((a) => a.id === cleanId && a.role === "vendor");
+  const vendorName = vendorAcc?.vendorProfile?.shopName || vendorAcc?.fullName || cleanId;
+
+  if (!db.deletedVendorIds.includes(cleanId)) {
+    db.deletedVendorIds.push(cleanId);
+  }
+  db.partnerStatuses[cleanId] = "suspended";
+  db.customMenuItems = db.customMenuItems.filter((item) => {
+    if (item.vendor_id === cleanId) {
+      if (!db.deletedMenuItemIds.includes(item.id)) {
+        db.deletedMenuItemIds.push(item.id);
+      }
+      return false;
+    }
+    return true;
+  });
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    await supabase.from("menu_items").delete().eq("vendor_id", cleanId);
+    const { error: deleteVendorError } = await supabase.from("vendors").delete().eq("id", cleanId);
+    if (deleteVendorError) {
+      await supabase
+        .from("vendors")
+        .update({ is_open: false, billing_status: "suspended" })
+        .eq("id", cleanId);
+    }
+  }
+
+  if (vendorAcc) {
+    await deidentifyAccountInStore(vendorAcc.id);
+  }
+
+  appendAudit(
+    db,
+    "Admin",
+    cleanId,
+    "Vendor removed from platform",
+    `Deleted "${vendorName}" and cleared its menu items while preserving historical receipts.`,
+  );
+  writeOpsDb(db);
+  return { ok: true, deletedVendorId: cleanId };
 }
 
 function escapeTicketHtml(text: string): string {
@@ -9004,4 +9349,289 @@ export async function broadcastVendorMarketingCampaign(
   writeOpsDb(db);
 
   return { campaign, smsAlert };
+}
+
+export async function initiateDirectMomoStkCharge(
+  token: string | null | undefined,
+  input: {
+    purpose: "customer_order" | "courier_tip" | "blue_gate_fee";
+    targetId: string;
+    customerName: string;
+    momoPhone: string;
+    momoNetwork: MomoNetwork;
+    customerEmail?: string;
+    tipAmountPesewas?: number;
+  },
+): Promise<{
+  reference: string;
+  providerReference: string;
+  status: string;
+  message: string;
+  amountPesewas: number;
+  settled: boolean;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account || caller.role !== "customer") {
+    throw new Error("Sign in as a Customer to send a Mobile Money PIN prompt.");
+  }
+  if (!isKorapayConfigured()) {
+    throw new Error("KoraPay online MoMo gateway is not configured on the server yet.");
+  }
+
+  const stkNetwork = mapNetworkToKorapayStkNetwork(input.momoNetwork);
+  if (!stkNetwork) {
+    throw new Error("Choose MTN MoMo, Telecel Cash, or AirtelTigo Money.");
+  }
+  const mobileNumberIntl = normalizeGhanaMomoInternationalNumber(input.momoPhone);
+  if (!mobileNumberIntl) {
+    throw new Error("Enter a valid 10-digit Ghana MoMo number (e.g. 024 000 0000).");
+  }
+  const payerName = input.customerName.trim() || caller.account.fullName || "Chopify Customer";
+  const resolvedEmail = (input.customerEmail?.trim() || caller.account.email || "").toLowerCase();
+  if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
+    throw new Error("Add a valid email address to your account before starting MoMo checkout.");
+  }
+
+  const db = readOpsDb();
+  let amountPesewas = 0;
+  let vendorId: string | undefined;
+  let returnPath = "/orders";
+  let narration = "Chopify Mobile Money";
+  let tipOrder: ConnectedOrder | undefined;
+  let targetOrder: ConnectedOrder | undefined;
+  let targetPickup: BlueGatePickupRecord | undefined;
+
+  if (input.purpose === "customer_order") {
+    await loadLiveOrders(db);
+    targetOrder = db.orders.find((o) => o.id === input.targetId);
+    if (!targetOrder) throw new Error("Order not found.");
+    const isOwner =
+      targetOrder.customerAccountId === caller.account.id ||
+      (!targetOrder.customerAccountId && targetOrder.customerPhone === caller.account.phone);
+    if (!isOwner) throw new Error("You can only pay for your own order.");
+    if (targetOrder.paymentProvider === "manual_momo") {
+      throw new Error(
+        "This kitchen collects Direct MoMo straight to its merchant number — send to their number and mark as paid.",
+      );
+    }
+    const charge = resolveKorapayOrderCharge(targetOrder);
+    if (!charge.payable) throw new Error(charge.reason);
+    amountPesewas = charge.chargePesewas;
+    vendorId = targetOrder.vendorId;
+    returnPath = `/orders?order=${encodeURIComponent(targetOrder.orderNumber)}`;
+    narration = `Chopify food order ${targetOrder.orderNumber} (${targetOrder.vendorName})`;
+  } else if (input.purpose === "courier_tip") {
+    await loadLiveOrders(db);
+    tipOrder = db.orders.find((o) => o.id === input.targetId);
+    if (!tipOrder) throw new Error("Order not found.");
+    const isOwner =
+      tipOrder.customerAccountId === caller.account.id ||
+      (!tipOrder.customerAccountId && tipOrder.customerPhone === caller.account.phone);
+    if (!isOwner) throw new Error("You can only tip the courier for your own order.");
+    if (tipOrder.status !== "delivered") {
+      throw new Error("Tips open once your order is delivered.");
+    }
+    if (!tipOrder.assignedCourierId) {
+      throw new Error("No courier was assigned to this order.");
+    }
+    const validTip = validateCourierTipPesewas(input.tipAmountPesewas ?? 0);
+    if (!validTip.ok) throw new Error(validTip.reason);
+    amountPesewas = validTip.amountPesewas;
+    returnPath = `/orders?order=${encodeURIComponent(tipOrder.orderNumber)}`;
+    narration = `Courier tip for ${tipOrder.orderNumber}`;
+  } else {
+    targetPickup = db.blueGatePickups.find((p) => p.id === input.targetId);
+    if (!targetPickup) throw new Error("Blue Gate pickup booking not found.");
+    if (targetPickup.customerAccountId !== caller.account.id) {
+      throw new Error("You can only pay for your own Blue Gate pickup.");
+    }
+    if (targetPickup.feePaymentStatus === "paid") {
+      throw new Error("The GH¢7.00 Blue Gate pickup fee is already paid.");
+    }
+    amountPesewas = BLUE_GATE_PICKUP_FEE_PESEWAS;
+    returnPath = "/account";
+    narration = `Chopify Blue Gate pickup fee (${targetPickup.bookingNumber})`;
+  }
+
+  const stk = await chargeKorapayMobileMoneyStk({
+    accountId: caller.account.id,
+    amountPesewas,
+    customerEmail: resolvedEmail,
+    customerName: payerName,
+    mobileNumberIntl,
+    stkNetwork,
+    purpose: input.purpose,
+    orderId: input.targetId,
+    ...(vendorId ? { vendorId } : {}),
+    returnPath,
+    narration,
+  });
+
+  const nowIso = new Date().toISOString();
+  if (targetOrder) {
+    const previousUpdatedAt = targetOrder.updatedAt ?? targetOrder.createdAt;
+    if (
+      targetOrder.isCustomOrder &&
+      targetOrder.customQuoteStatus === "quoted" &&
+      typeof targetOrder.customQuotePesewas === "number" &&
+      targetOrder.customQuotePesewas > 0
+    ) {
+      targetOrder.foodTotalPesewas = Math.round(targetOrder.customQuotePesewas);
+      targetOrder.customQuoteStatus = "approved";
+      targetOrder.customQuoteUpdatedAt = nowIso;
+    }
+    targetOrder.paymentProvider = "korapay";
+    targetOrder.korapayReference = stk.reference;
+    targetOrder.updatedAt = nowIso;
+    await updateLiveOrder(targetOrder, previousUpdatedAt);
+  } else if (tipOrder) {
+    const accounts = await listRegisteredAccountsInternal();
+    const courierAccount = accounts.find((a) => a.id === tipOrder!.assignedCourierId);
+    const courierPhone = normalizeGhanaPhone(
+      courierAccount?.courierProfile?.momoNumber ||
+        courierAccount?.phone ||
+        tipOrder.assignedCourierPhone ||
+        "",
+    );
+    const courierNetwork: MomoNetwork =
+      normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork) || "mtn";
+    db.courierTips.unshift({
+      id: `tip-${randomUUID()}`,
+      orderId: tipOrder.id,
+      orderNumber: tipOrder.orderNumber,
+      customerAccountId: caller.account.id,
+      courierAccountId: tipOrder.assignedCourierId!,
+      courierName: tipOrder.assignedCourierName || courierAccount?.fullName || "Courier",
+      courierPhone,
+      courierNetwork,
+      amountPesewas,
+      korapayReference: stk.reference,
+      payoutReference: `CHOPTIP${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`,
+      providerReference: stk.providerReference,
+      status: "pending_payment",
+      failureReason: "",
+      paidAt: null,
+      disbursedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    tipOrder.courierTipPesewas = amountPesewas;
+    tipOrder.courierTipStatus = "pending_payment";
+    tipOrder.updatedAt = nowIso;
+  } else if (targetPickup) {
+    targetPickup.feePaymentMode = "korapay";
+    targetPickup.feePaymentStatus = "awaiting_korapay";
+    targetPickup.feePaymentReference = stk.reference;
+    targetPickup.updatedAt = nowIso;
+  }
+
+  writeOpsDb(db);
+
+  let settled = false;
+  if (stk.status === "success") {
+    const verified = await checkKorapayOrderPaymentStatus(token, { reference: stk.reference });
+    settled = verified.settled;
+  }
+
+  return {
+    reference: stk.reference,
+    providerReference: stk.providerReference,
+    status: settled ? "success" : stk.status,
+    message: settled
+      ? "Payment confirmed!"
+      : stk.message || "MoMo PIN prompt sent to your phone. Approve it and tap Check payment.",
+    amountPesewas,
+    settled,
+  };
+}
+
+export async function checkKorapayOrderPaymentStatus(
+  token: string | null | undefined,
+  input: { reference?: string; orderId?: string },
+): Promise<{
+  reference: string;
+  status: string;
+  settled: boolean;
+  message: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to check your payment status.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+
+  let reference = (input.reference ?? "").trim();
+  if (!reference && input.orderId) {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) throw new Error("Order not found.");
+    const isOwner =
+      caller.role === "admin" ||
+      order.customerAccountId === caller.account.id ||
+      (!order.customerAccountId && order.customerPhone === caller.account.phone);
+    if (!isOwner) throw new Error("You can only check payment for your own order.");
+    reference = order.korapayReference ?? "";
+  }
+  if (!reference) {
+    throw new Error("No KoraPay transaction reference found yet. Send a MoMo prompt first.");
+  }
+
+  const verified = await verifyKorapayTransaction(reference);
+  if (verified.status === "success" && verified.currency === "GHS" && verified.amountPesewas > 0) {
+    const result = await applyKorapayWebhook({
+      event: "charge.success",
+      data: {
+        reference,
+        payment_reference: reference,
+        transaction_reference: verified.providerReference,
+        status: "success",
+        currency: verified.currency,
+        amount: Number((verified.amountPesewas / 100).toFixed(2)),
+      },
+    });
+    const rec =
+      result && typeof result === "object" && !Array.isArray(result)
+        ? (result as Record<string, unknown>)
+        : null;
+    if (rec && rec["ok"] === true && rec["status"] === "succeeded") {
+      const purpose = typeof rec["purpose"] === "string" ? rec["purpose"] : "";
+      const targetId = typeof rec["orderId"] === "string" ? rec["orderId"] : "";
+      if (rec["duplicate"] !== true) {
+        if (purpose === "customer_order" && targetId) {
+          await notifyVendorAfterKorapayOrderPaid(targetId, reference).catch(() => undefined);
+        } else if (purpose === "courier_tip") {
+          await settleCourierTipAfterKorapayPaid({ orderId: targetId, reference }).catch(
+            () => undefined,
+          );
+        } else if (purpose === "blue_gate_fee") {
+          await settleBlueGateFeeAfterKorapayPaid({ pickupId: targetId, reference }).catch(
+            () => undefined,
+          );
+        }
+      }
+      return {
+        reference,
+        status: "success",
+        settled: true,
+        message: "Payment verified and confirmed!",
+      };
+    }
+  }
+
+  if (verified.status === "failed") {
+    return {
+      reference,
+      status: "failed",
+      settled: false,
+      message: "The MoMo payment did not complete or was declined. You can try again.",
+    };
+  }
+
+  return {
+    reference,
+    status: verified.status || "pending",
+    settled: false,
+    message:
+      "Payment is still waiting for your MoMo PIN approval. Approve the prompt on your phone and tap Check again.",
+  };
 }

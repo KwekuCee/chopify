@@ -82,6 +82,7 @@ import {
   broadcastCourierSmsFn,
   createAdminIncidentFn,
   deleteHandoverPointFn,
+  deleteVendorAdminFn,
   getAdminDashboardDataFn,
   hardDeleteOrderFn,
   manageCourierSecurityFn,
@@ -552,6 +553,11 @@ function AdminDashboard() {
     vendorName: string;
   } | null>(null);
   const [deletingOrder, setDeletingOrder] = useState(false);
+  const [vendorToDelete, setVendorToDelete] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [deletingVendor, setDeletingVendor] = useState(false);
   const [ticketCategoryFilter, setTicketCategoryFilter] = useState<"all" | SupportTicketCategory>(
     "all",
   );
@@ -687,6 +693,21 @@ function AdminDashboard() {
       toast.error(err instanceof Error ? err.message : "Could not delete order.");
     } finally {
       setDeletingOrder(false);
+    }
+  };
+
+  const handleConfirmDeleteVendor = async () => {
+    if (!vendorToDelete) return;
+    setDeletingVendor(true);
+    try {
+      await deleteVendorAdminFn({ data: { vendorId: vendorToDelete.id } });
+      await Promise.all([refreshAll(), queryClient.invalidateQueries({ queryKey: ["catalog"] })]);
+      toast.success(`Vendor ${vendorToDelete.name} deleted and hidden from customers.`);
+      setVendorToDelete(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete vendor.");
+    } finally {
+      setDeletingVendor(false);
     }
   };
 
@@ -1870,93 +1891,119 @@ function AdminDashboard() {
             </p>
           ) : (
             <div className="space-y-3">
-              {vendors.map((v) => (
-                <article className="ops-order" key={v.id}>
-                  <div className="section-heading">
-                    <div>
-                      <h3 className="inline-flex flex-wrap items-center gap-2">
-                        <span>
-                          {v.name} <span className="small muted">({v.source})</span>
-                        </span>
-                        <span className="subtle-tag">
-                          {v.payoutMode === "instant_momo" ? "Instant MoMo" : "KoraPay next-day"}
-                        </span>
-                        {(v.ratingCount ?? 0) > 0 && v.ratingAverage != null && (
-                          <span className="courier-rating-inline text-xs tabular-nums">
-                            <Star size={12} fill="currentColor" />
-                            {v.ratingAverage.toFixed(1)} ({v.ratingCount})
+              {vendors.map((v) => {
+                const isPendingVendor = v.status === "pending";
+                return (
+                  <article
+                    className={`ops-order ${isPendingVendor ? "border-amber-500/60 bg-amber-50/40" : ""}`}
+                    key={v.id}
+                  >
+                    <div className="section-heading">
+                      <div>
+                        <h3 className="inline-flex flex-wrap items-center gap-2">
+                          <span>
+                            {v.name} <span className="small muted">({v.source})</span>
                           </span>
-                        )}
-                      </h3>
-                      <p className="small muted">
-                        Owner: {v.ownerName} · Tel: {v.phone || "—"} · MoMo: {v.momoNumber || "—"}
-                        {v.momoNetwork ? ` (${v.momoNetwork.toUpperCase()})` : ""}
-                      </p>
+                          <span className="subtle-tag">
+                            {v.payoutMode === "instant_momo" ? "Instant MoMo" : "KoraPay next-day"}
+                          </span>
+                          {isPendingVendor && (
+                            <span className="status-pill bg-amber-100 text-amber-900 border-amber-300">
+                              NEW · APPROVAL NEEDED
+                            </span>
+                          )}
+                          {(v.ratingCount ?? 0) > 0 && v.ratingAverage != null && (
+                            <span className="courier-rating-inline text-xs tabular-nums">
+                              <Star size={12} fill="currentColor" />
+                              {v.ratingAverage.toFixed(1)} ({v.ratingCount})
+                            </span>
+                          )}
+                        </h3>
+                        <p className="small muted">
+                          Owner: {v.ownerName} · Tel: {v.phone || "—"} · MoMo: {v.momoNumber || "—"}
+                          {v.momoNetwork ? ` (${v.momoNetwork.toUpperCase()})` : ""}
+                        </p>
+                      </div>
+                      <span className="status-pill">{v.status.toUpperCase()}</span>
                     </div>
-                    <span className="status-pill">{v.status.toUpperCase()}</span>
-                  </div>
-                  <p className="small mt-1">
-                    <strong>Location:</strong> {v.shopAddress || "Not provided yet"}
-                  </p>
-                  <p className="small muted">
-                    Cuisine: {v.cuisine} · Hygiene cert: {v.hygieneCertNumber}
-                    {v.hygieneCertExpiry ? ` (exp ${v.hygieneCertExpiry})` : ""} · Menu:{" "}
-                    {v.menuMode}
-                  </p>
-                  <div className="ops-actions mt-3">
-                    <select
-                      aria-label={`Commission rate for ${v.name}`}
-                      value={v.commissionBps}
-                      onChange={async (e) => {
-                        await updatePartnerManagementFn({
-                          data: {
-                            partnerId: v.id,
-                            partnerKind: "vendor",
-                            commissionBps: Number(e.target.value),
-                          },
-                        });
-                        await refreshAll();
-                        toast.success(`Commission rate updated for ${v.name}.`);
-                      }}
-                      className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
-                    >
-                      <option value={800}>8% (800 bps)</option>
-                      <option value={1000}>10% (1000 bps)</option>
-                      <option value={1200}>12% (1200 bps)</option>
-                      <option value={1500}>15% (1500 bps)</option>
-                    </select>
-                    {v.status !== "active" ? (
-                      <button
-                        type="button"
-                        className="primary-button"
-                        onClick={async () => {
+                    <p className="small mt-1">
+                      <strong>Location:</strong> {v.shopAddress || "Not provided yet"}
+                    </p>
+                    <p className="small muted">
+                      Cuisine: {v.cuisine} · Hygiene cert: {v.hygieneCertNumber}
+                      {v.hygieneCertExpiry ? ` (exp ${v.hygieneCertExpiry})` : ""} · Menu:{" "}
+                      {v.menuMode}
+                    </p>
+                    <div className="ops-actions mt-3 flex-wrap">
+                      <select
+                        aria-label={`Commission rate for ${v.name}`}
+                        value={v.commissionBps}
+                        onChange={async (e) => {
                           await updatePartnerManagementFn({
-                            data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
+                            data: {
+                              partnerId: v.id,
+                              partnerKind: "vendor",
+                              commissionBps: Number(e.target.value),
+                            },
                           });
                           await refreshAll();
-                          toast.success(`${v.name} approved & activated.`);
+                          toast.success(`Commission rate updated for ${v.name}.`);
                         }}
+                        className="rounded border border-border bg-background px-2.5 py-1.5 text-xs"
                       >
-                        <PlayCircle size={14} /> Activate vendor
-                      </button>
-                    ) : (
+                        <option value={800}>8% (800 bps)</option>
+                        <option value={1000}>10% (1000 bps)</option>
+                        <option value={1200}>12% (1200 bps)</option>
+                        <option value={1500}>15% (1500 bps)</option>
+                      </select>
+                      {v.status !== "active" ? (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={async () => {
+                            await updatePartnerManagementFn({
+                              data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
+                            });
+                            await Promise.all([
+                              refreshAll(),
+                              queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                            ]);
+                            toast.success(`${v.name} approved & activated.`);
+                          }}
+                        >
+                          <PlayCircle size={14} />{" "}
+                          {isPendingVendor ? "Approve & go live" : "Activate vendor"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="outline-button"
+                          onClick={async () => {
+                            await updatePartnerManagementFn({
+                              data: { partnerId: v.id, partnerKind: "vendor", status: "paused" },
+                            });
+                            await Promise.all([
+                              refreshAll(),
+                              queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                            ]);
+                            toast.info(`${v.name} paused.`);
+                          }}
+                        >
+                          <PauseCircle size={14} /> Pause vendor
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="outline-button"
-                        onClick={async () => {
-                          await updatePartnerManagementFn({
-                            data: { partnerId: v.id, partnerKind: "vendor", status: "paused" },
-                          });
-                          await refreshAll();
-                          toast.info(`${v.name} paused.`);
-                        }}
+                        className="danger-button inline-flex items-center gap-1.5 text-xs"
+                        aria-label={`Delete vendor ${v.name}`}
+                        onClick={() => setVendorToDelete({ id: v.id, name: v.name })}
                       >
-                        <PauseCircle size={14} /> Pause vendor
+                        <Trash2 size={14} /> Delete vendor
                       </button>
-                    )}
-                  </div>
-                </article>
-              ))}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
@@ -4212,6 +4259,37 @@ function AdminDashboard() {
               }}
             >
               {deletingOrder ? "Deleting..." : "Permanently wipe order"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(vendorToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingVendor) setVendorToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete vendor “{vendorToDelete?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes <strong>{vendorToDelete?.name}</strong> and its menu dishes
+              from public customer listings and vendor operations. Historical orders stay preserved
+              for financial audit records.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingVendor}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={deletingVendor}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleConfirmDeleteVendor();
+              }}
+            >
+              {deletingVendor ? "Deleting..." : "Delete vendor"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

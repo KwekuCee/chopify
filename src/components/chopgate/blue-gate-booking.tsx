@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bike, CreditCard, MapPin, PackageCheck, Phone, Trash2 } from "lucide-react";
+import { Bike, CreditCard, MapPin, PackageCheck, Phone, Smartphone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { useChopGate } from "@/components/chopgate/provider";
+import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
 import { BLUE_GATE_PICKUP_FEE_PESEWAS, money } from "@/lib/money";
 import {
   beginBlueGateFeeKorapayFn,
@@ -35,6 +37,7 @@ export function BlueGateBookingSection({
   defaultDestination?: string;
 }) {
   const queryClient = useQueryClient();
+  const { account } = useChopGate();
   const [outsideVendorName, setOutsideVendorName] = useState("");
   const [outsideRiderName, setOutsideRiderName] = useState("");
   const [outsideRiderPhone, setOutsideRiderPhone] = useState("");
@@ -47,6 +50,7 @@ export function BlueGateBookingSection({
     "cash_on_delivery",
   );
   const [payingPickupId, setPayingPickupId] = useState<string | null>(null);
+  const [openStkPickupId, setOpenStkPickupId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
 
   const { data: bookings = [] } = useQuery({
@@ -326,30 +330,44 @@ export function BlueGateBookingSection({
                 {booking.status !== "cancelled" &&
                   booking.status !== "delivered" &&
                   booking.feePaymentStatus !== "paid" && (
-                    <button
-                      type="button"
-                      className="primary-button min-h-[42px] text-xs"
-                      disabled={payingPickupId === booking.id}
-                      onClick={async () => {
-                        setPayingPickupId(booking.id);
-                        try {
-                          const res = await beginBlueGateFeeKorapayFn({
-                            data: { pickupId: booking.id },
-                          });
-                          window.location.assign(res.checkoutUrl);
-                        } catch (err) {
-                          toast.error(
-                            err instanceof Error
-                              ? err.message
-                              : "Could not start KoraPay checkout.",
-                          );
-                          setPayingPickupId(null);
+                    <>
+                      <button
+                        type="button"
+                        className="outline-button min-h-[42px] text-xs"
+                        onClick={() =>
+                          setOpenStkPickupId((curr) => (curr === booking.id ? null : booking.id))
                         }
-                      }}
-                    >
-                      <CreditCard size={13} />
-                      {payingPickupId === booking.id ? "Opening KoraPay…" : "Pay GH¢7.00 now"}
-                    </button>
+                      >
+                        <Smartphone size={13} />
+                        {openStkPickupId === booking.id
+                          ? "Hide MoMo PIN prompt"
+                          : "Pay GH¢7.00 with MoMo PIN"}
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button min-h-[42px] text-xs"
+                        disabled={payingPickupId === booking.id}
+                        onClick={async () => {
+                          setPayingPickupId(booking.id);
+                          try {
+                            const res = await beginBlueGateFeeKorapayFn({
+                              data: { pickupId: booking.id },
+                            });
+                            window.location.assign(res.checkoutUrl);
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : "Could not start KoraPay checkout.",
+                            );
+                            setPayingPickupId(null);
+                          }
+                        }}
+                      >
+                        <CreditCard size={13} />
+                        {payingPickupId === booking.id ? "Opening KoraPay…" : "Pay GH¢7.00 online"}
+                      </button>
+                    </>
                   )}
                 {booking.status === "open" && (
                   <button
@@ -362,6 +380,45 @@ export function BlueGateBookingSection({
                   </button>
                 )}
               </div>
+              {openStkPickupId === booking.id &&
+                booking.status !== "cancelled" &&
+                booking.status !== "delivered" &&
+                booking.feePaymentStatus !== "paid" && (
+                  <DirectMomoStkBox
+                    purpose="blue_gate_fee"
+                    targetId={booking.id}
+                    amountPesewas={BLUE_GATE_PICKUP_FEE_PESEWAS}
+                    defaultName={account?.fullName ?? ""}
+                    defaultPhone={booking.customerPhone || defaultPhone || ""}
+                    defaultEmail={account?.email ?? ""}
+                    showEmailInput={!account?.email}
+                    fallbackPending={payingPickupId === booking.id}
+                    fallbackLabel="Pay GH¢7.00 on KoraPay page"
+                    onFallbackCheckout={async (email) => {
+                      setPayingPickupId(booking.id);
+                      try {
+                        const res = await beginBlueGateFeeKorapayFn({
+                          data: {
+                            pickupId: booking.id,
+                            ...(email ? { customerEmail: email } : {}),
+                          },
+                        });
+                        window.location.assign(res.checkoutUrl);
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not start KoraPay checkout.",
+                        );
+                        setPayingPickupId(null);
+                      }
+                    }}
+                    onSettled={async () => {
+                      setOpenStkPickupId(null);
+                      await queryClient.invalidateQueries({
+                        queryKey: ["my-blue-gate-pickups", accountId],
+                      });
+                    }}
+                  />
+                )}
             </div>
           ))}
         </div>

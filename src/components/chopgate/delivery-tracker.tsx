@@ -61,6 +61,7 @@ export type TrackingOrderView = {
   assignedCourierPhotoUrl?: string | null | undefined;
   assignedCourierRating?: number | null | undefined;
   assignedCourierRatingCount?: number | undefined;
+  assignedCourierVerified?: boolean | undefined;
   deliveryProofMethod?: DeliveryProofMethod | null | undefined;
   deliveryProofPhotoUrl?: string | null | undefined;
   deliveryProofNote?: string | undefined;
@@ -711,18 +712,29 @@ export function LiveRouteMapView({
       {/* Dark Courier Strip */}
       <div className="cg-courier-bar">
         <div className="flex min-w-0 items-center gap-3">
-          {order.assignedCourierPhotoUrl ? (
-            <img
-              src={order.assignedCourierPhotoUrl}
-              alt={order.assignedCourierName || "Assigned courier"}
-              className="cg-courier-avatar"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <span className="cg-courier-avatar cg-courier-avatar-fallback">
-              <Bike size={18} />
-            </span>
-          )}
+          <div className="cg-avatar-ring-wrap cg-avatar-ring-wrap--dark">
+            {order.assignedCourierPhotoUrl ? (
+              <img
+                src={order.assignedCourierPhotoUrl}
+                alt={order.assignedCourierName || "Assigned courier"}
+                className="cg-courier-avatar"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <span className="cg-courier-avatar cg-courier-avatar-fallback">
+                <Bike size={18} />
+              </span>
+            )}
+            {order.assignedCourierVerified && (
+              <span
+                className="cg-avatar-verified-badge"
+                title="Verified Chopify courier"
+                aria-label="Verified courier"
+              >
+                <Check size={11} strokeWidth={3} />
+              </span>
+            )}
+          </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <strong className="block truncate text-sm text-white">
@@ -857,12 +869,23 @@ export function DeliveryDetailsPanel({
       {order.status === "at_gate" ? (
         <div className="at-gate-view my-0">
           {order.assignedCourierPhotoUrl ? (
-            <img
-              src={order.assignedCourierPhotoUrl}
-              alt={order.assignedCourierName || "Your courier"}
-              className="h-16 w-16 rounded-full object-cover border-2 border-white shadow-sm"
-              referrerPolicy="no-referrer"
-            />
+            <div className="cg-avatar-ring-wrap">
+              <img
+                src={order.assignedCourierPhotoUrl}
+                alt={order.assignedCourierName || "Your courier"}
+                className="h-16 w-16 rounded-full object-cover border-2 border-white shadow-sm"
+                referrerPolicy="no-referrer"
+              />
+              {order.assignedCourierVerified && (
+                <span
+                  className="cg-avatar-verified-badge"
+                  title="Verified Chopify courier"
+                  aria-label="Verified courier"
+                >
+                  <Check size={11} strokeWidth={3} />
+                </span>
+              )}
+            </div>
           ) : (
             <QrCode size={46} />
           )}
@@ -1046,6 +1069,7 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     assignedCourierPhotoUrl: order.assignedCourierPhotoUrl,
     assignedCourierRating: order.assignedCourierRating,
     assignedCourierRatingCount: order.assignedCourierRatingCount,
+    assignedCourierVerified: order.assignedCourierVerified,
     deliveryProofMethod: order.deliveryProofMethod,
     deliveryProofPhotoUrl: order.deliveryProofPhotoUrl,
     deliveryProofNote: order.deliveryProofNote,

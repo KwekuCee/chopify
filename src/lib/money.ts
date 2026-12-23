@@ -646,3 +646,52 @@ export function validateCustomOrderRequest(input: {
   }
   return { ok: true, description, quantity, estimatedBudgetPesewas };
 }
+
+export type KorapayStkNetwork = "MTN" | "Vodafone" | "AirtelTigo";
+
+export function mapNetworkToKorapayStkNetwork(
+  network: MomoNetwork | "" | string | null | undefined,
+): KorapayStkNetwork | "" {
+  const clean = (network ?? "").trim().toLowerCase();
+  if (clean === "mtn") return "MTN";
+  if (clean === "telecel" || clean === "vodafone") return "Vodafone";
+  if (clean === "airteltigo" || clean === "at") return "AirtelTigo";
+  return "";
+}
+
+export function normalizeGhanaMomoLocalNumber(rawPhone: string | null | undefined): string {
+  const digits = (rawPhone ?? "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("233") && digits.length === 12) {
+    return `0${digits.slice(3)}`;
+  }
+  if (digits.length === 9 && !digits.startsWith("0")) {
+    return `0${digits}`;
+  }
+  if (digits.length === 10 && digits.startsWith("0")) {
+    return digits;
+  }
+  return "";
+}
+
+export function normalizeGhanaMomoInternationalNumber(rawPhone: string | null | undefined): string {
+  const local = normalizeGhanaMomoLocalNumber(rawPhone);
+  if (!local || local.length !== 10 || !local.startsWith("0")) return "";
+  return `233${local.slice(1)}`;
+}
+
+export function isVendorApprovedForCatalog(params: {
+  status?: string | null | undefined;
+  deleted?: boolean | undefined;
+}): boolean {
+  if (params.deleted) return false;
+  if (!params.status) return false;
+  return params.status !== "pending" && params.status !== "suspended";
+}
+
+export function isCourierFullyVerified(params: {
+  status?: string | null | undefined;
+  livenessStatus?: string | null | undefined;
+}): boolean {
+  return params.status === "active" && params.livenessStatus === "verified";
+}

@@ -23,6 +23,7 @@ import {
   Camera,
   Upload,
   Star,
+  Check,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -36,6 +37,7 @@ import {
   DELIVERY_FEE_PESEWAS,
   grossCourierDeliveryEarnings,
   isCourierBondEligible,
+  isCourierFullyVerified,
   money,
   refundFee,
   RIDER_CASH_CAP_PESEWAS,
@@ -339,7 +341,12 @@ export function CourierPortal() {
     requiredBondPesewas,
     serviceChargePerDrop,
   );
+  const isCourierVerifiedBadge = isCourierFullyVerified({
+    status: courierStatus,
+    livenessStatus: sec?.livenessStatus,
+  });
   const needsBondGate = isCourierAccount && courierStatus === "active" && !bondSatisfied;
+  const runsUnlocked = !isCourierAccount || (isCourierVerifiedBadge && bondSatisfied);
   const probationCompletedDrops = sec?.probationCompletedDrops ?? 0;
   const probationLimitDrops =
     sec?.probationLimitDrops ??
@@ -872,10 +879,11 @@ export function CourierPortal() {
           </button>
           <button
             type="button"
-            className={online ? "primary-button" : "outline-button"}
+            className={online && runsUnlocked ? "primary-button" : "outline-button"}
             disabled={
               togglingOnline ||
               !canGoOnline ||
+              !runsUnlocked ||
               isPendingApproval ||
               isSuspendedCourier ||
               !bondSatisfied
@@ -883,7 +891,15 @@ export function CourierPortal() {
             onClick={() => void handleToggleOnline()}
           >
             <Bike size={17} />
-            {togglingOnline ? "Updating..." : online ? "Online · Taking runs" : "Go Online"}
+            {togglingOnline
+              ? "Updating..."
+              : isSuspendedCourier
+                ? "Account suspended"
+                : !runsUnlocked
+                  ? "Verification required"
+                  : online
+                    ? "Online · Taking runs"
+                    : "Go Online"}
           </button>
         </div>
       </DashboardHero>
@@ -1001,15 +1017,26 @@ export function CourierPortal() {
           </p>
 
           <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-background p-4">
-            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-primary/20 bg-muted flex items-center justify-center">
-              {profilePhotoUrl ? (
-                <img
-                  src={profilePhotoUrl}
-                  alt={account.fullName || "Courier profile"}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Camera size={26} className="text-muted-foreground" />
+            <div className="cg-avatar-ring-wrap">
+              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-primary/20 bg-muted flex items-center justify-center">
+                {profilePhotoUrl ? (
+                  <img
+                    src={profilePhotoUrl}
+                    alt={account.fullName || "Courier profile"}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Camera size={26} className="text-muted-foreground" />
+                )}
+              </div>
+              {isCourierVerifiedBadge && (
+                <span
+                  className="cg-avatar-verified-badge"
+                  title="Verified Chopify courier"
+                  aria-label="Verified courier"
+                >
+                  <Check size={11} strokeWidth={3} />
+                </span>
               )}
             </div>
             <div className="min-w-[200px] flex-1 space-y-1">
@@ -1596,7 +1623,21 @@ export function CourierPortal() {
             />
           </div>
 
-          {(courierData?.blueGatePickups?.length ?? 0) > 0 && (
+          {!runsUnlocked && isCourierAccount && (
+            <div className="preview-alert mb-4 border-amber-500/50 bg-amber-50/70" role="alert">
+              <strong>
+                <Lock size={15} className="inline mr-1.5 text-amber-700" />
+                Delivery runs &amp; Blue Gate pickups are locked
+              </strong>
+              <p>
+                {!isCourierVerifiedBadge
+                  ? "Admin must confirm your Ghana Card / live identity verification AND approve your courier account before delivery runs unlock."
+                  : `Post your refundable ${money(requiredBondPesewas)} Security Bond in Courier Credit & Bond before claiming orders.`}
+              </p>
+            </div>
+          )}
+
+          {runsUnlocked && (courierData?.blueGatePickups?.length ?? 0) > 0 && (
             <section
               className="checkout-section mb-4 space-y-3"
               aria-label="Blue Gate outside pickups"
@@ -1905,7 +1946,13 @@ export function CourierPortal() {
               </span>
             </div>
 
-            {visibleRunOrders.length === 0 ? (
+            {!runsUnlocked && isCourierAccount ? (
+              <p className="small muted mt-3">
+                Delivery runs are locked until Admin verifies your live identity &amp; Ghana Card,
+                activates your account, and your refundable {money(requiredBondPesewas)} Security
+                Bond is active.
+              </p>
+            ) : visibleRunOrders.length === 0 ? (
               <p className="small muted mt-3">
                 {isPendingApproval
                   ? "Delivery runs are locked until Admin verifies your physical Ghana Card and live identity check, then approves your registration."

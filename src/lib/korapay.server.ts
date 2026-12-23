@@ -84,7 +84,16 @@ async function callPaymentRpc<T>(name: string, args: Record<string, unknown>): P
       (lowerMessage.includes("function public.") && lowerMessage.includes("does not exist"))
     ) {
       throw new Error(
-        "KoraPay payment procedures are missing. Apply supabase/korapay-payments-upgrade.sql and supabase/trust-korapay-ratings-upgrade-v5.sql in the Supabase SQL Editor.",
+        "KoraPay payment procedures are missing. Apply supabase/korapay-payments-upgrade.sql and supabase/upgrades-v8-tips-momo-stk-vendors.sql in the Supabase SQL Editor.",
+      );
+    }
+    if (
+      lowerMessage.includes("unsupported payment purpose") ||
+      lowerMessage.includes("korapay_payment_intents_purpose_check") ||
+      lowerMessage.includes("korapay_payment_intents_scope_check")
+    ) {
+      throw new Error(
+        "Database payment rules need an update for courier tips, Blue Gate fees, and promo discounts. Run supabase/upgrades-v8-tips-momo-stk-vendors.sql in the Supabase SQL Editor.",
       );
     }
     throw new Error(message);
@@ -239,6 +248,176 @@ export async function createKorapayCheckout(input: CheckoutInput): Promise<{
     p_checkout_url: checkoutUrl,
   });
   return { reference, checkoutUrl };
+}
+
+export async function chargeKorapayMobileMoneyStk(input: {
+  accountId: string;
+  amountPesewas: number;
+  customerEmail: string;
+  customerName: string;
+  mobileNumberIntl: string;
+  stkNetwork: "MTN" | "Vodafone" | "AirtelTigo";
+  purpose: KorapayPaymentPurpose;
+  returnPath: string;
+  vendorId?: string;
+  orderId?: string;
+  narration?: string;
+}): Promise<{
+  reference: string;
+  providerReference: string;
+  status: string;
+  message: string;
+}> {
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+    throw new Error("Enter a valid payment amount.");
+  }
+  const customerEmail = input.customerEmail.trim().toLowerCase();
+  if (!customerEmail) {
+    throw new Error("Add an email address to your account before sending a MoMo prompt.");
+  }
+  if (!/^233\d{9}$/.test(input.mobileNumberIntl)) {
+    throw new Error("Enter a valid 10-digit Ghana Mobile Money number (e.g. 024 000 0000).");
+  }
+
+  const secretKey = getKorapaySecretKey();
+  const appUrl = getPublicAppUrl();
+  const returnPath = input.returnPath.trim();
+  if (!returnPath.startsWith("/") || returnPath.startsWith("//")) {
+    throw new Error("Invalid KoraPay return path.");
+  }
+  const reference = `CHOP${randomUUID().replace(/-/g, "").toUpperCase()}`;
+  const intentArgs: Record<string, unknown> = {
+    p_reference: reference,
+    p_account_id: input.accountId,
+    p_purpose: input.purpose,
+    p_amount_pesewas: amountPesewas,
+    p_vendor_id: input.vendorId ?? null,
+    p_period_start: null,
+    p_order_id: input.orderId ?? null,
+  };
+  await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+
+  const response = await fetch("https://api.korapay.com/merchant/api/v1/charges/mobile-money", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      amount: Number((amountPesewas / 100).toFixed(2)),
+      currency: "GHS",
+      reference,
+      redirect_url: `${appUrl}${returnPath}`,
+      notification_url: `${appUrl}/api/korapay/webhook`,
+      narration: (input.narration?.trim() || "Chopify Mobile Money payment").slice(0, 120),
+      merchant_bears_cost: true,
+      customer: {
+        email: customerEmail,
+        name: input.customerName.trim() || customerEmail,
+      },
+      mobile_money: {
+        number: input.mobileNumberIntl,
+        network: input.stkNetwork,
+      },
+    }),
+  });
+  const responseText = await response.text();
+  let responseBody: unknown;
+  try {
+    responseBody = JSON.parse(responseText) as unknown;
+  } catch {
+    throw new Error("KoraPay returned an invalid response while sending your MoMo PIN prompt.");
+  }
+  const responseRecord = isRecord(responseBody) ? responseBody : null;
+  const accepted =
+    responseRecord !== null &&
+    (responseRecord["status"] === true || responseRecord["status"] === "true");
+  if (!response.ok || !accepted) {
+    const message =
+      responseRecord && typeof responseRecord["message"] === "string"
+        ? responseRecord["message"]
+        : `MoMo prompt could not start (status ${response.status}).`;
+    if (response.status < 500 && responseRecord?.["status"] === false) {
+      await markPaymentInitializationFailed(reference);
+    }
+    throw new Error(message);
+  }
+  const data = isRecord(responseRecord["data"]) ? responseRecord["data"] : null;
+  const providerReference =
+    typeof data?.["transaction_reference"] === "string"
+      ? data["transaction_reference"]
+      : typeof data?.["reference"] === "string"
+        ? data["reference"]
+        : reference;
+  const chargeStatus =
+    typeof data?.["status"] === "string" ? data["status"].toLowerCase() : "processing";
+  const providerMessage =
+    typeof data?.["message"] === "string"
+      ? data["message"]
+      : typeof responseRecord["message"] === "string"
+        ? responseRecord["message"]
+        : "MoMo PIN prompt sent to your phone.";
+
+  return {
+    reference,
+    providerReference,
+    status: chargeStatus,
+    message: providerMessage,
+  };
+}
+
+export async function verifyKorapayTransaction(reference: string): Promise<{
+  status: string;
+  amountPesewas: number;
+  currency: string;
+  providerReference: string;
+  rawData: Record<string, unknown> | null;
+}> {
+  const cleanRef = reference.trim();
+  if (!cleanRef) {
+    throw new Error("Missing KoraPay payment reference to verify.");
+  }
+  const secretKey = getKorapaySecretKey();
+  const response = await fetch(
+    `https://api.korapay.com/merchant/api/v1/charges/${encodeURIComponent(cleanRef)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        Accept: "application/json",
+      },
+    },
+  );
+  const responseText = await response.text();
+  let responseBody: unknown = null;
+  try {
+    responseBody = responseText ? (JSON.parse(responseText) as unknown) : null;
+  } catch {
+    throw new Error("Could not parse KoraPay verification response.");
+  }
+  const record = isRecord(responseBody) ? responseBody : null;
+  const accepted = record !== null && (record["status"] === true || record["status"] === "true");
+  if (!response.ok || !accepted) {
+    const message =
+      record && typeof record["message"] === "string"
+        ? record["message"]
+        : `Could not verify payment status with KoraPay (${response.status}).`;
+    throw new Error(message);
+  }
+  const data = isRecord(record["data"]) ? record["data"] : null;
+  const status = typeof data?.["status"] === "string" ? data["status"].toLowerCase() : "pending";
+  const currency = typeof data?.["currency"] === "string" ? data["currency"].toUpperCase() : "GHS";
+  const rawAmount = Number(data?.["amount"]);
+  const amountPesewas =
+    Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount * 100) : 0;
+  const providerReference =
+    typeof data?.["transaction_reference"] === "string"
+      ? data["transaction_reference"]
+      : typeof data?.["reference"] === "string"
+        ? data["reference"]
+        : cleanRef;
+  return { status, amountPesewas, currency, providerReference, rawData: data };
 }
 
 export function isValidKorapaySignature(data: unknown, signature: string | null): boolean {

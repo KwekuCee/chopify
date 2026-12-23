@@ -1628,7 +1628,7 @@
 .checkout-section h2 {
   margin-bottom: 20px;
 }
-.checkout-section label {
+.checkout-section label:not(.outline-button):not(.primary-button):not(.google-button) {
   display: block;
   font-size: 12px;
   margin-top: 14px;
@@ -1907,6 +1907,13 @@
     color: var(--google-text);
     font-size: 14px;
   }
+}
+label.outline-button,
+label.primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 .account-row {
   display: flex;
@@ -2296,6 +2303,8 @@ a.role-pill:hover {
 }
 .ops-controls {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
 }
 .run-board {
@@ -3329,10 +3338,21 @@ a.role-pill:hover {
   line-height: 1.7;
 }
 .dashboard-hero-side {
-  max-width: 390px;
+  max-width: 440px;
 }
 .dashboard-hero-side .ops-controls {
   justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+}
+@media (max-width: 900px) {
+  .dashboard-hero-side {
+    max-width: none;
+    width: 100%;
+  }
+  .dashboard-hero-side .ops-controls {
+    justify-content: flex-start;
+  }
 }
 .dashboard-hero .ops-controls > span,
 .dashboard-hero .ops-controls > label {
@@ -5570,4 +5590,31 @@ a.role-pill:hover {
   border-radius: inherit;
   transform-origin: left center;
   background: linear-gradient(90deg, var(--primary) 0%, #f0c300 100%);
+}
+
+.cg-avatar-ring-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.cg-avatar-verified-badge {
+  position: absolute;
+  bottom: -3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #16a34a;
+  color: #ffffff;
+  border: 2px solid var(--card);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.cg-avatar-ring-wrap--dark .cg-avatar-verified-badge {
+  border-color: var(--tracker-dark);
 }

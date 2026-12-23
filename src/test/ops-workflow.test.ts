@@ -273,6 +273,11 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
         priceParityDeclared: true,
       },
     });
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: vendorSession.account!.id,
+      partnerKind: "vendor",
+      status: "active",
+    });
     const dish = await createVendorMenuItem(vendorSession.token, {
       vendorId: vendorSession.account!.id,
       name: "Special Jollof",
@@ -299,7 +304,7 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
 
     // Pending courier CANNOT claim order!
     await expect(claimCourierOrder(courierTempA.token, placed.order.id)).rejects.toThrow(
-      "pending in-person Admin verification",
+      "awaiting Ghana Card verification and Admin approval",
     );
 
     // Approval requires a completed manual identity check and the refundable Courier Credit.
@@ -539,6 +544,11 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
         shopLng: -0.18,
         priceParityDeclared: true,
       },
+    });
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: vendorSession.account!.id,
+      partnerKind: "vendor",
+      status: "active",
     });
     const dish = await createVendorMenuItem(vendorSession.token, {
       vendorId: vendorSession.account!.id,

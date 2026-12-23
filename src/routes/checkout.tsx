@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { Basket } from "@/components/chopgate/cart";
+import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
 import { ActiveDeliveryCard } from "@/components/chopgate/delivery-tracker";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import {
@@ -38,6 +39,7 @@ import {
   isTimeInBreakWindow,
   money,
   outsideBreakDeliveryFeePesewas,
+  resolveKorapayOrderCharge,
   type DeliveryWindow,
 } from "@/lib/money";
 import {
@@ -127,6 +129,8 @@ function Checkout() {
   const [korapayEmail, setKorapayEmail] = useState(account?.email ?? user?.email ?? "");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
   const [placedIsCustomPendingQuote, setPlacedIsCustomPendingQuote] = useState(false);
+  const [placedPayableFoodPesewas, setPlacedPayableFoodPesewas] = useState<number | null>(null);
+  const [placedMomoConfirmed, setPlacedMomoConfirmed] = useState(false);
   const [placedPaymentProvider, setPlacedPaymentProvider] = useState<OrderPaymentProvider>("cash");
   const [placedVendorMomo, setPlacedVendorMomo] = useState("");
   const [placedVendorMomoName, setPlacedVendorMomoName] = useState("");
@@ -289,59 +293,51 @@ function Checkout() {
         connectedRes.order.isCustomOrder &&
         connectedRes.order.customQuoteStatus === "pending_vendor",
       );
-      let checkoutUrl: string | null = null;
-      let initError: string | null = null;
-      if (paymentProvider === "korapay" && !isCustomPendingQuote) {
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-          initError = "Enter a valid receipt email below to open KoraPay checkout.";
-        } else {
-          try {
-            const checkout = await beginCustomerOrderKorapayFn({
-              data: { orderId: resolvedOrder.id, customerEmail: resolvedEmail },
-            });
-            checkoutUrl = checkout.checkoutUrl;
-          } catch (err) {
-            initError =
-              err instanceof Error
-                ? err.message
-                : "Could not start KoraPay checkout right now. You can retry below.";
-          }
-        }
-      }
 
       return {
         order: resolvedOrder,
+        connectedOrder: connectedRes.order,
         isCustomPendingQuote,
         paymentProvider,
         vendorMomo: selectedVendorSummary?.momoNumber || getVendorMomoNumber(vendorId),
         vendorMomoName: selectedVendorSummary?.momoAccountName || vendorName,
         smsAlert: connectedRes.smsAlert,
-        checkoutUrl,
-        initError,
       };
     },
     onSuccess: ({
       order: placedOrder,
+      connectedOrder,
       isCustomPendingQuote,
       paymentProvider,
       vendorMomo,
       vendorMomoName,
       smsAlert,
-      checkoutUrl,
-      initError,
     }) => {
+      const resolvedCharge = resolveKorapayOrderCharge(connectedOrder);
+      const payableFoodPesewas = resolvedCharge.payable
+        ? resolvedCharge.chargePesewas
+        : Math.max(
+            0,
+            connectedOrder.foodTotalPesewas -
+              (connectedOrder.discountPesewas ?? 0) -
+              (connectedOrder.referralCreditUsedPesewas ?? 0),
+          );
+
       setOrder(placedOrder);
       setPlacedIsCustomPendingQuote(isCustomPendingQuote);
+      setPlacedPayableFoodPesewas(payableFoodPesewas);
+      setPlacedMomoConfirmed(Boolean(connectedOrder.momoConfirmed));
       setPlacedPaymentProvider(paymentProvider);
       setPlacedVendorMomo(vendorMomo);
       setPlacedVendorMomoName(vendorMomoName);
       setMarkedPaidAt(null);
       setMomoRefInput("");
       setSmsDispatchInfo(smsAlert);
-      setKorapayError(initError);
+      setKorapayError(null);
       clear();
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["connected-orders"] });
+      void qc.invalidateQueries({ queryKey: ["my-referral-summary"] });
       void qc.invalidateQueries({ queryKey: ["public-ops-config"] });
       void qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
       void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
@@ -355,14 +351,8 @@ function Checkout() {
       }
 
       if (paymentProvider === "korapay") {
-        if (checkoutUrl) {
-          setKorapayRedirecting(true);
-          toast.success(`Order ${placedOrder.order_number} saved. Redirecting to KoraPay…`);
-          window.location.assign(checkoutUrl);
-          return;
-        }
-        toast.warning(
-          `Order ${placedOrder.order_number} saved as awaiting payment. Complete KoraPay checkout to alert the kitchen.`,
+        toast.success(
+          `Order ${placedOrder.order_number} saved! Send a MoMo PIN prompt below or open KoraPay checkout.`,
         );
         return;
       }
@@ -386,9 +376,15 @@ function Checkout() {
   });
 
   const retryKorapayMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (emailOverride?: string) => {
       if (!order) throw new Error("Place the order before starting KoraPay checkout.");
-      const resolvedEmail = (korapayEmail || account?.email || user?.email || "").trim();
+      const resolvedEmail = (
+        emailOverride ||
+        korapayEmail ||
+        account?.email ||
+        user?.email ||
+        ""
+      ).trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
         throw new Error("Enter a valid receipt email address to pay via KoraPay.");
       }
@@ -429,13 +425,15 @@ function Checkout() {
   });
 
   if (order) {
-    const totalPesewas = order.food_total_pesewas + order.delivery_fee_pesewas;
+    const payableFoodPesewas = placedPayableFoodPesewas ?? order.food_total_pesewas;
+    const totalPesewas = payableFoodPesewas + order.delivery_fee_pesewas;
     const confirmedVendor =
       catalog?.vendors.find((v) => v.id === order.vendor_id)?.name ?? vendorName;
     const isAwaitingCustomQuote = placedIsCustomPendingQuote && order.status === "awaiting_payment";
     const isAwaitingKorapay =
       !isAwaitingCustomQuote &&
       placedPaymentProvider === "korapay" &&
+      !placedMomoConfirmed &&
       order.status === "awaiting_payment";
     const isAwaitingDirectMomo =
       !isAwaitingCustomQuote &&
@@ -511,58 +509,47 @@ function Checkout() {
         ) : isAwaitingKorapay ? (
           <div className="pay-vendor-card">
             <span className="eyebrow">VERIFIED KORAPAY CHECKOUT · FOOD ONLY</span>
-            <h2 className="tabular-nums">{money(order.food_total_pesewas)}</h2>
+            <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
             <p>
-              Pay with Mobile Money or card on KoraPay for order{" "}
-              <strong>{order.order_number}</strong>. Delivery fee{" "}
+              Enter your Mobile Money details to receive a direct PIN prompt for order{" "}
+              <strong>{order.order_number}</strong> — no need to dial *170#. Delivery fee{" "}
               <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
               cash to the courier at handover.
             </p>
-            {korapayError && (
-              <div className="preview-alert mt-3 text-left">
-                <strong className="inline-flex items-center gap-1.5">
-                  <AlertCircle size={15} />
-                  Payment checkout could not open
-                </strong>
-                <p>{korapayError}</p>
-              </div>
-            )}
-            {!account?.email && !user?.email && (
-              <div className="mt-3 text-left">
-                <label className="auth-phone-label" htmlFor="retry-korapay-email">
-                  Receipt email (required for KoraPay)
-                </label>
-                <input
-                  id="retry-korapay-email"
-                  type="email"
-                  className="auth-text-input mt-1"
-                  value={korapayEmail}
-                  onChange={(event) => setKorapayEmail(event.target.value)}
-                  placeholder="you@example.com"
-                />
-              </div>
-            )}
-            <button
-              type="button"
-              className="primary-button mt-3"
-              disabled={retryKorapayMutation.isPending || korapayRedirecting}
-              onClick={() => retryKorapayMutation.mutate()}
-            >
-              <CreditCard size={17} />
-              {korapayRedirecting
-                ? "Redirecting to KoraPay…"
-                : retryKorapayMutation.isPending
-                  ? "Opening KoraPay…"
-                  : `Pay ${money(order.food_total_pesewas)} with KoraPay`}
-            </button>
+            <DirectMomoStkBox
+              purpose="customer_order"
+              targetId={order.id}
+              orderIdForStatusCheck={order.id}
+              amountPesewas={payableFoodPesewas}
+              defaultName={account?.fullName ?? ""}
+              defaultPhone={deliveryContactPhone || account?.phone || ""}
+              defaultEmail={korapayEmail || account?.email || user?.email || ""}
+              showEmailInput={!account?.email && !user?.email}
+              onEmailChange={setKorapayEmail}
+              korapayError={korapayError}
+              fallbackPending={retryKorapayMutation.isPending || korapayRedirecting}
+              fallbackLabel={`Pay ${money(payableFoodPesewas)} on KoraPay page`}
+              onFallbackCheckout={(email) => retryKorapayMutation.mutate(email)}
+              onSettled={async () => {
+                setPlacedMomoConfirmed(true);
+                setOrder((prev) => (prev ? { ...prev, status: "placed" } : prev));
+                await Promise.all([
+                  qc.invalidateQueries({ queryKey: ["orders"] }),
+                  qc.invalidateQueries({ queryKey: ["connected-orders"] }),
+                  qc.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                  qc.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+                  qc.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+                ]);
+              }}
+            />
           </div>
         ) : isAwaitingDirectMomo ? (
           <div className="pay-vendor-card">
             <span className="eyebrow">INSTANT MOMO · DIRECT TO KITCHEN</span>
-            <h2 className="tabular-nums">{money(order.food_total_pesewas)}</h2>
+            <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
             <p>
-              Send <strong className="tabular-nums">{money(order.food_total_pesewas)}</strong> (food
-              only) to <strong>{placedVendorMomo || "vendor MoMo number"}</strong>
+              Send <strong className="tabular-nums">{money(payableFoodPesewas)}</strong> (food only)
+              to <strong>{placedVendorMomo || "vendor MoMo number"}</strong>
               {placedVendorMomoName ? ` (${placedVendorMomoName})` : ""} using reference{" "}
               <strong>{order.order_number}</strong>. Delivery fee{" "}
               <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
@@ -667,7 +654,11 @@ function Checkout() {
             {order.drop_point}
           </p>
           <span>
-            Food {money(order.food_total_pesewas)} (
+            Food {money(payableFoodPesewas)}
+            {payableFoodPesewas < order.food_total_pesewas
+              ? ` (from ${money(order.food_total_pesewas)})`
+              : ""}{" "}
+            (
             {placedPaymentProvider === "korapay"
               ? "KoraPay verified checkout"
               : placedPaymentProvider === "manual_momo"
@@ -689,7 +680,7 @@ function Checkout() {
               deliveryFeePesewas: order.delivery_fee_pesewas,
               paymentMode: order.payment_mode,
               paymentProvider: placedPaymentProvider,
-              momoConfirmed: false,
+              momoConfirmed: placedMomoConfirmed,
               dropPoint: order.drop_point,
               handoverCode: order.handover_code,
               status: order.status,
@@ -994,15 +985,17 @@ function Checkout() {
               <small>
                 {isInstantMomoVendor ? (
                   <>
-                    Send food subtotal <span className="tabular-nums">{money(subtotal)}</span>{" "}
+                    Send food subtotal{" "}
+                    <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span>{" "}
                     directly to {vendorName}’s MoMo number, then mark it as paid. Delivery{" "}
                     <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
                     your courier at handover.
                   </>
                 ) : (
                   <>
-                    Pay food subtotal <span className="tabular-nums">{money(subtotal)}</span>{" "}
-                    securely via KoraPay (Mobile Money or card). Delivery{" "}
+                    Pay food subtotal{" "}
+                    <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span>{" "}
+                    securely via KoraPay (MoMo PIN prompt or card). Delivery{" "}
                     <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
                     your courier at handover.
                   </>
@@ -1014,15 +1007,15 @@ function Checkout() {
           <button
             type="button"
             className={`payment-choice ${mode === "cash" ? "selected" : ""}`}
-            disabled={!canPayCash(subtotal)}
+            disabled={!canPayCash(effectiveFoodTotalPesewas)}
             onClick={() => setMode("cash")}
           >
             <Banknote size={22} />
             <span>
               <strong>Cash at delivery</strong>
               <small>
-                {canPayCash(subtotal)
-                  ? `Pay ${money(subtotal + deliveryFeePesewas)} to your courier, including food and delivery.`
+                {canPayCash(effectiveFoodTotalPesewas)
+                  ? `Pay ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)} to your courier, including food and delivery.`
                   : "Food orders above GH¢300.00 cannot be paid in cash."}
               </small>
             </span>
@@ -1155,8 +1148,8 @@ function Checkout() {
           <p>
             {mode === "momo"
               ? isInstantMomoVendor
-                ? `We show ${vendorName}'s MoMo number right after you place your order. Send ${money(subtotal)} for food, tap “I have paid”, and the kitchen confirms receipt before cooking.`
-                : `We open KoraPay for the ${money(subtotal)} food subtotal only. Once payment is verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
+                ? `We show ${vendorName}'s MoMo number right after you place your order. Send ${money(effectiveFoodTotalPesewas)} for food, tap “I have paid”, and the kitchen confirms receipt before cooking.`
+                : `We prepare a MoMo PIN prompt or KoraPay checkout for the ${money(effectiveFoodTotalPesewas)} food payable. Once verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
               : `Your order goes straight to ${vendorName}. Online couriers are alerted when the kitchen marks it ready, and you share your 4-digit PIN (or photo fallback) at ${deliveryType === "office" ? "your office" : "the handover point"}.`}
           </p>
         </div>
@@ -1193,7 +1186,7 @@ function Checkout() {
         >
           {mutation.isPending
             ? mode === "momo" && !isInstantMomoVendor
-              ? "Saving order & opening KoraPay…"
+              ? "Saving order for MoMo PIN / KoraPay…"
               : "Placing order…"
             : maintenanceMode
               ? "Paused for maintenance"
@@ -1202,8 +1195,8 @@ function Checkout() {
                 : isSignedIn
                   ? mode === "momo"
                     ? isInstantMomoVendor
-                      ? `Place order & pay ${money(subtotal)} via MoMo`
-                      : `Continue to KoraPay · ${money(subtotal)}`
+                      ? `Place order & pay ${money(effectiveFoodTotalPesewas)} via MoMo`
+                      : `Place order & pay ${money(effectiveFoodTotalPesewas)}`
                     : "Place cash order"
                   : isWrongRole
                     ? "Switch to Customer account to order"

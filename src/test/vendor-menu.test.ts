@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,12 +8,21 @@ import {
   resolveDishImage,
   type WeekdayKey,
 } from "@/lib/catalog";
-import { requestSmsOtp, saveAccountOnboarding, verifySmsOtp } from "@/lib/auth.server";
+import {
+  getAdminTotpStatus,
+  requestSmsOtp,
+  resetAdminTotpWithPasscode,
+  saveAccountOnboarding,
+  verifyAdminTotpLogin,
+  verifySmsOtp,
+} from "@/lib/auth.server";
 import {
   createVendorMenuItem,
+  deleteVendorMenuItem,
   getSyncedCatalog,
   placeConnectedOrderAndNotify,
   sendVendorA6TicketEmail,
+  updatePartnerManagement,
   updateVendorMenuItem,
   updateVendorMenuSchedule,
   uploadVendorDishImage,
@@ -33,8 +43,56 @@ function snapshotFiles() {
   opsSnapshot = hadOpsSnapshot ? fs.readFileSync(OPS_FILE, "utf8") : null;
 }
 
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function decodeBase32(input: string): Buffer {
+  const clean = input.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function generateCurrentTotp(secretBase32: string): string {
+  const step = Math.floor(Date.now() / 1000 / 30);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step), 0);
+  const hmac = createHmac("sha1", decodeBase32(secretBase32)).update(counter).digest();
+  const offset = (hmac[hmac.length - 1] ?? 0) & 0x0f;
+  const binary =
+    (((hmac[offset] ?? 0) & 0x7f) << 24) |
+    (((hmac[offset + 1] ?? 0) & 0xff) << 16) |
+    (((hmac[offset + 2] ?? 0) & 0xff) << 8) |
+    ((hmac[offset + 3] ?? 0) & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
+
+async function signInAsTestAdmin() {
+  process.env["ADMIN_PASSCODE"] = "AdminMenuTest!99";
+  const initialStatus = await getAdminTotpStatus();
+  const status = initialStatus.enrolled
+    ? await resetAdminTotpWithPasscode({
+        username: "admin",
+        passcode: "AdminMenuTest!99",
+      })
+    : initialStatus;
+  const code = generateCurrentTotp(status.setup!.manualKey);
+  return verifyAdminTotpLogin({ username: "admin", code });
+}
+
 describe("Vendor menu item management", () => {
   afterEach(() => {
+    delete process.env["ADMIN_PASSCODE"];
     if (hadAuthSnapshot && authSnapshot !== null) {
       fs.writeFileSync(AUTH_FILE, authSnapshot, "utf8");
     } else if (!hadAuthSnapshot && fs.existsSync(AUTH_FILE)) {
@@ -81,12 +139,27 @@ describe("Vendor menu item management", () => {
       stockLimit: 25,
     });
 
+    const catalogPending = await getSyncedCatalog();
+    expect(catalogPending.vendors.some((v) => v.id === session.account!.id)).toBe(false);
+
+    const adminSession = await signInAsTestAdmin();
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: session.account!.id,
+      partnerKind: "vendor",
+      status: "active",
+    });
+
     const catalog = await getSyncedCatalog();
     expect(catalog.vendors.some((v) => v.id === session.account!.id)).toBe(true);
     const syncedItem = catalog.items.find((i) => i.id === created.id);
     expect(syncedItem?.available).toBe(false);
     expect(syncedItem?.price_pesewas).toBe(4200);
     expect(syncedItem?.stock_limit).toBe(25);
+
+    const deleted = await deleteVendorMenuItem(session.token, created.id);
+    expect(deleted.ok).toBe(true);
+    const catalogAfterDelete = await getSyncedCatalog();
+    expect(catalogAfterDelete.items.some((i) => i.id === created.id)).toBe(false);
   });
 
   it("blocks unauthenticated or cross-vendor menu item creation", async () => {
@@ -170,6 +243,13 @@ describe("Vendor menu item management", () => {
       name: "Tomorrow Only Banku",
       pricePesewas: 5000,
       availableDays: [otherDayKey],
+    });
+
+    const adminSession = await signInAsTestAdmin();
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: vendorId,
+      partnerKind: "vendor",
+      status: "active",
     });
 
     const catalog = await getSyncedCatalog();
@@ -261,6 +341,12 @@ describe("Vendor menu item management", () => {
         shopLng: -0.18,
         priceParityDeclared: true,
       },
+    });
+    const adminSession = await signInAsTestAdmin();
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: vendorSession.account!.id,
+      partnerKind: "vendor",
+      status: "active",
     });
 
     const custOtp = await requestSmsOtp({

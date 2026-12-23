@@ -409,6 +409,12 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
 
   if (account.role === "vendor" && account.vendorProfile) {
     const vp = account.vendorProfile;
+    const { data: existingVendor } = await supabase
+      .from("vendors")
+      .select("id, is_open")
+      .eq("id", account.id)
+      .maybeSingle();
+    const preservedOpen = existingVendor ? Boolean(existingVendor.is_open) : false;
     await supabase.from("vendors").upsert(
       {
         id: account.id,
@@ -431,7 +437,7 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
         hygiene_cert_number: vp.hygieneCertNumber.trim(),
         hygiene_cert_expiry: vp.hygieneCertExpiry.trim() || null,
         is_demo: false,
-        is_open: true,
+        is_open: preservedOpen,
         billing_status: "active",
         rating: 5.0,
         review_count: 0,
@@ -3184,6 +3190,13 @@ export async function saveAccountOnboarding(
       await notifyAdminOfPendingCourier(toPublicAccount(updatedAccount));
     } catch (error) {
       console.warn("[Chopify] Could not dispatch pending courier admin notification:", error);
+    }
+  } else if (updatedAccount.role === "vendor") {
+    try {
+      const { ensureNewVendorPendingAndNotify } = await import("./ops.server");
+      await ensureNewVendorPendingAndNotify(toPublicAccount(updatedAccount));
+    } catch (error) {
+      console.warn("[Chopify] Could not dispatch pending vendor admin notification:", error);
     }
   }
 

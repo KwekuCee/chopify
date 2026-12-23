@@ -31,7 +31,18 @@ import {
   CreditCard,
   ArrowUpRight,
   Download,
+  Trash2,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
 import {
@@ -67,6 +78,7 @@ import {
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   createVendorMenuItemFn,
+  deleteVendorMenuItemFn,
   beginVendorCommissionPaymentFn,
   getVendorPortalDataFn,
   requestVendorPayoutFn,
@@ -292,6 +304,8 @@ function VendorPortal() {
   const [busySimpleOrderId, setBusySimpleOrderId] = useState<string | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [receiptPreviewOrderNumber, setReceiptPreviewOrderNumber] = useState<string>("");
+  const [dishToDelete, setDishToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [deletingDish, setDeletingDish] = useState(false);
 
   useEffect(() => {
     if (!account) return;
@@ -514,9 +528,11 @@ function VendorPortal() {
 
   const vendor = catalog.vendors.find((v) => v.id === vendorId);
   const mergedVendorRecord = vendorPortalData?.vendors.find((v) => v.id === vendorId);
-  const vendorIsActive = mergedVendorRecord ? mergedVendorRecord.status === "active" : true;
+  const vendorIsPending = mergedVendorRecord?.status === "pending";
+  const vendorIsActive = mergedVendorRecord ? mergedVendorRecord.status === "active" : false;
   const vendorSettlement = vendorPortalData?.vendorSettlements[vendorId];
-  const vendorItems = catalog.items.filter((item) => item.vendor_id === vendorId);
+  const vendorItems =
+    vendorPortalData?.myMenuItems ?? catalog.items.filter((item) => item.vendor_id === vendorId);
   const vendorMomo = account.vendorProfile?.momoNumber || getVendorMomoNumber(vendorId);
   const kitchenTitle =
     account.vendorProfile?.shopName || vendor?.name || account.fullName || "Kitchen portal";
@@ -1045,6 +1061,7 @@ function VendorPortal() {
 
   const handleSwitchDashboardMode = async (mode: "simple" | "full") => {
     const queryKey = ["vendor-portal-data", vendorId || "guest"] as const;
+    await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
     const prev = queryClient.getQueryData<typeof vendorPortalData>(queryKey);
     setSwitchingDashboardMode(true);
     if (mode === "simple") {
@@ -1144,46 +1161,21 @@ function VendorPortal() {
               {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
             </span>
           )}
-          {isSignedInVendor && (
-            <button
-              type="button"
-              className="outline-button"
-              disabled={switchingDashboardMode}
-              onClick={() => void handleSwitchDashboardMode("simple")}
-            >
-              {switchingDashboardMode ? "Switching…" : "Simple View"}
-            </button>
-          )}
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => openSupportModal("vendor")}
-          >
-            <Headphones size={15} />
-            Contact Support
-          </button>
           <button type="button" className="outline-button" onClick={() => void toggleSound()}>
             {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            {soundEnabled ? "Order alarm: ON (loops)" : "Order alarm: Muted"}
+            {soundEnabled ? "Order alarm: ON" : "Order alarm: Muted"}
           </button>
-          <button type="button" className="outline-button" onClick={() => void testChime()}>
-            <BellRing size={15} />
-            Test alert chime
-          </button>
-          {wakeLockSupported && (
-            <button type="button" className="outline-button" onClick={toggleKeepAwake}>
-              <Smartphone size={15} />
-              {keepAwake
-                ? wakeLockActive
-                  ? "Screen awake: Active"
-                  : "Keep awake: ON"
-                : "Keep awake: OFF"}
-            </button>
-          )}
           <button
             type="button"
             className={vendorIsActive ? "outline-button" : "primary-button"}
+            disabled={vendorIsPending}
             onClick={async () => {
+              if (vendorIsPending) {
+                toast.info(
+                  "Your kitchen is awaiting Admin approval before going live to customers.",
+                );
+                return;
+              }
               try {
                 const res = await toggleVendorOwnOpenStatusFn({
                   data: { vendorId, active: !vendorIsActive },
@@ -1191,6 +1183,7 @@ function VendorPortal() {
                 await Promise.all([
                   queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
                   queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                  queryClient.invalidateQueries({ queryKey: ["catalog"] }),
                 ]);
                 toast.success(
                   res.status === "active"
@@ -1202,11 +1195,39 @@ function VendorPortal() {
               }
             }}
           >
-            {vendorIsActive ? <PauseCircle size={15} /> : <PlayCircle size={15} />}
-            {vendorIsActive ? "Pause kitchen" : "Open kitchen"}
+            {vendorIsPending ? (
+              <>
+                <Clock3 size={15} />
+                Pending approval
+              </>
+            ) : vendorIsActive ? (
+              <>
+                <PauseCircle size={15} />
+                Pause kitchen
+              </>
+            ) : (
+              <>
+                <PlayCircle size={15} />
+                Open kitchen
+              </>
+            )}
           </button>
         </div>
       </DashboardHero>
+
+      {vendorIsPending && (
+        <div className="preview-alert border-amber-500/50 bg-amber-50/70" role="status">
+          <strong>
+            <ShieldCheck size={15} className="inline mr-1.5 text-amber-700" />
+            Pending Admin approval — your kitchen is not public yet
+          </strong>
+          <p>
+            Coordinator Operations has been notified and will approve your shop once verified. You
+            can finish your menu and shop profile below right now; customers will see your kitchen
+            as soon as Admin activates it.
+          </p>
+        </div>
+      )}
 
       {audioBlockedNotice && soundEnabled && (
         <div className="preview-alert flex flex-wrap items-center justify-between gap-3">
@@ -1289,11 +1310,48 @@ function VendorPortal() {
               Vendor onboarding, shop details &amp; pickup location
             </h2>
             <span className="subtle-tag">
-              {account.profileCompleted ? "ACTIVE KITCHEN" : "ONBOARDING SETUP"}
+              {vendorIsPending
+                ? "PENDING APPROVAL"
+                : account.profileCompleted
+                  ? "ACTIVE KITCHEN"
+                  : "ONBOARDING SETUP"}
             </span>
           </div>
-          <div className="mb-4">
+          <div className="mb-4 space-y-3">
             <WebPushCard isAuthenticated roleLabel="new kitchen order alerts" compact />
+            <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
+                <p className="small muted m-0">
+                  Test incoming order audio, keep your kitchen screen awake during lunch service, or
+                  message Chopify support.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="outline-button" onClick={() => void testChime()}>
+                  <BellRing size={15} />
+                  Test alert chime
+                </button>
+                {wakeLockSupported && (
+                  <button type="button" className="outline-button" onClick={toggleKeepAwake}>
+                    <Smartphone size={15} />
+                    {keepAwake
+                      ? wakeLockActive
+                        ? "Screen awake: Active"
+                        : "Keep awake: ON"
+                      : "Keep awake: OFF"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => openSupportModal("vendor")}
+                >
+                  <Headphones size={15} />
+                  Contact Support
+                </button>
+              </div>
+            </div>
           </div>
           <div className="space-y-6">
             <IdentityFields
@@ -2357,7 +2415,10 @@ function VendorPortal() {
                     setNewItemImageUrl("");
                     setNewItemImageName("");
                     setNewItemDays(WORKING_WEEKDAYS);
-                    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                    await Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                    ]);
                     toast.success("Dish added to the menu.");
                   } catch (error) {
                     toast.error(
@@ -2439,6 +2500,15 @@ function VendorPortal() {
                       onClick={() => toggleItemAvailability(item.id, !item.available, item.name)}
                     >
                       {item.available ? "Mark Sold out" : "Mark Available"}
+                    </button>
+                    <button
+                      type="button"
+                      className="danger-button inline-flex items-center gap-1.5 text-xs"
+                      aria-label={`Delete ${item.name}`}
+                      onClick={() => setDishToDelete({ id: item.id, name: item.name })}
+                    >
+                      <Trash2 size={14} />
+                      Delete
                     </button>
                   </div>
                 </div>
@@ -3147,6 +3217,49 @@ function VendorPortal() {
           </div>
         </div>
       )}
+      <AlertDialog
+        open={Boolean(dishToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingDish) setDishToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{dishToDelete?.name}” from your menu?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes <strong>{dishToDelete?.name}</strong> from your kitchen menu
+              and hides it from customers immediately. Past order history stays intact.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingDish}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={deletingDish}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!dishToDelete) return;
+                setDeletingDish(true);
+                try {
+                  await deleteVendorMenuItemFn({ data: { itemId: dishToDelete.id } });
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                    queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                  ]);
+                  toast.success(`${dishToDelete.name} deleted from your menu.`);
+                  setDishToDelete(null);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not delete dish.");
+                } finally {
+                  setDeletingDish(false);
+                }
+              }}
+            >
+              {deletingDish ? "Deleting..." : "Delete dish"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

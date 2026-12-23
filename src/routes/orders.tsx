@@ -17,10 +17,16 @@ import {
   Utensils,
 } from "lucide-react";
 import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { COURIER_TIP_PRESETS_PESEWAS, money, validateCourierTipPesewas } from "@/lib/money";
+import {
+  COURIER_TIP_PRESETS_PESEWAS,
+  money,
+  resolveKorapayOrderCharge,
+  validateCourierTipPesewas,
+} from "@/lib/money";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
+import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { clearOrderTrackingNotifications } from "@/hooks/use-web-push";
 import {
@@ -92,6 +98,7 @@ function Orders() {
   const [momoReferenceDrafts, setMomoReferenceDrafts] = useState<Record<string, string>>({});
   const [tipDraftGhs, setTipDraftGhs] = useState<Record<string, string>>({});
   const [tippingOrderId, setTippingOrderId] = useState<string | null>(null);
+  const [openTipStkOrderId, setOpenTipStkOrderId] = useState<string | null>(null);
   const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
   const [korapayEmailDrafts, setKorapayEmailDrafts] = useState<Record<string, string>>({});
 
@@ -910,46 +917,96 @@ function Orders() {
                                 </ul>
                               )}
 
-                            {focusedConnected.paymentProvider === "korapay" &&
-                              !account?.email &&
-                              !user?.email && (
-                                <input
-                                  type="email"
-                                  aria-label="Receipt email for KoraPay"
-                                  placeholder="Receipt email (e.g. you@example.com)"
-                                  value={korapayEmailDrafts[focusedConnected.id] ?? ""}
-                                  onChange={(event) =>
-                                    setKorapayEmailDrafts((drafts) => ({
-                                      ...drafts,
-                                      [focusedConnected.id]: event.target.value,
-                                    }))
-                                  }
-                                />
-                              )}
-
-                            <div className="flex flex-wrap gap-2">
-                              {focusedConnected.paymentProvider === "korapay" ? (
-                                <button
-                                  type="button"
-                                  className="primary-button min-h-[44px] flex-1 text-xs"
-                                  disabled={payKorapayMutation.isPending}
-                                  onClick={() =>
-                                    payKorapayMutation.mutate({
-                                      orderId: focusedConnected.id,
-                                      customerEmail:
+                            {focusedConnected.paymentProvider === "korapay" ? (
+                              (() => {
+                                const quoteCharge = resolveKorapayOrderCharge(focusedConnected);
+                                const quotePayable = quoteCharge.payable
+                                  ? quoteCharge.chargePesewas
+                                  : (focusedConnected.customQuotePesewas ??
+                                    focusedConnected.foodTotalPesewas);
+                                return (
+                                  <div className="space-y-2.5">
+                                    <DirectMomoStkBox
+                                      purpose="customer_order"
+                                      targetId={focusedConnected.id}
+                                      orderIdForStatusCheck={focusedConnected.id}
+                                      amountPesewas={quotePayable}
+                                      defaultName={account?.fullName ?? ""}
+                                      defaultPhone={
+                                        focusedConnected.deliveryContactPhone ||
+                                        account?.phone ||
+                                        ""
+                                      }
+                                      defaultEmail={
                                         korapayEmailDrafts[focusedConnected.id] ??
                                         account?.email ??
                                         user?.email ??
-                                        "",
-                                    })
-                                  }
-                                >
-                                  <CreditCard size={15} />
-                                  {payKorapayMutation.isPending
-                                    ? "Opening KoraPay…"
-                                    : `Pay ${money(focusedConnected.customQuotePesewas)} with KoraPay`}
-                                </button>
-                              ) : (
+                                        ""
+                                      }
+                                      showEmailInput={!account?.email && !user?.email}
+                                      onEmailChange={(email) =>
+                                        setKorapayEmailDrafts((drafts) => ({
+                                          ...drafts,
+                                          [focusedConnected.id]: email,
+                                        }))
+                                      }
+                                      fallbackPending={payKorapayMutation.isPending}
+                                      fallbackLabel={`Pay ${money(quotePayable)} on KoraPay page`}
+                                      onFallbackCheckout={(email) =>
+                                        payKorapayMutation.mutate({
+                                          orderId: focusedConnected.id,
+                                          customerEmail: email,
+                                        })
+                                      }
+                                      onSettled={async () => {
+                                        await Promise.all([
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["connected-orders"],
+                                          }),
+                                          queryClient.invalidateQueries({ queryKey: ["orders"] }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["vendor-portal-data"],
+                                          }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["admin-dashboard-data"],
+                                          }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["courier-portal-data"],
+                                          }),
+                                        ]);
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="outline-button min-h-[44px] w-full text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+                                      onClick={async () => {
+                                        try {
+                                          await respondToCustomOrderQuoteFn({
+                                            data: {
+                                              orderId: focusedConnected.id,
+                                              action: "decline",
+                                            },
+                                          });
+                                          await queryClient.invalidateQueries({
+                                            queryKey: ["connected-orders"],
+                                          });
+                                          toast.success("Quote declined and order cancelled.");
+                                        } catch (err) {
+                                          toast.error(
+                                            err instanceof Error
+                                              ? err.message
+                                              : "Could not decline quote.",
+                                          );
+                                        }
+                                      }}
+                                    >
+                                      Decline &amp; cancel
+                                    </button>
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              <div className="flex flex-wrap gap-2">
                                 <button
                                   type="button"
                                   className="primary-button min-h-[44px] flex-1 text-xs"
@@ -983,34 +1040,34 @@ function Orders() {
                                     ? `Approve ${money(focusedConnected.customQuotePesewas)} (Cash on delivery)`
                                     : `Approve ${money(focusedConnected.customQuotePesewas)} & pay MoMo below`}
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="outline-button min-h-[44px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
-                                onClick={async () => {
-                                  try {
-                                    await respondToCustomOrderQuoteFn({
-                                      data: {
-                                        orderId: focusedConnected.id,
-                                        action: "decline",
-                                      },
-                                    });
-                                    await queryClient.invalidateQueries({
-                                      queryKey: ["connected-orders"],
-                                    });
-                                    toast.success("Quote declined and order cancelled.");
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not decline quote.",
-                                    );
-                                  }
-                                }}
-                              >
-                                Decline &amp; cancel
-                              </button>
-                            </div>
+                                <button
+                                  type="button"
+                                  className="outline-button min-h-[44px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+                                  onClick={async () => {
+                                    try {
+                                      await respondToCustomOrderQuoteFn({
+                                        data: {
+                                          orderId: focusedConnected.id,
+                                          action: "decline",
+                                        },
+                                      });
+                                      await queryClient.invalidateQueries({
+                                        queryKey: ["connected-orders"],
+                                      });
+                                      toast.success("Quote declined and order cancelled.");
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not decline quote.",
+                                      );
+                                    }
+                                  }}
+                                >
+                                  Decline &amp; cancel
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
 
@@ -1025,204 +1082,228 @@ function Orders() {
                           focusedConnected.paymentProvider === "korapay" &&
                           focusedConnected.customQuoteStatus === "quoted"
                         ) &&
-                        (focusedConnected.paymentProvider === "korapay" ? (
-                          <div className="cg-kv-card space-y-2">
-                            <strong className="block text-xs">
-                              Complete verified KoraPay food payment
-                            </strong>
-                            <p className="small">
-                              Pay the food subtotal{" "}
-                              <span className="tabular-nums">
-                                {money(focusedConnected.foodTotalPesewas)}
-                              </span>{" "}
-                              via KoraPay (MoMo or card). The kitchen is alerted automatically once
-                              verified. Delivery stays cash to your courier.
-                            </p>
-                            {!account?.email && !user?.email && (
-                              <input
-                                type="email"
-                                aria-label="Receipt email for KoraPay"
-                                placeholder="Receipt email (e.g. you@example.com)"
-                                value={korapayEmailDrafts[focusedConnected.id] ?? ""}
-                                onChange={(event) =>
-                                  setKorapayEmailDrafts((drafts) => ({
-                                    ...drafts,
-                                    [focusedConnected.id]: event.target.value,
-                                  }))
-                                }
-                              />
-                            )}
-                            <button
-                              type="button"
-                              className="primary-button w-full"
-                              disabled={payKorapayMutation.isPending}
-                              onClick={() =>
-                                payKorapayMutation.mutate({
-                                  orderId: focusedConnected.id,
-                                  customerEmail:
-                                    korapayEmailDrafts[focusedConnected.id] ??
-                                    account?.email ??
-                                    user?.email ??
-                                    "",
-                                })
-                              }
-                            >
-                              <CreditCard size={15} />
-                              {payKorapayMutation.isPending
-                                ? "Opening KoraPay…"
-                                : `Pay ${money(focusedConnected.foodTotalPesewas)} with KoraPay`}
-                            </button>
-                          </div>
-                        ) : (
-                          (() => {
-                            const vendorInfo = publicOps?.extraVendors.find(
-                              (v) => v.id === focusedConnected.vendorId,
-                            );
-                            const vendorMomo =
-                              vendorInfo?.momoNumber ||
-                              getVendorMomoNumber(focusedConnected.vendorId);
-                            const alreadyMarked = Boolean(
-                              focusedConnected.customerMarkedPaidAt ||
-                              focusedConnected.momoPaymentReference,
-                            );
-                            return (
-                              <div className="cg-kv-card space-y-2">
-                                <strong className="flex items-center gap-1.5 text-xs">
-                                  <Smartphone size={14} />
-                                  {alreadyMarked
-                                    ? "Marked paid · awaiting vendor confirmation"
-                                    : "Send instant MoMo to the vendor"}
-                                </strong>
-                                <p className="small">
-                                  Send{" "}
-                                  <strong className="tabular-nums">
-                                    {money(focusedConnected.foodTotalPesewas)}
-                                  </strong>{" "}
-                                  to <strong>{vendorMomo || "vendor MoMo"}</strong>
-                                  {vendorInfo?.momoAccountName
-                                    ? ` (${vendorInfo.momoAccountName})`
-                                    : ""}
-                                  {alreadyMarked
-                                    ? ". The kitchen will confirm receipt and start preparing."
-                                    : ", then tap “I have paid” below."}
-                                </p>
-                                {vendorMomo && (
-                                  <button
-                                    type="button"
-                                    className="outline-button w-full"
-                                    onClick={async () => {
-                                      try {
-                                        await navigator.clipboard.writeText(vendorMomo);
-                                        toast.success("Vendor MoMo number copied.");
-                                      } catch {
-                                        toast.info(`MoMo: ${vendorMomo}`);
-                                      }
-                                    }}
-                                  >
-                                    <Copy size={13} /> Copy {vendorMomo}
-                                  </button>
-                                )}
-                                <input
-                                  aria-label="Optional MoMo transaction reference"
-                                  placeholder="Optional MoMo transaction ID / reference"
-                                  maxLength={80}
-                                  value={
-                                    momoReferenceDrafts[focusedConnected.id] ??
-                                    focusedConnected.momoPaymentReference ??
-                                    ""
-                                  }
-                                  onChange={(event) =>
-                                    setMomoReferenceDrafts((drafts) => ({
-                                      ...drafts,
-                                      [focusedConnected.id]: event.target.value,
-                                    }))
-                                  }
-                                />
-                                <label className="block pt-1 text-xs font-semibold text-foreground">
-                                  Upload MoMo screenshot (optional)
-                                  <input
-                                    type="file"
-                                    accept="image/png,image/jpeg,image/webp"
-                                    disabled={uploadingReceiptId === focusedConnected.id}
-                                    className="mt-1 block w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground"
-                                    onChange={async (event) => {
-                                      const file = event.target.files?.[0];
-                                      if (!file) return;
-                                      setUploadingReceiptId(focusedConnected.id);
-                                      try {
-                                        const prepared = await prepareLowDataWebpUpload(file, {
-                                          maxDimension: 900,
-                                          quality: 0.72,
-                                        });
-                                        const refValue = (
-                                          momoReferenceDrafts[focusedConnected.id] ??
-                                          focusedConnected.momoPaymentReference ??
-                                          ""
-                                        ).trim();
-                                        await uploadOrderPaymentScreenshotFn({
-                                          data: {
-                                            orderId: focusedConnected.id,
-                                            screenshotUrl: prepared.base64Data,
-                                            ...(refValue ? { reference: refValue } : {}),
-                                          },
-                                        });
-                                        await queryClient.invalidateQueries({
+                        (focusedConnected.paymentProvider === "korapay"
+                          ? (() => {
+                              const orderCharge = resolveKorapayOrderCharge(focusedConnected);
+                              const payablePesewas = orderCharge.payable
+                                ? orderCharge.chargePesewas
+                                : Math.max(
+                                    0,
+                                    focusedConnected.foodTotalPesewas -
+                                      (focusedConnected.discountPesewas ?? 0) -
+                                      (focusedConnected.referralCreditUsedPesewas ?? 0),
+                                  );
+                              return (
+                                <div className="cg-kv-card space-y-2">
+                                  <strong className="block text-xs">
+                                    Complete verified KoraPay food payment
+                                  </strong>
+                                  <p className="small">
+                                    Pay the food subtotal{" "}
+                                    <span className="tabular-nums">{money(payablePesewas)}</span>{" "}
+                                    via direct MoMo PIN prompt or KoraPay checkout. The kitchen is
+                                    alerted automatically once verified. Delivery stays cash to your
+                                    courier.
+                                  </p>
+                                  <DirectMomoStkBox
+                                    purpose="customer_order"
+                                    targetId={focusedConnected.id}
+                                    orderIdForStatusCheck={focusedConnected.id}
+                                    amountPesewas={payablePesewas}
+                                    defaultName={account?.fullName ?? ""}
+                                    defaultPhone={
+                                      focusedConnected.deliveryContactPhone || account?.phone || ""
+                                    }
+                                    defaultEmail={
+                                      korapayEmailDrafts[focusedConnected.id] ??
+                                      account?.email ??
+                                      user?.email ??
+                                      ""
+                                    }
+                                    showEmailInput={!account?.email && !user?.email}
+                                    onEmailChange={(email) =>
+                                      setKorapayEmailDrafts((drafts) => ({
+                                        ...drafts,
+                                        [focusedConnected.id]: email,
+                                      }))
+                                    }
+                                    fallbackPending={payKorapayMutation.isPending}
+                                    fallbackLabel={`Pay ${money(payablePesewas)} on KoraPay page`}
+                                    onFallbackCheckout={(email) =>
+                                      payKorapayMutation.mutate({
+                                        orderId: focusedConnected.id,
+                                        customerEmail: email,
+                                      })
+                                    }
+                                    onSettled={async () => {
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
                                           queryKey: ["connected-orders"],
-                                        });
-                                        toast.success(
-                                          "Payment screenshot uploaded! Kitchen can now verify it.",
-                                        );
-                                      } catch (err) {
-                                        toast.error(
-                                          err instanceof Error
-                                            ? err.message
-                                            : "Could not upload screenshot.",
-                                        );
-                                      } finally {
-                                        setUploadingReceiptId(null);
-                                        event.target.value = "";
-                                      }
+                                        }),
+                                        queryClient.invalidateQueries({ queryKey: ["orders"] }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["vendor-portal-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["admin-dashboard-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["courier-portal-data"],
+                                        }),
+                                      ]);
                                     }}
                                   />
-                                </label>
-                                {focusedConnected.paymentScreenshotUrl && (
-                                  <div className="flex items-center gap-2 rounded-lg border border-border bg-background p-2 text-xs text-muted-foreground">
-                                    <img
-                                      src={focusedConnected.paymentScreenshotUrl}
-                                      alt="Uploaded payment receipt"
-                                      className="h-12 w-12 rounded object-cover"
-                                    />
-                                    <span>Receipt screenshot attached for vendor review.</span>
-                                  </div>
-                                )}
-                                <button
-                                  type="button"
-                                  className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}
-                                  disabled={momoReferenceMutation.isPending}
-                                  onClick={() => {
-                                    const trimmedRef = (
+                                </div>
+                              );
+                            })()
+                          : (() => {
+                              const vendorInfo = publicOps?.extraVendors.find(
+                                (v) => v.id === focusedConnected.vendorId,
+                              );
+                              const vendorMomo =
+                                vendorInfo?.momoNumber ||
+                                getVendorMomoNumber(focusedConnected.vendorId);
+                              const alreadyMarked = Boolean(
+                                focusedConnected.customerMarkedPaidAt ||
+                                focusedConnected.momoPaymentReference,
+                              );
+                              return (
+                                <div className="cg-kv-card space-y-2">
+                                  <strong className="flex items-center gap-1.5 text-xs">
+                                    <Smartphone size={14} />
+                                    {alreadyMarked
+                                      ? "Marked paid · awaiting vendor confirmation"
+                                      : "Send instant MoMo to the vendor"}
+                                  </strong>
+                                  <p className="small">
+                                    Send{" "}
+                                    <strong className="tabular-nums">
+                                      {money(focusedConnected.foodTotalPesewas)}
+                                    </strong>{" "}
+                                    to <strong>{vendorMomo || "vendor MoMo"}</strong>
+                                    {vendorInfo?.momoAccountName
+                                      ? ` (${vendorInfo.momoAccountName})`
+                                      : ""}
+                                    {alreadyMarked
+                                      ? ". The kitchen will confirm receipt and start preparing."
+                                      : ", then tap “I have paid” below."}
+                                  </p>
+                                  {vendorMomo && (
+                                    <button
+                                      type="button"
+                                      className="outline-button w-full"
+                                      onClick={async () => {
+                                        try {
+                                          await navigator.clipboard.writeText(vendorMomo);
+                                          toast.success("Vendor MoMo number copied.");
+                                        } catch {
+                                          toast.info(`MoMo: ${vendorMomo}`);
+                                        }
+                                      }}
+                                    >
+                                      <Copy size={13} /> Copy {vendorMomo}
+                                    </button>
+                                  )}
+                                  <input
+                                    aria-label="Optional MoMo transaction reference"
+                                    placeholder="Optional MoMo transaction ID / reference"
+                                    maxLength={80}
+                                    value={
                                       momoReferenceDrafts[focusedConnected.id] ??
                                       focusedConnected.momoPaymentReference ??
                                       ""
-                                    ).trim();
-                                    momoReferenceMutation.mutate(
-                                      trimmedRef
-                                        ? { orderId: focusedConnected.id, reference: trimmedRef }
-                                        : { orderId: focusedConnected.id },
-                                    );
-                                  }}
-                                >
-                                  <CheckCircle2 size={14} />
-                                  {momoReferenceMutation.isPending
-                                    ? "Saving…"
-                                    : alreadyMarked
-                                      ? "Update payment reference"
-                                      : "I have paid — mark as paid"}
-                                </button>
-                              </div>
-                            );
-                          })()
-                        ))}
+                                    }
+                                    onChange={(event) =>
+                                      setMomoReferenceDrafts((drafts) => ({
+                                        ...drafts,
+                                        [focusedConnected.id]: event.target.value,
+                                      }))
+                                    }
+                                  />
+                                  <label className="block pt-1 text-xs font-semibold text-foreground">
+                                    Upload MoMo screenshot (optional)
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp"
+                                      disabled={uploadingReceiptId === focusedConnected.id}
+                                      className="mt-1 block w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground"
+                                      onChange={async (event) => {
+                                        const file = event.target.files?.[0];
+                                        if (!file) return;
+                                        setUploadingReceiptId(focusedConnected.id);
+                                        try {
+                                          const prepared = await prepareLowDataWebpUpload(file, {
+                                            maxDimension: 900,
+                                            quality: 0.72,
+                                          });
+                                          const refValue = (
+                                            momoReferenceDrafts[focusedConnected.id] ??
+                                            focusedConnected.momoPaymentReference ??
+                                            ""
+                                          ).trim();
+                                          await uploadOrderPaymentScreenshotFn({
+                                            data: {
+                                              orderId: focusedConnected.id,
+                                              screenshotUrl: prepared.base64Data,
+                                              ...(refValue ? { reference: refValue } : {}),
+                                            },
+                                          });
+                                          await queryClient.invalidateQueries({
+                                            queryKey: ["connected-orders"],
+                                          });
+                                          toast.success(
+                                            "Payment screenshot uploaded! Kitchen can now verify it.",
+                                          );
+                                        } catch (err) {
+                                          toast.error(
+                                            err instanceof Error
+                                              ? err.message
+                                              : "Could not upload screenshot.",
+                                          );
+                                        } finally {
+                                          setUploadingReceiptId(null);
+                                          event.target.value = "";
+                                        }
+                                      }}
+                                    />
+                                  </label>
+                                  {focusedConnected.paymentScreenshotUrl && (
+                                    <div className="flex items-center gap-2 rounded-lg border border-border bg-background p-2 text-xs text-muted-foreground">
+                                      <img
+                                        src={focusedConnected.paymentScreenshotUrl}
+                                        alt="Uploaded payment receipt"
+                                        className="h-12 w-12 rounded object-cover"
+                                      />
+                                      <span>Receipt screenshot attached for vendor review.</span>
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className={`${alreadyMarked ? "outline-button" : "primary-button"} w-full`}
+                                    disabled={momoReferenceMutation.isPending}
+                                    onClick={() => {
+                                      const trimmedRef = (
+                                        momoReferenceDrafts[focusedConnected.id] ??
+                                        focusedConnected.momoPaymentReference ??
+                                        ""
+                                      ).trim();
+                                      momoReferenceMutation.mutate(
+                                        trimmedRef
+                                          ? { orderId: focusedConnected.id, reference: trimmedRef }
+                                          : { orderId: focusedConnected.id },
+                                      );
+                                    }}
+                                  >
+                                    <CheckCircle2 size={14} />
+                                    {momoReferenceMutation.isPending
+                                      ? "Saving…"
+                                      : alreadyMarked
+                                        ? "Update payment reference"
+                                        : "I have paid — mark as paid"}
+                                  </button>
+                                </div>
+                              );
+                            })())}
                       {["preview", "placed", "awaiting_payment", "accepted"].includes(
                         focusedOrder.status,
                       ) && (
@@ -1457,6 +1538,86 @@ function Orders() {
                                 {tippingOrderId === focusedConnected.id ? "Opening…" : "Send tip"}
                               </button>
                             </div>
+                            <button
+                              type="button"
+                              className="outline-button min-h-[38px] w-full text-xs"
+                              onClick={() =>
+                                setOpenTipStkOrderId((curr) =>
+                                  curr === focusedConnected.id ? null : focusedConnected.id,
+                                )
+                              }
+                            >
+                              <Smartphone size={14} />
+                              {openTipStkOrderId === focusedConnected.id
+                                ? "Hide direct MoMo PIN prompt"
+                                : "Or send tip via instant MoMo PIN prompt (no *170#)"}
+                            </button>
+                            {openTipStkOrderId === focusedConnected.id &&
+                              (() => {
+                                const tipChecked = validateCourierTipPesewas(
+                                  Math.round(Number(tipDraftGhs[focusedConnected.id] ?? "5") * 100),
+                                );
+                                const tipPesewas = tipChecked.ok ? tipChecked.amountPesewas : 500;
+                                return (
+                                  <DirectMomoStkBox
+                                    purpose="courier_tip"
+                                    targetId={focusedConnected.id}
+                                    amountPesewas={tipPesewas}
+                                    tipAmountPesewas={tipPesewas}
+                                    defaultName={account?.fullName ?? ""}
+                                    defaultPhone={
+                                      focusedConnected.deliveryContactPhone || account?.phone || ""
+                                    }
+                                    defaultEmail={
+                                      korapayEmailDrafts[focusedConnected.id] ??
+                                      account?.email ??
+                                      user?.email ??
+                                      ""
+                                    }
+                                    showEmailInput={!account?.email && !user?.email}
+                                    onEmailChange={(email) =>
+                                      setKorapayEmailDrafts((drafts) => ({
+                                        ...drafts,
+                                        [focusedConnected.id]: email,
+                                      }))
+                                    }
+                                    fallbackPending={tippingOrderId === focusedConnected.id}
+                                    fallbackLabel={`Send ${money(tipPesewas)} tip on KoraPay page`}
+                                    onFallbackCheckout={async (email) => {
+                                      setTippingOrderId(focusedConnected.id);
+                                      try {
+                                        const res = await beginCourierTipKorapayFn({
+                                          data: {
+                                            orderId: focusedConnected.id,
+                                            amountPesewas: tipPesewas,
+                                            ...(email ? { customerEmail: email } : {}),
+                                          },
+                                        });
+                                        window.location.href = res.checkoutUrl;
+                                      } catch (err) {
+                                        toast.error(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Could not start KoraPay tip checkout.",
+                                        );
+                                      } finally {
+                                        setTippingOrderId(null);
+                                      }
+                                    }}
+                                    onSettled={async () => {
+                                      setOpenTipStkOrderId(null);
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["connected-orders"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["courier-portal-data"],
+                                        }),
+                                      ]);
+                                    }}
+                                  />
+                                );
+                              })()}
                           </div>
                         )}
 

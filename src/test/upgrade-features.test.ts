@@ -18,6 +18,7 @@ import {
   broadcastVendorMarketingCampaign,
   claimCourierOrder,
   createVendorMenuItem,
+  deleteVendorAdmin,
   getAdminDashboardData,
   getCourierPortalData,
   getMyAccountDeletionRequest,
@@ -211,6 +212,12 @@ async function registerCustomerAndVendor(
       shopLng: -0.18,
       priceParityDeclared: true,
     },
+  });
+  const adminSession = await signInAsTestAdmin();
+  await updatePartnerManagement(adminSession.token, {
+    partnerId: vendorSession.account!.id,
+    partnerKind: "vendor",
+    status: "active",
   });
   const dish = await createVendorMenuItem(vendorSession.token, {
     vendorId: vendorSession.account!.id,
@@ -1187,5 +1194,65 @@ describe("Comprehensive Upgrade v3 features", () => {
     expect(acceptedCustom.status).toBe("accepted");
     expect(acceptedCustom.foodTotalPesewas).toBe(4000);
     expect(acceptedCustom.customQuoteStatus).toBe("approved");
+  });
+
+  it("blocks pending vendors from customer orders and allows Admin to delete a vendor", async () => {
+    snapshotFiles();
+    const { smsPayloads } = setupMockResendAndMnotify();
+    const adminSession = await signInAsTestAdmin();
+    const suffix = `93${String(Date.now()).slice(-5)}`;
+
+    const vPhone = `59${suffix}`;
+    await requestSmsOtp({ role: "vendor", fullName: `Gate Kitchen ${suffix}`, phone: vPhone });
+    const vOtp = /\b(\d{6})\b/.exec(smsPayloads[smsPayloads.length - 1]!.message)![1]!;
+    const vSession = await verifySmsOtp({
+      role: "vendor",
+      fullName: `Gate Kitchen ${suffix}`,
+      phone: vPhone,
+      code: vOtp,
+    });
+    const dish = await createVendorMenuItem(vSession.token, {
+      vendorId: vSession.account!.id,
+      name: `Hidden Special ${suffix}`,
+      pricePesewas: 3500,
+    });
+
+    const cPhone = `20${suffix}`;
+    await requestSmsOtp({ role: "customer", fullName: `Gate Diner ${suffix}`, phone: cPhone });
+    const cOtp = /\b(\d{6})\b/.exec(smsPayloads[smsPayloads.length - 1]!.message)![1]!;
+    const cSession = await verifySmsOtp({
+      role: "customer",
+      fullName: `Gate Diner ${suffix}`,
+      phone: cPhone,
+      code: cOtp,
+    });
+
+    const catalogWhilePending = await getSyncedCatalog();
+    expect(catalogWhilePending.vendors.some((v) => v.id === vSession.account!.id)).toBe(false);
+
+    await expect(
+      placeConnectedOrderAndNotify(cSession.token, {
+        vendorId: vSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "cash",
+        notes: "",
+        deliveryType: "handover_point",
+      }),
+    ).rejects.toThrow("awaiting Admin approval");
+
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: vSession.account!.id,
+      partnerKind: "vendor",
+      status: "active",
+    });
+    const catalogApproved = await getSyncedCatalog();
+    expect(catalogApproved.vendors.some((v) => v.id === vSession.account!.id)).toBe(true);
+
+    const deleted = await deleteVendorAdmin(adminSession.token, vSession.account!.id);
+    expect(deleted.ok).toBe(true);
+
+    const catalogAfterDelete = await getSyncedCatalog();
+    expect(catalogAfterDelete.vendors.some((v) => v.id === vSession.account!.id)).toBe(false);
+    expect(catalogAfterDelete.items.some((i) => i.id === dish.id)).toBe(false);
   });
 });

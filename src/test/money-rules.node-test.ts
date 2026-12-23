@@ -12,9 +12,14 @@ import {
   grossCourierDeliveryEarnings,
   isCourierBondEligible,
   isCourierEligibleForDispatchAlert,
+  isCourierFullyVerified,
   isOrderCommissionDeductedAtSource,
   isSafeDeliveryProofUrl,
   isSafePaymentScreenshotUrl,
+  isVendorApprovedForCatalog,
+  mapNetworkToKorapayStkNetwork,
+  normalizeGhanaMomoInternationalNumber,
+  normalizeGhanaMomoLocalNumber,
   normalizeMomoNetwork,
   normalizeVendorPayoutMode,
   resolveKorapayOrderCharge,
@@ -210,6 +215,34 @@ test("resolveKorapayOrderCharge collects food subtotal only and leaves delivery 
   );
 });
 
+test("referral credit & promo reduce customer KoraPay charge while vendor still earns on gross food total", () => {
+  const customerCharge = resolveKorapayOrderCharge({
+    foodTotalPesewas: 5000, // GH¢50.00 gross meal
+    discountPesewas: 500, // GH¢5.00 promo or first-order referral discount
+    referralCreditUsedPesewas: 500, // GH¢5.00 referral credit redeemed
+    deliveryFeePesewas: 500,
+    paymentMode: "momo",
+    paymentProvider: "korapay",
+    momoConfirmed: false,
+    status: "awaiting_payment",
+  });
+  assert.deepEqual(customerCharge, {
+    payable: true,
+    chargePesewas: 4000, // Customer pays GH¢40.00
+    cashDueToCourierPesewas: 500,
+  });
+
+  // Vendor split MUST still be computed on FULL GH¢50.00 gross food total (5000), never 4000!
+  const vendorSplit = computeKorapayVendorSplit(5000, 800);
+  assert.deepEqual(vendorSplit, {
+    grossFoodPesewas: 5000,
+    commissionBps: 800,
+    commissionPesewas: 400,
+    vendorNetPesewas: 4600,
+    feeBorneBy: "platform",
+  });
+});
+
 test("aggregateVendorRating and aggregateDishRatings compute 1-decimal averages", () => {
   assert.deepEqual(aggregateVendorRating([], "v1"), { average: null, count: 0 });
   assert.deepEqual(
@@ -401,4 +434,38 @@ test("validateCustomOrderRequest validates description, quantity, and integer pe
       estimatedBudgetPesewas: 4500,
     },
   );
+});
+
+test("mapNetworkToKorapayStkNetwork and normalizeGhanaMomoLocalNumber format KoraPay STK payloads", () => {
+  assert.equal(mapNetworkToKorapayStkNetwork("mtn"), "MTN");
+  assert.equal(mapNetworkToKorapayStkNetwork("telecel"), "Vodafone");
+  assert.equal(mapNetworkToKorapayStkNetwork("airteltigo"), "AirtelTigo");
+  assert.equal(mapNetworkToKorapayStkNetwork("other"), "");
+
+  assert.equal(normalizeGhanaMomoLocalNumber("+233 24 123 4567"), "0241234567");
+  assert.equal(normalizeGhanaMomoLocalNumber("233501112233"), "0501112233");
+  assert.equal(normalizeGhanaMomoLocalNumber("0241234567"), "0241234567");
+  assert.equal(normalizeGhanaMomoLocalNumber("241234567"), "0241234567");
+  assert.equal(normalizeGhanaMomoLocalNumber("1234"), "");
+
+  assert.equal(normalizeGhanaMomoInternationalNumber("0241234567"), "233241234567");
+  assert.equal(normalizeGhanaMomoInternationalNumber("+233 50 111 2233"), "233501112233");
+  assert.equal(normalizeGhanaMomoInternationalNumber("bad"), "");
+});
+
+test("isVendorApprovedForCatalog and isCourierFullyVerified enforce admin approval gates", () => {
+  assert.equal(isVendorApprovedForCatalog({ status: "pending" }), false);
+  assert.equal(isVendorApprovedForCatalog({ status: "suspended" }), false);
+  assert.equal(isVendorApprovedForCatalog({ status: "active", deleted: true }), false);
+  assert.equal(isVendorApprovedForCatalog({ status: "active" }), true);
+  assert.equal(isVendorApprovedForCatalog({ status: "paused" }), true);
+
+  assert.equal(isCourierFullyVerified({ status: "active", livenessStatus: "verified" }), true);
+  assert.equal(isCourierFullyVerified({ status: "pending", livenessStatus: "verified" }), false);
+  assert.equal(isCourierFullyVerified({ status: "active", livenessStatus: "submitted" }), false);
+  assert.equal(
+    isCourierFullyVerified({ status: "active", livenessStatus: "not_submitted" }),
+    false,
+  );
+  assert.equal(isCourierFullyVerified({ status: "suspended", livenessStatus: "verified" }), false);
 });

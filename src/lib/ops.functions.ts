@@ -816,3 +816,41 @@ export const previewPromoOrReferralFn = createServerFn({ method: "POST" })
     const { previewPromoOrReferral } = await import("./ops.server");
     return previewPromoOrReferral(extractBearerToken(), data);
   });
+
+export const deleteVendorMenuItemFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { itemId: string }) => data)
+  .handler(async ({ data }) => {
+    const { deleteVendorMenuItem } = await import("./ops.server");
+    return deleteVendorMenuItem(extractBearerToken(), data.itemId);
+  });
+
+export const deleteVendorAdminFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { vendorId: string }) => data)
+  .handler(async ({ data }) => {
+    const { deleteVendorAdmin } = await import("./ops.server");
+    return deleteVendorAdmin(extractBearerToken(), data.vendorId);
+  });
+
+export const initiateDirectMomoStkChargeFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      purpose: "customer_order" | "courier_tip" | "blue_gate_fee";
+      targetId: string;
+      customerName: string;
+      momoPhone: string;
+      momoNetwork: "mtn" | "telecel" | "airteltigo";
+      customerEmail?: string;
+      tipAmountPesewas?: number;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { initiateDirectMomoStkCharge } = await import("./ops.server");
+    return initiateDirectMomoStkCharge(extractBearerToken(), data);
+  });
+
+export const checkKorapayOrderPaymentStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { reference?: string; orderId?: string }) => data)
+  .handler(async ({ data }) => {
+    const { checkKorapayOrderPaymentStatus } = await import("./ops.server");
+    return checkKorapayOrderPaymentStatus(extractBearerToken(), data);
+  });
