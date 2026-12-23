@@ -1983,7 +1983,7 @@ label.primary-button {
   padding: 24px;
   border-radius: 16px !important;
   gap: 14px;
-  max-height: min(88dvh, 720px);
+  max-height: min(92dvh, 840px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }

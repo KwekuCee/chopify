@@ -65,6 +65,7 @@ export function AuthDialog() {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+  const [referralCode, setReferralCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
@@ -120,6 +121,7 @@ export function AuthDialog() {
   const resetOtpFlow = () => {
     setOtpSent(false);
     setOtp(["", "", "", "", "", ""]);
+    setReferralCode("");
     setPreviewOtpCode(null);
     setResendSeconds(0);
     setFormError(null);
@@ -277,12 +279,14 @@ export function AuthDialog() {
     if (code.length !== 6) return;
     setBusy(true);
     try {
+      const trimmedRef = currentRole.role === "customer" ? referralCode.trim() : "";
       const session = await verifySmsOtpFn({
         data: {
           role: currentRole.role,
           fullName: fullName.trim(),
           phone,
           code,
+          ...(trimmedRef ? { referralCode: trimmedRef } : {}),
         },
       });
       const needsOnboarding = !session.account?.profileCompleted;
@@ -565,6 +569,28 @@ export function AuthDialog() {
                     />
                   ))}
                 </div>
+                {currentRole.role === "customer" && (
+                  <div className="pt-1">
+                    <label className="auth-phone-label" htmlFor="auth-referral-code">
+                      Colleague referral code (optional)
+                    </label>
+                    <input
+                      id="auth-referral-code"
+                      className="auth-text-input mt-1.5 uppercase placeholder:normal-case"
+                      type="text"
+                      autoComplete="off"
+                      placeholder="e.g. CHOP-KWAM-1234"
+                      value={referralCode}
+                      onChange={(event) =>
+                        setReferralCode(event.target.value.toUpperCase().slice(0, 24))
+                      }
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Entered a friend&apos;s code? Your first lunch order gets GH¢5.00 off
+                      automatically.
+                    </p>
+                  </div>
+                )}
                 <button
                   type="submit"
                   className="primary-button"

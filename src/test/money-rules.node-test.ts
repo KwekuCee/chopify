@@ -7,6 +7,8 @@ import {
   BLUE_GATE_PICKUP_FEE_PESEWAS,
   computeKorapayVendorSplit,
   computeNextDaySettlementIso,
+  computeWeeklyCommissionOffset,
+  customerFoodPayablePesewas,
   deductBondServiceCharge,
   DELIVERY_PROOF_MAX_DATA_URL_CHARS,
   grossCourierDeliveryEarnings,
@@ -240,6 +242,41 @@ test("referral credit & promo reduce customer KoraPay charge while vendor still 
     commissionPesewas: 400,
     vendorNetPesewas: 4600,
     feeBorneBy: "platform",
+  });
+});
+
+test("customerFoodPayablePesewas and computeWeeklyCommissionOffset keep Cash/MoMo vendors whole", () => {
+  // Single GH¢70.00 order with GH¢5.00 discount -> customer pays GH¢65.00
+  assert.equal(customerFoodPayablePesewas({ foodTotalPesewas: 7000, discountPesewas: 500 }), 6500);
+
+  // Weekly commission on 10% (1000 bps) for GH¢70.00 gross = GH¢7.00
+  // Minus GH¢5.00 discount offset => vendor owes only GH¢2.00 net (total kept = 65 + 5 = 70)
+  const partialOffset = computeWeeklyCommissionOffset(
+    [{ foodTotalPesewas: 7000, commissionBpsSnapshot: 1000, discountPesewas: 500 }],
+    800,
+  );
+  assert.deepEqual(partialOffset, {
+    orderCount: 1,
+    foodSubtotalPesewas: 7000,
+    grossCommissionPesewas: 700,
+    discountReimbursementPesewas: 500,
+    amountDuePesewas: 200,
+    vendorCreditSurplusPesewas: 0,
+  });
+
+  // When discount offset exceeds gross commission (GH¢4.00 comm vs GH¢5.00 discount),
+  // amountDue floors at 0 and Chopify owes GH¢1.00 surplus credit back to the kitchen.
+  const surplusOffset = computeWeeklyCommissionOffset(
+    [{ foodTotalPesewas: 5000, commissionBpsSnapshot: 800, referralCreditUsedPesewas: 500 }],
+    800,
+  );
+  assert.deepEqual(surplusOffset, {
+    orderCount: 1,
+    foodSubtotalPesewas: 5000,
+    grossCommissionPesewas: 400,
+    discountReimbursementPesewas: 500,
+    amountDuePesewas: 0,
+    vendorCreditSurplusPesewas: 100,
   });
 });
 

@@ -1535,6 +1535,7 @@ export async function verifySmsOtp(input: {
   fullName: string;
   phone: string;
   code: string;
+  referralCode?: string | undefined;
 }): Promise<AuthSessionPayload> {
   const normalizedPhone = normalizeGhanaPhone(input.phone);
   const cleanCode = input.code.replace(/\D/g, "");
@@ -1575,9 +1576,20 @@ export async function verifySmsOtp(input: {
     throw new Error(`Invalid SMS code. ${left} attempt${left === 1 ? "" : "s"} remaining.`);
   }
 
+  const existingAccount = await findAccountByRoleAndPhoneInStore(input.role, normalizedPhone);
+  const rawReferralCode = (input.referralCode ?? "").trim();
+  let verifiedReferral: { referrerId: string; code: string } | null = null;
+  if (rawReferralCode && input.role === "customer") {
+    if (existingAccount) {
+      throw new Error("Referral codes can only be entered when creating a new customer account.");
+    }
+    const { validateSignupReferralCode } = await import("./ops.server");
+    verifiedReferral = await validateSignupReferralCode(rawReferralCode);
+  }
+
   await deleteChallengeFromStore(key);
 
-  let account = await findAccountByRoleAndPhoneInStore(input.role, normalizedPhone);
+  let account = existingAccount;
   const chosenName = input.fullName.trim() || challenge.fullName;
 
   if (!account) {
@@ -1594,6 +1606,10 @@ export async function verifySmsOtp(input: {
       onboardingStatus: "temporary",
       updatedAt: new Date().toISOString(),
     });
+    if (verifiedReferral) {
+      const { bindSignupReferral } = await import("./ops.server");
+      bindSignupReferral(account.id, verifiedReferral.referrerId, verifiedReferral.code);
+    }
   } else if (!account.fullName && chosenName) {
     account = await saveAccountToStore({
       ...account,

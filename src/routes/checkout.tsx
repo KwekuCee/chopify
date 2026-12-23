@@ -42,6 +42,7 @@ import {
   resolveKorapayOrderCharge,
   type DeliveryWindow,
 } from "@/lib/money";
+import { selectSingleOrderDiscount } from "@/lib/growth";
 import {
   beginCustomerOrderKorapayFn,
   getMyReferralSummaryFn,
@@ -173,17 +174,26 @@ function Checkout() {
     enabled: isSignedIn && Boolean(account?.id),
   });
   const availableCreditPesewas = referralSummary?.creditBalancePesewas ?? 0;
+  const welcomeReferral =
+    (referralSummary?.pendingWelcomeDiscountPesewas ?? 0) > 0 &&
+    referralSummary?.pendingReferralCode
+      ? {
+          code: referralSummary.pendingReferralCode,
+          rewardPesewas: referralSummary.pendingWelcomeDiscountPesewas,
+        }
+      : null;
+  const chosenDiscount = selectSingleOrderDiscount({
+    foodTotalPesewas: subtotal,
+    promo: appliedPromo,
+    useReferralCredit: applyReferralCredit,
+    availableCreditPesewas,
+    welcomeReferral,
+  });
   const estimatedCreditUsedPesewas =
-    applyReferralCredit && availableCreditPesewas > 0
-      ? Math.min(
-          availableCreditPesewas,
-          Math.max(0, subtotal - (appliedPromo?.discountPesewas ?? 0) - 100),
-        )
-      : 0;
-  const effectiveFoodTotalPesewas = Math.max(
-    0,
-    subtotal - (appliedPromo?.discountPesewas ?? 0) - estimatedCreditUsedPesewas,
-  );
+    chosenDiscount.kind === "referral_credit" ? chosenDiscount.referralCreditUsedPesewas : 0;
+  const totalDiscountPesewas =
+    chosenDiscount.discountPesewas + chosenDiscount.referralCreditUsedPesewas;
+  const effectiveFoodTotalPesewas = Math.max(0, subtotal - totalDiscountPesewas);
 
   useEffect(() => {
     if (!selectedHandoverId && activeHandoverPoints.length > 0) {
@@ -266,8 +276,8 @@ function Checkout() {
           officeAddress: deliveryType === "office" ? officeAddress.trim() : "",
           deliveryContactPhone: deliveryContactPhone.trim(),
           customerName: account?.fullName || user?.email || "Customer",
-          ...(appliedPromo?.code ? { promoCode: appliedPromo.code } : {}),
-          ...(applyReferralCredit ? { applyReferralCredit: true } : {}),
+          ...(chosenDiscount.kind === "promo" ? { promoCode: chosenDiscount.code } : {}),
+          ...(chosenDiscount.kind === "referral_credit" ? { applyReferralCredit: true } : {}),
         },
       });
 
@@ -1047,51 +1057,82 @@ function Checkout() {
 
           {isSignedIn && (
             <div className="mt-4 space-y-3 rounded-xl border border-border bg-muted/40 p-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Tag size={15} className="text-primary" />
-                <strong className="text-sm text-foreground">
-                  Promo or colleague referral code
-                </strong>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Tag size={15} className="text-primary" />
+                  <strong className="text-sm text-foreground">Promo code</strong>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  One use per customer · One discount per order
+                </span>
               </div>
+
+              {chosenDiscount.kind === "welcome_referral" && welcomeReferral && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-foreground">
+                  <span>
+                    <strong>Welcome referral discount</strong> ({welcomeReferral.code}) applied
+                    automatically to your first order
+                  </span>
+                  <strong className="tabular-nums">−{money(chosenDiscount.discountPesewas)}</strong>
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-2">
                 <input
-                  className="auth-text-input min-w-[180px] flex-1 uppercase"
-                  placeholder="e.g. CHOP-XXXX-1234"
+                  className="auth-text-input min-w-[180px] flex-1 uppercase placeholder:normal-case"
+                  placeholder="e.g. LUNCH5"
                   value={promoInput}
                   onChange={(e) => {
                     setPromoInput(e.target.value);
                     setPromoFeedback(null);
                   }}
                 />
-                <button
-                  type="button"
-                  className="outline-button min-h-[44px]"
-                  onClick={async () => {
-                    try {
-                      const res = await previewPromoOrReferralFn({
-                        data: { code: promoInput, foodTotalPesewas: subtotal },
-                      });
-                      if (!res.ok) {
-                        setAppliedPromo(null);
-                        setPromoFeedback(res.message ?? "Code could not be applied.");
-                        return;
-                      }
-                      setAppliedPromo({
-                        code: res.code,
-                        label: res.label,
-                        discountPesewas: res.discountPesewas,
-                      });
-                      setPromoFeedback(`Applied ${res.label} (−${money(res.discountPesewas)}).`);
-                    } catch (err) {
+                {appliedPromo ? (
+                  <button
+                    type="button"
+                    className="outline-button min-h-[44px]"
+                    onClick={() => {
                       setAppliedPromo(null);
-                      setPromoFeedback(
-                        err instanceof Error ? err.message : "Could not check code.",
-                      );
-                    }
-                  }}
-                >
-                  Apply code
-                </button>
+                      setPromoInput("");
+                      setPromoFeedback(null);
+                    }}
+                  >
+                    Remove promo
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="outline-button min-h-[44px]"
+                    onClick={async () => {
+                      try {
+                        const res = await previewPromoOrReferralFn({
+                          data: { code: promoInput, foodTotalPesewas: subtotal },
+                        });
+                        if (!res.ok) {
+                          setAppliedPromo(null);
+                          setPromoFeedback(res.message ?? "Promo code could not be applied.");
+                          return;
+                        }
+                        setApplyReferralCredit(false);
+                        setAppliedPromo({
+                          code: res.code,
+                          label: res.label,
+                          discountPesewas: res.discountPesewas,
+                        });
+                        setPromoFeedback(
+                          `Applied ${res.label} (−${money(res.discountPesewas)}). Replaces referral discounts for this order.`,
+                        );
+                      } catch (err) {
+                        setAppliedPromo(null);
+                        setPromoFeedback(
+                          err instanceof Error ? err.message : "Could not check promo code.",
+                        );
+                      }
+                    }}
+                  >
+                    Apply promo
+                  </button>
+                )}
               </div>
               {promoFeedback && (
                 <p className="text-xs font-medium text-foreground">{promoFeedback}</p>
@@ -1101,23 +1142,35 @@ function Checkout() {
                   <input
                     type="checkbox"
                     checked={applyReferralCredit}
-                    onChange={(e) => setApplyReferralCredit(e.target.checked)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setApplyReferralCredit(next);
+                      if (next && appliedPromo) {
+                        setAppliedPromo(null);
+                        setPromoFeedback(
+                          "Switched to referral wallet credit (only one discount applies per order).",
+                        );
+                      }
+                    }}
                   />
                   Use my referral credit ({money(availableCreditPesewas)} available)
                 </label>
               )}
-              {(appliedPromo || estimatedCreditUsedPesewas > 0) && (
+              {totalDiscountPesewas > 0 && (
                 <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-2 text-xs font-semibold tabular-nums text-foreground">
-                  <span>Estimated food payable after discounts</span>
+                  <span>Estimated food payable after discount</span>
                   <span>
                     {money(effectiveFoodTotalPesewas)}{" "}
                     <span className="text-muted-foreground font-normal">
-                      (saved{" "}
-                      {money((appliedPromo?.discountPesewas ?? 0) + estimatedCreditUsedPesewas)})
+                      (saved {money(totalDiscountPesewas)})
                     </span>
                   </span>
                 </div>
               )}
+              <p className="text-[11px] text-muted-foreground">
+                Colleague referral codes are entered during SMS sign-up. Vendors always receive 100%
+                of the full dish price.
+              </p>
             </div>
           )}
         </section>

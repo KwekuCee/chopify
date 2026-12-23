@@ -195,11 +195,24 @@ export function ReferralsSection({ accountId }: { accountId: string }) {
           {money(referral?.rewardPerReferralPesewas ?? 500)}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Share your code with a colleague. When they place their first lunch order, they get
-          GH¢5.00 off and you earn GH¢5.00 credit automatically (funded by Chopify; kitchens always
-          receive 100% of their full dish price).
+          Ask colleagues to enter your code during <strong>SMS sign-up</strong>. Their very first
+          lunch order automatically gets GH¢5.00 off, and you earn GH¢5.00 credit once they order.
+          Chopify covers every discount so kitchens always receive 100% of their full dish price.
         </p>
       </div>
+
+      {(referral?.pendingWelcomeDiscountPesewas ?? 0) > 0 && (
+        <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-sm">
+          <strong className="block text-foreground">
+            {money(referral?.pendingWelcomeDiscountPesewas ?? 500)} first-order colleague discount
+            active
+          </strong>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Linked via {referral?.pendingReferralCode}. This discount applies automatically at
+            checkout on your first order (one discount per order).
+          </p>
+        </div>
+      )}
 
       <div className="rounded-xl border border-border bg-muted p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -243,7 +256,8 @@ export function ReferralsSection({ accountId }: { accountId: string }) {
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        Apply your credit directly at checkout on any lunch order.
+        Redeem earned credit on any order at checkout. Only one discount or credit applies per
+        order.
       </p>
     </section>
   );

@@ -64,6 +64,7 @@ import {
   BLUE_GATE_PICKUP_FEE_PESEWAS,
   computeKorapayVendorSplit,
   computeNextDaySettlementIso,
+  computeWeeklyCommissionOffset,
   deductBondServiceCharge,
   isCourierBondEligible,
   isCourierEligibleForDispatchAlert,
@@ -116,8 +117,11 @@ import {
   calculateCustomQuoteBreakdownTotal,
   findOverdueUnacceptedOrders,
   generateReferralCode,
+  hasCustomerUsedPromo,
+  isReferralCodeFormat,
   normalizePromoCode,
   REFERRAL_REWARD_PESEWAS,
+  selectSingleOrderDiscount,
   shouldSendMorningLunchReminder,
   validateAndCalculatePromoDiscount,
   validateCustomQuoteInput,
@@ -235,6 +239,7 @@ type OpsDatabase = {
   savedDeliverySpots: Record<string, SavedDeliverySpot[]>;
   referralCreditsPesewas: Record<string, number>;
   redeemedReferrals: Record<string, string>;
+  pendingSignUpReferrals: Record<string, { referrerId: string; code: string; boundAt: string }>;
   deletedVendorIds: string[];
   deletedMenuItemIds: string[];
 };
@@ -343,6 +348,7 @@ function defaultOpsDatabase(): OpsDatabase {
     savedDeliverySpots: {},
     referralCreditsPesewas: {},
     redeemedReferrals: {},
+    pendingSignUpReferrals: {},
     deletedVendorIds: [],
     deletedMenuItemIds: [],
   };
@@ -435,6 +441,10 @@ function readOpsDb(): OpsDatabase {
         redeemedReferrals:
           parsed.redeemedReferrals && typeof parsed.redeemedReferrals === "object"
             ? parsed.redeemedReferrals
+            : {},
+        pendingSignUpReferrals:
+          parsed.pendingSignUpReferrals && typeof parsed.pendingSignUpReferrals === "object"
+            ? parsed.pendingSignUpReferrals
             : {},
         deletedVendorIds: Array.isArray(parsed.deletedVendorIds) ? parsed.deletedVendorIds : [],
         deletedMenuItemIds: Array.isArray(parsed.deletedMenuItemIds)
@@ -555,6 +565,9 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
     }
     if (parsed.redeemedReferrals && typeof parsed.redeemedReferrals === "object") {
       db.redeemedReferrals = parsed.redeemedReferrals;
+    }
+    if (parsed.pendingSignUpReferrals && typeof parsed.pendingSignUpReferrals === "object") {
+      db.pendingSignUpReferrals = parsed.pendingSignUpReferrals;
     }
     if (Array.isArray(parsed.deletedVendorIds)) db.deletedVendorIds = parsed.deletedVendorIds;
     if (Array.isArray(parsed.deletedMenuItemIds)) db.deletedMenuItemIds = parsed.deletedMenuItemIds;
@@ -1964,58 +1977,101 @@ export async function placeConnectedOrderAndNotify(
   const customerAccountId = caller?.account?.id ?? "";
   let appliedPromoCode = "";
   let promoDiscountPesewas = 0;
+  let referralCreditUsedPesewas = 0;
   let awardedReferrerId = "";
   const rawPromoInput = normalizePromoCode(input.promoCode ?? "");
+
+  const alreadyReferred = Boolean(customerAccountId && db.redeemedReferrals[customerAccountId]);
+  const previousOrderCount = customerAccountId
+    ? db.orders.filter((o) => o.customerAccountId === customerAccountId && o.status !== "cancelled")
+        .length
+    : 0;
+  const pendingRef = customerAccountId ? db.pendingSignUpReferrals[customerAccountId] : undefined;
+
+  let validatedPromo: { record: PromoCodeRecord; discountPesewas: number } | null = null;
   if (rawPromoInput) {
     const matchedPromo = db.promoCodes.find((p) => p.code === rawPromoInput);
-    if (matchedPromo) {
-      const checked = validateAndCalculatePromoDiscount({
-        promo: matchedPromo,
-        foodTotalPesewas,
-      });
-      if (!checked.ok) {
-        throw new Error(checked.message);
+    if (!matchedPromo) {
+      if (isReferralCodeFormat(rawPromoInput)) {
+        throw new Error(
+          "Colleague referral codes are entered during sign-up, not at checkout. Enter a promo code here instead.",
+        );
       }
-      appliedPromoCode = matchedPromo.code;
-      promoDiscountPesewas = Math.min(checked.discountPesewas, Math.max(0, foodTotalPesewas - 100));
-      matchedPromo.usesCount += 1;
-    } else {
-      const referrerAccount = registeredAccounts.find(
-        (acc) =>
-          acc.role === "customer" &&
-          acc.id !== customerAccountId &&
-          generateReferralCode(acc.id, acc.fullName) === rawPromoInput,
-      );
-      if (!referrerAccount) {
-        throw new Error("Promo or referral code not found.");
-      }
-      const alreadyReferred = Boolean(db.redeemedReferrals[customerAccountId]);
-      const previousOrderCount = db.orders.filter(
-        (o) => o.customerAccountId === customerAccountId && o.status !== "cancelled",
-      ).length;
-      if (alreadyReferred || previousOrderCount > 0) {
-        throw new Error("Referral codes apply to a colleague's first Chopify order only.");
-      }
-      appliedPromoCode = rawPromoInput;
-      promoDiscountPesewas = Math.min(REFERRAL_REWARD_PESEWAS, Math.max(0, foodTotalPesewas - 100));
-      awardedReferrerId = referrerAccount.id;
-      db.redeemedReferrals[customerAccountId] = referrerAccount.id;
-      db.referralCreditsPesewas[referrerAccount.id] =
-        (db.referralCreditsPesewas[referrerAccount.id] ?? 0) + REFERRAL_REWARD_PESEWAS;
+      throw new Error("Promo code not found.");
     }
+    if (
+      hasCustomerUsedPromo({
+        promo: matchedPromo,
+        customerAccountId,
+        customerPhone: normalizedContactPhone,
+        orders: db.orders,
+      })
+    ) {
+      throw new Error("You have already used this promo code.");
+    }
+    const checked = validateAndCalculatePromoDiscount({
+      promo: matchedPromo,
+      foodTotalPesewas,
+    });
+    if (!checked.ok) {
+      throw new Error(checked.message);
+    }
+    validatedPromo = { record: matchedPromo, discountPesewas: checked.discountPesewas };
   }
 
-  let referralCreditUsedPesewas = 0;
-  if (input.applyReferralCredit && customerAccountId) {
-    const availableCredit = Math.max(
-      0,
-      Math.round(db.referralCreditsPesewas[customerAccountId] ?? 0),
-    );
-    const remainingFoodPayable = Math.max(0, foodTotalPesewas - promoDiscountPesewas - 100);
-    referralCreditUsedPesewas = Math.min(availableCredit, remainingFoodPayable);
-    if (referralCreditUsedPesewas > 0) {
-      db.referralCreditsPesewas[customerAccountId] = availableCredit - referralCreditUsedPesewas;
+  const availableCredit = customerAccountId
+    ? Math.max(0, Math.round(db.referralCreditsPesewas[customerAccountId] ?? 0))
+    : 0;
+
+  const welcomeEligible =
+    pendingRef && !alreadyReferred && previousOrderCount === 0
+      ? { code: pendingRef.code, rewardPesewas: REFERRAL_REWARD_PESEWAS }
+      : null;
+
+  const chosenDiscount = selectSingleOrderDiscount({
+    foodTotalPesewas,
+    promo: validatedPromo
+      ? { code: validatedPromo.record.code, discountPesewas: validatedPromo.discountPesewas }
+      : null,
+    useReferralCredit: Boolean(input.applyReferralCredit),
+    availableCreditPesewas: availableCredit,
+    welcomeReferral: welcomeEligible,
+  });
+
+  if (chosenDiscount.kind === "promo" && validatedPromo) {
+    appliedPromoCode = chosenDiscount.code;
+    promoDiscountPesewas = chosenDiscount.discountPesewas;
+    validatedPromo.record.usesCount += 1;
+    if (customerAccountId) {
+      const ids = Array.isArray(validatedPromo.record.redeemedByAccountIds)
+        ? validatedPromo.record.redeemedByAccountIds
+        : [];
+      if (!ids.includes(customerAccountId)) {
+        validatedPromo.record.redeemedByAccountIds = [...ids, customerAccountId];
+      }
     }
+    if (normalizedContactPhone) {
+      const phones = Array.isArray(validatedPromo.record.redeemedByPhones)
+        ? validatedPromo.record.redeemedByPhones
+        : [];
+      if (!phones.includes(normalizedContactPhone)) {
+        validatedPromo.record.redeemedByPhones = [...phones, normalizedContactPhone];
+      }
+    }
+  } else if (chosenDiscount.kind === "welcome_referral" && pendingRef) {
+    appliedPromoCode = chosenDiscount.code;
+    promoDiscountPesewas = chosenDiscount.discountPesewas;
+    awardedReferrerId = pendingRef.referrerId;
+    db.redeemedReferrals[customerAccountId] = pendingRef.referrerId;
+    delete db.pendingSignUpReferrals[customerAccountId];
+    db.referralCreditsPesewas[pendingRef.referrerId] =
+      (db.referralCreditsPesewas[pendingRef.referrerId] ?? 0) + REFERRAL_REWARD_PESEWAS;
+  } else if (chosenDiscount.kind === "referral_credit" && customerAccountId) {
+    referralCreditUsedPesewas = chosenDiscount.referralCreditUsedPesewas;
+    db.referralCreditsPesewas[customerAccountId] = Math.max(
+      0,
+      availableCredit - referralCreditUsedPesewas,
+    );
   }
 
   const nowIso = new Date().toISOString();
@@ -4324,22 +4380,19 @@ function buildVendorCommissionStatement(
     const deliveredAt = Date.parse(order.deliveredAt || order.updatedAt || order.createdAt);
     return deliveredAt >= periodStartMs && deliveredAt <= periodEndMs;
   });
-  const foodSubtotalPesewas = deliveredOrders.reduce(
-    (total, order) => total + Math.max(0, Math.round(order.foodTotalPesewas)),
-    0,
-  );
-  const amountDuePesewas = deliveredOrders.reduce((total, order) => {
-    const rate = order.commissionBpsSnapshot ?? vendorRateBps;
-    return total + Math.round((Math.max(0, order.foodTotalPesewas) * rate) / 10_000);
-  }, 0);
+  const computed = computeWeeklyCommissionOffset(deliveredOrders, vendorRateBps);
   return {
     periodStart: window.periodStart,
     periodEnd: window.periodEnd,
-    orderCount: deliveredOrders.length,
-    foodSubtotalPesewas,
+    orderCount: computed.orderCount,
+    foodSubtotalPesewas: computed.foodSubtotalPesewas,
     commissionBps: vendorRateBps,
-    amountDuePesewas,
-    status: amountDuePesewas === 0 && window.status === "overdue" ? "issued" : window.status,
+    grossCommissionPesewas: computed.grossCommissionPesewas,
+    discountReimbursementPesewas: computed.discountReimbursementPesewas,
+    vendorCreditSurplusPesewas: computed.vendorCreditSurplusPesewas,
+    amountDuePesewas: computed.amountDuePesewas,
+    status:
+      computed.amountDuePesewas === 0 && window.status === "overdue" ? "issued" : window.status,
     issuedAt: window.issuedAt,
     dueAt: window.dueAt,
     graceUntil: window.graceUntil,
@@ -4355,9 +4408,17 @@ async function getCurrentVendorCommissionStatement(
   if (!hasSupabaseAdminConfig()) return statement;
   const persisted = await upsertVendorCommissionStatement({ vendorId, ...statement });
   const openStatement = await getVendorOpenCommissionStatement(vendorId);
-  return openStatement
+  const normalized = openStatement
     ? normalizeVendorCommissionStatement(openStatement)
     : normalizeVendorCommissionStatement(persisted);
+  return {
+    ...normalized,
+    grossCommissionPesewas: statement.grossCommissionPesewas ?? normalized.amountDuePesewas,
+    discountReimbursementPesewas: statement.discountReimbursementPesewas ?? 0,
+    vendorCreditSurplusPesewas: statement.vendorCreditSurplusPesewas ?? 0,
+    amountDuePesewas:
+      normalized.status === "paid" ? normalized.amountDuePesewas : statement.amountDuePesewas,
+  };
 }
 
 export async function getVendorPortalData(
@@ -9144,11 +9205,50 @@ export function togglePromoCodeAdmin(
   return db.promoCodes;
 }
 
+export async function validateSignupReferralCode(
+  rawCode: string,
+): Promise<{ referrerId: string; code: string }> {
+  const cleanCode = normalizePromoCode(rawCode);
+  if (!cleanCode || !isReferralCodeFormat(cleanCode)) {
+    throw new Error(
+      "Enter a valid colleague referral code (format: CHOP-XXXX-1234) or leave it blank.",
+    );
+  }
+  const accounts = await listRegisteredAccountsInternal();
+  const referrer = accounts.find(
+    (acc) => acc.role === "customer" && generateReferralCode(acc.id, acc.fullName) === cleanCode,
+  );
+  if (!referrer) {
+    throw new Error("That referral code was not found. Double-check the code or leave it blank.");
+  }
+  return { referrerId: referrer.id, code: cleanCode };
+}
+
+export function bindSignupReferral(
+  customerAccountId: string,
+  referrerId: string,
+  code: string,
+): void {
+  if (!customerAccountId || !referrerId || customerAccountId === referrerId) return;
+  const db = readOpsDb();
+  if (db.redeemedReferrals[customerAccountId] || db.pendingSignUpReferrals[customerAccountId]) {
+    return;
+  }
+  db.pendingSignUpReferrals[customerAccountId] = {
+    referrerId,
+    code: normalizePromoCode(code),
+    boundAt: new Date().toISOString(),
+  };
+  writeOpsDb(db);
+}
+
 export async function getMyReferralSummary(token: string | null | undefined): Promise<{
   referralCode: string;
   creditBalancePesewas: number;
   referredCount: number;
   rewardPerReferralPesewas: number;
+  pendingWelcomeDiscountPesewas: number;
+  pendingReferralCode: string;
 }> {
   const caller = await getAccountFromToken(token);
   if (!caller || !caller.account) {
@@ -9157,17 +9257,28 @@ export async function getMyReferralSummary(token: string | null | undefined): Pr
       creditBalancePesewas: 0,
       referredCount: 0,
       rewardPerReferralPesewas: REFERRAL_REWARD_PESEWAS,
+      pendingWelcomeDiscountPesewas: 0,
+      pendingReferralCode: "",
     };
   }
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const referredCount = Object.values(db.redeemedReferrals).filter(
     (referrerId) => referrerId === caller.account!.id,
   ).length;
+  const alreadyReferred = Boolean(db.redeemedReferrals[caller.account.id]);
+  const priorOrders = db.orders.filter(
+    (o) => o.customerAccountId === caller.account!.id && o.status !== "cancelled",
+  ).length;
+  const pendingRef = db.pendingSignUpReferrals[caller.account.id];
+  const hasWelcomeDiscount = Boolean(pendingRef && !alreadyReferred && priorOrders === 0);
   return {
     referralCode: generateReferralCode(caller.account.id, caller.account.fullName),
     creditBalancePesewas: Math.max(0, db.referralCreditsPesewas[caller.account.id] ?? 0),
     referredCount,
     rewardPerReferralPesewas: REFERRAL_REWARD_PESEWAS,
+    pendingWelcomeDiscountPesewas: hasWelcomeDiscount ? REFERRAL_REWARD_PESEWAS : 0,
+    pendingReferralCode: hasWelcomeDiscount && pendingRef ? pendingRef.code : "",
   };
 }
 
@@ -9188,7 +9299,7 @@ export async function previewPromoOrReferral(
       discountPesewas: 0,
       code: "",
       label: "",
-      message: "Sign in to apply a code.",
+      message: "Sign in to apply a promo code.",
     };
   }
   const cleanCode = normalizePromoCode(input.code);
@@ -9198,67 +9309,62 @@ export async function previewPromoOrReferral(
       discountPesewas: 0,
       code: "",
       label: "",
-      message: "Enter a promo or referral code.",
+      message: "Enter a promo code.",
     };
   }
   const db = readOpsDb();
+  await loadLiveOrders(db);
   const promo = db.promoCodes.find((p) => p.code === cleanCode);
-  if (promo) {
-    const res = validateAndCalculatePromoDiscount({
-      promo,
-      foodTotalPesewas: input.foodTotalPesewas,
-    });
-    if (!res.ok) {
-      return { ok: false, discountPesewas: 0, code: cleanCode, label: "", message: res.message };
+  if (!promo) {
+    if (isReferralCodeFormat(cleanCode)) {
+      return {
+        ok: false,
+        discountPesewas: 0,
+        code: cleanCode,
+        label: "",
+        message:
+          "Colleague referral codes are entered during sign-up, not at checkout. Eligible new accounts get GH¢5.00 off automatically on order #1.",
+      };
     }
     return {
-      ok: true,
-      discountPesewas: Math.min(
-        res.discountPesewas,
-        Math.max(0, Math.round(input.foodTotalPesewas) - 100),
-      ),
-      code: promo.code,
-      label: res.label,
+      ok: false,
+      discountPesewas: 0,
+      code: cleanCode,
+      label: "",
+      message: "Promo code not found.",
     };
   }
-  const accounts = await listRegisteredAccountsInternal();
-  const referrer = accounts.find(
-    (acc) =>
-      acc.role === "customer" &&
-      acc.id !== caller.account!.id &&
-      generateReferralCode(acc.id, acc.fullName) === cleanCode,
-  );
-  if (!referrer) {
+  if (
+    hasCustomerUsedPromo({
+      promo,
+      customerAccountId: caller.account.id,
+      customerPhone: caller.account.phone,
+      orders: db.orders,
+    })
+  ) {
     return {
       ok: false,
       discountPesewas: 0,
       code: cleanCode,
       label: "",
-      message: "Code not found.",
+      message: "You have already used this promo code.",
     };
   }
-  await loadLiveOrders(db);
-  const alreadyReferred = Boolean(db.redeemedReferrals[caller.account.id]);
-  const priorOrders = db.orders.filter(
-    (o) => o.customerAccountId === caller.account!.id && o.status !== "cancelled",
-  ).length;
-  if (alreadyReferred || priorOrders > 0) {
-    return {
-      ok: false,
-      discountPesewas: 0,
-      code: cleanCode,
-      label: "",
-      message: "Referral codes work on a colleague's first Chopify order only.",
-    };
+  const res = validateAndCalculatePromoDiscount({
+    promo,
+    foodTotalPesewas: input.foodTotalPesewas,
+  });
+  if (!res.ok) {
+    return { ok: false, discountPesewas: 0, code: cleanCode, label: "", message: res.message };
   }
   return {
     ok: true,
     discountPesewas: Math.min(
-      REFERRAL_REWARD_PESEWAS,
+      res.discountPesewas,
       Math.max(0, Math.round(input.foodTotalPesewas) - 100),
     ),
-    code: cleanCode,
-    label: `Referral (${cleanCode}) · GH¢5.00 off`,
+    code: promo.code,
+    label: res.label,
   };
 }
 

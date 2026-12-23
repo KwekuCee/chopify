@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { PILOT_SITE, resolveDishImage, vendorImage, type MenuItem } from "@/lib/catalog";
-import { isSafeDeliveryProofUrl, money } from "@/lib/money";
+import { customerFoodPayablePesewas, isSafeDeliveryProofUrl, money } from "@/lib/money";
 import type {
   ConnectedOrder,
   CustomQuoteBreakdownItem,
@@ -39,6 +39,8 @@ export type TrackingOrderView = {
   customerName?: string;
   items: Array<{ id: string; name: string; quantity: number; price_pesewas: number }>;
   foodTotalPesewas: number;
+  discountPesewas?: number | undefined;
+  referralCreditUsedPesewas?: number | undefined;
   deliveryFeePesewas: number;
   paymentMode: string;
   paymentProvider?: OrderPaymentProvider | undefined;
@@ -464,7 +466,7 @@ export function RecentDeliveryCard({
     order.items.length > 0
       ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")
       : order.vendorName;
-  const totalPesewas = order.foodTotalPesewas + order.deliveryFeePesewas;
+  const totalPesewas = customerFoodPayablePesewas(order) + order.deliveryFeePesewas;
   const dateLabel = formatShortDate(order.createdAt);
   const canRateCourier =
     order.status === "delivered" &&
@@ -808,7 +810,7 @@ export function DeliveryDetailsPanel({
 }) {
   const meta = getTrackingMeta(order.status);
   const timeline = buildTrackingTimeline(order);
-  const totalPesewas = order.foodTotalPesewas + order.deliveryFeePesewas;
+  const totalPesewas = customerFoodPayablePesewas(order) + order.deliveryFeePesewas;
   const itemSummary =
     order.items.length > 0
       ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")

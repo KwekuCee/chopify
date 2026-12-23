@@ -67,7 +67,7 @@ import {
   type VendorMenuMode,
   type WeekdayKey,
 } from "@/lib/catalog";
-import { isPriceParityWarning, money } from "@/lib/money";
+import { customerFoodPayablePesewas, isPriceParityWarning, money } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
@@ -667,6 +667,10 @@ function VendorPortal() {
   );
   const weeklyFoodPesewas = commissionStatement?.foodSubtotalPesewas ?? 0;
   const weeklyCommissionPesewas = commissionStatement?.amountDuePesewas ?? 0;
+  const weeklyGrossCommissionPesewas =
+    commissionStatement?.grossCommissionPesewas ?? weeklyCommissionPesewas;
+  const weeklyDiscountOffsetPesewas = commissionStatement?.discountReimbursementPesewas ?? 0;
+  const weeklySurplusCreditPesewas = commissionStatement?.vendorCreditSurplusPesewas ?? 0;
   const statementStatus = commissionStatement?.status ?? vendorSettlement?.status ?? "accruing";
   const isPaidStatement = statementStatus === "paid" || vendorSettlement?.status === "paid";
   const activePayoutMode: VendorPayoutMode =
@@ -1978,8 +1982,25 @@ function VendorPortal() {
                         ) : (
                           <>
                             <Banknote size={14} className="inline mr-1" />
-                            Cash on delivery · Courier collects {money(order.foodTotalPesewas)} food
-                            + delivery fee
+                            {(() => {
+                              const cashFoodDue = customerFoodPayablePesewas(order);
+                              const discountAbsorbed = Math.max(
+                                0,
+                                order.foodTotalPesewas - cashFoodDue,
+                              );
+                              return discountAbsorbed > 0 ? (
+                                <>
+                                  Cash on delivery · Courier collects {money(cashFoodDue)} food +
+                                  delivery fee (Chopify offsets {money(discountAbsorbed)} on your
+                                  weekly commission so you keep {money(order.foodTotalPesewas)})
+                                </>
+                              ) : (
+                                <>
+                                  Cash on delivery · Courier collects{" "}
+                                  {money(order.foodTotalPesewas)} food + delivery fee
+                                </>
+                              );
+                            })()}
                             {order.vendorCashSettled
                               ? " · Settled with kitchen"
                               : " · Pending courier cash return"}
@@ -3085,12 +3106,22 @@ function VendorPortal() {
               <p>Excludes KoraPay orders (already deducted at source)</p>
             </div>
             <div className="metric-card">
-              <span>Commission accrued ({ratePct}%)</span>
-              <b>{money(weeklyCommissionPesewas)}</b>
+              <span>
+                {weeklySurplusCreditPesewas > 0
+                  ? "Platform credit owed to you"
+                  : `Commission due (${ratePct}%)`}
+              </span>
+              <b>
+                {weeklySurplusCreditPesewas > 0
+                  ? money(weeklySurplusCreditPesewas)
+                  : money(weeklyCommissionPesewas)}
+              </b>
               <p>
-                {commissionStatement
-                  ? `Statement ${commissionStatement.periodStart}–${commissionStatement.periodEnd} · Due Monday 10:00`
-                  : vendorSettlement?.note || "Statement issues Friday 17:30 · Due Monday 10:00"}
+                {weeklyDiscountOffsetPesewas > 0
+                  ? `Includes −${money(weeklyDiscountOffsetPesewas)} Chopify discount offset`
+                  : commissionStatement
+                    ? `Statement ${commissionStatement.periodStart}–${commissionStatement.periodEnd} · Due Monday 10:00`
+                    : vendorSettlement?.note || "Statement issues Friday 17:30 · Due Monday 10:00"}
               </p>
             </div>
           </div>
@@ -3107,17 +3138,19 @@ function VendorPortal() {
             </div>
             <p className="small muted mb-3">
               Covers <strong>Cash</strong> and <strong>Instant MoMo</strong> delivered orders only.
-              KoraPay orders already had your {ratePct}% platform charge deducted automatically when
-              payment arrived and are never billed here again.
+              Whenever Chopify gives a customer a promo or referral discount on Cash/Instant MoMo,
+              that full amount is deducted from your weekly commission here—so your kitchen always
+              receives 100% of every dish price.
             </p>
             <table className="ops-table">
               <thead>
                 <tr>
                   <th>Period</th>
-                  <th>Delivered orders</th>
-                  <th>Food value</th>
-                  <th>Rate</th>
-                  <th>Commission due</th>
+                  <th>Orders</th>
+                  <th>Gross food</th>
+                  <th>Gross comm.</th>
+                  <th>Discount offset</th>
+                  <th>Net due / Credit</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -3128,11 +3161,27 @@ function VendorPortal() {
                       ? `${commissionStatement.periodStart}–${commissionStatement.periodEnd}`
                       : "Current week (Mon–Fri)"}
                   </td>
-                  <td>{weeklyOrdersCount}</td>
-                  <td>{money(weeklyFoodPesewas)}</td>
-                  <td>{rateBps / 100}%</td>
-                  <td>
-                    <strong>{money(weeklyCommissionPesewas)}</strong>
+                  <td className="tabular-nums">{weeklyOrdersCount}</td>
+                  <td className="tabular-nums">{money(weeklyFoodPesewas)}</td>
+                  <td className="tabular-nums">
+                    {money(weeklyGrossCommissionPesewas)} ({rateBps / 100}%)
+                  </td>
+                  <td className="tabular-nums">
+                    {weeklyDiscountOffsetPesewas > 0
+                      ? `−${money(weeklyDiscountOffsetPesewas)}`
+                      : "—"}
+                  </td>
+                  <td className="tabular-nums">
+                    {weeklySurplusCreditPesewas > 0 ? (
+                      <span>
+                        <strong>{money(0)}</strong>
+                        <span className="block text-[11px] text-primary font-medium">
+                          Credit owed: {money(weeklySurplusCreditPesewas)}
+                        </span>
+                      </span>
+                    ) : (
+                      <strong>{money(weeklyCommissionPesewas)}</strong>
+                    )}
                   </td>
                   <td>
                     {isPaidStatement
@@ -3148,9 +3197,10 @@ function VendorPortal() {
             <div className="checkout-info">
               <ShieldCheck size={19} />
               <span>
-                <strong>Payment instructions:</strong> Statements are issued Friday at 17:30 and
-                available here. Pay {money(weeklyCommissionPesewas)} through KoraPay before Monday
-                10:00 (grace period until Monday 10:30) to stay open for the next week.
+                <strong>Payment instructions:</strong>{" "}
+                {weeklySurplusCreditPesewas > 0
+                  ? `You owe GH¢0.00 this week. Chopify owes your kitchen ${money(weeklySurplusCreditPesewas)} in excess promo/referral reimbursement credit.`
+                  : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} through KoraPay before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
               </span>
             </div>
 

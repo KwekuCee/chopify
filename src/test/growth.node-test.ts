@@ -8,7 +8,10 @@ import {
   generateReferralCode,
   getGhanaDateKey,
   getOrderAgeSeconds,
+  hasCustomerUsedPromo,
+  isReferralCodeFormat,
   normalizePromoCode,
+  selectSingleOrderDiscount,
   shouldSendMorningLunchReminder,
   validateAndCalculatePromoDiscount,
   validateCustomQuoteInput,
@@ -250,4 +253,90 @@ test("csv-export neutralizes formula injection and formats RFC-4180 + pesewas", 
 
   const doc = buildCsvDocument(["Order", "Amount"], [["CH-1001", "15.00"]]);
   assert.equal(doc, "Order,Amount\r\nCH-1001,15.00");
+});
+
+test("isReferralCodeFormat matches CHOP-XXXX-NNNN strictly", () => {
+  assert.equal(isReferralCodeFormat("chop-kwam-1234"), true);
+  assert.equal(isReferralCodeFormat("LUNCH5"), false);
+  assert.equal(isReferralCodeFormat("CHOP-12-ABCD"), false);
+});
+
+test("hasCustomerUsedPromo blocks repeat usage by account, phone, or active order history", () => {
+  const promo = basePromo({
+    redeemedByAccountIds: ["acc-1"],
+    redeemedByPhones: ["+233240001111"],
+  });
+  assert.equal(hasCustomerUsedPromo({ promo, customerAccountId: "acc-1" }), true);
+  assert.equal(hasCustomerUsedPromo({ promo, customerPhone: "233240001111" }), true);
+  assert.equal(
+    hasCustomerUsedPromo({
+      promo,
+      customerAccountId: "acc-2",
+      orders: [{ customerAccountId: "acc-2", promoCode: "LUNCH5", status: "delivered" }],
+    }),
+    true,
+  );
+  // Cancelled orders do not consume one-time promo eligibility
+  assert.equal(
+    hasCustomerUsedPromo({
+      promo,
+      customerAccountId: "acc-3",
+      orders: [{ customerAccountId: "acc-3", promoCode: "LUNCH5", status: "cancelled" }],
+    }),
+    false,
+  );
+});
+
+test("selectSingleOrderDiscount enforces strictly one discount per order with GH¢1.00 floor", () => {
+  // Promo takes precedence and prevents stacking with welcome referral or wallet credit
+  const promoWins = selectSingleOrderDiscount({
+    foodTotalPesewas: 5000,
+    promo: { code: "SAVE10", discountPesewas: 1000 },
+    useReferralCredit: true,
+    availableCreditPesewas: 500,
+    welcomeReferral: { code: "CHOP-KWAM-1234", rewardPesewas: 500 },
+  });
+  assert.deepEqual(promoWins, {
+    kind: "promo",
+    code: "SAVE10",
+    discountPesewas: 1000,
+    referralCreditUsedPesewas: 0,
+  });
+
+  // Explicit referral credit replaces auto welcome discount
+  const creditWins = selectSingleOrderDiscount({
+    foodTotalPesewas: 5000,
+    useReferralCredit: true,
+    availableCreditPesewas: 1500,
+    welcomeReferral: { code: "CHOP-KWAM-1234", rewardPesewas: 500 },
+  });
+  assert.deepEqual(creditWins, {
+    kind: "referral_credit",
+    discountPesewas: 0,
+    referralCreditUsedPesewas: 1500,
+  });
+
+  // Welcome referral applies automatically on order #1 when no promo or wallet credit chosen
+  const welcomeAuto = selectSingleOrderDiscount({
+    foodTotalPesewas: 3500,
+    welcomeReferral: { code: "CHOP-KWAM-1234", rewardPesewas: 500 },
+  });
+  assert.deepEqual(welcomeAuto, {
+    kind: "welcome_referral",
+    code: "CHOP-KWAM-1234",
+    discountPesewas: 500,
+    referralCreditUsedPesewas: 0,
+  });
+
+  // Respects GH¢1.00 (100 pesewa) minimum food payable floor
+  const clamped = selectSingleOrderDiscount({
+    foodTotalPesewas: 400,
+    welcomeReferral: { code: "CHOP-KWAM-1234", rewardPesewas: 500 },
+  });
+  assert.deepEqual(clamped, {
+    kind: "welcome_referral",
+    code: "CHOP-KWAM-1234",
+    discountPesewas: 300,
+    referralCreditUsedPesewas: 0,
+  });
 });

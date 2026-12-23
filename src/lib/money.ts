@@ -273,6 +273,78 @@ export type KorapayOrderChargeResolution =
   | { payable: false; reason: string };
 
 /**
+ * Returns the customer's exact food amount payable after any single discount or credit.
+ * Never reduces the vendor's gross food price used for commission or KoraPay payout splits.
+ */
+export function customerFoodPayablePesewas(order: {
+  foodTotalPesewas: number;
+  discountPesewas?: number | undefined;
+  referralCreditUsedPesewas?: number | undefined;
+  isCustomOrder?: boolean | undefined;
+  customQuoteStatus?: string | undefined;
+  customQuotePesewas?: number | undefined;
+}): number {
+  const baseFoodPesewas =
+    order.isCustomOrder &&
+    order.customQuoteStatus === "quoted" &&
+    typeof order.customQuotePesewas === "number" &&
+    Number.isFinite(order.customQuotePesewas)
+      ? Math.round(order.customQuotePesewas)
+      : Math.round(order.foodTotalPesewas);
+  const totalDiscount =
+    Math.max(0, Math.round(order.discountPesewas ?? 0)) +
+    Math.max(0, Math.round(order.referralCreditUsedPesewas ?? 0));
+  return Math.max(0, baseFoodPesewas - totalDiscount);
+}
+
+/**
+ * Computes a vendor's weekly Cash / Instant MoMo commission statement with automatic
+ * reimbursement offsets for any promo or referral discounts absorbed by Chopify.
+ * When offsets exceed gross commission, amountDuePesewas floors at 0 and the excess is
+ * surfaced as vendorCreditSurplusPesewas (owed back to the kitchen by Chopify).
+ */
+export function computeWeeklyCommissionOffset(
+  orders: Array<{
+    foodTotalPesewas: number;
+    commissionBpsSnapshot?: number | undefined;
+    discountPesewas?: number | undefined;
+    referralCreditUsedPesewas?: number | undefined;
+  }>,
+  defaultCommissionBps = 800,
+): {
+  orderCount: number;
+  foodSubtotalPesewas: number;
+  grossCommissionPesewas: number;
+  discountReimbursementPesewas: number;
+  amountDuePesewas: number;
+  vendorCreditSurplusPesewas: number;
+} {
+  let foodSubtotalPesewas = 0;
+  let grossCommissionPesewas = 0;
+  let discountReimbursementPesewas = 0;
+
+  for (const order of orders) {
+    const grossFood = Math.max(0, Math.round(order.foodTotalPesewas));
+    const rate = order.commissionBpsSnapshot ?? defaultCommissionBps;
+    foodSubtotalPesewas += grossFood;
+    grossCommissionPesewas += Math.round((grossFood * rate) / 10_000);
+    discountReimbursementPesewas +=
+      Math.max(0, Math.round(order.discountPesewas ?? 0)) +
+      Math.max(0, Math.round(order.referralCreditUsedPesewas ?? 0));
+  }
+
+  const netSigned = grossCommissionPesewas - discountReimbursementPesewas;
+  return {
+    orderCount: orders.length,
+    foodSubtotalPesewas,
+    grossCommissionPesewas,
+    discountReimbursementPesewas,
+    amountDuePesewas: Math.max(0, netSigned),
+    vendorCreditSurplusPesewas: Math.max(0, -netSigned),
+  };
+}
+
+/**
  * Computes the server-authoritative KoraPay checkout charge for a customer food order.
  * KoraPay collects the food subtotal only; the delivery fee remains cash to the courier.
  */
@@ -309,17 +381,7 @@ export function resolveKorapayOrderCharge(order: {
       return { payable: false, reason: "This custom order quote was declined." };
     }
   }
-  const baseFoodPesewas =
-    order.isCustomOrder &&
-    order.customQuoteStatus === "quoted" &&
-    typeof order.customQuotePesewas === "number" &&
-    Number.isFinite(order.customQuotePesewas)
-      ? Math.round(order.customQuotePesewas)
-      : Math.round(order.foodTotalPesewas);
-  const discountTotal =
-    Math.max(0, Math.round(order.discountPesewas ?? 0)) +
-    Math.max(0, Math.round(order.referralCreditUsedPesewas ?? 0));
-  const chargePesewas = Math.max(0, baseFoodPesewas - discountTotal);
+  const chargePesewas = customerFoodPayablePesewas(order);
   if (!Number.isSafeInteger(chargePesewas) || chargePesewas <= 0) {
     return { payable: false, reason: "Order food total is invalid for online payment." };
   }

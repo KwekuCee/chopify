@@ -19,6 +19,7 @@ import {
 import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
   COURIER_TIP_PRESETS_PESEWAS,
+  customerFoodPayablePesewas,
   money,
   resolveKorapayOrderCharge,
   validateCourierTipPesewas,
@@ -225,6 +226,8 @@ function Orders() {
           customerName: co.customerName,
           items: co.items,
           foodTotalPesewas: co.foodTotalPesewas,
+          discountPesewas: co.discountPesewas,
+          referralCreditUsedPesewas: co.referralCreditUsedPesewas,
           deliveryFeePesewas: co.deliveryFeePesewas,
           paymentMode: co.paymentMode,
           paymentProvider: co.paymentProvider,
@@ -1178,7 +1181,7 @@ function Orders() {
                                   <p className="small">
                                     Send{" "}
                                     <strong className="tabular-nums">
-                                      {money(focusedConnected.foodTotalPesewas)}
+                                      {money(customerFoodPayablePesewas(focusedConnected))}
                                     </strong>{" "}
                                     to <strong>{vendorMomo || "vendor MoMo"}</strong>
                                     {vendorInfo?.momoAccountName

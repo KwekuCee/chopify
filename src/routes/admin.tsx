@@ -45,6 +45,7 @@ import {
 import { catalogOptions, EMPTY_CATALOG, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
   commission,
+  computeWeeklyCommissionOffset,
   isCourierBondEligible,
   isOrderCommissionDeductedAtSource,
   money,
@@ -777,11 +778,7 @@ function AdminDashboard() {
             commission(o.foodTotalPesewas, o.commissionBpsSnapshot ?? v.commissionBps)),
         0,
       );
-    const foodValue = billableOrders.reduce((s, o) => s + o.foodTotalPesewas, 0);
-    const fee = billableOrders.reduce(
-      (s, o) => s + commission(o.foodTotalPesewas, o.commissionBpsSnapshot ?? v.commissionBps),
-      0,
-    );
+    const offset = computeWeeklyCommissionOffset(billableOrders, v.commissionBps);
     const settlement = vendorSettlements[v.id];
     const statusLabel = settlement
       ? `${settlement.status.toUpperCase()} (${settlement.note})`
@@ -790,10 +787,13 @@ function AdminDashboard() {
         : v.status.toUpperCase();
     return {
       vendor: v,
-      ordersCount: billableOrders.length,
-      foodValue,
+      ordersCount: offset.orderCount,
+      foodValue: offset.foodSubtotalPesewas,
       rateBps: v.commissionBps,
-      commissionPesewas: fee,
+      grossCommissionPesewas: offset.grossCommissionPesewas,
+      discountOffsetPesewas: offset.discountReimbursementPesewas,
+      vendorCreditSurplusPesewas: offset.vendorCreditSurplusPesewas,
+      commissionPesewas: offset.amountDuePesewas,
       korapayRetainedPesewas,
       settlementStatus: settlement?.status ?? "accruing",
       status: statusLabel,
@@ -2765,9 +2765,10 @@ function AdminDashboard() {
                 <tr>
                   <th>Vendor</th>
                   <th>Billable orders</th>
-                  <th>Food subtotal</th>
-                  <th>Rate</th>
-                  <th>Invoice due</th>
+                  <th>Gross food</th>
+                  <th>Gross comm.</th>
+                  <th>Discount offset</th>
+                  <th>Net due / Credit</th>
                   <th>Billing status</th>
                   <th>Settlement control</th>
                 </tr>
@@ -2786,11 +2787,25 @@ function AdminDashboard() {
                           : ""}
                       </span>
                     </td>
-                    <td>{row.ordersCount}</td>
-                    <td>{money(row.foodValue)}</td>
-                    <td>{row.rateBps / 100}%</td>
-                    <td>
-                      <strong>{money(row.commissionPesewas)}</strong>
+                    <td className="tabular-nums">{row.ordersCount}</td>
+                    <td className="tabular-nums">{money(row.foodValue)}</td>
+                    <td className="tabular-nums">
+                      {money(row.grossCommissionPesewas)} ({row.rateBps / 100}%)
+                    </td>
+                    <td className="tabular-nums">
+                      {row.discountOffsetPesewas > 0 ? `−${money(row.discountOffsetPesewas)}` : "—"}
+                    </td>
+                    <td className="tabular-nums">
+                      {row.vendorCreditSurplusPesewas > 0 ? (
+                        <span>
+                          <strong>{money(0)}</strong>
+                          <span className="block text-[11px] text-primary font-medium">
+                            Owed to kitchen: {money(row.vendorCreditSurplusPesewas)}
+                          </span>
+                        </span>
+                      ) : (
+                        <strong>{money(row.commissionPesewas)}</strong>
+                      )}
                     </td>
                     <td className="text-xs">{row.status}</td>
                     <td>

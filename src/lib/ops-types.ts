@@ -440,6 +440,9 @@ export type VendorCommissionStatement = {
   orderCount: number;
   foodSubtotalPesewas: number;
   commissionBps: number;
+  grossCommissionPesewas?: number;
+  discountReimbursementPesewas?: number;
+  vendorCreditSurplusPesewas?: number;
   amountDuePesewas: number;
   status: "accruing" | "issued" | "grace" | "overdue" | "paid";
   issuedAt: string;

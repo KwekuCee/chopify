@@ -43,7 +43,13 @@ export const requestSmsOtpFn = createServerFn({ method: "POST" })
 
 export const verifySmsOtpFn = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { role: UserPortalRole; fullName: string; phone: string; code: string }) => data,
+    (data: {
+      role: UserPortalRole;
+      fullName: string;
+      phone: string;
+      code: string;
+      referralCode?: string | undefined;
+    }) => data,
   )
   .handler(async ({ data }) => {
     const { verifySmsOtp } = await import("./auth.server");
