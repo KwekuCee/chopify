@@ -3730,16 +3730,39 @@ async function notifyCustomerOrderStatus(
       at_gate: "order_at_gate",
       delivered: "order_delivered",
     };
-    void recordNotificationDeliveryLog({
-      accountId: order.customerAccountId,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      eventType: smsEventMap[status],
-      channel: res.deliveryChannel === "whatsapp" ? "whatsapp" : "sms",
-      recipient: targetPhone,
-      status: res.channel === "notify" ? "sent" : "preview",
-      providerMessage: res.providerMessage,
-    });
+    if (res.deliveryChannel === "both") {
+      void recordNotificationDeliveryLog({
+        accountId: order.customerAccountId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: smsEventMap[status],
+        channel: "sms",
+        recipient: targetPhone,
+        status: "sent",
+        providerMessage: res.providerMessage,
+      });
+      void recordNotificationDeliveryLog({
+        accountId: order.customerAccountId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: smsEventMap[status],
+        channel: "whatsapp",
+        recipient: targetPhone,
+        status: "sent",
+        providerMessage: res.providerMessage,
+      });
+    } else {
+      void recordNotificationDeliveryLog({
+        accountId: order.customerAccountId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: smsEventMap[status],
+        channel: res.deliveryChannel === "whatsapp" ? "whatsapp" : "sms",
+        recipient: targetPhone,
+        status: res.channel === "notify" ? "sent" : "preview",
+        providerMessage: res.providerMessage,
+      });
+    }
   }
 
   if (order.customerAccountId) {

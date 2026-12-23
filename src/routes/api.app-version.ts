@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getCurrentAppBuildId, parseCookieNames } from "@/lib/app-update";
-import { AUTH_SESSION_COOKIE_NAME } from "@/lib/auth-types";
+import { getCurrentAppBuildId } from "@/lib/app-update";
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
@@ -37,38 +36,15 @@ export const Route = createFileRoute("/api/app-version")({
           return Response.json({ error: "Forbidden" }, { status: 403, headers: NO_STORE_HEADERS });
         }
 
-        const headers = new Headers(NO_STORE_HEADERS);
-        headers.set("Content-Type", "application/json; charset=utf-8");
-
-        const cookieHeader = request.headers.get("cookie");
-        const names = new Set<string>(parseCookieNames(cookieHeader));
-        names.add(AUTH_SESSION_COOKIE_NAME);
-
-        const isHttps = (() => {
-          try {
-            return new URL(request.url).protocol === "https:";
-          } catch {
-            return process.env["NODE_ENV"] === "production";
-          }
-        })();
-
-        for (const name of names) {
-          const isSession = name === AUTH_SESSION_COOKIE_NAME;
-          const secureAttr = isSession && isHttps ? "; Secure" : "";
-          const httpOnlyAttr = isSession ? "; HttpOnly" : "";
-          headers.append(
-            "Set-Cookie",
-            `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${httpOnlyAttr}${secureAttr}`,
-          );
-        }
-
-        return new Response(
-          JSON.stringify({
+        // Preserve active auth/session cookies so reloading for a new deployment
+        // refreshes cached assets without signing the user out.
+        return Response.json(
+          {
             ok: true,
-            clearedCount: names.size,
+            preservedSession: true,
             buildId: getCurrentAppBuildId(),
-          }),
-          { status: 200, headers },
+          },
+          { status: 200, headers: NO_STORE_HEADERS },
         );
       },
     },

@@ -1,5 +1,3 @@
-import { setMemoryAuthToken } from "./auth-memory";
-
 export const APP_UPDATE_ENDPOINT = "/api/app-version";
 export const APP_UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 export const APP_UPDATE_MIN_FOCUS_GAP_MS = 30 * 1000;
@@ -103,6 +101,21 @@ export function parseCookieNames(cookieHeader: string | null | undefined): strin
 }
 
 /**
+ * Returns true for authentication/session cookies that must never be wiped
+ * during an in-place app version reload.
+ */
+export function isPreservedAuthCookie(name: string): boolean {
+  const clean = name.trim().toLowerCase();
+  if (!clean) return false;
+  return (
+    clean === "chopify_session" ||
+    clean.startsWith("sb-") ||
+    clean.includes("session") ||
+    clean.includes("auth")
+  );
+}
+
+/**
  * Generates cookie-expiration directives across path prefixes and hostname
  * suffixes so accessible cookies are reliably cleared on mobile & desktop.
  */
@@ -183,23 +196,7 @@ export async function fetchRemoteAppBuildId(): Promise<string | null> {
   }
 }
 
-function clearAccessibleCookies(): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  try {
-    const directives = buildCookieExpirationStrings(
-      document.cookie,
-      window.location.hostname,
-      window.location.pathname,
-    );
-    for (const directive of directives) {
-      document.cookie = directive;
-    }
-  } catch {
-    // Ignore cookie errors in restricted webviews.
-  }
-}
-
-async function clearServerCookies(): Promise<void> {
+async function refreshServerVersionEndpoint(): Promise<void> {
   if (typeof window === "undefined" || typeof fetch === "undefined") return;
   try {
     const controller = new AbortController();
@@ -209,11 +206,11 @@ async function clearServerCookies(): Promise<void> {
       credentials: "same-origin",
       cache: "no-store",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "clear_cookies" }),
+      body: JSON.stringify({ action: "refresh_cache" }),
       signal: controller.signal,
     }).finally(() => window.clearTimeout(timer));
   } catch {
-    // Proceed with hard refresh even if server cookie reset is unreachable.
+    // Proceed with hard refresh even if server cache check is unreachable.
   }
 }
 
@@ -269,17 +266,20 @@ function clearTransientSessionFlags(): void {
 }
 
 /**
- * Clears accessible and server-set cookies, wipes Cache Storage, unregisters
- * stale service workers, and performs a cache-bypassing hard navigation.
+ * Wipes browser Cache Storage, resets stale service workers, clears transient
+ * route-recovery flags, and performs a cache-bypassing hard navigation while
+ * preserving the user's active login session and cookies.
  */
 export async function performHardAppRefresh(targetBuildId?: string): Promise<void> {
   if (typeof window === "undefined") return;
 
-  setMemoryAuthToken(null);
-  clearAccessibleCookies();
   clearTransientSessionFlags();
 
-  await Promise.allSettled([clearServerCookies(), clearAllBrowserCaches(), resetServiceWorkers()]);
+  await Promise.allSettled([
+    refreshServerVersionEndpoint(),
+    clearAllBrowserCaches(),
+    resetServiceWorkers(),
+  ]);
 
   const token = `${targetBuildId?.trim() || "v"}-${Date.now()}`;
   const nextUrl = buildHardRefreshUrl(window.location.href, token);

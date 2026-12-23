@@ -3836,8 +3836,8 @@ function AdminDashboard() {
                 Endpoint: <code>{whatsappEndpoint}</code> · Status:{" "}
                 <strong>
                   {whatsappConfigured
-                    ? "WASSENDER_API_KEY detected — OTPs and small order updates (1–5 recipients) try WhatsApp first with automatic mNotify SMS backup"
-                    : "Preview mode (add WASSENDER_API_KEY in Environment Secrets to send live WhatsApp OTPs & order updates)"}
+                    ? "WASSENDER_API_KEY detected — OTPs and order updates (1–5 recipients) are sent via both SMS and WhatsApp simultaneously (numbers not on WhatsApp still receive SMS)"
+                    : "Preview mode (add WASSENDER_API_KEY in Environment Secrets to send live WhatsApp OTPs & order updates alongside SMS)"}
                 </strong>
               </span>
             </div>

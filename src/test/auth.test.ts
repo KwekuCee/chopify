@@ -10,6 +10,7 @@ import {
   requestSmsOtp,
   resetAdminTotpWithPasscode,
   saveAccountOnboarding,
+  sendNotifySmsBatch,
   signInWithPassword,
   verifyAdminTotpLogin,
   verifySmsOtp,
@@ -411,6 +412,89 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
         phone: "249998877",
       }),
     ).rejects.toThrow("Remove IP restrictions on the mNotify API key");
+  });
+
+  it("sends OTP and order updates via BOTH SMS and WhatsApp simultaneously and keeps SMS working if number is not on WhatsApp", async () => {
+    snapshotAuthFile();
+    const prevMnotify = process.env["MNOTIFY_BMS_API_KEY"];
+    const prevWasender = process.env["WASSENDER_API_KEY"];
+    process.env["MNOTIFY_BMS_API_KEY"] = "test_mnotify_key";
+    process.env["WASSENDER_API_KEY"] = "test_wasender_key";
+
+    try {
+      const bothFetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes("wasenderapi.com")) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ success: true, data: { msgId: "wa-1" } }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ status: "success", code: "2000", message: "Message sent" }),
+        };
+      });
+      vi.stubGlobal("fetch", bothFetch);
+
+      const uniqueSuffix1 = String(Date.now() + 31).slice(-7);
+      const otpBoth = await requestSmsOtp({
+        role: "customer",
+        fullName: "Ama Dual",
+        phone: `24${uniqueSuffix1}`,
+      });
+      expect(otpBoth.delivery).toBe("notify");
+      expect(otpBoth.channel).toBe("both");
+      expect(bothFetch).toHaveBeenCalledTimes(2);
+
+      const batchBoth = await sendNotifySmsBatch({
+        recipients: [`24${uniqueSuffix1}`],
+        message: "Order CH-1001 is ready!",
+      });
+      expect(batchBoth.channel).toBe("notify");
+      expect(batchBoth.deliveryChannel).toBe("both");
+
+      // Simulate recipient not registered on WhatsApp — SMS must still deliver smoothly.
+      const waMissingFetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes("wasenderapi.com")) {
+          return {
+            ok: false,
+            status: 422,
+            text: async () => JSON.stringify({ success: false, message: "JID does not exist" }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ status: "success", code: "2000", message: "Message sent" }),
+        };
+      });
+      vi.stubGlobal("fetch", waMissingFetch);
+
+      const uniqueSuffix2 = String(Date.now() + 47).slice(-7);
+      const otpSmsOnly = await requestSmsOtp({
+        role: "customer",
+        fullName: "Yaw SMS",
+        phone: `20${uniqueSuffix2}`,
+      });
+      expect(otpSmsOnly.delivery).toBe("notify");
+      expect(otpSmsOnly.channel).toBe("sms");
+
+      const batchSmsOnly = await sendNotifySmsBatch({
+        recipients: [`20${uniqueSuffix2}`],
+        message: "Order CH-1002 is ready!",
+      });
+      expect(batchSmsOnly.channel).toBe("notify");
+      expect(batchSmsOnly.deliveryChannel).toBe("sms");
+    } finally {
+      if (prevMnotify === undefined) delete process.env["MNOTIFY_BMS_API_KEY"];
+      else process.env["MNOTIFY_BMS_API_KEY"] = prevMnotify;
+      if (prevWasender === undefined) delete process.env["WASSENDER_API_KEY"];
+      else process.env["WASSENDER_API_KEY"] = prevWasender;
+    }
   });
 
   it("rejects Google session bridge calls without a verified Supabase access token", async () => {

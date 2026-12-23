@@ -263,9 +263,11 @@ export function AuthDialog() {
       } else {
         setPreviewOtpCode(null);
         toast.success(
-          res.channel === "whatsapp"
-            ? "6-digit verification code sent via WhatsApp."
-            : "6-digit verification code sent via SMS.",
+          res.channel === "both"
+            ? "6-digit verification code sent via SMS & WhatsApp."
+            : res.channel === "whatsapp"
+              ? "6-digit verification code sent via WhatsApp."
+              : "6-digit verification code sent via SMS.",
         );
       }
     } catch (error) {

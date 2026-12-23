@@ -208,12 +208,12 @@ export function AppUpdateModal() {
           </DialogPrimitive.Title>
 
           <DialogPrimitive.Description className="mt-2 text-balance text-sm leading-relaxed text-muted-foreground">
-            A fresh update of Chopify is ready. Reload to clear cached data and cookies and open the
-            latest version.
+            A fresh update of Chopify is ready. Reload to clear cached data and open the latest
+            version.
           </DialogPrimitive.Description>
 
           <p className="mt-3 text-xs text-muted-foreground">
-            You may need to sign back in after reloading.
+            You will stay signed in to your account.
           </p>
 
           {reloadError && (

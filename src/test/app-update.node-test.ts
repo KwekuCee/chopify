@@ -5,6 +5,7 @@ import {
   buildHardRefreshUrl,
   isChunkLoadErrorMessage,
   isNewAppVersionAvailable,
+  isPreservedAuthCookie,
   parseCookieNames,
   shouldCheckForUpdate,
   stripRefreshQueryParam,
@@ -84,4 +85,12 @@ test("isChunkLoadErrorMessage matches dynamic import failures", () => {
   );
   assert.equal(isChunkLoadErrorMessage("ChunkLoadError: Loading chunk 12 failed."), true);
   assert.equal(isChunkLoadErrorMessage("Network timeout"), false);
+});
+
+test("isPreservedAuthCookie protects login session cookies during app updates", () => {
+  assert.equal(isPreservedAuthCookie("chopify_session"), true);
+  assert.equal(isPreservedAuthCookie("sb-xyz-auth-token"), true);
+  assert.equal(isPreservedAuthCookie("my_session_id"), true);
+  assert.equal(isPreservedAuthCookie("sidebar_state"), false);
+  assert.equal(isPreservedAuthCookie("theme"), false);
 });

@@ -1157,7 +1157,7 @@ export async function requestSmsOtp(input: {
   ok: true;
   phone: string;
   delivery: "notify" | "preview";
-  channel?: "whatsapp" | "sms" | "preview";
+  channel?: "whatsapp" | "sms" | "both" | "preview";
   previewCode?: string;
 }> {
   const fullName = input.fullName.trim();
@@ -1229,122 +1229,146 @@ export async function requestSmsOtp(input: {
   const wasender = resolveWasenderConfig();
   const mnotify = resolveMnotifyBmsConfig();
 
-  if (wasender.configured) {
-    const waAttempt = await sendWasenderWhatsappMessage({
-      to: normalizedPhone,
-      text: message,
-    });
-    if (waAttempt.ok) {
-      void recordNotificationDeliveryLog({
-        eventType: "otp_sent",
-        channel: "whatsapp",
-        recipient: normalizedPhone,
-        status: "sent",
-        providerMessage: waAttempt.messageId
-          ? `WasenderAPI OTP (${input.role}) · ${waAttempt.messageId}`
-          : `WasenderAPI OTP (${input.role})`,
-      });
+  if (wasender.configured || mnotify.apiKey) {
+    const waPromise = wasender.configured
+      ? sendWasenderWhatsappMessage({
+          to: normalizedPhone,
+          text: message,
+        })
+      : Promise.resolve(null);
+
+    const smsPromise = mnotify.apiKey
+      ? (async (): Promise<{
+          ok: boolean;
+          status?: number;
+          error?: string;
+          is403?: boolean;
+          unreachable?: boolean;
+        }> => {
+          const recipient = toGhanaLocalPhone(normalizedPhone);
+          try {
+            let attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+              recipient: [recipient],
+              sender: mnotify.senderId,
+              message,
+              is_schedule: false,
+              schedule_date: "",
+              sms_type: "otp",
+            });
+
+            if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
+              const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+                recipient: [recipient],
+                sender: mnotify.senderId,
+                message,
+                is_schedule: false,
+                schedule_date: "",
+              });
+              if (standardAttempt.ok) {
+                attempt = standardAttempt;
+              }
+            }
+
+            if (!attempt.ok) {
+              const providerError = extractMnotifyError(
+                attempt.payload,
+                attempt.rawText,
+                attempt.status,
+              );
+              console.error(`[Chopify] ${providerError}`);
+              return {
+                ok: false,
+                status: attempt.status,
+                error: providerError,
+                is403: attempt.status === 403,
+              };
+            }
+            return { ok: true, status: attempt.status };
+          } catch {
+            return {
+              ok: false,
+              unreachable: true,
+              error: "mNotify BMS unreachable",
+            };
+          }
+        })()
+      : Promise.resolve(null);
+
+    const [waAttempt, smsAttempt] = await Promise.all([waPromise, smsPromise]);
+
+    const waSent = Boolean(waAttempt?.ok);
+    const smsSent = Boolean(smsAttempt?.ok);
+
+    if (waAttempt) {
+      if (waAttempt.ok) {
+        void recordNotificationDeliveryLog({
+          eventType: "otp_sent",
+          channel: "whatsapp",
+          recipient: normalizedPhone,
+          status: "sent",
+          providerMessage: waAttempt.messageId
+            ? `WasenderAPI OTP (${input.role}) · ${waAttempt.messageId}`
+            : `WasenderAPI OTP (${input.role})`,
+        });
+      } else {
+        const waError = (waAttempt.error || "WhatsApp delivery skipped or failed").slice(0, 180);
+        if (!smsSent) console.error(`[Chopify] ${waError}`);
+        void recordNotificationDeliveryLog({
+          eventType: "otp_sent",
+          channel: "whatsapp",
+          recipient: normalizedPhone,
+          status: "failed",
+          providerMessage: waError,
+        });
+      }
+    }
+
+    if (smsAttempt) {
+      if (smsAttempt.ok) {
+        void recordNotificationDeliveryLog({
+          eventType: "otp_sent",
+          channel: "sms",
+          recipient: normalizedPhone,
+          status: "sent",
+          providerMessage: `mNotify BMS OTP (${input.role})`,
+        });
+      } else {
+        void recordNotificationDeliveryLog({
+          eventType: "otp_sent",
+          channel: "sms",
+          recipient: normalizedPhone,
+          status: "failed",
+          providerMessage: (smsAttempt.error || "mNotify BMS failed").slice(0, 180),
+        });
+      }
+    }
+
+    if (waSent || smsSent) {
       return {
         ok: true,
         phone: normalizedPhone,
         delivery: "notify",
-        channel: "whatsapp",
+        channel: waSent && smsSent ? "both" : waSent ? "whatsapp" : "sms",
       };
     }
 
-    const waError = (waAttempt.error || "WasenderAPI delivery failed").slice(0, 180);
-    console.error(`[Chopify] ${waError}`);
-    void recordNotificationDeliveryLog({
-      eventType: "otp_sent",
-      channel: "whatsapp",
-      recipient: normalizedPhone,
-      status: "failed",
-      providerMessage: waError,
-    });
-
-    if (!mnotify.apiKey) {
-      await deleteChallengeFromStore(key);
+    await deleteChallengeFromStore(key);
+    if (smsAttempt?.is403) {
       throw new Error(
-        "Could not send WhatsApp verification code. Check your WasenderAPI session or configure mNotify SMS backup.",
+        "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
       );
     }
-  }
-
-  if (mnotify.apiKey) {
-    const recipient = toGhanaLocalPhone(normalizedPhone);
-
-    let attempt: Awaited<ReturnType<typeof postMnotifyQuickSms>>;
-    try {
-      attempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
-        recipient: [recipient],
-        sender: mnotify.senderId,
-        message,
-        is_schedule: false,
-        schedule_date: "",
-        sms_type: "otp",
-      });
-
-      if (!attempt.ok && attempt.status !== 401 && attempt.status !== 403) {
-        const standardAttempt = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
-          recipient: [recipient],
-          sender: mnotify.senderId,
-          message,
-          is_schedule: false,
-          schedule_date: "",
-        });
-        if (standardAttempt.ok) {
-          attempt = standardAttempt;
-        }
-      }
-    } catch {
-      await deleteChallengeFromStore(key);
-      void recordNotificationDeliveryLog({
-        eventType: "otp_sent",
-        channel: "sms",
-        recipient: normalizedPhone,
-        status: "failed",
-        providerMessage: "mNotify BMS unreachable",
-      });
+    if (smsAttempt?.unreachable) {
       throw new Error(
         "Could not reach mNotify BMS SMS service. Check network access and try again.",
       );
     }
-
-    if (!attempt.ok) {
-      await deleteChallengeFromStore(key);
-      const providerError = extractMnotifyError(attempt.payload, attempt.rawText, attempt.status);
-      console.error(`[Chopify] ${providerError}`);
-      void recordNotificationDeliveryLog({
-        eventType: "otp_sent",
-        channel: "sms",
-        recipient: normalizedPhone,
-        status: "failed",
-        providerMessage: providerError.slice(0, 180),
-      });
-      if (attempt.status === 403) {
-        throw new Error(
-          "SMS service could not verify this server IP with mNotify BMS. Remove IP restrictions on the mNotify API key and try again.",
-        );
-      }
-      throw new Error(providerError);
+    if (smsAttempt?.error) {
+      throw new Error(smsAttempt.error);
     }
-
-    void recordNotificationDeliveryLog({
-      eventType: "otp_sent",
-      channel: "sms",
-      recipient: normalizedPhone,
-      status: "sent",
-      providerMessage: wasender.configured
-        ? `mNotify BMS OTP fallback (${input.role})`
-        : `mNotify BMS OTP (${input.role})`,
-    });
-
-    return {
-      ok: true,
-      phone: normalizedPhone,
-      delivery: "notify",
-      channel: "sms",
-    };
+    throw new Error(
+      "Could not send WhatsApp verification code. Check your WasenderAPI session or configure mNotify SMS.",
+    );
   }
 
   void recordNotificationDeliveryLog({
@@ -1508,7 +1532,7 @@ export async function sendNotifySmsBatch(input: {
   preferWhatsapp?: boolean | undefined;
 }): Promise<{
   channel: "notify" | "preview";
-  deliveryChannel?: "whatsapp" | "sms" | "hybrid" | "preview";
+  deliveryChannel?: "whatsapp" | "sms" | "both" | "hybrid" | "preview";
   recipientCount: number;
   recipientsMasked: string[];
   campaignId?: string;
@@ -1543,128 +1567,113 @@ export async function sendNotifySmsBatch(input: {
     };
   }
 
-  let phonesForSms = uniquePhones;
-  let waSentCount = 0;
-  let waFirstMessageId: string | undefined;
-  let waLastError: string | undefined;
+  const attemptWa =
+    wasender.configured && shouldAttemptWhatsappForBatch(uniquePhones.length, input.preferWhatsapp);
 
-  if (
-    wasender.configured &&
-    shouldAttemptWhatsappForBatch(uniquePhones.length, input.preferWhatsapp)
-  ) {
-    const waRes = await sendWasenderWhatsappBatch({
-      recipients: uniquePhones,
-      text: input.message,
-    });
-    waSentCount = waRes.sentPhones.length;
-    waFirstMessageId = waRes.firstMessageId;
-    waLastError = waRes.lastError;
-    phonesForSms = waRes.failedPhones;
+  const waPromise = attemptWa
+    ? sendWasenderWhatsappBatch({
+        recipients: uniquePhones,
+        text: input.message,
+      })
+    : Promise.resolve(null);
 
-    if (phonesForSms.length === 0) {
-      return {
-        channel: "notify",
-        deliveryChannel: "whatsapp",
-        recipientCount: uniquePhones.length,
-        recipientsMasked,
-        ...(waFirstMessageId ? { campaignId: waFirstMessageId } : {}),
-        providerMessage: "Sent via WasenderAPI WhatsApp",
-      };
-    }
-  }
+  const smsPromise = mnotify.apiKey
+    ? (async () => {
+        try {
+          const res = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
+            recipient: uniquePhones.map(toGhanaLocalPhone),
+            sender: mnotify.senderId,
+            message: input.message,
+            is_schedule: false,
+            schedule_date: "",
+          });
+          if (res.ok) {
+            return {
+              ok: true as const,
+              ...(res.payload?.summary?._id ? { campaignId: res.payload.summary._id } : {}),
+              ...(typeof res.payload?.summary?.credit_left === "number"
+                ? { creditLeft: res.payload.summary.credit_left }
+                : {}),
+              message: res.payload?.message || "Sent via mNotify BMS",
+            };
+          }
+          return {
+            ok: false as const,
+            error: extractMnotifyError(res.payload, res.rawText, res.status),
+          };
+        } catch {
+          return {
+            ok: false as const,
+            error: "mNotify BMS endpoint unreachable",
+          };
+        }
+      })()
+    : Promise.resolve(null);
 
-  if (!mnotify.apiKey) {
-    if (waSentCount > 0) {
-      return {
-        channel: "notify",
-        deliveryChannel: "whatsapp",
-        recipientCount: waSentCount,
-        recipientsMasked,
-        ...(waFirstMessageId ? { campaignId: waFirstMessageId } : {}),
-        providerMessage: `Sent ${waSentCount}/${uniquePhones.length} via WasenderAPI WhatsApp (${phonesForSms.length} failed)`,
-      };
-    }
+  const [waRes, smsRes] = await Promise.all([waPromise, smsPromise]);
+
+  const waSentCount = waRes?.sentPhones.length ?? 0;
+  const waFirstMessageId = waRes?.firstMessageId;
+  const waLastError = waRes?.lastError;
+  const smsOk = Boolean(smsRes?.ok);
+
+  if (smsOk && waSentCount > 0) {
+    const isFullBoth = waSentCount === uniquePhones.length;
+    const providerMessage = isFullBoth
+      ? "Sent via SMS & WhatsApp"
+      : `Sent via SMS + WhatsApp (${waSentCount}/${uniquePhones.length} on WhatsApp)`;
     return {
-      channel: "preview",
-      deliveryChannel: "preview",
+      channel: "notify",
+      deliveryChannel: "both",
       recipientCount: uniquePhones.length,
       recipientsMasked,
-      providerMessage:
-        waLastError || "Preview queue (set WASSENDER_API_KEY or MNOTIFY_BMS_API_KEY)",
-    };
-  }
-
-  try {
-    const res = await postMnotifyQuickSms(mnotify.baseUrl, mnotify.apiKey, {
-      recipient: phonesForSms.map(toGhanaLocalPhone),
-      sender: mnotify.senderId,
-      message: input.message,
-      is_schedule: false,
-      schedule_date: "",
-    });
-    if (res.ok) {
-      const usedHybrid = waSentCount > 0;
-      const smsMsg = res.payload?.message || "Sent via mNotify BMS";
-      const providerMessage = usedHybrid
-        ? `Hybrid: ${waSentCount} via WhatsApp, ${phonesForSms.length} via mNotify SMS fallback`
-        : wasender.configured && waLastError
-          ? `${smsMsg} (SMS fallback after WhatsApp error)`
-          : smsMsg;
-      return {
-        channel: "notify",
-        deliveryChannel: usedHybrid ? "hybrid" : "sms",
-        recipientCount: uniquePhones.length,
-        recipientsMasked,
-        ...(res.payload?.summary?._id
-          ? { campaignId: res.payload.summary._id }
-          : waFirstMessageId
-            ? { campaignId: waFirstMessageId }
-            : {}),
-        ...(typeof res.payload?.summary?.credit_left === "number"
-          ? { creditLeft: res.payload.summary.credit_left }
+      ...(smsRes && smsRes.ok && smsRes.campaignId
+        ? { campaignId: smsRes.campaignId }
+        : waFirstMessageId
+          ? { campaignId: waFirstMessageId }
           : {}),
-        providerMessage,
-      };
-    }
-    const smsError = extractMnotifyError(res.payload, res.rawText, res.status);
-    if (waSentCount > 0) {
-      return {
-        channel: "notify",
-        deliveryChannel: "whatsapp",
-        recipientCount: waSentCount,
-        recipientsMasked,
-        ...(waFirstMessageId ? { campaignId: waFirstMessageId } : {}),
-        providerMessage: `Sent ${waSentCount}/${uniquePhones.length} via WhatsApp; SMS fallback failed: ${smsError}`,
-      };
-    }
-    return {
-      channel: "preview",
-      deliveryChannel: "preview",
-      recipientCount: uniquePhones.length,
-      recipientsMasked,
-      providerMessage: waLastError ? `${waLastError} · SMS fallback: ${smsError}` : smsError,
-    };
-  } catch {
-    if (waSentCount > 0) {
-      return {
-        channel: "notify",
-        deliveryChannel: "whatsapp",
-        recipientCount: waSentCount,
-        recipientsMasked,
-        ...(waFirstMessageId ? { campaignId: waFirstMessageId } : {}),
-        providerMessage: `Sent ${waSentCount}/${uniquePhones.length} via WhatsApp; mNotify SMS fallback unreachable`,
-      };
-    }
-    return {
-      channel: "preview",
-      deliveryChannel: "preview",
-      recipientCount: uniquePhones.length,
-      recipientsMasked,
-      providerMessage: waLastError
-        ? `${waLastError} · mNotify BMS endpoint unreachable`
-        : "mNotify BMS endpoint unreachable",
+      ...(smsRes && smsRes.ok && typeof smsRes.creditLeft === "number"
+        ? { creditLeft: smsRes.creditLeft }
+        : {}),
+      providerMessage,
     };
   }
+
+  if (smsOk && smsRes?.ok) {
+    return {
+      channel: "notify",
+      deliveryChannel: "sms",
+      recipientCount: uniquePhones.length,
+      recipientsMasked,
+      ...(smsRes.campaignId ? { campaignId: smsRes.campaignId } : {}),
+      ...(typeof smsRes.creditLeft === "number" ? { creditLeft: smsRes.creditLeft } : {}),
+      providerMessage: waLastError ? `${smsRes.message} (WhatsApp skipped)` : smsRes.message,
+    };
+  }
+
+  if (waSentCount > 0) {
+    const smsNote = smsRes && !smsRes.ok ? `; SMS failed: ${smsRes.error}` : "";
+    return {
+      channel: "notify",
+      deliveryChannel: "whatsapp",
+      recipientCount: waSentCount,
+      recipientsMasked,
+      ...(waFirstMessageId ? { campaignId: waFirstMessageId } : {}),
+      providerMessage: `Sent ${waSentCount}/${uniquePhones.length} via WasenderAPI WhatsApp${smsNote}`,
+    };
+  }
+
+  const smsError = smsRes && !smsRes.ok ? smsRes.error : undefined;
+  return {
+    channel: "preview",
+    deliveryChannel: "preview",
+    recipientCount: uniquePhones.length,
+    recipientsMasked,
+    providerMessage:
+      waLastError && smsError
+        ? `${smsError} · ${waLastError}`
+        : smsError || waLastError || "Preview queue (set WASSENDER_API_KEY or MNOTIFY_BMS_API_KEY)",
+  };
 }
 
 export async function verifySmsOtp(input: {
