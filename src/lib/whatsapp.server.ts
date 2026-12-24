@@ -22,8 +22,11 @@ export function resolveWasenderConfig(): {
   endpoint: string;
   configured: boolean;
 } {
-  const apiKey = cleanSecret(process.env["WASSENDER_API_KEY"]);
-  const endpoint = validateWasenderApiUrl(process.env["WASSENDER_API_URL"]);
+  const apiKey =
+    cleanSecret(process.env["WASSENDER_API_KEY"]) || cleanSecret(process.env["WASENDER_API_KEY"]);
+  const endpoint = validateWasenderApiUrl(
+    process.env["WASSENDER_API_URL"] || process.env["WASENDER_API_URL"],
+  );
   return {
     apiKey,
     endpoint,

@@ -3023,7 +3023,7 @@ export async function ensureNewVendorPendingAndNotify(account: AccountProfile): 
   const alreadyNotified = currentStatus === "pending";
   db.partnerStatuses[account.id] = "pending";
   if (!db.vendorRatesBps[account.id]) {
-    db.vendorRatesBps[account.id] = 1000;
+    db.vendorRatesBps[account.id] = 800;
   }
   const shopName =
     account.vendorProfile?.shopName?.trim() || account.fullName || "New Partner Kitchen";

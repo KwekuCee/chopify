@@ -11,7 +11,7 @@ import {
   shouldAttemptWhatsappForBatch,
   validateWasenderApiUrl,
 } from "../lib/whatsapp.ts";
-import { verifyWasenderWebhookSignature } from "../lib/whatsapp.server.ts";
+import { resolveWasenderConfig, verifyWasenderWebhookSignature } from "../lib/whatsapp.server.ts";
 
 test("formatWasenderPhone normalizes Ghana formats to E.164", () => {
   assert.equal(formatWasenderPhone("0241234567"), "+233241234567");
@@ -146,4 +146,34 @@ test("verifyWasenderWebhookSignature verifies exact secret and fails closed", ()
   assert.equal(verifyWasenderWebhookSignature("", "whsec_test_12345"), false);
   assert.equal(verifyWasenderWebhookSignature(null, "whsec_test_12345"), false);
   assert.equal(verifyWasenderWebhookSignature("whsec_test_12345", ""), false);
+});
+
+test("resolveWasenderConfig accepts both WASSENDER_* and WASENDER_* env names", () => {
+  const prevDoubleKey = process.env["WASSENDER_API_KEY"];
+  const prevSingleKey = process.env["WASENDER_API_KEY"];
+  const prevDoubleUrl = process.env["WASSENDER_API_URL"];
+  const prevSingleUrl = process.env["WASENDER_API_URL"];
+  try {
+    delete process.env["WASSENDER_API_KEY"];
+    delete process.env["WASSENDER_API_URL"];
+    process.env["WASENDER_API_KEY"] = "single_s_key";
+    process.env["WASENDER_API_URL"] = "https://wasenderapi.com/api/send-message";
+    const single = resolveWasenderConfig();
+    assert.equal(single.configured, true);
+    assert.equal(single.apiKey, "single_s_key");
+    assert.equal(single.endpoint, "https://wasenderapi.com/api/send-message");
+
+    process.env["WASSENDER_API_KEY"] = "double_s_key";
+    const both = resolveWasenderConfig();
+    assert.equal(both.apiKey, "double_s_key");
+  } finally {
+    if (prevDoubleKey === undefined) delete process.env["WASSENDER_API_KEY"];
+    else process.env["WASSENDER_API_KEY"] = prevDoubleKey;
+    if (prevSingleKey === undefined) delete process.env["WASENDER_API_KEY"];
+    else process.env["WASENDER_API_KEY"] = prevSingleKey;
+    if (prevDoubleUrl === undefined) delete process.env["WASSENDER_API_URL"];
+    else process.env["WASSENDER_API_URL"] = prevDoubleUrl;
+    if (prevSingleUrl === undefined) delete process.env["WASENDER_API_URL"];
+    else process.env["WASENDER_API_URL"] = prevSingleUrl;
+  }
 });

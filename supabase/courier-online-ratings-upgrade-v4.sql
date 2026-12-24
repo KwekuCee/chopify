@@ -150,6 +150,7 @@ BEGIN
 
     UPDATE public.couriers
     SET security_bond_pesewas = next_bond_balance,
+        credit_balance_pesewas = GREATEST(0, COALESCE(credit_balance_pesewas, next_bond_balance + deducted) - deducted),
         security_bond_status = next_bond_status,
         updated_at = now()
     WHERE id = courier.id;

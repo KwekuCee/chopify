@@ -4,7 +4,13 @@ import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { buildBreadcrumbJsonLd } from "@/lib/seo";
 import {
+  BLUE_GATE_PICKUP_FEE_PESEWAS,
+  COURIER_PROBATION_COD_CAP_PESEWAS,
+  COURIER_PROBATION_DROPS_LIMIT,
+  DEFAULT_VENDOR_COMMISSION_BPS,
   DELIVERY_FEE_PESEWAS,
+  MAX_COURIER_TIP_PESEWAS,
+  MIN_COURIER_TIP_PESEWAS,
   RIDER_CASH_CAP_PESEWAS,
   RIDER_MIN_ONLINE_PESEWAS,
   RIDER_SERVICE_CHARGE_PESEWAS,
@@ -69,8 +75,10 @@ function TermsOfServicePage() {
         </article>
         <article className="checkout-section legal-stat">
           <span className="legal-number">Vendor commission</span>
-          <strong className="tabular-nums">10%</strong>
-          <p>Standard food-sale commission with walk-in menu price parity.</p>
+          <strong className="tabular-nums">
+            {Number((DEFAULT_VENDOR_COMMISSION_BPS / 100).toFixed(2))}%
+          </strong>
+          <p>Standard food-sale commission (8%–15% by partner tier) with walk-in price parity.</p>
         </article>
       </div>
 
@@ -95,15 +103,20 @@ function TermsOfServicePage() {
               freezes at 11:30 AM.
             </li>
             <li>
-              <strong>Delivery fees:</strong> Standard delivery during the 12:00 PM – 1:00 PM lunch
-              break is {money(DELIVERY_FEE_PESEWAS)} per order. Deliveries outside the break window
-              follow pooled per-person rates (1–3 orders: GH¢8.00 each; 4–6 orders: GH¢7.00 each; 7+
-              orders: GH¢6.00 each). There is no customer platform fee.
+              <strong>Delivery fees &amp; Blue Gate pickups:</strong> Standard delivery during the
+              12:00 PM – 1:00 PM lunch break is {money(DELIVERY_FEE_PESEWAS)} per order. Deliveries
+              outside the break window follow pooled per-person rates (1–3 orders: GH¢8.00 each; 4–6
+              orders: GH¢7.00 each; 7+ orders: GH¢6.00 each). Outside-vendor pickups dropped at
+              Parliament&apos;s Blue Gate carry a flat {money(BLUE_GATE_PICKUP_FEE_PESEWAS)} courier
+              pickup fee. There is no customer platform fee.
             </li>
             <li>
-              <strong>Cash-on-delivery cap:</strong> Cash food orders are capped at{" "}
-              {money(RIDER_CASH_CAP_PESEWAS)} per order. Orders above{" "}
-              {money(RIDER_CASH_CAP_PESEWAS)} require KoraPay MoMo or card prepayment.
+              <strong>Cash-on-delivery cap &amp; optional courier tips:</strong> Cash food orders
+              are capped at {money(RIDER_CASH_CAP_PESEWAS)} per order. Orders above{" "}
+              {money(RIDER_CASH_CAP_PESEWAS)} require KoraPay MoMo or card prepayment. After
+              delivery, customers may optionally tip their courier between{" "}
+              {money(MIN_COURIER_TIP_PESEWAS)} and {money(MAX_COURIER_TIP_PESEWAS)} via Mobile Money
+              or KoraPay (100% goes to the courier).
             </li>
             <li>
               <strong>Mandatory 4-digit handover code:</strong> You must present your 4-digit order
@@ -156,6 +169,13 @@ function TermsOfServicePage() {
               manual verification.
             </li>
             <li>
+              <strong>New-courier probation:</strong> For their first{" "}
+              {COURIER_PROBATION_DROPS_LIMIT} completed drops, new couriers are limited to gate
+              handovers only (no office-floor deliveries), a maximum of 2 orders per run, and a{" "}
+              {money(COURIER_PROBATION_COD_CAP_PESEWAS)} cash-on-delivery cap before graduating to
+              the standard {money(RIDER_CASH_CAP_PESEWAS)} cap.
+            </li>
+            <li>
               <strong>Cash-on-delivery remittance:</strong> Couriers may never hold more than{" "}
               {money(RIDER_CASH_CAP_PESEWAS)} in cumulative unremitted vendor cash and must settle
               all collected food cash with partner kitchens before accepting additional COD runs.
@@ -178,9 +198,12 @@ function TermsOfServicePage() {
           </div>
           <ul className="legal-list">
             <li>
-              <strong>Platform commission:</strong> Partner kitchens pay a standard 10% platform
-              commission on completed food subtotals (recorded in integer pesewas on weekly billing
-              statements; delivery fees are excluded).
+              <strong>Platform commission:</strong> Partner kitchens pay a standard{" "}
+              {Number((DEFAULT_VENDOR_COMMISSION_BPS / 100).toFixed(2))}% platform commission (or
+              their agreed partner tier up to 15%) on completed food subtotals—deducted at source on
+              KoraPay next-day payouts or billed weekly for direct Cash/MoMo orders. Delivery fees
+              are excluded, and Chopify absorbs all platform promo/referral discounts and KoraPay
+              gateway fees.
             </li>
             <li>
               <strong>Menu price parity commitment:</strong> Listed dish prices on {BRAND_NAME} must

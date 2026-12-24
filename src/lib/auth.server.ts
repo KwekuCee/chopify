@@ -447,7 +447,7 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
         billing_status: "active",
         rating: 5.0,
         review_count: 0,
-        commission_bps: 1000,
+        commission_bps: 800,
         updated_at: account.updatedAt,
       },
       { onConflict: "id" },

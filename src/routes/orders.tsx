@@ -1493,10 +1493,10 @@ function Orders() {
                               <input
                                 type="number"
                                 min={1}
-                                max={500}
+                                max={20}
                                 step="0.5"
-                                aria-label="Custom courier tip amount in Ghana cedis"
-                                placeholder="Custom GH¢"
+                                aria-label="Custom courier tip amount in Ghana cedis (GH¢1 to GH¢20)"
+                                placeholder="Custom GH¢ (max 20)"
                                 value={tipDraftGhs[focusedConnected.id] ?? "5"}
                                 onChange={(e) =>
                                   setTipDraftGhs((prev) => ({

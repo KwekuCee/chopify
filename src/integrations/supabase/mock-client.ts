@@ -17,7 +17,7 @@ export const SEED_VENDORS: VendorRow[] = [
     billing_status: "active",
     is_open: true,
     is_demo: true,
-    commission_bps: 1000,
+    commission_bps: 800,
   },
   {
     id: "waakye",
@@ -29,7 +29,7 @@ export const SEED_VENDORS: VendorRow[] = [
     billing_status: "active",
     is_open: true,
     is_demo: true,
-    commission_bps: 1000,
+    commission_bps: 800,
   },
   {
     id: "mama",
@@ -41,7 +41,7 @@ export const SEED_VENDORS: VendorRow[] = [
     billing_status: "active",
     is_open: true,
     is_demo: true,
-    commission_bps: 1000,
+    commission_bps: 800,
   },
   {
     id: "grill",
@@ -53,7 +53,7 @@ export const SEED_VENDORS: VendorRow[] = [
     billing_status: "active",
     is_open: true,
     is_demo: true,
-    commission_bps: 1000,
+    commission_bps: 800,
   },
 ];
 

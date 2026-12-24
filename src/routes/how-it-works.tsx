@@ -58,8 +58,10 @@ function How() {
         ))}
       </div>
       <div className="checkout-info">
-        Pay food by Mobile Money (MTN, Telecel, AT) or card via KoraPay, or pay Cash on Delivery up
-        to GH¢300.00. No customer platform fee.
+        Pay food via instant Mobile Money PIN prompt (MTN, Telecel, AT), card via KoraPay, or Cash
+        on Delivery up to GH¢300.00—with zero customer platform fee. Need something off-menu?
+        Request a Custom Order for an itemized kitchen quote. Ordering from an outside vendor? Book
+        a flat GH¢7.00 Blue Gate Pickup from My Account.
       </div>
       <section className="faq-list" aria-label="Common lunch delivery questions">
         <h2>Quick answers</h2>

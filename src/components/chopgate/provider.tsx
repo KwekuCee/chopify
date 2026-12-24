@@ -1,4 +1,12 @@
-import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase-client";
 import { toast } from "sonner";
@@ -130,10 +138,10 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const setActiveRole = (role: PortalRole) => {
+  const setActiveRole = useCallback((role: PortalRole) => {
     setActiveRoleState(role);
     writeStoredRole(role);
-  };
+  }, []);
 
   const openAuthForRole = (role: UserPortalRole, mode: AuthDialogMode = "signin") => {
     setAuthRole(role);
@@ -147,21 +155,24 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     setSupportOpen(true);
   };
 
-  const applyAuthSession = (payload: AuthSessionPayload) => {
-    setMemoryAuthToken(payload.token);
-    if (payload.role === "admin") {
-      setAdminAuthenticated(true);
-      setActiveRole("admin");
-      void syncExistingWebPushSubscription();
-      return;
-    }
-    if (payload.account) {
-      setAccount(payload.account);
-      setActiveRole(payload.account.role);
-      void syncExistingWebPushSubscription();
-    }
-    setAuthOpen(false);
-  };
+  const applyAuthSession = useCallback(
+    (payload: AuthSessionPayload) => {
+      setMemoryAuthToken(payload.token);
+      if (payload.role === "admin") {
+        setAdminAuthenticated(true);
+        setActiveRole("admin");
+        void syncExistingWebPushSubscription();
+        return;
+      }
+      if (payload.account) {
+        setAccount(payload.account);
+        setActiveRole(payload.account.role);
+        void syncExistingWebPushSubscription();
+      }
+      setAuthOpen(false);
+    },
+    [setActiveRole],
+  );
 
   const updateAccountProfile = (nextAccount: AccountProfile) => {
     setAccount(nextAccount);
@@ -241,7 +252,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       data.subscription.unsubscribe();
     };
-  }, []);
+  }, [applyAuthSession]);
 
   useEffect(() => {
     let clearedForToday = false;

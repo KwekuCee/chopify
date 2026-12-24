@@ -1,16 +1,24 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin.server";
 
+function constantTimeEquals(a: string, b: string): boolean {
+  const digestA = createHash("sha256").update(a, "utf8").digest();
+  const digestB = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(digestA, digestB);
+}
+
 function isAuthorizedCron(request: Request): boolean {
-  const configured = process.env["CRON_SECRET"]?.trim() ?? "";
-  if (!configured || configured.length < 16) return false;
+  const candidates = [
+    process.env["CRON_SECRET"]?.trim() ?? "",
+    process.env["LOVABLE_CRON_SECRET"]?.trim() ?? "",
+    process.env["LOVABLE_CRON_SECRET_PREVIOUS"]?.trim() ?? "",
+  ].filter((secret) => secret.length >= 16);
+  if (candidates.length === 0) return false;
   const authHeader = request.headers.get("authorization") ?? "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length).trim() : "";
   if (!token) return false;
-  const expected = Buffer.from(configured, "utf8");
-  const provided = Buffer.from(token, "utf8");
-  return expected.length === provided.length && timingSafeEqual(expected, provided);
+  return candidates.some((secret) => constantTimeEquals(secret, token));
 }
 
 export const Route = createFileRoute("/api/ops/reconcile")({

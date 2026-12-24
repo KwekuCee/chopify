@@ -11,15 +11,16 @@
 --          payable (foodTotal - discountPesewas - referralCreditUsedPesewas, min 100p;
 --          or customQuotePesewas if customQuoteStatus = 'quoted').
 --        - 'courier_tip': verifies order exists, is owned by caller, status = 'delivered',
---          has an assigned courier, and amount is between 100p and 20000p.
+--          has an assigned courier, and amount is between 100p and 2000p (GH¢1–GH¢20).
 --        - 'blue_gate_fee': verifies booking id and exact 700p (GH¢7.00) fee.
 --   3. public.chopgate_process_korapay_webhook:
 --        - 'customer_order': calculates vendor commission & wallet net credit from
 --          100% GROSS foodTotalPesewas (never deducting Chopify promo/referral discounts
 --          from vendor pay!) and settles quoted custom orders cleanly.
---        - 'courier_tip': records tip on chopgate_live_orders & preview_orders JSON.
---        - 'blue_gate_fee': marks Blue Gate booking verified in blue_gate_bookings
---          if table/row exists.
+--        - 'courier_tip': records tip on chopgate_live_orders JSON & courier_tips if present.
+--        - 'blue_gate_fee': marks Blue Gate booking paid in blue_gate_pickups if table/row exists.
+--        - 'courier_bond' / 'courier_credit_topup': keeps security_bond_pesewas and
+--          credit_balance_pesewas unified so online eligibility and GH¢1.50 deductions never drift.
 --
 -- Safe to run repeatedly in the Supabase SQL Editor.
 -- ============================================================================
@@ -79,6 +80,29 @@ BEGIN
     CREATE INDEX IF NOT EXISTS korapay_payment_intents_order_id_idx
       ON public.korapay_payment_intents (order_id)
       WHERE order_id IS NOT NULL;
+  END IF;
+
+  IF to_regclass('public.courier_tips') IS NOT NULL THEN
+    FOR v_con IN
+      SELECT conname
+      FROM pg_constraint
+      WHERE conrelid = 'public.courier_tips'::regclass
+        AND contype = 'c'
+        AND pg_get_constraintdef(oid) ILIKE '%amount_pesewas%'
+    LOOP
+      EXECUTE format(
+        'ALTER TABLE public.courier_tips DROP CONSTRAINT IF EXISTS %I',
+        v_con.conname
+      );
+    END LOOP;
+
+    ALTER TABLE public.courier_tips
+      ADD CONSTRAINT courier_tips_amount_pesewas_check
+      CHECK (amount_pesewas >= 100 AND amount_pesewas <= 2000);
+  END IF;
+
+  IF to_regclass('public.vendors') IS NOT NULL THEN
+    ALTER TABLE public.vendors ALTER COLUMN commission_bps SET DEFAULT 800;
   END IF;
 END $$;
 
@@ -210,8 +234,8 @@ BEGIN
     IF stored_tip_paid THEN
       RAISE EXCEPTION 'A verified courier tip has already been sent for this order';
     END IF;
-    IF p_amount_pesewas < 100 OR p_amount_pesewas > 20000 THEN
-      RAISE EXCEPTION 'Courier tip must be between GH¢1.00 and GH¢200.00';
+    IF p_amount_pesewas < 100 OR p_amount_pesewas > 2000 THEN
+      RAISE EXCEPTION 'Courier tip must be between GH¢1.00 and GH¢20.00';
     END IF;
 
   ELSIF p_purpose = 'blue_gate_fee' THEN
@@ -507,18 +531,34 @@ BEGIN
     WHERE id = live_order.id;
 
   ELSIF payment.purpose = 'blue_gate_fee' THEN
-    -- Blue Gate fee status is reconciled in ops snapshot / ops.server.ts webhook handler
-    NULL;
+    IF to_regclass('public.blue_gate_pickups') IS NOT NULL AND payment.order_id IS NOT NULL THEN
+      UPDATE public.blue_gate_pickups
+      SET fee_payment_mode = 'korapay',
+          fee_payment_status = 'paid',
+          fee_payment_reference = coalesce(nullif(p_provider_reference, ''), p_reference),
+          updated_at = now()
+      WHERE id = payment.order_id;
+    END IF;
 
   ELSIF payment.purpose IN ('courier_credit_topup', 'courier_bond') THEN
     SELECT * INTO courier FROM public.couriers
     WHERE account_id = payment.account_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Courier account is not registered'; END IF;
+    SELECT coalesce(max(courier_required_bond_pesewas), 1500) INTO required_bond
+    FROM public.platform_settings WHERE id = 1;
+
     IF payment.purpose = 'courier_credit_topup' THEN
-      next_balance := courier.credit_balance_pesewas + payment.amount_pesewas;
+      next_balance := coalesce(courier.credit_balance_pesewas, 0) + payment.amount_pesewas;
       IF next_balance > 30000 THEN RAISE EXCEPTION 'Courier credit cap exceeded'; END IF;
       UPDATE public.couriers
-      SET credit_balance_pesewas = next_balance, updated_at = now()
+      SET credit_balance_pesewas = next_balance,
+          security_bond_pesewas = greatest(coalesce(courier.security_bond_pesewas, 0) + payment.amount_pesewas, next_balance),
+          security_bond_status = CASE
+            WHEN greatest(coalesce(courier.security_bond_pesewas, 0) + payment.amount_pesewas, next_balance) >= required_bond
+              THEN 'posted'
+            ELSE coalesce(courier.security_bond_status, 'pending_review')
+          END,
+          updated_at = now()
       WHERE id = courier.id;
       INSERT INTO public.courier_credit_ledger (
         courier_id, entry_type, amount_pesewas, balance_after_pesewas, reference_id, reason
@@ -527,12 +567,21 @@ BEGIN
         courier.id, 'topup', payment.amount_pesewas, next_balance, p_reference,
         'KoraPay-verified Courier Credit top-up'
       );
+      IF to_regclass('public.courier_bond_ledger') IS NOT NULL THEN
+        INSERT INTO public.courier_bond_ledger (
+          courier_id, kind, amount_pesewas, balance_after_pesewas, reference, note
+        )
+        VALUES (
+          courier.id, 'bond_confirmed', payment.amount_pesewas,
+          greatest(coalesce(courier.security_bond_pesewas, 0) + payment.amount_pesewas, next_balance),
+          p_reference, 'Synced with KoraPay Courier Credit top-up'
+        );
+      END IF;
     ELSE
-      SELECT coalesce(max(courier_required_bond_pesewas), 1500) INTO required_bond
-      FROM public.platform_settings WHERE id = 1;
-      next_balance := courier.security_bond_pesewas + payment.amount_pesewas;
+      next_balance := coalesce(courier.security_bond_pesewas, 0) + payment.amount_pesewas;
       UPDATE public.couriers
       SET security_bond_pesewas = next_balance,
+          credit_balance_pesewas = least(30000, greatest(coalesce(courier.credit_balance_pesewas, 0) + payment.amount_pesewas, next_balance)),
           security_bond_status = CASE
             WHEN next_balance >= required_bond THEN 'posted'
             ELSE 'pending_review'
@@ -547,6 +596,16 @@ BEGIN
         courier.id, 'bond_confirmed', payment.amount_pesewas, next_balance, p_reference,
         'KoraPay-verified refundable courier bond deposit'
       );
+      IF to_regclass('public.courier_credit_ledger') IS NOT NULL THEN
+        INSERT INTO public.courier_credit_ledger (
+          courier_id, entry_type, amount_pesewas, balance_after_pesewas, reference_id, reason
+        )
+        VALUES (
+          courier.id, 'topup', payment.amount_pesewas,
+          least(30000, greatest(coalesce(courier.credit_balance_pesewas, 0) + payment.amount_pesewas, next_balance)),
+          p_reference, 'Unified with KoraPay refundable courier bond deposit'
+        );
+      END IF;
     END IF;
   ELSE
     SELECT * INTO statement

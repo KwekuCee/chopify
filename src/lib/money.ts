@@ -458,6 +458,8 @@ export function normalizeMomoNetwork(value: unknown): MomoNetwork | "" {
   return "";
 }
 
+export const DEFAULT_VENDOR_COMMISSION_BPS = 800; // 8% standard platform commission
+
 export type KorapayVendorSplit = {
   grossFoodPesewas: number;
   commissionBps: number;
@@ -616,7 +618,7 @@ export const BLUE_GATE_PICKUP_FEE_PESEWAS = 700; // GH¢7.00 flat
  * Optional post-delivery courier tip bounds in integer pesewas.
  */
 export const MIN_COURIER_TIP_PESEWAS = 100; // GH¢1.00
-export const MAX_COURIER_TIP_PESEWAS = 50_000; // GH¢500.00
+export const MAX_COURIER_TIP_PESEWAS = 2_000; // GH¢20.00
 export const COURIER_TIP_PRESETS_PESEWAS = [200, 500, 1000, 2000] as const;
 
 export function validateCourierTipPesewas(

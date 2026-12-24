@@ -1,0 +1,21 @@
+name: Ops Reconcile (Weekday Lunch SLA & Morning Reminder)
+
+on:
+  schedule:
+    # Every 5 minutes Monday–Friday during Ghana lunch operations (08:00–14:55 GMT/UTC)
+    - cron: "*/5 8-14 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.CRON_SECRET != '' }}
+    steps:
+      - name: Trigger Chopify ops reconciliation
+        env:
+          APP_URL: ${{ vars.PUBLIC_APP_URL || 'https://chopify.shop' }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${APP_URL%/}/api/ops/reconcile"

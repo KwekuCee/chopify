@@ -30,7 +30,7 @@ afterEach(() => {
 describe("KoraPay payment integration", () => {
   it("initializes a server-side GHS checkout in pesewas", async () => {
     process.env["KORAPAY_SECRET_KEY"] = "test-secret";
-    process.env["PUBLIC_APP_URL"] = "https://chopgate.example";
+    process.env["PUBLIC_APP_URL"] = "https://chopify.shop";
     process.env["SUPABASE_URL"] = "https://supabase.example";
     process.env["SUPABASE_SERVICE_ROLE_KEY"] = "service-role-test";
 
@@ -66,7 +66,7 @@ describe("KoraPay payment integration", () => {
     expect(JSON.parse(String(checkoutRequest?.[1]?.body))).toMatchObject({
       amount: 1.5,
       currency: "GHS",
-      notification_url: "https://chopgate.example/api/korapay/webhook",
+      notification_url: "https://chopify.shop/api/korapay/webhook",
     });
   });
 

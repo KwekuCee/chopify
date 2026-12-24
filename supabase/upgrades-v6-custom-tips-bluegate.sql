@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS public.courier_tips (
   courier_name text NOT NULL DEFAULT '',
   courier_phone text NOT NULL DEFAULT '',
   courier_network text NOT NULL DEFAULT 'mtn',
-  amount_pesewas integer NOT NULL CHECK (amount_pesewas >= 100 AND amount_pesewas <= 50000),
+  amount_pesewas integer NOT NULL CHECK (amount_pesewas >= 100 AND amount_pesewas <= 2000),
   korapay_reference text NOT NULL UNIQUE,
   payout_reference text NOT NULL DEFAULT '',
   provider_reference text NOT NULL DEFAULT '',

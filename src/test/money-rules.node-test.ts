@@ -410,14 +410,16 @@ test("Blue Gate outside-vendor pickup fee is strictly flat GH¢7.00 (700 pesewas
   assert.equal(BLUE_GATE_PICKUP_FEE_PESEWAS, 700);
 });
 
-test("validateCourierTipPesewas enforces GH¢1.00–GH¢500.00 bounds", () => {
+test("validateCourierTipPesewas enforces GH¢1.00–GH¢20.00 bounds", () => {
   assert.equal(validateCourierTipPesewas(50).ok, false);
   assert.equal(validateCourierTipPesewas(0).ok, false);
-  assert.equal(validateCourierTipPesewas(50_001).ok, false);
+  assert.equal(validateCourierTipPesewas(2_001).ok, false);
+  assert.equal(validateCourierTipPesewas(50_000).ok, false);
   assert.equal(validateCourierTipPesewas(Number.NaN).ok, false);
+  assert.deepEqual(validateCourierTipPesewas(100), { ok: true, amountPesewas: 100 });
   assert.deepEqual(validateCourierTipPesewas(200), { ok: true, amountPesewas: 200 });
   assert.deepEqual(validateCourierTipPesewas(1000), { ok: true, amountPesewas: 1000 });
-  assert.deepEqual(validateCourierTipPesewas(50_000), { ok: true, amountPesewas: 50_000 });
+  assert.deepEqual(validateCourierTipPesewas(2_000), { ok: true, amountPesewas: 2_000 });
 });
 
 test("resolveVendorDashboardMode routes scores <= 5 to simple view and > 5 to full view", () => {

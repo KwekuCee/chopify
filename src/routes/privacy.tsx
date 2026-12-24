@@ -40,7 +40,7 @@ const PRIVACY_SECTIONS = [
     summary:
       "Only what is needed to verify accounts, cook lunch, and reach the right gate or office.",
     bullets: [
-      "Account identity & SMS verification: your full name and Ghanaian phone number verified via mNotify BMS one-time passcodes (OTP).",
+      "Account identity & OTP verification: your full name and Ghanaian phone number verified via mNotify BMS SMS and WhatsApp (WasenderAPI) one-time passcodes (OTP).",
       "Email notifications: your email address when added for permanent access, password recovery, and Resend transactional welcome and order alerts.",
       "Web Push device subscriptions: when you enable browser alerts, your device's encrypted push endpoint and public keys are stored so live order progress updates can reach your device even when signed out. Active order tracking alerts stay pinned until the order is marked delivered or cancelled, and you can disable alerts on any device at any time.",
       "Delivery drop details: your selected handover gate or office building, floor, room number, and contact number for dispatch.",
@@ -54,7 +54,7 @@ const PRIVACY_SECTIONS = [
     summary: "Operational dispatch, delivery verification, and transparent settlement accounting.",
     bullets: [
       "Coordinating lunch batch preparation before the 11:30 AM cut-off and dispatching runs for the 12:30 PM handover window.",
-      "Sending live order status updates, ready-for-pickup courier alerts, and arrival confirmations via persistent Web Push alerts, SMS, and verified email.",
+      "Sending live order status updates, ready-for-pickup courier alerts, and arrival confirmations via persistent Web Push alerts, SMS, WhatsApp, and verified email.",
       "Generating and validating single-use 4-digit handover codes between customer and courier at collection.",
       "Maintaining immutable Courier Credit ledgers, vendor weekly commission statements, and cash-on-delivery settlement audits.",
     ],
