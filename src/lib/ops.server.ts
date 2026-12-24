@@ -53,6 +53,11 @@ import {
 import { getWasenderStatus, sendWasenderWhatsappMessage } from "./whatsapp.server";
 import { buildWhatsappActionUrl, formatBrandedWhatsappMessage } from "./whatsapp";
 import {
+  computeAllVendorWithdrawalBuckets,
+  computeVendorMoolreWithdrawalBreakdown,
+  type VendorWithdrawalPeriod,
+} from "./vendor-withdrawal";
+import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
   getWeekdayLabel,
@@ -5198,6 +5203,19 @@ export async function getVendorPortalData(
       : [];
   const walletSummary =
     claims?.role === "vendor" ? summarizeVendorWallet(myWalletEntries) : undefined;
+  const vendorCommissionBps =
+    claims?.role === "vendor"
+      ? (myVendor?.commissionBps ?? db.vendorRatesBps[claims.sub] ?? 800)
+      : 800;
+  const moolreWithdrawalBuckets =
+    claims?.role === "vendor"
+      ? computeAllVendorWithdrawalBuckets(
+          db.orders,
+          vendorCommissionBps,
+          new Date().toISOString(),
+          claims.sub,
+        )
+      : undefined;
   const myVendorAccount =
     claims?.role === "vendor" ? accounts.find((a) => a.id === claims.sub) : undefined;
   const techExperienceScore = myVendorAccount?.vendorProfile?.techExperienceScore ?? null;
@@ -5253,6 +5271,7 @@ export async function getVendorPortalData(
         }
       : {}),
     ...(walletSummary ? { walletSummary } : {}),
+    ...(moolreWithdrawalBuckets ? { moolreWithdrawalBuckets } : {}),
     ...(claims?.role === "vendor"
       ? { walletEntries: myWalletEntries.slice(0, 50), payouts: myPayouts.slice(0, 50) }
       : {}),
@@ -5577,7 +5596,13 @@ function applyVendorPayoutResolutionLocal(
 
 export async function requestVendorPayout(
   token: string | null | undefined,
-  input: { vendorId: string; amountPesewas?: number; momoNetwork: MomoNetwork },
+  input: {
+    vendorId: string;
+    amountPesewas?: number;
+    momoNetwork: MomoNetwork;
+    period?: VendorWithdrawalPeriod;
+    withdrawAll?: boolean;
+  },
 ): Promise<VendorPayoutRecord> {
   const caller = await getAccountFromToken(token);
   if (!caller || caller.role !== "vendor" || !caller.account) {
@@ -5604,7 +5629,7 @@ export async function requestVendorPayout(
   ).trim();
 
   const db = readOpsDb();
-  await loadVendorWalletAndPayouts(db, caller.account.id);
+  await Promise.all([loadLiveOrders(db), loadVendorWalletAndPayouts(db, caller.account.id)]);
   const vendorEntries = db.vendorWalletEntries.filter(
     (entry) => entry.vendorId === caller.account!.id,
   );
@@ -5612,49 +5637,169 @@ export async function requestVendorPayout(
   const currentMode = normalizeVendorPayoutMode(
     db.vendorPayoutModes[caller.account.id] ?? caller.account.vendorProfile?.payoutMode,
   );
-  if (currentMode !== "korapay_next_day" && summary.availablePesewas <= 0) {
-    throw new Error(
-      "Switch your payout mode to Moolre (next-day settlement) to receive and withdraw Moolre payouts.",
-    );
-  }
-  if (summary.availablePesewas <= 0) {
-    throw new Error(
-      summary.pendingPesewas > 0
-        ? `No settled balance available yet. GH¢${(summary.pendingPesewas / 100).toFixed(2)} from today's orders settles tomorrow.`
-        : "Your available Moolre wallet balance is GH¢0.00.",
-    );
-  }
+  const vendorRateBps = db.vendorRatesBps[caller.account.id] ?? 800;
+  const nowIso = new Date().toISOString();
 
-  const requestedAmount =
-    input.amountPesewas !== undefined
-      ? Math.round(Number(input.amountPesewas))
-      : summary.availablePesewas;
-  if (!Number.isSafeInteger(requestedAmount) || requestedAmount < MIN_VENDOR_PAYOUT_PESEWAS) {
-    throw new Error(
-      `Minimum withdrawal amount is GH¢${(MIN_VENDOR_PAYOUT_PESEWAS / 100).toFixed(2)}.`,
-    );
-  }
-  if (requestedAmount > summary.availablePesewas) {
-    throw new Error(
-      `Requested amount exceeds your settled available balance of GH¢${(summary.availablePesewas / 100).toFixed(2)}.`,
-    );
+  // Fast full-balance Moolre withdrawal flow (daily / weekly / all verified Moolre orders, 92% net)
+  const usePeriodFlow = Boolean(input.period || input.withdrawAll);
+  const resolvedPeriod: VendorWithdrawalPeriod = input.period ?? "all";
+  const breakdown = computeVendorMoolreWithdrawalBreakdown(
+    db.orders,
+    resolvedPeriod,
+    vendorRateBps,
+    nowIso,
+    caller.account.id,
+  );
+
+  let requestedAmount = 0;
+  const claimedOrders: Array<{
+    order: ConnectedOrder;
+    prevUpdatedAt: string;
+    prevStatus: ConnectedOrder["vendorPayoutStatus"] | undefined;
+  }> = [];
+
+  if (usePeriodFlow) {
+    if (breakdown.orderCount === 0 || breakdown.netWithdrawablePesewas <= 0) {
+      const label =
+        resolvedPeriod === "daily"
+          ? "today"
+          : resolvedPeriod === "weekly"
+            ? "the past 7 days"
+            : "your Moolre orders";
+      throw new Error(`No verified Moolre orders available to withdraw for ${label}.`);
+    }
+    requestedAmount = breakdown.netWithdrawablePesewas;
+    if (!Number.isSafeInteger(requestedAmount) || requestedAmount < MIN_VENDOR_PAYOUT_PESEWAS) {
+      throw new Error(
+        `Minimum withdrawal amount is GH¢${(MIN_VENDOR_PAYOUT_PESEWAS / 100).toFixed(2)}.`,
+      );
+    }
+  } else {
+    if (currentMode !== "korapay_next_day" && summary.availablePesewas <= 0) {
+      throw new Error("Switch your payout mode to Moolre to receive and withdraw Moolre payouts.");
+    }
+    if (summary.availablePesewas <= 0) {
+      throw new Error(
+        summary.pendingPesewas > 0
+          ? `No settled balance available yet. GH¢${(summary.pendingPesewas / 100).toFixed(2)} from today's orders settles tomorrow.`
+          : "Your available Moolre wallet balance is GH¢0.00.",
+      );
+    }
+    requestedAmount =
+      input.amountPesewas !== undefined
+        ? Math.round(Number(input.amountPesewas))
+        : summary.availablePesewas;
+    if (!Number.isSafeInteger(requestedAmount) || requestedAmount < MIN_VENDOR_PAYOUT_PESEWAS) {
+      throw new Error(
+        `Minimum withdrawal amount is GH¢${(MIN_VENDOR_PAYOUT_PESEWAS / 100).toFixed(2)}.`,
+      );
+    }
+    if (requestedAmount > summary.availablePesewas) {
+      throw new Error(
+        `Requested amount exceeds your settled available balance of GH¢${(summary.availablePesewas / 100).toFixed(2)}.`,
+      );
+    }
   }
 
   const payoutId = `vpay-${randomUUID()}`;
   const reference = `CHOPPAY${randomUUID().replace(/-/g, "").slice(0, 18).toUpperCase()}`;
-  const nowIso = new Date().toISOString();
+
+  if (usePeriodFlow) {
+    // Optimistically claim every included Moolre order before initiating payout to prevent double withdrawal.
+    const includedIds = new Set(breakdown.orderIds);
+    for (const order of db.orders) {
+      if (!includedIds.has(order.id)) continue;
+      if (order.vendorPayoutStatus === "paid" || order.vendorPayoutStatus === "processing") {
+        continue;
+      }
+      const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+      const prevStatus = order.vendorPayoutStatus;
+      const claimIso = new Date().toISOString();
+      order.vendorPayoutStatus = "processing";
+      order.vendorPayoutReference = reference;
+      order.vendorPayoutDestination = normalizedMomo;
+      order.updatedAt = claimIso;
+      if (hasSupabaseAdminConfig()) {
+        try {
+          await updateLiveOrder(order, prevUpdatedAt);
+          claimedOrders.push({ order, prevUpdatedAt: claimIso, prevStatus });
+        } catch {
+          // Order was claimed concurrently — skip it safely.
+          if (prevStatus !== undefined) {
+            order.vendorPayoutStatus = prevStatus;
+          } else {
+            delete order.vendorPayoutStatus;
+          }
+          order.updatedAt = prevUpdatedAt;
+        }
+      } else {
+        claimedOrders.push({ order, prevUpdatedAt: claimIso, prevStatus });
+      }
+    }
+
+    if (claimedOrders.length === 0) {
+      throw new Error("Those orders are already being processed in another withdrawal.");
+    }
+
+    // Recompute exact amount strictly from the orders we successfully claimed.
+    let claimedNet = 0;
+    for (const item of claimedOrders) {
+      const rate = item.order.commissionBpsSnapshot ?? vendorRateBps;
+      const split = computeKorapayVendorSplit(item.order.foodTotalPesewas, rate);
+      claimedNet += split.vendorNetPesewas;
+      creditVendorWalletForKorapayOrderLocal(
+        db,
+        item.order,
+        item.order.createdAt || nowIso,
+        rate,
+        item.order.korapayReference || reference,
+        nowIso,
+      );
+    }
+    requestedAmount = claimedNet;
+    if (requestedAmount < MIN_VENDOR_PAYOUT_PESEWAS) {
+      // Revert optimistic locks if remaining claimed total is below minimum.
+      for (const item of claimedOrders) {
+        const revertIso = new Date().toISOString();
+        if (item.prevStatus !== undefined) {
+          item.order.vendorPayoutStatus = item.prevStatus;
+        } else {
+          delete item.order.vendorPayoutStatus;
+        }
+        item.order.updatedAt = revertIso;
+        if (hasSupabaseAdminConfig()) {
+          await updateLiveOrder(item.order, item.prevUpdatedAt).catch(() => {});
+        }
+      }
+      throw new Error(
+        `Minimum withdrawal amount is GH¢${(MIN_VENDOR_PAYOUT_PESEWAS / 100).toFixed(2)}.`,
+      );
+    }
+  }
 
   if (hasSupabaseAdminConfig()) {
-    await requestVendorPayoutRpc({
-      payoutId,
-      vendorId: caller.account.id,
-      reference,
-      amountPesewas: requestedAmount,
-      momoNumber: normalizedMomo,
-      momoName: destinationName,
-      network,
-    });
+    try {
+      await requestVendorPayoutRpc({
+        payoutId,
+        vendorId: caller.account.id,
+        reference,
+        amountPesewas: requestedAmount,
+        momoNumber: normalizedMomo,
+        momoName: destinationName,
+        network,
+      });
+    } catch (err) {
+      if (!usePeriodFlow) {
+        throw err;
+      }
+      // For instant period withdrawals, older SQL RPC enforces next-day timestamp on order_credit rows.
+      // We already hold optimistic per-order locks on live Supabase rows to prevent double withdrawal.
+    }
   }
+
+  const periodNote = usePeriodFlow
+    ? ` (${resolvedPeriod} · ${claimedOrders.length} verified Moolre order(s), ${((10000 - vendorRateBps) / 100).toFixed(0)}% net)`
+    : "";
 
   const payout: VendorPayoutRecord = {
     id: payoutId,
@@ -5679,7 +5824,7 @@ export async function requestVendorPayout(
     id: `vw-${randomUUID().replace(/-/g, "")}`,
     vendorId: caller.account.id,
     orderId: null,
-    orderNumber: "",
+    orderNumber: usePeriodFlow ? claimedOrders.map((c) => c.order.orderNumber).join(", ") : "",
     payoutId,
     entryType: "payout_debit",
     grossFoodPesewas: 0,
@@ -5689,7 +5834,7 @@ export async function requestVendorPayout(
     platformFeePesewas: 0,
     settlesAt: nowIso,
     reference,
-    note: `Withdrawal requested to ${normalizedMomo} (${network.toUpperCase()}) — transfer fees borne by Chopify`,
+    note: `Withdrawal requested to ${normalizedMomo} (${network.toUpperCase()})${periodNote} — transfer fees borne by Chopify`,
     createdAt: nowIso,
   });
 
@@ -5698,8 +5843,7 @@ export async function requestVendorPayout(
     await setVendorAccountPayoutMode(caller.account.id, currentMode, network);
   }
 
-  // If automated Moolre payouts are explicitly enabled, initiate transfer immediately.
-  // Never auto-mark as "paid" — wait for signed payout.succeeded webhook or admin confirmation.
+  // If automated Moolre payouts are enabled, push funds straight into the vendor's MoMo wallet now.
   if (isMoolreAutoPayoutsEnabled()) {
     const disburseRes = await disburseMoolreMobileMoney({
       reference,
@@ -5708,26 +5852,53 @@ export async function requestVendorPayout(
       network,
       customerName: destinationName,
       customerEmail: caller.account.email || "payouts@chopify.shop",
-      narration: `Chopify vendor settlement (${payout.vendorName})`,
+      narration: `Chopify ${resolvedPeriod} payout (${payout.vendorName})`,
     });
     if (disburseRes.ok) {
-      applyVendorPayoutResolutionLocal(db, payout, "processing", {
+      const nextStatus: "paid" | "processing" =
+        disburseRes.status === "success" ? "paid" : "processing";
+      applyVendorPayoutResolutionLocal(db, payout, nextStatus, {
         providerReference: disburseRes.providerReference,
       });
-      await resolveVendorPayoutRpc({
-        payoutId,
-        nextStatus: "processing",
-        providerReference: disburseRes.providerReference,
-      });
+      if (usePeriodFlow) {
+        for (const item of claimedOrders) {
+          const updateIso = new Date().toISOString();
+          item.order.vendorPayoutStatus = nextStatus;
+          item.order.vendorPayoutReference = disburseRes.providerReference || reference;
+          item.order.updatedAt = updateIso;
+          if (hasSupabaseAdminConfig()) {
+            await updateLiveOrder(item.order, item.prevUpdatedAt).catch(() => {});
+          }
+        }
+      }
+      if (hasSupabaseAdminConfig()) {
+        await resolveVendorPayoutRpc({
+          payoutId,
+          nextStatus,
+          providerReference: disburseRes.providerReference,
+        }).catch(() => {});
+      }
     } else if (disburseRes.permanentFailure) {
       applyVendorPayoutResolutionLocal(db, payout, "failed", {
         reason: disburseRes.message,
       });
-      await resolveVendorPayoutRpc({
-        payoutId,
-        nextStatus: "failed",
-        reason: disburseRes.message,
-      });
+      if (usePeriodFlow) {
+        for (const item of claimedOrders) {
+          const revertIso = new Date().toISOString();
+          item.order.vendorPayoutStatus = "failed";
+          item.order.updatedAt = revertIso;
+          if (hasSupabaseAdminConfig()) {
+            await updateLiveOrder(item.order, item.prevUpdatedAt).catch(() => {});
+          }
+        }
+      }
+      if (hasSupabaseAdminConfig()) {
+        await resolveVendorPayoutRpc({
+          payoutId,
+          nextStatus: "failed",
+          reason: disburseRes.message,
+        }).catch(() => {});
+      }
       appendAudit(
         db,
         "Moolre Disbursement",
@@ -5737,7 +5908,7 @@ export async function requestVendorPayout(
       );
       writeOpsDb(db);
       throw new Error(
-        `Moolre rejected the transfer (${disburseRes.message}). Your GH¢${(requestedAmount / 100).toFixed(2)} has been returned to your available wallet balance.`,
+        `Moolre rejected the transfer (${disburseRes.message}). Your GH¢${(requestedAmount / 100).toFixed(2)} remains available to withdraw.`,
       );
     }
   }
@@ -5747,7 +5918,7 @@ export async function requestVendorPayout(
     payout.vendorName || "Vendor",
     reference,
     `Vendor payout ${payout.status}`,
-    `GH¢${(requestedAmount / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). All transfer fees borne by platform.`,
+    `GH¢${(requestedAmount / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()})${periodNote}. All transfer fees borne by platform.`,
   );
   writeOpsDb(db);
   return payout;

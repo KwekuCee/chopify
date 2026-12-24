@@ -96,6 +96,12 @@ import {
 } from "@/lib/ops.functions";
 import { buildCsvDocument, downloadCsvFile, pesewasToCsvGhs } from "@/lib/csv-export";
 import {
+  VENDOR_FILTERED_ORDERS_CSV_HEADERS,
+  buildVendorFilteredOrdersCsvRows,
+  computeAllVendorWithdrawalBuckets,
+  type VendorWithdrawalPeriod,
+} from "@/lib/vendor-withdrawal";
+import {
   VendorSimpleDashboard,
   VendorTechSurveyModal,
 } from "@/components/chopgate/vendor-simple-dashboard";
@@ -291,7 +297,7 @@ function VendorPortal() {
   const [shopPayoutMode, setShopPayoutMode] = useState<VendorPayoutMode>(
     account?.vendorProfile?.payoutMode ?? "korapay_next_day",
   );
-  const [withdrawAmountCedis, setWithdrawAmountCedis] = useState("");
+  const [withdrawPeriod, setWithdrawPeriod] = useState<VendorWithdrawalPeriod>("daily");
   const [withdrawNetwork, setWithdrawNetwork] = useState<MomoNetwork>(
     account?.vendorProfile?.momoNetwork || "mtn",
   );
@@ -1929,35 +1935,55 @@ function VendorPortal() {
             </div>
           </div>
 
-          <div className="category-chips mb-4">
-            {[
-              { id: "all" as const, label: `All (${batchOrders.length})` },
-              {
-                id: "action" as const,
-                label: `Action needed (${batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment").length})`,
-              },
-              {
-                id: "cooking" as const,
-                label: `Cooking (${batchOrders.filter((o) => o.status === "accepted" || o.status === "preparing").length})`,
-              },
-              {
-                id: "ready" as const,
-                label: `Ready (${batchOrders.filter((o) => o.status === "ready" || o.status === "picked_up" || o.status === "at_gate").length})`,
-              },
-              {
-                id: "delivered" as const,
-                label: `Delivered (${batchOrders.filter((o) => o.status === "delivered").length})`,
-              },
-            ].map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                className={orderFilter === chip.id ? "selected" : ""}
-                onClick={() => setOrderFilter(chip.id)}
-              >
-                {chip.label}
-              </button>
-            ))}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="category-chips">
+              {[
+                { id: "all" as const, label: `All (${batchOrders.length})` },
+                {
+                  id: "action" as const,
+                  label: `Action needed (${batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment").length})`,
+                },
+                {
+                  id: "cooking" as const,
+                  label: `Cooking (${batchOrders.filter((o) => o.status === "accepted" || o.status === "preparing").length})`,
+                },
+                {
+                  id: "ready" as const,
+                  label: `Ready (${batchOrders.filter((o) => o.status === "ready" || o.status === "picked_up" || o.status === "at_gate").length})`,
+                },
+                {
+                  id: "delivered" as const,
+                  label: `Delivered (${batchOrders.filter((o) => o.status === "delivered").length})`,
+                },
+              ].map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={orderFilter === chip.id ? "selected" : ""}
+                  onClick={() => setOrderFilter(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="outline-button shrink-0"
+              disabled={filteredBatchOrders.length === 0}
+              onClick={() => {
+                const csv = buildCsvDocument(
+                  VENDOR_FILTERED_ORDERS_CSV_HEADERS,
+                  buildVendorFilteredOrdersCsvRows(filteredBatchOrders),
+                );
+                const dateStamp = new Date().toISOString().slice(0, 10);
+                downloadCsvFile(`chopify-orders-${orderFilter}-${dateStamp}.csv`, csv);
+                toast.success(
+                  `Exported ${filteredBatchOrders.length} filtered order${filteredBatchOrders.length === 1 ? "" : "s"} to CSV.`,
+                );
+              }}
+            >
+              <Download size={14} /> Export CSV ({filteredBatchOrders.length})
+            </button>
           </div>
 
           {filteredBatchOrders.length === 0 ? (
@@ -3107,128 +3133,198 @@ function VendorPortal() {
                   <strong>{money(Math.round((10000 * ratePct) / 100))}</strong> is kept by Chopify
                   and <strong>{money(10000 - Math.round((10000 * ratePct) / 100))}</strong> (
                   {keepPct}
-                  %) is credited to you for next-day withdrawal. All transaction and transfer
-                  charges are paid out of Chopify’s {ratePct}% share — never from your {keepPct}%.
+                  %) is available for instant withdrawal straight to your MoMo wallet. All
+                  transaction and transfer charges are paid out of Chopify’s {ratePct}% share —
+                  never from your {keepPct}%.
                 </span>
               </div>
 
-              <div className="mt-4 rounded-xl border border-border bg-muted/30 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <strong className="block text-sm">Withdraw settled balance to MoMo</strong>
-                    <span className="small muted">
-                      Destination:{" "}
-                      <strong>
-                        {account.vendorProfile?.momoNumber || account.phone || "Not set"}
-                      </strong>
-                      {account.vendorProfile?.momoAccountName
-                        ? ` · ${account.vendorProfile.momoAccountName}`
-                        : ""}{" "}
-                      (edit in Shop profile)
-                    </span>
-                  </div>
-                </div>
-                <div className="grid gap-3 md:grid-cols-3">
-                  <div>
-                    <label className="auth-phone-label" htmlFor="vendor-withdraw-network">
-                      MoMo network
-                    </label>
-                    <select
-                      id="vendor-withdraw-network"
-                      className="auth-text-input mt-1"
-                      value={withdrawNetwork}
-                      onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
+              {(() => {
+                const buckets =
+                  vendorPortalData?.moolreWithdrawalBuckets ??
+                  computeAllVendorWithdrawalBuckets(
+                    vendorPortalData?.orders ?? [],
+                    rateBps,
+                    new Date().toISOString(),
+                    vendorId,
+                  );
+                const activeBucket = buckets[withdrawPeriod];
+                const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
+                const keepPctLabel =
+                  Math.round(((10000 - activeBucket.commissionBps) / 100) * 10) / 10;
+                const canWithdrawNow = activeBucket.netWithdrawablePesewas >= 100;
+
+                return (
+                  <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-50/40 p-4 space-y-4 dark:bg-emerald-950/15">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <strong className="block text-sm text-foreground">
+                          Instant Moolre withdrawal ({keepPctLabel}% net to your MoMo)
+                        </strong>
+                        <span className="small muted">
+                          Only verified orders paid through Moolre are included ·{" "}
+                          <strong>{feePct}%</strong> system fee already deducted. Destination:{" "}
+                          <strong>
+                            {account.vendorProfile?.momoNumber || account.phone || "Not set"}
+                          </strong>
+                          {account.vendorProfile?.momoAccountName
+                            ? ` · ${account.vendorProfile.momoAccountName}`
+                            : ""}{" "}
+                          (edit in Shop profile)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+                      role="group"
+                      aria-label="Withdrawal period"
                     >
-                      <option value="mtn">MTN MoMo</option>
-                      <option value="telecel">Telecel Cash</option>
-                      <option value="airteltigo">AT Money (AirtelTigo)</option>
-                    </select>
+                      {[
+                        { id: "daily" as const, label: "Daily (Today)", data: buckets.daily },
+                        { id: "weekly" as const, label: "Weekly (7 days)", data: buckets.weekly },
+                        { id: "all" as const, label: "All available", data: buckets.all },
+                      ].map((opt) => {
+                        const selected = withdrawPeriod === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setWithdrawPeriod(opt.id)}
+                            className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
+                              selected
+                                ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                                : "border-border bg-card text-foreground hover:border-emerald-500/50"
+                            }`}
+                          >
+                            <span
+                              className={`block text-[11px] font-semibold uppercase tracking-wide ${
+                                selected ? "text-emerald-100" : "text-muted-foreground"
+                              }`}
+                            >
+                              {opt.label}
+                            </span>
+                            <strong className="mt-0.5 block text-base font-extrabold tabular-nums">
+                              {money(opt.data.netWithdrawablePesewas)}
+                            </strong>
+                            <span
+                              className={`block text-[11px] ${
+                                selected ? "text-emerald-100" : "text-muted-foreground"
+                              }`}
+                            >
+                              {opt.data.orderCount} Moolre order
+                              {opt.data.orderCount === 1 ? "" : "s"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 text-xs sm:grid-cols-4">
+                      <div>
+                        <span className="block text-muted-foreground">Verified orders</span>
+                        <strong className="text-sm tabular-nums">{activeBucket.orderCount}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-muted-foreground">Gross Moolre food</span>
+                        <strong className="text-sm tabular-nums">
+                          {money(activeBucket.grossFoodPesewas)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-muted-foreground">
+                          System charge ({feePct}%)
+                        </span>
+                        <strong className="text-sm tabular-nums">
+                          -{money(activeBucket.commissionPesewas)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-emerald-700 dark:text-emerald-300 font-semibold">
+                          You receive ({keepPctLabel}%)
+                        </span>
+                        <strong className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                          {money(activeBucket.netWithdrawablePesewas)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div>
+                        <label className="auth-phone-label" htmlFor="vendor-withdraw-network">
+                          MoMo network
+                        </label>
+                        <select
+                          id="vendor-withdraw-network"
+                          className="auth-text-input mt-1"
+                          value={withdrawNetwork}
+                          onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
+                        >
+                          <option value="mtn">MTN MoMo</option>
+                          <option value="telecel">Telecel Cash</option>
+                          <option value="airteltigo">AT Money (AirtelTigo)</option>
+                        </select>
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          className="primary-button w-full !bg-emerald-600 hover:!bg-emerald-700"
+                          disabled={!canWithdrawNow || requestingPayout}
+                          onClick={async () => {
+                            if (!canWithdrawNow) {
+                              toast.error(
+                                "Minimum withdrawal is GH¢1.00 from verified Moolre orders.",
+                              );
+                              return;
+                            }
+                            setRequestingPayout(true);
+                            try {
+                              const payout = await requestVendorPayoutFn({
+                                data: {
+                                  vendorId,
+                                  momoNetwork: withdrawNetwork,
+                                  period: withdrawPeriod,
+                                  withdrawAll: true,
+                                },
+                              });
+                              await Promise.all([
+                                queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                                queryClient.invalidateQueries({
+                                  queryKey: ["admin-dashboard-data"],
+                                }),
+                              ]);
+                              toast.success(
+                                payout.status === "paid"
+                                  ? `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`
+                                  : payout.status === "processing"
+                                    ? `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} via Moolre (ref ${payout.reference}).`
+                                    : `Withdrawal for ${money(payout.amountPesewas)} queued for release (ref ${payout.reference}).`,
+                              );
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not withdraw funds right now.",
+                              );
+                            } finally {
+                              setRequestingPayout(false);
+                            }
+                          }}
+                        >
+                          <ArrowUpRight size={16} />
+                          {requestingPayout
+                            ? "Sending straight to MoMo…"
+                            : canWithdrawNow
+                              ? `Withdraw full ${money(activeBucket.netWithdrawablePesewas)} to MoMo`
+                              : activeBucket.orderCount === 0
+                                ? `No verified Moolre orders (${withdrawPeriod})`
+                                : `Below GH¢1.00 minimum (${money(activeBucket.netWithdrawablePesewas)})`}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="auth-phone-label" htmlFor="vendor-withdraw-amount">
-                      Amount in GH¢ (blank = full balance)
-                    </label>
-                    <input
-                      id="vendor-withdraw-amount"
-                      type="number"
-                      min="1"
-                      step="0.01"
-                      className="auth-text-input mt-1 tabular-nums"
-                      placeholder={(walletSummary.availablePesewas / 100).toFixed(2)}
-                      value={withdrawAmountCedis}
-                      onChange={(e) => setWithdrawAmountCedis(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex items-end">
-                    <button
-                      type="button"
-                      className="primary-button w-full"
-                      disabled={walletSummary.availablePesewas <= 0 || requestingPayout}
-                      onClick={async () => {
-                        const trimmed = withdrawAmountCedis.trim();
-                        const parsedPesewas = trimmed
-                          ? Math.round(Number(trimmed) * 100)
-                          : walletSummary.availablePesewas;
-                        if (!Number.isSafeInteger(parsedPesewas) || parsedPesewas < 100) {
-                          toast.error("Enter a valid withdrawal amount (at least GH¢1.00).");
-                          return;
-                        }
-                        if (parsedPesewas > walletSummary.availablePesewas) {
-                          toast.error(
-                            `Maximum withdrawable right now is ${money(walletSummary.availablePesewas)}.`,
-                          );
-                          return;
-                        }
-                        setRequestingPayout(true);
-                        try {
-                          const payout = await requestVendorPayoutFn({
-                            data: {
-                              vendorId,
-                              amountPesewas: parsedPesewas,
-                              momoNetwork: withdrawNetwork,
-                            },
-                          });
-                          setWithdrawAmountCedis("");
-                          await Promise.all([
-                            queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                            queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-                          ]);
-                          toast.success(
-                            payout.status === "processing"
-                              ? `Withdrawal ${money(payout.amountPesewas)} submitted to Moolre (ref ${payout.reference}).`
-                              : `Withdrawal request for ${money(payout.amountPesewas)} submitted (ref ${payout.reference}).`,
-                          );
-                        } catch (err) {
-                          toast.error(
-                            err instanceof Error ? err.message : "Could not request withdrawal.",
-                          );
-                        } finally {
-                          setRequestingPayout(false);
-                        }
-                      }}
-                    >
-                      <ArrowUpRight size={16} />
-                      {requestingPayout
-                        ? "Submitting withdrawal…"
-                        : walletSummary.availablePesewas > 0
-                          ? `Withdraw ${money(
-                              withdrawAmountCedis.trim() &&
-                                Number.isFinite(Number(withdrawAmountCedis)) &&
-                                Number(withdrawAmountCedis) > 0
-                                ? Math.round(Number(withdrawAmountCedis) * 100)
-                                : walletSummary.availablePesewas,
-                            )} to MoMo`
-                          : "No settled balance yet"}
-                    </button>
-                  </div>
-                </div>
-                {walletSummary.availablePesewas === 0 && walletSummary.pendingPesewas > 0 && (
-                  <p className="small muted">
-                    {money(walletSummary.pendingPesewas)} from today’s Moolre orders is locked until
-                    tomorrow (00:00 GMT) and will become withdrawable automatically.
-                  </p>
-                )}
-              </div>
+                );
+              })()}
 
               {vendorPayouts.length > 0 && (
                 <div className="mt-5">

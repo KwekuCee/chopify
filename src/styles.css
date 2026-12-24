@@ -5674,3 +5674,85 @@ a.role-pill:hover {
 .cg-avatar-ring-wrap--dark .cg-avatar-verified-badge {
   border-color: var(--tracker-dark);
 }
+
+/* Glowing online / offline / pending vendor status badge (Admin Portal) */
+.cg-status-glow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+  line-height: 1;
+}
+.cg-status-glow-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.cg-status-glow--online {
+  background: color-mix(in oklch, #10b981 14%, var(--card));
+  border-color: color-mix(in oklch, #10b981 45%, transparent);
+  color: #047857;
+  box-shadow: 0 0 12px color-mix(in oklch, #10b981 35%, transparent);
+}
+.cg-status-glow--online .cg-status-glow-dot {
+  background: #10b981;
+  box-shadow:
+    0 0 8px #10b981,
+    0 0 14px color-mix(in oklch, #10b981 75%, transparent);
+}
+.cg-status-glow--online .cg-status-glow-dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  background: color-mix(in oklch, #10b981 45%, transparent);
+  animation: cg-status-pulse 1.8s ease-out infinite;
+}
+.cg-status-glow--offline {
+  background: color-mix(in oklch, #64748b 14%, var(--card));
+  border-color: color-mix(in oklch, #64748b 38%, transparent);
+  color: #475569;
+  box-shadow: 0 0 10px color-mix(in oklch, #64748b 20%, transparent);
+}
+.cg-status-glow--offline .cg-status-glow-dot {
+  background: #94a3b8;
+  box-shadow: 0 0 6px color-mix(in oklch, #94a3b8 65%, transparent);
+}
+.cg-status-glow--pending {
+  background: color-mix(in oklch, #f59e0b 14%, var(--card));
+  border-color: color-mix(in oklch, #f59e0b 45%, transparent);
+  color: #b45309;
+  box-shadow: 0 0 12px color-mix(in oklch, #f59e0b 32%, transparent);
+}
+.cg-status-glow--pending .cg-status-glow-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+@keyframes cg-status-pulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cg-status-glow--online .cg-status-glow-dot::after {
+    animation: none;
+    opacity: 0;
+  }
+}

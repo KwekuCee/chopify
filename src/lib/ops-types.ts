@@ -1,4 +1,5 @@
 import type { Database } from "@/integrations/supabase/types";
+import type { VendorMoolreWithdrawalBuckets } from "./vendor-withdrawal";
 import type { PromoCodeRecord, SavedDeliverySpot } from "./growth";
 
 export type { PromoCodeRecord, SavedDeliverySpot };
@@ -656,6 +657,7 @@ export type VendorPortalData = {
   walletSummary?: VendorWalletSummaryView;
   walletEntries?: VendorWalletEntry[];
   payouts?: VendorPayoutRecord[];
+  moolreWithdrawalBuckets?: VendorMoolreWithdrawalBuckets;
   korapayConfigured?: boolean;
   ratingAverage?: number | null;
   ratingCount?: number;

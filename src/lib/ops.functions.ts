@@ -267,7 +267,13 @@ export const updateVendorPayoutModeFn = createServerFn({ method: "POST" })
 
 export const requestVendorPayoutFn = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { vendorId: string; amountPesewas?: number; momoNetwork: MomoNetwork }) => data,
+    (data: {
+      vendorId: string;
+      amountPesewas?: number;
+      momoNetwork: MomoNetwork;
+      period?: "daily" | "weekly" | "all";
+      withdrawAll?: boolean;
+    }) => data,
   )
   .handler(async ({ data }) => {
     const { requestVendorPayout } = await import("./ops.server");

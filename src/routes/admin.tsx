@@ -1943,7 +1943,23 @@ function AdminDashboard() {
                           {v.momoNetwork ? ` (${v.momoNetwork.toUpperCase()})` : ""}
                         </p>
                       </div>
-                      <span className="status-pill">{v.status.toUpperCase()}</span>
+                      <span
+                        className={`cg-status-glow ${
+                          v.status === "active"
+                            ? "cg-status-glow--online"
+                            : v.status === "pending"
+                              ? "cg-status-glow--pending"
+                              : "cg-status-glow--offline"
+                        }`}
+                        aria-label={`Vendor status: ${v.status === "active" ? "Online" : v.status === "pending" ? "Pending" : "Offline"}`}
+                      >
+                        <span className="cg-status-glow-dot" aria-hidden="true" />
+                        {v.status === "active"
+                          ? "Online"
+                          : v.status === "pending"
+                            ? "Pending"
+                            : "Offline"}
+                      </span>
                     </div>
                     <p className="small mt-1">
                       <strong>Location:</strong> {v.shopAddress || "Not provided yet"}
