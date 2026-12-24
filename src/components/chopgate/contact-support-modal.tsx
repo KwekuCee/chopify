@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Headphones, Mail, Send } from "lucide-react";
+import { CheckCircle2, Headphones, Mail, MessageCircle, Send } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { submitSupportTicketFn } from "@/lib/ops.functions";
 import type { SupportTicketCategory } from "@/lib/ops-types";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 import { useChopGate } from "./provider";
 
 const QUICK_TOPICS: Array<{ label: string; subject: string; category?: SupportTicketCategory }> = [
@@ -72,6 +73,11 @@ export function ContactSupportModal() {
   }, [supportOpen, resolvedDefaultCategory, account, user, supportDefaultOrderNumber]);
 
   const targetInbox = departmentEmailForCategory(category);
+  const whatsappSupportUrl = buildSupportWhatsappUrl(
+    orderNumber.trim()
+      ? `Hi Chopify Support, I need help with order ${orderNumber.trim()}.`
+      : `Hi Chopify Support (${category}), I need assistance.`,
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,6 +135,27 @@ export function ContactSupportModal() {
           </DialogDescription>
         </DialogHeader>
 
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+              Need faster help on WhatsApp?
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Chat directly with Chopify Support on{" "}
+              <strong className="text-foreground">{SUPPORT_WHATSAPP_DISPLAY}</strong>
+            </p>
+          </div>
+          <a
+            href={whatsappSupportUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="outline-button inline-flex shrink-0 items-center gap-1.5 border-emerald-600/40 bg-background px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-200"
+          >
+            <MessageCircle size={14} />
+            WhatsApp Support
+          </a>
+        </div>
+
         {submittedTicket ? (
           <div className="space-y-4 py-3">
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-2">
@@ -138,10 +165,22 @@ export function ContactSupportModal() {
               </div>
               <p className="text-sm text-muted-foreground">
                 Your message was dispatched to <strong>{submittedTicket.targetInbox}</strong> with a
-                copy to coordinator operations. We’ll reply to your email address shortly.
+                copy to coordinator operations. We’ll reply to your email address shortly, or you
+                can message us on WhatsApp at <strong>{SUPPORT_WHATSAPP_DISPLAY}</strong>.
               </p>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
+              <a
+                href={buildSupportWhatsappUrl(
+                  `Hi Chopify Support, following up on ticket ${submittedTicket.ticketNumber}.`,
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="outline-button"
+              >
+                <MessageCircle size={15} />
+                WhatsApp Support
+              </a>
               <button
                 type="button"
                 className="outline-button"

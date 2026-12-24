@@ -89,7 +89,6 @@ export const Route = createFileRoute("/api/moolre/webhook")({
             if (
               isRecord(result) &&
               result["ok"] === true &&
-              result["duplicate"] !== true &&
               result["status"] === "succeeded" &&
               result["purpose"] === "customer_order" &&
               typeof result["orderId"] === "string" &&
@@ -99,7 +98,7 @@ export const Route = createFileRoute("/api/moolre/webhook")({
                 const { notifyVendorAfterKorapayOrderPaid } = await import("@/lib/ops.server");
                 await notifyVendorAfterKorapayOrderPaid(
                   result["orderId"],
-                  typeof result["reference"] === "string" ? result["reference"] : undefined,
+                  typeof result["reference"] === "string" ? result["reference"] : evt.reference,
                 );
               } catch (notifyError) {
                 console.error("[Moolre] Paid order vendor alert failed:", notifyError);
@@ -143,6 +142,26 @@ export const Route = createFileRoute("/api/moolre/webhook")({
             }
             processedResults.push({ reference: evt.reference, kind: "payment", result });
           } catch (error) {
+            if (evt.status === "success" && evt.amountPesewas > 0) {
+              try {
+                const { reconcileVerifiedMoolreOrderFallback } = await import("@/lib/ops.server");
+                const fallback = await reconcileVerifiedMoolreOrderFallback({
+                  reference: evt.reference,
+                  amountPesewas: evt.amountPesewas,
+                  currency: evt.currency,
+                });
+                if (fallback.settled) {
+                  processedResults.push({
+                    reference: evt.reference,
+                    kind: "payment",
+                    result: { ok: true, status: "succeeded", fallback: true, ...fallback },
+                  });
+                  continue;
+                }
+              } catch (fallbackError) {
+                console.error("[Moolre] Webhook fallback reconciliation failed:", fallbackError);
+              }
+            }
             console.error("[Moolre] Could not process signed payment webhook:", error);
             return Response.json(
               { error: "Payment event could not be processed." },

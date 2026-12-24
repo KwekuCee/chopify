@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildSupportWhatsappUrl,
   buildWasenderTextPayload,
   DEFAULT_WASENDER_API_URL,
   extractWasenderError,
@@ -9,6 +10,8 @@ import {
   MAX_WASENDER_TEXT_LENGTH,
   parseWasenderWebhookEvent,
   shouldAttemptWhatsappForBatch,
+  SUPPORT_WHATSAPP_DIGITS,
+  SUPPORT_WHATSAPP_NUMBER,
   validateWasenderApiUrl,
 } from "../lib/whatsapp.ts";
 import { resolveWasenderConfig, verifyWasenderWebhookSignature } from "../lib/whatsapp.server.ts";
@@ -176,4 +179,14 @@ test("resolveWasenderConfig accepts both WASSENDER_* and WASENDER_* env names", 
     if (prevSingleUrl === undefined) delete process.env["WASENDER_API_URL"];
     else process.env["WASENDER_API_URL"] = prevSingleUrl;
   }
+});
+
+test("buildSupportWhatsappUrl always targets Chopify official WhatsApp support +233538865802", () => {
+  assert.equal(SUPPORT_WHATSAPP_NUMBER, "+233538865802");
+  assert.equal(SUPPORT_WHATSAPP_DIGITS, "233538865802");
+  assert.equal(buildSupportWhatsappUrl(), "https://wa.me/233538865802");
+  assert.equal(
+    buildSupportWhatsappUrl("Chopify support - CHP-1042"),
+    "https://wa.me/233538865802?text=Chopify%20support%20-%20CHP-1042",
+  );
 });

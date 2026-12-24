@@ -3,6 +3,8 @@
  * Kept framework-agnostic so both TanStack Start routes and Node unit tests can import it directly.
  */
 
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_NUMBER } from "./whatsapp";
+
 export const SITE_URL = "https://chopify.shop";
 export const DEFAULT_BRAND_NAME = "Chopify";
 
@@ -179,6 +181,18 @@ export function buildHomeJsonLd(imageUrl?: string): Record<string, unknown> {
         url: `${SITE_URL}/`,
         logo: `${SITE_URL}/favicon.png`,
         image: absoluteImage,
+        telephone: SUPPORT_WHATSAPP_NUMBER,
+        contactPoint: [
+          {
+            "@type": "ContactPoint",
+            contactType: "customer support",
+            telephone: SUPPORT_WHATSAPP_NUMBER,
+            email: "support@chopify.shop",
+            url: buildSupportWhatsappUrl(),
+            areaServed: "GH",
+            availableLanguage: "English",
+          },
+        ],
         description:
           "Pre-order Ghanaian lunch favourites at local kitchen prices delivered directly to Parliament House and central Accra corporate hubs.",
         address: {

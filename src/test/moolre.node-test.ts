@@ -270,4 +270,33 @@ test("resolveVendorSettlementPlan settles instant_momo immediately and korapay_n
   assert.equal(nextDay.settlesImmediately, false);
   assert.equal(nextDay.settlesAt, "2026-08-13T00:00:00.000Z");
   assert.equal(nextDay.shouldAutoDisburse, false);
+
+  const directToVendorOverride = resolveVendorSettlementPlan({
+    payoutMode: "korapay_next_day",
+    paidAtIso,
+    vendorMomoNumber: "+233 24 123 4567",
+    vendorMomoNetwork: "mtn",
+    autoPayoutsEnabled: true,
+    directToVendorOnMoolre: true,
+  });
+  assert.equal(directToVendorOverride.settlesImmediately, true);
+  assert.equal(directToVendorOverride.shouldAutoDisburse, true);
+  assert.equal(directToVendorOverride.destinationLocalNumber, "0241234567");
+});
+
+test("parseMoolreWebhookEvents supports flat top-level callback payloads with value field", () => {
+  const events = parseMoolreWebhookEvents({
+    externalref: "CHOPFLAT99",
+    transactionid: 554433,
+    txstatus: 1,
+    value: "45.50",
+    currency: "GHS",
+    secret: "top-level-secret",
+  });
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.reference, "CHOPFLAT99");
+  assert.equal(events[0]?.providerReference, "554433");
+  assert.equal(events[0]?.status, "success");
+  assert.equal(events[0]?.amountPesewas, 4550);
+  assert.equal(events[0]?.currency, "GHS");
 });

@@ -6,12 +6,14 @@ import {
   FileCheck2,
   Headphones,
   Lock,
+  MessageCircle,
   ShieldCheck,
 } from "lucide-react";
 import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { RIDER_CASH_CAP_PESEWAS, money } from "@/lib/money";
 import { useChopGate } from "@/components/chopgate/provider";
 import { buildBreadcrumbJsonLd } from "@/lib/seo";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/privacy")({
   head: () =>
@@ -151,6 +153,15 @@ function PrivacyPolicyPage() {
             <Headphones size={16} />
             Contact Support
           </button>
+          <a
+            href={buildSupportWhatsappUrl("Hi Chopify Support, I have a privacy or data question.")}
+            target="_blank"
+            rel="noreferrer"
+            className="outline-button"
+          >
+            <MessageCircle size={16} />
+            WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+          </a>
           <Link to="/account" className="outline-button">
             My Account &amp; Data Export
             <ArrowRight size={16} />

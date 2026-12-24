@@ -23,6 +23,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { PILOT_SITE, resolveDishImage, vendorImage, type MenuItem } from "@/lib/catalog";
 import { customerFoodPayablePesewas, isSafeDeliveryProofUrl, money } from "@/lib/money";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 import type {
   ConnectedOrder,
   CustomQuoteBreakdownItem,
@@ -783,15 +784,21 @@ export function LiveRouteMapView({
                 ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
                     `Hi ${order.assignedCourierName || "Courier"}, checking on Chopify order ${order.orderNumber}.`,
                   )}`
-                : `https://wa.me/233000000000?text=${encodeURIComponent(
-                    `Chopify support - ${order.orderNumber}`,
-                  )}`
+                : buildSupportWhatsappUrl(`Chopify support - ${order.orderNumber}`)
             }
             target="_blank"
             rel="noreferrer"
             className="cg-courier-action message"
-            aria-label="Message courier on WhatsApp"
-            title="Message on WhatsApp"
+            aria-label={
+              whatsappPhone
+                ? "Message courier on WhatsApp"
+                : `Message Chopify WhatsApp support (${SUPPORT_WHATSAPP_DISPLAY})`
+            }
+            title={
+              whatsappPhone
+                ? "Message courier on WhatsApp"
+                : `WhatsApp Support (${SUPPORT_WHATSAPP_DISPLAY})`
+            }
           >
             <MessageCircle size={16} />
           </a>

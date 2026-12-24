@@ -51,11 +51,9 @@ export function isMoolreConfigured(): boolean {
 }
 
 export function isMoolreAutoPayoutsEnabled(): boolean {
-  return (
-    isMoolreConfigured() &&
-    Boolean(getMoolrePrivateKeyOrEmpty()) &&
-    process.env["MOOLRE_PAYOUTS_ENABLED"]?.trim().toLowerCase() === "true"
-  );
+  const explicit = process.env["MOOLRE_PAYOUTS_ENABLED"]?.trim().toLowerCase();
+  if (explicit === "false" || explicit === "0" || explicit === "off") return false;
+  return isMoolreConfigured() && Boolean(getMoolrePrivateKeyOrEmpty());
 }
 
 export function getMoolreApiBaseUrl(): string {
@@ -396,6 +394,11 @@ export async function chargeMoolreMobileMoneyStk(input: {
   if (accountNumber) {
     payload["accountnumber"] = accountNumber;
   }
+  try {
+    payload["callback"] = getMoolreWebhookUrl();
+  } catch {
+    // Allow STK push when PUBLIC_APP_URL is not set in local dev/tests; dashboard webhook still applies
+  }
   if (cleanOtp) {
     payload["otpcode"] = cleanOtp;
   }
@@ -465,15 +468,18 @@ export async function chargeMoolreMobileMoneyStk(input: {
     throw new Error(message);
   }
 
+  const rawTxId = data?.["transactionid"];
   const providerReference =
-    typeof data?.["transactionid"] === "string"
-      ? data["transactionid"]
-      : typeof data?.["reference"] === "string"
-        ? data["reference"]
-        : reference;
+    typeof rawTxId === "string" && rawTxId.trim()
+      ? rawTxId.trim()
+      : typeof rawTxId === "number" && Number.isFinite(rawTxId)
+        ? String(rawTxId)
+        : typeof data?.["reference"] === "string" && data["reference"].trim()
+          ? data["reference"].trim()
+          : reference;
   const txStatus = Number(data?.["txstatus"]);
   const chargeStatus: "processing" | "success" =
-    txStatus === 1 || code === "P01" ? "success" : "processing";
+    txStatus === 1 || code === "P01" || code === "SS01" ? "success" : "processing";
   const providerMessage =
     (typeof data?.["message"] === "string" && data["message"].trim()) ||
     messageText ||
@@ -500,7 +506,9 @@ export async function verifyMoolreTransaction(reference: string): Promise<{
     throw new Error("Missing Moolre payment reference to verify.");
   }
   const baseUrl = getMoolreApiBaseUrl();
-  const apiKey = getMoolrePrivateKeyOrEmpty() || getMoolrePublicKeyOrEmpty();
+  const privateKey = getMoolrePrivateKeyOrEmpty();
+  const publicKey = getMoolrePublicKeyOrEmpty();
+  const apiKey = privateKey || publicKey;
   if (!apiKey) {
     throw new Error("Moolre is not configured on the server.");
   }
@@ -508,6 +516,7 @@ export async function verifyMoolreTransaction(reference: string): Promise<{
     "Content-Type": "application/json",
     Accept: "application/json",
     "X-API-KEY": apiKey,
+    ...(publicKey ? { "X-API-PUBKEY": publicKey } : {}),
   };
   const apiUser = getMoolreApiUserOrEmpty();
   if (apiUser) headers["X-API-USER"] = apiUser;
@@ -542,34 +551,45 @@ export async function verifyMoolreTransaction(reference: string): Promise<{
     throw new Error(message);
   }
   const data = isRecord(record["data"]) ? record["data"] : null;
+  const recordCode = typeof record["code"] === "string" ? record["code"].trim().toUpperCase() : "";
   const txStatusRaw = data?.["txstatus"];
   const txStatusNum = Number(txStatusRaw);
   let status: "success" | "failed" | "pending" | "not_found" = "pending";
-  if (txStatusRaw !== undefined && txStatusRaw !== null && Number.isFinite(txStatusNum)) {
+  if (
+    txStatusRaw !== undefined &&
+    txStatusRaw !== null &&
+    txStatusRaw !== "" &&
+    Number.isFinite(txStatusNum)
+  ) {
     if (txStatusNum === 1) status = "success";
     else if (txStatusNum === 2) status = "failed";
     else if (txStatusNum === 3) status = "not_found";
     else status = "pending";
   } else if (typeof data?.["status"] === "string") {
     const s = data["status"].toLowerCase();
-    if (s === "success" || s === "succeeded") status = "success";
-    else if (s === "failed") status = "failed";
+    if (s === "success" || s === "succeeded" || s === "completed") status = "success";
+    else if (s === "failed" || s === "declined" || s === "reversed") status = "failed";
+  } else if (recordCode === "SS01" || recordCode === "P01") {
+    status = "success";
   }
   const currency =
     typeof data?.["currency"] === "string" && data["currency"].trim()
       ? data["currency"].trim().toUpperCase()
       : "GHS";
-  const rawAmount = Number(data?.["amount"]);
+  const rawAmount = Number(data?.["amount"] ?? data?.["value"]);
   const amountPesewas =
     Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount * 100) : 0;
+  const rawTxId = data?.["transactionid"];
   const providerReference =
-    typeof data?.["transactionid"] === "string"
-      ? data["transactionid"]
-      : typeof data?.["thirdpartyref"] === "string"
-        ? data["thirdpartyref"]
-        : typeof data?.["externalref"] === "string"
-          ? data["externalref"]
-          : cleanRef;
+    typeof rawTxId === "string" && rawTxId.trim()
+      ? rawTxId.trim()
+      : typeof rawTxId === "number" && Number.isFinite(rawTxId)
+        ? String(rawTxId)
+        : typeof data?.["thirdpartyref"] === "string" && data["thirdpartyref"].trim()
+          ? data["thirdpartyref"].trim()
+          : typeof data?.["externalref"] === "string" && data["externalref"].trim()
+            ? data["externalref"].trim()
+            : cleanRef;
   return { status, amountPesewas, currency, providerReference, rawData: data };
 }
 
@@ -609,8 +629,9 @@ export function isValidMoolreSignature(
  */
 export function isValidMoolreCallbackSecret(parsedBody: unknown, secretOverride?: string): boolean {
   const secret = (secretOverride ?? getMoolreWebhookSecretOrEmpty()).trim();
-  if (!secret || !isRecord(parsedBody) || !isRecord(parsedBody["data"])) return false;
-  const provided = parsedBody["data"]["secret"];
+  if (!secret || !isRecord(parsedBody)) return false;
+  const dataObj = isRecord(parsedBody["data"]) ? parsedBody["data"] : null;
+  const provided = dataObj?.["secret"] ?? parsedBody["secret"];
   if (typeof provided !== "string" || !provided.trim()) return false;
   const expectedBuf = Buffer.from(secret, "utf8");
   const providedBuf = Buffer.from(provided.trim(), "utf8");

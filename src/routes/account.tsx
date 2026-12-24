@@ -15,10 +15,12 @@ import {
   Navigation,
   Camera,
   Headphones,
+  MessageCircle,
   Trash2,
   AlertTriangle,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
@@ -761,6 +763,15 @@ function Account() {
           <Headphones size={16} />
           Contact Support Desk
         </button>
+        <a
+          href={buildSupportWhatsappUrl("Hi Chopify Support, I need help with my account.")}
+          target="_blank"
+          rel="noreferrer"
+          className="outline-button"
+        >
+          <MessageCircle size={16} />
+          WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+        </a>
         <Link to="/help" className="back-link">
           Have a question? Get help
           <ArrowRight size={17} />

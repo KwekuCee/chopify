@@ -66,6 +66,7 @@ import {
   computeKorapayVendorSplit,
   computeNextDaySettlementIso,
   computeWeeklyCommissionOffset,
+  customerFoodPayablePesewas,
   deductBondServiceCharge,
   isCourierBondEligible,
   isCourierEligibleForDispatchAlert,
@@ -701,6 +702,25 @@ async function updateLiveOrder(order: ConnectedOrder, expectedUpdatedAt: string)
   if (error) throw liveOrderPersistenceError(error);
   if (!data) {
     throw new Error("This order was updated elsewhere. Refresh the page and try again.");
+  }
+}
+
+async function persistLiveOrderAfterServerSettlement(
+  order: ConnectedOrder,
+  expectedUpdatedAt: string,
+): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+  try {
+    await updateLiveOrder(order, expectedUpdatedAt);
+  } catch {
+    // If the Supabase payment RPC updated updated_at moments earlier, persist the
+    // server-verified payment confirmation and vendor payout status cleanly.
+    const { error } = await client
+      .from("chopgate_live_orders")
+      .update(toLiveOrderRow(order))
+      .eq("id", order.id);
+    if (error) throw liveOrderPersistenceError(error);
   }
 }
 
@@ -2799,14 +2819,19 @@ export async function beginCustomerOrderKorapay(
 export async function notifyVendorAfterKorapayOrderPaid(
   orderId: string,
   reference?: string,
-): Promise<{ notified: boolean }> {
+): Promise<{
+  notified: boolean;
+  vendorPayoutStatus?: "paid" | "processing" | "queued" | "failed";
+  vendorPayoutDestination?: string;
+}> {
   const db = readOpsDb();
   await loadLiveOrders(db);
   const order = db.orders.find((candidate) => candidate.id === orderId);
   if (!order) return { notified: false };
 
   const nowIso = new Date().toISOString();
-  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  let currentUpdatedAt = order.updatedAt ?? order.createdAt;
+  const wasAlreadyConfirmed = Boolean(order.momoConfirmed);
   const resolvedRef = reference || order.korapayReference || "ref";
   const rateBps = order.commissionBpsSnapshot ?? db.vendorRatesBps[order.vendorId] ?? 800;
   const paidAtIso = order.korapayPaidAt ?? nowIso;
@@ -2832,6 +2857,10 @@ export async function notifyVendorAfterKorapayOrderPaid(
     }
     order.updatedAt = nowIso;
     mutated = true;
+  } else if (order.status === "awaiting_payment") {
+    order.status = "placed";
+    order.updatedAt = nowIso;
+    mutated = true;
   }
 
   const accounts = await listRegisteredAccountsInternal();
@@ -2850,6 +2879,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
     vendorMomoNumber,
     vendorMomoNetwork,
     autoPayoutsEnabled: isMoolreAutoPayoutsEnabled(),
+    directToVendorOnMoolre: true,
   });
 
   const walletCredit = creditVendorWalletForKorapayOrderLocal(
@@ -2875,7 +2905,12 @@ export async function notifyVendorAfterKorapayOrderPaid(
     mutated = true;
   }
 
-  let instantDisbursementStatus: "none" | "queued" | "processing" | "paid" | "refunded" = "none";
+  let instantDisbursementStatus: "none" | "queued" | "processing" | "paid" | "refunded" =
+    order.vendorPayoutStatus === "paid"
+      ? "paid"
+      : order.vendorPayoutStatus === "processing"
+        ? "processing"
+        : "none";
   if (
     settlementPlan.settlesImmediately &&
     walletCredit.vendorNetPesewas >= MIN_VENDOR_PAYOUT_PESEWAS &&
@@ -2885,8 +2920,15 @@ export async function notifyVendorAfterKorapayOrderPaid(
       .replace(/[^a-zA-Z0-9]/g, "")
       .slice(0, 18)
       .toUpperCase()}`;
-    const existingPayout = db.vendorPayouts.find((p) => p.reference === instantRef);
-    if (!existingPayout) {
+    const existingPayout = db.vendorPayouts.find(
+      (p) => p.reference === instantRef && p.status !== "failed",
+    );
+    const alreadyDisbursed =
+      Boolean(existingPayout) ||
+      order.vendorPayoutStatus === "paid" ||
+      order.vendorPayoutStatus === "processing";
+
+    if (!alreadyDisbursed) {
       const destinationName =
         vendor?.momoAccountName ||
         vendorAccount?.vendorProfile?.momoAccountName ||
@@ -2913,91 +2955,150 @@ export async function notifyVendorAfterKorapayOrderPaid(
         updatedAt: nowIso,
       };
       if (settlementPlan.shouldAutoDisburse) {
+        // Optimistically lock payout claim in Supabase across serverless invocations before calling Moolre transfer.
+        let payoutClaimed = true;
         if (hasSupabaseAdminConfig()) {
+          const claimIso = new Date().toISOString();
+          order.vendorPayoutStatus = "processing";
+          order.vendorPayoutReference = instantRef;
+          order.vendorPayoutDestination = settlementPlan.destinationLocalNumber;
+          order.updatedAt = claimIso;
+          mutated = true;
           try {
-            await requestVendorPayoutRpc({
-              payoutId,
-              vendorId: order.vendorId,
-              reference: instantRef,
-              amountPesewas: walletCredit.vendorNetPesewas,
-              momoNumber: settlementPlan.destinationLocalNumber,
-              momoName: destinationName,
-              network: settlementPlan.destinationNetwork,
-            });
+            await updateLiveOrder(order, currentUpdatedAt);
+            currentUpdatedAt = claimIso;
           } catch {
-            // Continue with local ledger + Moolre disbursement even if DB RPC holds next-day timestamp
+            // Re-read the live row to confirm whether a concurrent webhook/poll already claimed disbursement.
+            const latestDb = readOpsDb();
+            await loadLiveOrders(latestDb);
+            const latestOrder = latestDb.orders.find((c) => c.id === order.id);
+            if (
+              latestOrder?.vendorPayoutStatus === "paid" ||
+              latestOrder?.vendorPayoutStatus === "processing"
+            ) {
+              payoutClaimed = false;
+              instantDisbursementStatus = latestOrder.vendorPayoutStatus;
+              order.vendorPayoutStatus = latestOrder.vendorPayoutStatus;
+              if (latestOrder.vendorPayoutReference) {
+                order.vendorPayoutReference = latestOrder.vendorPayoutReference;
+              }
+              if (latestOrder.vendorPayoutDestination) {
+                order.vendorPayoutDestination = latestOrder.vendorPayoutDestination;
+              }
+            } else if (latestOrder) {
+              currentUpdatedAt = latestOrder.updatedAt ?? latestOrder.createdAt;
+              try {
+                await updateLiveOrder(order, currentUpdatedAt);
+                currentUpdatedAt = claimIso;
+              } catch {
+                payoutClaimed = false;
+              }
+            }
           }
         }
-        db.vendorPayouts.unshift(instantPayout);
-        db.vendorWalletEntries.unshift({
-          id: `vw-${randomUUID().replace(/-/g, "")}`,
-          vendorId: order.vendorId,
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          payoutId,
-          entryType: "payout_debit",
-          grossFoodPesewas: 0,
-          commissionBps: 0,
-          commissionPesewas: 0,
-          netAmountPesewas: -walletCredit.vendorNetPesewas,
-          platformFeePesewas: 0,
-          settlesAt: nowIso,
-          reference: instantRef,
-          note: `Instant Moolre payout to ${settlementPlan.destinationLocalNumber} (${settlementPlan.destinationNetwork.toUpperCase()}) for ${order.orderNumber} — fees borne by Chopify`,
-          createdAt: nowIso,
-        });
 
-        const disburseRes = await disburseMoolreMobileMoney({
-          reference: instantRef,
-          amountPesewas: walletCredit.vendorNetPesewas,
-          mobileNumber: settlementPlan.destinationLocalNumber,
-          network: settlementPlan.destinationNetwork,
-          customerName: destinationName,
-          customerEmail: vendorAccount?.email || "payouts@chopify.shop",
-          narration: `Chopify instant payout ${order.orderNumber} (${instantPayout.vendorName})`,
-        });
-        if (disburseRes.ok) {
-          const nextStatus = disburseRes.status === "success" ? "paid" : "processing";
-          applyVendorPayoutResolutionLocal(db, instantPayout, nextStatus, {
-            providerReference: disburseRes.providerReference,
-          });
+        if (payoutClaimed) {
           if (hasSupabaseAdminConfig()) {
             try {
-              await resolveVendorPayoutRpc({
+              await requestVendorPayoutRpc({
                 payoutId,
-                nextStatus,
-                providerReference: disburseRes.providerReference,
+                vendorId: order.vendorId,
+                reference: instantRef,
+                amountPesewas: walletCredit.vendorNetPesewas,
+                momoNumber: settlementPlan.destinationLocalNumber,
+                momoName: destinationName,
+                network: settlementPlan.destinationNetwork,
               });
             } catch {
-              // Local ledger already updated
+              // Continue with local ledger + Moolre disbursement even if DB RPC holds next-day timestamp
             }
           }
-          instantDisbursementStatus = nextStatus;
-        } else if (disburseRes.permanentFailure) {
-          applyVendorPayoutResolutionLocal(db, instantPayout, "failed", {
-            reason: disburseRes.message,
+          db.vendorPayouts.unshift(instantPayout);
+          db.vendorWalletEntries.unshift({
+            id: `vw-${randomUUID().replace(/-/g, "")}`,
+            vendorId: order.vendorId,
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            payoutId,
+            entryType: "payout_debit",
+            grossFoodPesewas: 0,
+            commissionBps: 0,
+            commissionPesewas: 0,
+            netAmountPesewas: -walletCredit.vendorNetPesewas,
+            platformFeePesewas: 0,
+            settlesAt: nowIso,
+            reference: instantRef,
+            note: `Instant Moolre payout to ${settlementPlan.destinationLocalNumber} (${settlementPlan.destinationNetwork.toUpperCase()}) for ${order.orderNumber} — fees borne by Chopify`,
+            createdAt: nowIso,
           });
-          if (hasSupabaseAdminConfig()) {
-            try {
-              await resolveVendorPayoutRpc({
-                payoutId,
-                nextStatus: "failed",
-                reason: disburseRes.message,
-              });
-            } catch {
-              // Local ledger already refunded
+
+          const disburseRes = await disburseMoolreMobileMoney({
+            reference: instantRef,
+            amountPesewas: walletCredit.vendorNetPesewas,
+            mobileNumber: settlementPlan.destinationLocalNumber,
+            network: settlementPlan.destinationNetwork,
+            customerName: destinationName,
+            customerEmail: vendorAccount?.email || "payouts@chopify.shop",
+            narration: `Chopify instant payout ${order.orderNumber} (${instantPayout.vendorName})`,
+          });
+          if (disburseRes.ok) {
+            const nextStatus = disburseRes.status === "success" ? "paid" : "processing";
+            applyVendorPayoutResolutionLocal(db, instantPayout, nextStatus, {
+              providerReference: disburseRes.providerReference,
+            });
+            if (hasSupabaseAdminConfig()) {
+              try {
+                await resolveVendorPayoutRpc({
+                  payoutId,
+                  nextStatus,
+                  providerReference: disburseRes.providerReference,
+                });
+              } catch {
+                // Local ledger already updated
+              }
             }
+            order.vendorPayoutStatus = nextStatus;
+            order.vendorPayoutReference = disburseRes.providerReference || instantRef;
+            order.vendorPayoutDestination = settlementPlan.destinationLocalNumber;
+            order.updatedAt = new Date().toISOString();
+            mutated = true;
+            instantDisbursementStatus = nextStatus;
+          } else if (disburseRes.permanentFailure) {
+            applyVendorPayoutResolutionLocal(db, instantPayout, "failed", {
+              reason: disburseRes.message,
+            });
+            if (hasSupabaseAdminConfig()) {
+              try {
+                await resolveVendorPayoutRpc({
+                  payoutId,
+                  nextStatus: "failed",
+                  reason: disburseRes.message,
+                });
+              } catch {
+                // Local ledger already refunded
+              }
+            }
+            order.vendorPayoutStatus = "failed";
+            order.vendorPayoutReference = instantRef;
+            order.vendorPayoutDestination = settlementPlan.destinationLocalNumber;
+            order.updatedAt = new Date().toISOString();
+            mutated = true;
+            instantDisbursementStatus = "refunded";
+            appendAudit(
+              db,
+              "Moolre Disbursement",
+              instantRef,
+              "Instant vendor MoMo payout failed — unlocked in vendor wallet",
+              `${disburseRes.message}. Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} remains immediately withdrawable in wallet.`,
+            );
+          } else {
+            order.vendorPayoutStatus = "queued";
+            order.vendorPayoutReference = instantRef;
+            order.vendorPayoutDestination = settlementPlan.destinationLocalNumber;
+            order.updatedAt = new Date().toISOString();
+            mutated = true;
+            instantDisbursementStatus = "queued";
           }
-          instantDisbursementStatus = "refunded";
-          appendAudit(
-            db,
-            "Moolre Disbursement",
-            instantRef,
-            "Instant vendor MoMo payout failed — unlocked in vendor wallet",
-            `${disburseRes.message}. Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} remains immediately withdrawable in wallet.`,
-          );
-        } else {
-          instantDisbursementStatus = "queued";
         }
       } else {
         // Auto-disbursements disabled: leave net share unlocked immediately in wallet for 1-tap withdrawal
@@ -3013,63 +3114,118 @@ export async function notifyVendorAfterKorapayOrderPaid(
       : settlementPlan.settlesImmediately
         ? `Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} is available instantly in your wallet.`
         : `Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} settles tomorrow.`;
-  const smsMessage = `Chopify: PAID order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Food GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified via Moolre. ${payoutSmsFragment} Open the Vendor Portal to accept and prepare.`;
-  const smsRes = await sendNotifySmsBatch({
-    recipients: vendor?.phone ? [vendor.phone] : [],
-    message: smsMessage,
-    senderId: db.settings.notifySenderId,
-  });
-  const smsAlert = buildSmsDispatchAlert({
-    orderId: order.id,
-    orderNumber: order.orderNumber,
-    title: `Paid Order · ${order.orderNumber} (Moolre Verified)`,
-    message: smsMessage,
-    res: smsRes,
-    createdAt: nowIso,
-  });
-  db.smsAlerts.unshift(smsAlert);
-  if (db.smsAlerts.length > 150) db.smsAlerts = db.smsAlerts.slice(0, 150);
 
-  appendAudit(
-    db,
-    "Moolre Webhook",
-    order.orderNumber,
-    "Moolre food payment verified",
-    `GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified (${resolvedRef}). Commission GH¢${(walletCredit.commissionPesewas / 100).toFixed(2)} (${(rateBps / 100).toFixed(0)}%) retained; ${payoutSmsFragment}`,
-  );
-  if (mutated && !hasSupabaseAdminConfig()) {
-    await updateLiveOrder(order, previousUpdatedAt);
+  if (mutated) {
+    await persistLiveOrderAfterServerSettlement(order, currentUpdatedAt);
   }
+
+  if (!wasAlreadyConfirmed) {
+    const smsMessage = `Chopify: PAID order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Food GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified via Moolre. ${payoutSmsFragment} Open the Vendor Portal to accept and prepare.`;
+    const smsRes = await sendNotifySmsBatch({
+      recipients: vendor?.phone ? [vendor.phone] : [],
+      message: smsMessage,
+      senderId: db.settings.notifySenderId,
+    });
+    const smsAlert = buildSmsDispatchAlert({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      title: `Paid Order · ${order.orderNumber} (Moolre Verified)`,
+      message: smsMessage,
+      res: smsRes,
+      createdAt: nowIso,
+    });
+    db.smsAlerts.unshift(smsAlert);
+    if (db.smsAlerts.length > 150) db.smsAlerts = db.smsAlerts.slice(0, 150);
+
+    appendAudit(
+      db,
+      "Moolre Webhook",
+      order.orderNumber,
+      "Moolre food payment verified",
+      `GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified (${resolvedRef}). Commission GH¢${(walletCredit.commissionPesewas / 100).toFixed(2)} (${(rateBps / 100).toFixed(0)}%) retained; ${payoutSmsFragment}`,
+    );
+  }
+
   writeOpsDb(db);
-  if (order.customerAccountId) {
-    void sendWebPushToAccount(
-      order.customerAccountId,
-      buildOrderTrackingPushPayload({
-        orderNumber: order.orderNumber,
-        stage: "placed",
-        vendorName: order.vendorName,
-        dropPoint: order.dropPoint,
-        handoverCode: order.handoverCode,
-      }),
-    );
+
+  if (!wasAlreadyConfirmed) {
+    if (order.customerAccountId) {
+      void sendWebPushToAccount(
+        order.customerAccountId,
+        buildOrderTrackingPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "placed",
+          vendorName: order.vendorName,
+          dropPoint: order.dropPoint,
+          handoverCode: order.handoverCode,
+        }),
+      );
+    }
+    if (order.vendorId) {
+      void sendWebPushToAccount(
+        order.vendorId,
+        buildVendorOrderAlertPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "new",
+          itemsSummary,
+          foodTotalPesewas: order.foodTotalPesewas,
+          customerName: order.customerName,
+          paidLabel:
+            instantDisbursementStatus === "paid" || instantDisbursementStatus === "processing"
+              ? "Moolre Paid · Sent to MoMo"
+              : "Moolre Paid",
+        }),
+      );
+    }
   }
-  if (order.vendorId) {
-    void sendWebPushToAccount(
-      order.vendorId,
-      buildVendorOrderAlertPushPayload({
-        orderNumber: order.orderNumber,
-        stage: "new",
-        itemsSummary,
-        foodTotalPesewas: order.foodTotalPesewas,
-        customerName: order.customerName,
-        paidLabel:
-          instantDisbursementStatus === "paid" || instantDisbursementStatus === "processing"
-            ? "Moolre Paid · Sent to MoMo"
-            : "Moolre Paid",
-      }),
-    );
+  return {
+    notified: true,
+    ...(order.vendorPayoutStatus ? { vendorPayoutStatus: order.vendorPayoutStatus } : {}),
+    ...(order.vendorPayoutDestination
+      ? { vendorPayoutDestination: order.vendorPayoutDestination }
+      : {}),
+  };
+}
+
+export async function reconcileVerifiedMoolreOrderFallback(input: {
+  reference: string;
+  amountPesewas: number;
+  currency: string;
+  orderIdHint?: string;
+}): Promise<{
+  settled: boolean;
+  orderId?: string;
+  vendorPayoutStatus?: "paid" | "processing" | "queued" | "failed";
+  vendorPayoutDestination?: string;
+}> {
+  const cleanRef = input.reference.trim();
+  if (!cleanRef || input.currency.toUpperCase() !== "GHS" || input.amountPesewas <= 0) {
+    return { settled: false };
   }
-  return { notified: true };
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const targetOrder =
+    (input.orderIdHint ? db.orders.find((o) => o.id === input.orderIdHint) : undefined) ??
+    db.orders.find((o) => o.korapayReference === cleanRef);
+  if (!targetOrder) {
+    return { settled: false };
+  }
+  const charge = resolveKorapayOrderCharge(targetOrder);
+  const expectedPayablePesewas = charge.payable
+    ? charge.chargePesewas
+    : customerFoodPayablePesewas(targetOrder);
+  if (expectedPayablePesewas <= 0 || input.amountPesewas < expectedPayablePesewas) {
+    return { settled: false };
+  }
+  const res = await notifyVendorAfterKorapayOrderPaid(targetOrder.id, cleanRef);
+  return {
+    settled: res.notified,
+    orderId: targetOrder.id,
+    ...(res.vendorPayoutStatus ? { vendorPayoutStatus: res.vendorPayoutStatus } : {}),
+    ...(res.vendorPayoutDestination
+      ? { vendorPayoutDestination: res.vendorPayoutDestination }
+      : {}),
+  };
 }
 
 export async function submitCustomerMomoReference(
@@ -9949,44 +10105,97 @@ export async function checkKorapayOrderPaymentStatus(
   await loadLiveOrders(db);
 
   let reference = (input.reference ?? "").trim();
-  if (!reference && input.orderId) {
-    const order = db.orders.find((o) => o.id === input.orderId);
-    if (!order) throw new Error("Order not found.");
-    const isOwner =
+  let targetOrder = input.orderId ? db.orders.find((o) => o.id === input.orderId) : undefined;
+  if (!targetOrder && reference) {
+    targetOrder = db.orders.find((o) => o.korapayReference === reference);
+  }
+  if (input.orderId && !targetOrder) {
+    throw new Error("Order not found.");
+  }
+  if (targetOrder) {
+    const isAuthorized =
       caller.role === "admin" ||
-      order.customerAccountId === caller.account.id ||
-      (!order.customerAccountId && order.customerPhone === caller.account.phone);
-    if (!isOwner) throw new Error("You can only check payment for your own order.");
-    reference = order.korapayReference ?? "";
+      targetOrder.customerAccountId === caller.account.id ||
+      targetOrder.vendorId === caller.account.id ||
+      (!targetOrder.customerAccountId && targetOrder.customerPhone === caller.account.phone);
+    if (!isAuthorized) {
+      throw new Error("You can only check payment for your own order.");
+    }
+    if (!reference) {
+      reference = targetOrder.korapayReference ?? "";
+    }
   }
   if (!reference) {
     throw new Error("No Moolre transaction reference found yet. Send a MoMo prompt first.");
   }
 
+  // If the order is already confirmed, self-heal any missing instant vendor payout and return immediately.
+  if (targetOrder?.momoConfirmed) {
+    let payoutStatus = targetOrder.vendorPayoutStatus;
+    let payoutDest = targetOrder.vendorPayoutDestination;
+    if (isMoolreAutoPayoutsEnabled() && payoutStatus !== "paid" && payoutStatus !== "processing") {
+      const healed = await notifyVendorAfterKorapayOrderPaid(targetOrder.id, reference).catch(
+        () => undefined,
+      );
+      if (healed?.vendorPayoutStatus) payoutStatus = healed.vendorPayoutStatus;
+      if (healed?.vendorPayoutDestination) payoutDest = healed.vendorPayoutDestination;
+    }
+    return {
+      reference,
+      status: "success",
+      settled: true,
+      message:
+        payoutStatus === "paid" || payoutStatus === "processing"
+          ? `Payment confirmed via Moolre and sent straight to the vendor's MoMo${payoutDest ? ` (${payoutDest})` : ""}!`
+          : "Payment verified and confirmed!",
+    };
+  }
+
   const verified = await verifyMoolreTransaction(reference);
   if (verified.status === "success" && verified.currency === "GHS" && verified.amountPesewas > 0) {
-    const result = await applyMoolrePaymentEvent({
-      kind: "payment",
-      status: "success",
-      reference,
-      providerReference: verified.providerReference,
-      amountPesewas: verified.amountPesewas,
-      feePesewas: 0,
-      currency: verified.currency,
-      eventName: "payment.succeeded",
-      message: "Verified via Moolre status check",
-    });
-    const rec =
-      result && typeof result === "object" && !Array.isArray(result)
-        ? (result as Record<string, unknown>)
-        : null;
+    let rec: Record<string, unknown> | null = null;
+    try {
+      const result = await applyMoolrePaymentEvent({
+        kind: "payment",
+        status: "success",
+        reference,
+        providerReference: verified.providerReference,
+        amountPesewas: verified.amountPesewas,
+        feePesewas: 0,
+        currency: verified.currency,
+        eventName: "payment.succeeded",
+        message: "Verified via Moolre status check",
+      });
+      rec =
+        result && typeof result === "object" && !Array.isArray(result)
+          ? (result as Record<string, unknown>)
+          : null;
+    } catch (rpcError) {
+      console.error("[Moolre] Status check RPC fallback triggered:", rpcError);
+    }
+
     if (rec && rec["ok"] === true && rec["status"] === "succeeded") {
       const purpose = typeof rec["purpose"] === "string" ? rec["purpose"] : "";
-      const targetId = typeof rec["orderId"] === "string" ? rec["orderId"] : "";
+      const targetId =
+        typeof rec["orderId"] === "string" && rec["orderId"]
+          ? rec["orderId"]
+          : (targetOrder?.id ?? "");
+      if (purpose === "customer_order" && targetId) {
+        const notified = await notifyVendorAfterKorapayOrderPaid(targetId, reference).catch(
+          () => undefined,
+        );
+        return {
+          reference,
+          status: "success",
+          settled: true,
+          message:
+            notified?.vendorPayoutStatus === "paid" || notified?.vendorPayoutStatus === "processing"
+              ? `Payment verified via Moolre and sent straight to the vendor's MoMo${notified.vendorPayoutDestination ? ` (${notified.vendorPayoutDestination})` : ""}!`
+              : "Payment verified and confirmed!",
+        };
+      }
       if (rec["duplicate"] !== true) {
-        if (purpose === "customer_order" && targetId) {
-          await notifyVendorAfterKorapayOrderPaid(targetId, reference).catch(() => undefined);
-        } else if (purpose === "courier_tip") {
+        if (purpose === "courier_tip") {
           await settleCourierTipAfterKorapayPaid({ orderId: targetId, reference }).catch(
             () => undefined,
           );
@@ -10001,6 +10210,26 @@ export async function checkKorapayOrderPaymentStatus(
         status: "success",
         settled: true,
         message: "Payment verified and confirmed!",
+      };
+    }
+
+    // Fallback when Moolre's server-side status API explicitly confirmed txstatus=1 (success)
+    // but the legacy payment-intent RPC did not settle (e.g., discounted food total or missing intent row).
+    const fallback = await reconcileVerifiedMoolreOrderFallback({
+      reference,
+      amountPesewas: verified.amountPesewas,
+      currency: verified.currency,
+      ...(targetOrder?.id ? { orderIdHint: targetOrder.id } : {}),
+    });
+    if (fallback.settled) {
+      return {
+        reference,
+        status: "success",
+        settled: true,
+        message:
+          fallback.vendorPayoutStatus === "paid" || fallback.vendorPayoutStatus === "processing"
+            ? `Payment verified via Moolre and sent straight to the vendor's MoMo${fallback.vendorPayoutDestination ? ` (${fallback.vendorPayoutDestination})` : ""}!`
+            : "Payment verified and confirmed!",
       };
     }
   }

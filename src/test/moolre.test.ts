@@ -10,6 +10,7 @@ import {
   chargeMoolreMobileMoneyStk,
   createMoolreCheckout,
   disburseMoolreMobileMoney,
+  isMoolreAutoPayoutsEnabled,
   isValidMoolreSignature,
   verifyMoolreTransaction,
 } from "@/lib/moolre.server";
@@ -593,6 +594,50 @@ describe("Moolre payment integration", () => {
       });
       expect(stk.status).toBe("processing");
       expect(stk.amountPesewas).toBe(5000);
+
+      // Verify checkKorapayOrderPaymentStatus confirms payment when customer returns to Track,
+      // disburses net share straight to vendor MoMo, and stays idempotent when vendor checks too.
+      const { checkKorapayOrderPaymentStatus, getMyConnectedOrders } =
+        await import("@/lib/ops.server");
+      vi.spyOn(moolreServer, "verifyMoolreTransaction").mockResolvedValue({
+        status: "success",
+        amountPesewas: 5000,
+        currency: "GHS",
+        providerReference: "MOO-CONF-3",
+        rawData: { txstatus: 1 },
+      });
+      vi.spyOn(moolreServer, "applyMoolrePaymentEvent").mockRejectedValue(
+        new Error("Order food total does not match KoraPay payment intent"),
+      );
+
+      const customerCheck = await checkKorapayOrderPaymentStatus(customerSession.token, {
+        orderId: order3.order.id,
+        reference: `CHOPINST${suffix}`,
+      });
+      expect(customerCheck.settled).toBe(true);
+      expect(customerCheck.message).toContain(vendorLocalMomo);
+      expect(transferBodies).toHaveLength(2);
+      expect(transferBodies[1]).toMatchObject({
+        channel: "MTN",
+        receiver: vendorLocalMomo,
+        amount: "46.00",
+        currency: "GHS",
+      });
+
+      const customerOrdersAfter = await getMyConnectedOrders(customerSession.token);
+      const confirmedOrder3 = customerOrdersAfter.find((o) => o.id === order3.order.id);
+      expect(confirmedOrder3?.momoConfirmed).toBe(true);
+      expect(confirmedOrder3?.status).toBe("placed");
+      expect(confirmedOrder3?.vendorPayoutStatus).toBe("paid");
+      expect(confirmedOrder3?.vendorPayoutDestination).toBe(vendorLocalMomo);
+
+      // Second check by vendor must be allowed and MUST NOT double-disburse!
+      const vendorCheck = await checkKorapayOrderPaymentStatus(vendorSession.token, {
+        orderId: order3.order.id,
+        reference: `CHOPINST${suffix}`,
+      });
+      expect(vendorCheck.settled).toBe(true);
+      expect(transferBodies).toHaveLength(2);
     } finally {
       delete process.env["MNOTIFY_BMS_API_KEY"];
       delete process.env["ADMIN_PASSCODE"];
@@ -601,5 +646,21 @@ describe("Moolre payment integration", () => {
       if (hadOps && opsBackup !== null) fs.writeFileSync(opsFile, opsBackup, "utf8");
       else if (fs.existsSync(opsFile)) fs.unlinkSync(opsFile);
     }
+  });
+
+  it("defaults auto-payouts to enabled when MOOLRE_API_KEY is configured unless explicitly disabled", () => {
+    process.env["SUPABASE_URL"] = "https://example.supabase.co";
+    process.env["SUPABASE_SERVICE_ROLE_KEY"] = "test-service-role-key";
+    process.env["MOOLRE_API_USER"] = "chopify";
+    process.env["MOOLRE_ACCOUNT_NUMBER"] = "10885307603728";
+    process.env["MOOLRE_API_PUBKEY"] = "test-pub-key";
+    process.env["MOOLRE_API_KEY"] = "test-priv-key";
+    delete process.env["MOOLRE_PAYOUTS_ENABLED"];
+
+    expect(isMoolreAutoPayoutsEnabled()).toBe(true);
+    process.env["MOOLRE_PAYOUTS_ENABLED"] = "false";
+    expect(isMoolreAutoPayoutsEnabled()).toBe(false);
+    process.env["MOOLRE_PAYOUTS_ENABLED"] = "true";
+    expect(isMoolreAutoPayoutsEnabled()).toBe(true);
   });
 });

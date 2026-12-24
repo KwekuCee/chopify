@@ -15,6 +15,8 @@ import {
   Copy,
   CheckCircle2,
   Utensils,
+  RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
 import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
@@ -25,6 +27,7 @@ import {
   validateCourierTipPesewas,
 } from "@/lib/money";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
@@ -34,6 +37,7 @@ import {
   beginCourierTipKorapayFn,
   beginCustomerOrderKorapayFn,
   cancelCustomerConnectedOrderFn,
+  checkKorapayOrderPaymentStatusFn,
   getMyConnectedOrdersFn,
   getPublicOpsConfigFn,
   rateOrderCourierFn,
@@ -49,7 +53,7 @@ import {
   RecentDeliveryCard,
   type TrackingOrderView,
 } from "@/components/chopgate/delivery-tracker";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 
@@ -102,6 +106,8 @@ function Orders() {
   const [openTipStkOrderId, setOpenTipStkOrderId] = useState<string | null>(null);
   const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
   const [korapayEmailDrafts, setKorapayEmailDrafts] = useState<Record<string, string>>({});
+  const [verifyingMoolreOrderId, setVerifyingMoolreOrderId] = useState<string | null>(null);
+  const lastMoolreVerifyAtRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     if (routeSearch.order) setSelectedOrderNumber(routeSearch.order);
@@ -339,6 +345,103 @@ function Orders() {
   const focusedConnected = focusedOrder
     ? connectedByNumber.get(focusedOrder.orderNumber)
     : undefined;
+  const focusedConnectedId = focusedConnected?.id;
+
+  // Automatically verify any unpaid Moolre order (especially when returning from Moolre hosted checkout
+  // or opening an order in Track) so confirmed payments never get stuck asking to pay again.
+  const pendingMoolreTargetsKey = (connectedOrders ?? [])
+    .filter(
+      (o) =>
+        o.paymentMode === "momo" &&
+        !o.momoConfirmed &&
+        Boolean(o.korapayReference) &&
+        !["cancelled", "delivered"].includes(o.status),
+    )
+    .map((o) => `${o.id}:${o.korapayReference ?? ""}`)
+    .sort()
+    .join("|");
+
+  useEffect(() => {
+    if (!isCustomerSession || !pendingMoolreTargetsKey) return;
+    let cancelled = false;
+
+    const verifyPendingOrders = async (force = false) => {
+      const candidates = (connectedOrders ?? []).filter(
+        (o) =>
+          o.paymentMode === "momo" &&
+          !o.momoConfirmed &&
+          Boolean(o.korapayReference) &&
+          !["cancelled", "delivered"].includes(o.status),
+      );
+      if (candidates.length === 0) return;
+
+      // Prioritize the currently focused order if it is pending verification.
+      const orderedCandidates = focusedConnectedId
+        ? [
+            ...candidates.filter((c) => c.id === focusedConnectedId),
+            ...candidates.filter((c) => c.id !== focusedConnectedId),
+          ]
+        : candidates;
+
+      for (const candidate of orderedCandidates.slice(0, 3)) {
+        if (cancelled) return;
+        const refKey = `${candidate.id}:${candidate.korapayReference ?? ""}`;
+        const lastAt = lastMoolreVerifyAtRef.current[refKey] ?? 0;
+        if (!force && Date.now() - lastAt < 12_000) continue;
+        lastMoolreVerifyAtRef.current[refKey] = Date.now();
+
+        if (candidate.id === focusedConnectedId) {
+          setVerifyingMoolreOrderId(candidate.id);
+        }
+        try {
+          const res = await checkKorapayOrderPaymentStatusFn({
+            data: {
+              orderId: candidate.id,
+              ...(candidate.korapayReference ? { reference: candidate.korapayReference } : {}),
+            },
+          });
+          if (cancelled) return;
+          if (res.settled) {
+            toast.success(res.message || "Payment verified via Moolre!");
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+              queryClient.invalidateQueries({ queryKey: ["orders"] }),
+              queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+              queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+              queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+            ]);
+          }
+        } catch {
+          // Silent background check; user can still tap the manual confirm button
+        } finally {
+          if (!cancelled && candidate.id === focusedConnectedId) {
+            setVerifyingMoolreOrderId((prev) => (prev === candidate.id ? null : prev));
+          }
+        }
+      }
+    };
+
+    void verifyPendingOrders(false);
+
+    const onWindowReturn = () => {
+      if (document.visibilityState === "visible") {
+        void verifyPendingOrders(true);
+      }
+    };
+    window.addEventListener("focus", onWindowReturn);
+    document.addEventListener("visibilitychange", onWindowReturn);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onWindowReturn);
+      document.removeEventListener("visibilitychange", onWindowReturn);
+    };
+  }, [
+    isCustomerSession,
+    pendingMoolreTargetsKey,
+    focusedConnectedId,
+    connectedOrders,
+    queryClient,
+  ]);
 
   const toggleSelectOrder = (orderNumber: string) => {
     setSelectedOrderNumber((prev) => (prev === orderNumber ? "" : orderNumber));
@@ -933,6 +1036,7 @@ function Orders() {
                                       purpose="customer_order"
                                       targetId={focusedConnected.id}
                                       orderIdForStatusCheck={focusedConnected.id}
+                                      existingReference={focusedConnected.korapayReference}
                                       amountPesewas={quotePayable}
                                       defaultName={account?.fullName ?? ""}
                                       defaultPhone={
@@ -1075,6 +1179,35 @@ function Orders() {
                         )}
 
                       {focusedConnected?.paymentMode === "momo" &&
+                        focusedConnected.momoConfirmed &&
+                        !["cancelled"].includes(focusedConnected.status) && (
+                          <div className="cg-kv-card space-y-1.5 border-emerald-500/30 bg-emerald-500/10">
+                            <strong className="flex items-center gap-1.5 text-xs text-foreground">
+                              <ShieldCheck
+                                size={15}
+                                className="text-emerald-600 dark:text-emerald-400"
+                              />
+                              Payment confirmed
+                              {focusedConnected.paymentProvider === "korapay" ? " via Moolre" : ""}
+                            </strong>
+                            <p className="small m-0">
+                              Your food payment of{" "}
+                              <strong className="tabular-nums">
+                                {money(customerFoodPayablePesewas(focusedConnected))}
+                              </strong>{" "}
+                              is verified — no further payment is needed for this order.
+                              {focusedConnected.vendorPayoutStatus === "paid" ||
+                              focusedConnected.vendorPayoutStatus === "processing"
+                                ? ` Sent straight to ${focusedConnected.vendorName}'s MoMo${focusedConnected.vendorPayoutDestination ? ` (${focusedConnected.vendorPayoutDestination})` : ""}.`
+                                : ""}
+                              {focusedConnected.korapayReference
+                                ? ` (Ref: ${focusedConnected.korapayReference})`
+                                : ""}
+                            </p>
+                          </div>
+                        )}
+
+                      {focusedConnected?.paymentMode === "momo" &&
                         !focusedConnected.momoConfirmed &&
                         !["cancelled", "delivered"].includes(focusedConnected.status) &&
                         !(
@@ -1103,6 +1236,14 @@ function Orders() {
                           );
                           return (
                             <div className="cg-kv-card space-y-2">
+                              {verifyingMoolreOrderId === focusedConnected.id && (
+                                <div className="checkout-info my-0 text-left">
+                                  <RefreshCw size={14} className="shrink-0 animate-spin" />
+                                  <span className="text-xs">
+                                    Checking Moolre to confirm your payment automatically…
+                                  </span>
+                                </div>
+                              )}
                               <strong className="flex items-center gap-1.5 text-xs">
                                 <Smartphone size={14} />
                                 {isInstantOrder
@@ -1122,6 +1263,7 @@ function Orders() {
                                 purpose="customer_order"
                                 targetId={focusedConnected.id}
                                 orderIdForStatusCheck={focusedConnected.id}
+                                existingReference={focusedConnected.korapayReference}
                                 amountPesewas={payablePesewas}
                                 vendorName={focusedConnected.vendorName}
                                 vendorMomoNumber={vendorMomo}
@@ -1822,11 +1964,12 @@ function Orders() {
                         ))}
                         <a
                           className="outline-button flex-1"
-                          href={`https://wa.me/233000000000?text=${encodeURIComponent(
+                          href={buildSupportWhatsappUrl(
                             `Chopify support - ${focusedOrder.orderNumber}`,
-                          )}`}
+                          )}
                           target="_blank"
                           rel="noreferrer"
+                          title={`WhatsApp support (${SUPPORT_WHATSAPP_DISPLAY})`}
                         >
                           <MessageCircle size={14} /> WhatsApp support
                         </a>

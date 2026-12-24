@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Copy, CreditCard, KeyRound, RefreshCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { money } from "@/lib/money";
@@ -12,6 +12,7 @@ type DirectMomoStkBoxProps = {
   purpose?: "customer_order" | "courier_tip" | "blue_gate_fee";
   targetId: string;
   orderIdForStatusCheck?: string;
+  existingReference?: string | undefined;
   amountPesewas: number;
   tipAmountPesewas?: number;
   vendorName?: string;
@@ -34,6 +35,7 @@ export function DirectMomoStkBox({
   purpose = "customer_order",
   targetId,
   orderIdForStatusCheck,
+  existingReference,
   amountPesewas,
   tipAmountPesewas,
   vendorName,
@@ -64,10 +66,71 @@ export function DirectMomoStkBox({
     requiresOtp?: boolean;
     sessionId?: string;
   } | null>(null);
+  const settledRef = useRef(false);
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
 
   const resolvedEmail = (showEmailInput ? emailInput : defaultEmail || emailInput).trim();
   const isOrderPayment = purpose === "customer_order";
   const hasVendorDetails = Boolean(isOrderPayment && (vendorName || vendorMomoNumber));
+  const activeReference = (stkInfo?.reference || existingReference || "").trim();
+
+  // Auto-poll Moolre status after a USSD prompt is sent so payment confirms automatically without extra taps.
+  useEffect(() => {
+    const refToPoll = stkInfo && !stkInfo.requiresOtp ? stkInfo.reference : "";
+    if (!refToPoll || settledRef.current) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 24;
+
+    const pollOnce = async () => {
+      if (cancelled || settledRef.current) return;
+      attempts += 1;
+      try {
+        const res = await checkKorapayOrderPaymentStatusFn({
+          data: {
+            reference: refToPoll,
+            ...(orderIdForStatusCheck ? { orderId: orderIdForStatusCheck } : {}),
+          },
+        });
+        if (cancelled) return;
+        if (res.settled && !settledRef.current) {
+          settledRef.current = true;
+          toast.success(
+            res.message ||
+              (isInstantVendorPayout
+                ? "Payment confirmed via MoMo! Vendor notified and payout released."
+                : "Payment confirmed via MoMo! Kitchen notified."),
+          );
+          await onSettledRef.current();
+        }
+      } catch {
+        // Silent during background poll; user can still tap manual verify
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (attempts >= maxAttempts || settledRef.current) {
+        window.clearInterval(intervalId);
+        return;
+      }
+      void pollOnce();
+    }, 4000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !settledRef.current) {
+        void pollOnce();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [stkInfo, orderIdForStatusCheck, isInstantVendorPayout]);
 
   const handleSendPrompt = async (submitOtp = false) => {
     if (!momoPhone.trim()) {
@@ -100,6 +163,7 @@ export function DirectMomoStkBox({
         },
       });
       if (res.settled) {
+        settledRef.current = true;
         toast.success(res.message || "Payment confirmed to vendor!");
         await onSettled();
         return;
@@ -122,7 +186,7 @@ export function DirectMomoStkBox({
         requiresOtp: false,
         message:
           res.message ||
-          `USSD PIN prompt sent to ${momoPhone.trim()} for ${money(amountPesewas)}. Enter your MoMo PIN on your phone, then tap Confirm payment received.`,
+          `USSD PIN prompt sent to ${momoPhone.trim()} for ${money(amountPesewas)}. Enter your MoMo PIN on your phone — we'll confirm automatically once approved.`,
       });
       toast.success("MoMo USSD PIN prompt sent to your phone!");
     } catch (err) {
@@ -137,11 +201,12 @@ export function DirectMomoStkBox({
     try {
       const res = await checkKorapayOrderPaymentStatusFn({
         data: {
-          ...(stkInfo?.reference ? { reference: stkInfo.reference } : {}),
+          ...(activeReference ? { reference: activeReference } : {}),
           ...(orderIdForStatusCheck ? { orderId: orderIdForStatusCheck } : {}),
         },
       });
       if (res.settled) {
+        settledRef.current = true;
         toast.success(
           res.message ||
             (isInstantVendorPayout
@@ -344,7 +409,7 @@ export function DirectMomoStkBox({
                 : `Send PIN prompt · ${money(amountPesewas)}`}
         </button>
 
-        {stkInfo && !stkInfo.requiresOtp && (
+        {activeReference && !stkInfo?.requiresOtp && (
           <button
             type="button"
             className="outline-button min-h-[44px] flex-1"
@@ -352,7 +417,11 @@ export function DirectMomoStkBox({
             onClick={() => void handleCheckStatus()}
           >
             <RefreshCw size={15} className={checkingPayment ? "animate-spin" : ""} />
-            {checkingPayment ? "Confirming via MoMo…" : "Confirm payment received"}
+            {checkingPayment
+              ? "Confirming via Moolre…"
+              : stkInfo
+                ? "Confirm payment received"
+                : "Already paid? Confirm now"}
           </button>
         )}
       </div>

@@ -30,14 +30,18 @@ export function resolveVendorSettlementPlan(input: {
   vendorMomoNumber?: string | null;
   vendorMomoNetwork?: MomoNetwork | "" | string | null;
   autoPayoutsEnabled: boolean;
+  directToVendorOnMoolre?: boolean;
 }): VendorSettlementPlan {
-  const settlesImmediately = input.payoutMode === "instant_momo";
-  const settlesAt = settlesImmediately
-    ? input.paidAtIso
-    : computeNextDaySettlementIso(input.paidAtIso);
   const destinationLocalNumber = normalizeGhanaMomoLocalNumber(input.vendorMomoNumber);
   const destinationNetwork: MomoNetwork = normalizeMomoNetwork(input.vendorMomoNetwork) || "mtn";
   const destinationChannel: MoolreChannel = mapNetworkToMoolreChannel(destinationNetwork) || "MTN";
+  const forceInstantToVendor = Boolean(
+    input.directToVendorOnMoolre && input.autoPayoutsEnabled && destinationLocalNumber,
+  );
+  const settlesImmediately = input.payoutMode === "instant_momo" || forceInstantToVendor;
+  const settlesAt = settlesImmediately
+    ? input.paidAtIso
+    : computeNextDaySettlementIso(input.paidAtIso);
   return {
     settlesImmediately,
     settlesAt,
@@ -267,8 +271,7 @@ export function parseMoolreWebhookEvents(body: unknown): ParsedMoolreWebhookEven
   const topCode = typeof body["code"] === "string" ? body["code"].trim() : "";
   const topMessage = typeof body["message"] === "string" ? body["message"].trim() : "";
   const topEvent = typeof body["event"] === "string" ? body["event"].trim() : "";
-  const data = isRecord(body["data"]) ? body["data"] : null;
-  if (!data) return [];
+  const data = isRecord(body["data"]) ? body["data"] : body;
 
   const dataEvent = typeof data["event"] === "string" ? data["event"].trim() : topEvent;
   const fallbackCurrency =
@@ -298,7 +301,7 @@ export function parseMoolreWebhookEvents(body: unknown): ParsedMoolreWebhookEven
         status,
         reference,
         providerReference,
-        amountPesewas: parsePesewasFromAmount(tx["amount"]),
+        amountPesewas: parsePesewasFromAmount(tx["amount"] ?? tx["value"]),
         feePesewas: parsePesewasFromAmount(tx["fee"]),
         currency,
         eventName: dataEvent || (kind === "payout" ? `payout.${status}` : `payment.${status}`),
@@ -308,7 +311,7 @@ export function parseMoolreWebhookEvents(body: unknown): ParsedMoolreWebhookEven
     return events;
   }
 
-  // Direct single-transaction callback payload (e.g. /embed/link or /open/transact/payment callback)
+  // Direct single-transaction callback payload (nested under data OR flat at root)
   const reference = extractString(data, ["externalref", "payment_reference", "reference"]);
   if (!reference) return [];
   const providerReference =
@@ -322,7 +325,7 @@ export function parseMoolreWebhookEvents(body: unknown): ParsedMoolreWebhookEven
       status,
       reference,
       providerReference,
-      amountPesewas: parsePesewasFromAmount(data["amount"]),
+      amountPesewas: parsePesewasFromAmount(data["amount"] ?? data["value"]),
       feePesewas: parsePesewasFromAmount(data["fee"]),
       currency: extractString(data, ["currency"]).toUpperCase() || fallbackCurrency,
       eventName: dataEvent || (kind === "payout" ? `payout.${status}` : `payment.${status}`),

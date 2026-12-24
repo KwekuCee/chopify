@@ -32,6 +32,7 @@ import {
   ArrowUpRight,
   Download,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
 import {
   AlertDialog,
@@ -77,6 +78,7 @@ import {
 } from "@/components/chopgate/vendor-location-picker";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
+  checkKorapayOrderPaymentStatusFn,
   createVendorMenuItemFn,
   deleteVendorMenuItemFn,
   beginVendorCommissionPaymentFn,
@@ -144,10 +146,14 @@ type BatchOrder = {
   paymentMode: "momo" | "cash";
   paymentProvider?: OrderPaymentProvider | undefined;
   korapayReference?: string | undefined;
+  korapayPaidAt?: string | undefined;
   commissionPesewas?: number | undefined;
   vendorNetPesewas?: number | undefined;
   commissionDeductedAtSource?: boolean | undefined;
   settlesAt?: string | undefined;
+  vendorPayoutStatus?: "paid" | "processing" | "queued" | "failed" | undefined;
+  vendorPayoutReference?: string | undefined;
+  vendorPayoutDestination?: string | undefined;
   momoConfirmed: boolean;
   vendorCashSettled?: boolean;
   deliveryProofMethod?: DeliveryProofMethod | null | undefined;
@@ -214,6 +220,8 @@ function VendorPortal() {
   const [statusOverrides, setStatusOverrides] = useState<Record<string, VendorOrderStatus>>({});
   const [confirmedMomoIds, setConfirmedMomoIds] = useState<Record<string, boolean>>({});
   const [settledCashIds, setSettledCashIds] = useState<Record<string, boolean>>({});
+  const [verifyingMoolreOrderId, setVerifyingMoolreOrderId] = useState<string | null>(null);
+  const lastVendorMoolreVerifyAtRef = useRef<Record<string, number>>({});
   const [orderFilter, setOrderFilter] = useState<"all" | "action" | "cooking" | "ready">("all");
   const [orderQuery, setOrderQuery] = useState("");
   const {
@@ -459,6 +467,68 @@ function VendorPortal() {
   // Continuous loud chime, persistent notifications, and realtime sync are
   // managed globally by VendorLiveAlertProvider so alerts fire on every route.
 
+  const pendingVendorMoolreKey = (vendorPortalData?.orders ?? [])
+    .filter(
+      (o) =>
+        o.vendorId === vendorId &&
+        o.paymentMode === "momo" &&
+        !o.momoConfirmed &&
+        Boolean(o.korapayReference) &&
+        !["cancelled", "delivered"].includes(o.status),
+    )
+    .map((o) => `${o.id}:${o.korapayReference ?? ""}`)
+    .sort()
+    .join("|");
+
+  useEffect(() => {
+    if (!isSignedInVendor || !pendingVendorMoolreKey) return;
+    let cancelled = false;
+
+    const verifyVendorPending = async () => {
+      const candidates = (vendorPortalData?.orders ?? []).filter(
+        (o) =>
+          o.vendorId === vendorId &&
+          o.paymentMode === "momo" &&
+          !o.momoConfirmed &&
+          Boolean(o.korapayReference) &&
+          !["cancelled", "delivered"].includes(o.status),
+      );
+      let anySettled = false;
+      for (const candidate of candidates.slice(0, 3)) {
+        if (cancelled) return;
+        const refKey = `${candidate.id}:${candidate.korapayReference ?? ""}`;
+        const lastAt = lastVendorMoolreVerifyAtRef.current[refKey] ?? 0;
+        if (Date.now() - lastAt < 15_000) continue;
+        lastVendorMoolreVerifyAtRef.current[refKey] = Date.now();
+        try {
+          const res = await checkKorapayOrderPaymentStatusFn({
+            data: {
+              orderId: candidate.id,
+              ...(candidate.korapayReference ? { reference: candidate.korapayReference } : {}),
+            },
+          });
+          if (!cancelled && res.settled) {
+            anySettled = true;
+          }
+        } catch {
+          // Silent background check; vendor can still tap Verify Moolre payment
+        }
+      }
+      if (!cancelled && anySettled) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+          queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+        ]);
+      }
+    };
+
+    void verifyVendorPending();
+    return () => {
+      cancelled = true;
+    };
+  }, [isSignedInVendor, pendingVendorMoolreKey, vendorPortalData?.orders, vendorId, queryClient]);
+
   if (!ready && !isSignedInVendor) {
     return (
       <div className="simple-page dashboard-page dashboard-vendor">
@@ -575,10 +645,14 @@ function VendorPortal() {
       paymentMode: o.paymentMode,
       paymentProvider: o.paymentProvider,
       korapayReference: o.korapayReference,
+      korapayPaidAt: o.korapayPaidAt,
       commissionPesewas: o.commissionPesewas,
       vendorNetPesewas: o.vendorNetPesewas,
       commissionDeductedAtSource: o.commissionDeductedAtSource,
       settlesAt: o.settlesAt,
+      vendorPayoutStatus: o.vendorPayoutStatus,
+      vendorPayoutReference: o.vendorPayoutReference,
+      vendorPayoutDestination: o.vendorPayoutDestination,
       momoConfirmed:
         o.paymentProvider === "korapay"
           ? o.momoConfirmed
@@ -2002,12 +2076,79 @@ function VendorPortal() {
                               <strong>Moolre checkout</strong> ·{" "}
                               {order.momoConfirmed
                                 ? order.vendorNetPesewas != null
-                                  ? `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                  ? order.vendorPayoutStatus === "paid" ||
+                                    order.vendorPayoutStatus === "processing"
+                                    ? `Verified · Net ${money(order.vendorNetPesewas)} sent straight to your MoMo${order.vendorPayoutDestination ? ` (${order.vendorPayoutDestination})` : ""} (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                    : order.settlesAt &&
+                                        order.korapayPaidAt &&
+                                        order.settlesAt <= order.korapayPaidAt
+                                      ? `Verified · Net ${money(order.vendorNetPesewas)} available immediately in your wallet (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                      : `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
                                   : "Food verified & settled via Chopify"
                                 : "Awaiting verified customer payment"}
                               {order.korapayReference ? (
                                 <span className="muted"> (ref {order.korapayReference})</span>
                               ) : null}
+                              {!order.momoConfirmed && order.korapayReference && (
+                                <button
+                                  type="button"
+                                  className="outline-button ml-2 inline-flex min-h-[30px] items-center gap-1 px-2.5 py-1 text-xs"
+                                  disabled={verifyingMoolreOrderId === order.id}
+                                  onClick={async () => {
+                                    setVerifyingMoolreOrderId(order.id);
+                                    try {
+                                      const res = await checkKorapayOrderPaymentStatusFn({
+                                        data: {
+                                          orderId: order.id,
+                                          ...(order.korapayReference
+                                            ? { reference: order.korapayReference }
+                                            : {}),
+                                        },
+                                      });
+                                      if (res.settled) {
+                                        toast.success(
+                                          res.message ||
+                                            "Moolre payment verified and sent straight to your MoMo!",
+                                        );
+                                        await Promise.all([
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["vendor-portal-data"],
+                                          }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["connected-orders"],
+                                          }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["admin-dashboard-data"],
+                                          }),
+                                        ]);
+                                      } else {
+                                        toast.info(
+                                          res.message ||
+                                            "Moolre has not confirmed this payment yet.",
+                                        );
+                                      }
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not verify Moolre payment yet.",
+                                      );
+                                    } finally {
+                                      setVerifyingMoolreOrderId(null);
+                                    }
+                                  }}
+                                >
+                                  <RefreshCw
+                                    size={12}
+                                    className={
+                                      verifyingMoolreOrderId === order.id ? "animate-spin" : ""
+                                    }
+                                  />
+                                  {verifyingMoolreOrderId === order.id
+                                    ? "Checking Moolre…"
+                                    : "Verify Moolre payment"}
+                                </button>
+                              )}
                             </>
                           ) : (
                             <>

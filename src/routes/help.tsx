@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Headphones, Send } from "lucide-react";
+import { Headphones, MessageCircle, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useChopGate } from "@/components/chopgate/provider";
 import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, CHOPIFY_FAQ_ITEMS } from "@/lib/seo";
 import { submitSupportTicketFn } from "@/lib/ops.functions";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/help")({
   head: () =>
@@ -61,7 +62,7 @@ function Help() {
           ],
           [
             "How can I contact support?",
-            "Submit a support ticket below or click Contact Support from any portal — tickets route to support@chopify.shop, vendor@chopify.shop, or courier@chopify.shop.",
+            `Message Chopify WhatsApp Support directly on ${SUPPORT_WHATSAPP_DISPLAY}, submit a support ticket below, or click Contact Support from any portal — tickets route to support@chopify.shop, vendor@chopify.shop, or courier@chopify.shop.`,
           ],
         ].map(([q, a]) => (
           <details key={q}>
@@ -71,16 +72,27 @@ function Help() {
         ))}
       </div>
       <section className="checkout-section">
-        <div className="section-heading">
+        <div className="section-heading flex-wrap gap-2">
           <h2>Submit a support ticket</h2>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => openSupportModal("customer")}
-          >
-            <Headphones size={15} />
-            Open quick support modal
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={buildSupportWhatsappUrl("Hi Chopify Support, I need help.")}
+              target="_blank"
+              rel="noreferrer"
+              className="outline-button"
+            >
+              <MessageCircle size={15} />
+              WhatsApp {SUPPORT_WHATSAPP_DISPLAY}
+            </a>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => openSupportModal("customer")}
+            >
+              <Headphones size={15} />
+              Open quick support modal
+            </button>
+          </div>
         </div>
         <div className="ops-form">
           <select value={category} onChange={(event) => setCategory(event.target.value)}>

@@ -2,6 +2,18 @@ export const DEFAULT_WASENDER_API_URL = "https://www.wasenderapi.com/api/send-me
 export const MAX_WASENDER_TEXT_LENGTH = 4096;
 export const MAX_DEFAULT_WHATSAPP_BATCH = 5;
 
+export const SUPPORT_WHATSAPP_NUMBER = "+233538865802";
+export const SUPPORT_WHATSAPP_DISPLAY = "+233 53 886 5802";
+export const SUPPORT_WHATSAPP_DIGITS = "233538865802";
+
+export function buildSupportWhatsappUrl(text?: string): string {
+  const clean = text?.trim();
+  if (!clean) {
+    return `https://wa.me/${SUPPORT_WHATSAPP_DIGITS}`;
+  }
+  return `https://wa.me/${SUPPORT_WHATSAPP_DIGITS}?text=${encodeURIComponent(clean)}`;
+}
+
 const ALLOWED_WASENDER_HOSTS = new Set(["wasenderapi.com", "www.wasenderapi.com"]);
 
 /**

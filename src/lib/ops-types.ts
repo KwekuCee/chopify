@@ -168,6 +168,9 @@ export type ConnectedOrder = {
   commissionDeductedAtSource?: boolean;
   settlesAt?: string;
   vendorCashSettled?: boolean;
+  vendorPayoutStatus?: "paid" | "processing" | "queued" | "failed";
+  vendorPayoutReference?: string;
+  vendorPayoutDestination?: string;
   notes: string;
   handoverCode: string;
   status: ConnectedOrderStatus;

@@ -49,6 +49,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BRAND_NAME, PILOT_SITE } from "@/lib/catalog";
+import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
 import {
   getAdminDashboardDataFn,
   getCourierPortalDataFn,
@@ -1004,6 +1005,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
               >
                 Contact Support
               </button>
+              <span aria-hidden="true">·</span>
+              <a
+                href={buildSupportWhatsappUrl("Hi Chopify Support, I need help.")}
+                target="_blank"
+                rel="noreferrer"
+                title={`WhatsApp Support (${SUPPORT_WHATSAPP_DISPLAY})`}
+              >
+                WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+              </a>
               <span aria-hidden="true">·</span>
               <Link to="/privacy">Privacy Policy</Link>
               <span aria-hidden="true">·</span>
