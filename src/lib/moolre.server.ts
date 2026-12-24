@@ -380,9 +380,8 @@ export async function chargeMoolreMobileMoneyStk(input: {
     await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
   }
 
-  const headers = buildMoolreHeaders("public", isOtpContinuation ? `${reference}-otp` : reference);
   const accountNumber = getMoolreAccountNumberOrEmpty();
-  const payload: Record<string, unknown> = {
+  const basePayload: Record<string, unknown> = {
     type: 1,
     channel: input.channel,
     currency: "GHS",
@@ -392,55 +391,70 @@ export async function chargeMoolreMobileMoneyStk(input: {
     reference: (input.narration?.trim() || "Chopify Mobile Money payment").slice(0, 120),
   };
   if (accountNumber) {
-    payload["accountnumber"] = accountNumber;
+    basePayload["accountnumber"] = accountNumber;
   }
   try {
-    payload["callback"] = getMoolreWebhookUrl();
+    basePayload["callback"] = getMoolreWebhookUrl();
   } catch {
     // Allow STK push when PUBLIC_APP_URL is not set in local dev/tests; dashboard webhook still applies
   }
-  if (cleanOtp) {
-    payload["otpcode"] = cleanOtp;
-  }
-  if (input.sessionId?.trim()) {
-    payload["sessionid"] = input.sessionId.trim();
-  }
 
-  const response = await fetch(`${baseUrl}/open/transact/payment`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
+  const sendPaymentRequest = async (opts: {
+    idempotencyKey: string;
+    otpCode?: string;
+    sessionId?: string;
+  }) => {
+    const reqHeaders = buildMoolreHeaders("public", opts.idempotencyKey);
+    const reqPayload: Record<string, unknown> = { ...basePayload };
+    if (opts.otpCode) {
+      reqPayload["otpcode"] = opts.otpCode;
+    }
+    if (opts.sessionId?.trim()) {
+      reqPayload["sessionid"] = opts.sessionId.trim();
+    }
+    const res = await fetch(`${baseUrl}/open/transact/payment`, {
+      method: "POST",
+      headers: reqHeaders,
+      body: JSON.stringify(reqPayload),
+    });
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text) as unknown;
+    } catch {
+      throw new Error("Moolre returned an invalid response while sending your MoMo PIN prompt.");
+    }
+    const rec = isRecord(parsed) ? parsed : null;
+    const recCode = typeof rec?.["code"] === "string" ? rec["code"].trim().toUpperCase() : "";
+    const recMessage = typeof rec?.["message"] === "string" ? rec["message"].trim() : "";
+    const recDataObj = isRecord(rec?.["data"]) ? rec["data"] : null;
+    const recDataStr =
+      typeof rec?.["data"] === "string" && rec["data"].trim() ? rec["data"].trim() : "";
+    return { res, rec, recCode, recMessage, recDataObj, recDataStr };
+  };
+
+  let step = await sendPaymentRequest({
+    idempotencyKey: isOtpContinuation ? `${reference}-otp` : `${reference}-init`,
+    ...(cleanOtp ? { otpCode: cleanOtp } : {}),
+    ...(input.sessionId?.trim() ? { sessionId: input.sessionId.trim() } : {}),
   });
-  const responseText = await response.text();
-  let responseBody: unknown;
-  try {
-    responseBody = JSON.parse(responseText) as unknown;
-  } catch {
-    throw new Error("Moolre returned an invalid response while sending your MoMo PIN prompt.");
-  }
-  const responseRecord = isRecord(responseBody) ? responseBody : null;
-  const code =
-    typeof responseRecord?.["code"] === "string" ? responseRecord["code"].trim().toUpperCase() : "";
-  const messageText =
-    typeof responseRecord?.["message"] === "string" ? responseRecord["message"].trim() : "";
-  const data = isRecord(responseRecord?.["data"]) ? responseRecord["data"] : null;
 
   // Moolre returns code TP14 / 200_OTP_REQ when first-time MoMo numbers need an SMS OTP verification.
   const requiresOtp =
-    code === "TP14" ||
-    code === "200_OTP_REQ" ||
-    (isMoolreSuccessFlag(responseRecord?.["status"]) && /otp/i.test(messageText));
+    step.recCode === "TP14" ||
+    step.recCode === "200_OTP_REQ" ||
+    (isMoolreSuccessFlag(step.rec?.["status"]) && /otp/i.test(step.recMessage));
 
   if (requiresOtp) {
     const providerReference =
-      typeof data?.["transactionid"] === "string"
-        ? data["transactionid"]
-        : typeof data?.["reference"] === "string"
-          ? data["reference"]
-          : reference;
+      typeof step.recDataObj?.["transactionid"] === "string"
+        ? step.recDataObj["transactionid"]
+        : typeof step.recDataObj?.["reference"] === "string"
+          ? step.recDataObj["reference"]
+          : step.recDataStr || reference;
     const sessionId =
-      typeof data?.["sessionid"] === "string" && data["sessionid"].trim()
-        ? data["sessionid"].trim()
+      typeof step.recDataObj?.["sessionid"] === "string" && step.recDataObj["sessionid"].trim()
+        ? step.recDataObj["sessionid"].trim()
         : undefined;
     return {
       reference,
@@ -449,41 +463,73 @@ export async function chargeMoolreMobileMoneyStk(input: {
       requiresOtp: true,
       ...(sessionId ? { sessionId } : {}),
       message:
-        messageText ||
+        step.recMessage ||
         "Moolre sent a verification OTP SMS to your phone. Enter the code below to trigger your MoMo PIN prompt.",
     };
   }
 
-  const accepted = responseRecord !== null && isMoolreSuccessFlag(responseRecord["status"]);
-  if (!response.ok || !accepted) {
-    const message = messageText || `MoMo prompt could not start (status ${response.status}).`;
+  let accepted = step.rec !== null && isMoolreSuccessFlag(step.rec["status"]);
+  if (!step.res.ok || !accepted) {
+    const message = step.recMessage || `MoMo prompt could not start (status ${step.res.status}).`;
     if (
       !isOtpContinuation &&
-      response.status < 500 &&
-      responseRecord &&
-      !isMoolreSuccessFlag(responseRecord["status"])
+      step.res.status < 500 &&
+      step.rec &&
+      !isMoolreSuccessFlag(step.rec["status"])
     ) {
       await markPaymentInitializationFailed(reference);
     }
     throw new Error(message);
   }
 
-  const rawTxId = data?.["transactionid"];
+  // CRITICAL MOOLRE 3-STEP FLOW:
+  // Submitting `otpcode` ONLY verifies the payer's phone number and returns TP17
+  // ("Phone no. Verification Successful."). It does NOT dispatch the USSD PIN prompt yet.
+  // We must immediately re-send the payment request WITHOUT `otpcode` to trigger TR099 (USSD prompt).
+  const isPhoneVerificationOnly =
+    step.recCode === "TP17" ||
+    /phone\s*no\.?\s*verification\s*successful/i.test(step.recMessage) ||
+    (isOtpContinuation &&
+      step.recCode !== "TR099" &&
+      step.recCode !== "P01" &&
+      step.recCode !== "SS01" &&
+      Number(step.recDataObj?.["txstatus"]) !== 1 &&
+      /verif/i.test(step.recMessage));
+
+  if (isPhoneVerificationOnly) {
+    const verifiedSessionId =
+      (typeof step.recDataObj?.["sessionid"] === "string" && step.recDataObj["sessionid"].trim()) ||
+      input.sessionId?.trim() ||
+      undefined;
+    step = await sendPaymentRequest({
+      idempotencyKey: reference,
+      ...(verifiedSessionId ? { sessionId: verifiedSessionId } : {}),
+    });
+    accepted = step.rec !== null && isMoolreSuccessFlag(step.rec["status"]);
+    if (!step.res.ok || !accepted) {
+      const message =
+        step.recMessage ||
+        `Phone verified, but MoMo USSD prompt could not be triggered (status ${step.res.status}).`;
+      throw new Error(message);
+    }
+  }
+
+  const rawTxId = step.recDataObj?.["transactionid"];
   const providerReference =
     typeof rawTxId === "string" && rawTxId.trim()
       ? rawTxId.trim()
       : typeof rawTxId === "number" && Number.isFinite(rawTxId)
         ? String(rawTxId)
-        : typeof data?.["reference"] === "string" && data["reference"].trim()
-          ? data["reference"].trim()
-          : reference;
-  const txStatus = Number(data?.["txstatus"]);
+        : typeof step.recDataObj?.["reference"] === "string" && step.recDataObj["reference"].trim()
+          ? step.recDataObj["reference"].trim()
+          : step.recDataStr || reference;
+  const txStatus = Number(step.recDataObj?.["txstatus"]);
   const chargeStatus: "processing" | "success" =
-    txStatus === 1 || code === "P01" || code === "SS01" ? "success" : "processing";
+    txStatus === 1 || step.recCode === "P01" || step.recCode === "SS01" ? "success" : "processing";
   const providerMessage =
-    (typeof data?.["message"] === "string" && data["message"].trim()) ||
-    messageText ||
-    "MoMo PIN prompt sent to your phone. Approve it and tap Check payment.";
+    (typeof step.recDataObj?.["message"] === "string" && step.recDataObj["message"].trim()) ||
+    step.recMessage ||
+    `MoMo USSD PIN prompt sent to ${payer}. Approve it on your phone — confirmation updates automatically.`;
 
   return {
     reference,
@@ -522,36 +568,69 @@ export async function verifyMoolreTransaction(reference: string): Promise<{
   if (apiUser) headers["X-API-USER"] = apiUser;
 
   const accountNumber = getMoolreAccountNumberOrEmpty();
-  const body: Record<string, unknown> = {
-    type: 1,
-    idtype: 1,
-    id: cleanRef,
-  };
-  if (accountNumber) body["accountnumber"] = accountNumber;
+  const queryStatus = async (idtype: 1 | 2) => {
+    const body: Record<string, unknown> = {
+      type: 1,
+      idtype,
+      id: cleanRef,
+    };
+    if (accountNumber) body["accountnumber"] = accountNumber;
 
-  const response = await fetch(`${baseUrl}/open/transact/status`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
-  const responseText = await response.text();
-  let responseBody: unknown = null;
-  try {
-    responseBody = responseText ? (JSON.parse(responseText) as unknown) : null;
-  } catch {
-    throw new Error("Could not parse Moolre verification response.");
+    const response = await fetch(`${baseUrl}/open/transact/status`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    const responseText = await response.text();
+    let responseBody: unknown = null;
+    try {
+      responseBody = responseText ? (JSON.parse(responseText) as unknown) : null;
+    } catch {
+      throw new Error("Could not parse Moolre verification response.");
+    }
+    const record = isRecord(responseBody) ? responseBody : null;
+    return { response, record };
+  };
+
+  let { response, record } = await queryStatus(1);
+  // If externalref lookup returns not found and ID looks like a numeric Moolre transaction ID, retry with idtype=2.
+  const firstCode = typeof record?.["code"] === "string" ? record["code"].trim().toUpperCase() : "";
+  const firstData = isRecord(record?.["data"]) ? record["data"] : null;
+  const firstNotFound =
+    Number(firstData?.["txstatus"]) === 3 ||
+    firstCode === "SS02" ||
+    (!isMoolreSuccessFlag(record?.["status"]) &&
+      typeof record?.["message"] === "string" &&
+      /not\s*found/i.test(record["message"]));
+
+  if (firstNotFound && /^\d{5,20}$/.test(cleanRef)) {
+    ({ response, record } = await queryStatus(2));
   }
-  const record = isRecord(responseBody) ? responseBody : null;
+
   const accepted = record !== null && isMoolreSuccessFlag(record["status"]);
+  const recordCode =
+    typeof record?.["code"] === "string" ? record["code"].trim().toUpperCase() : "";
+  const recordMessage = typeof record?.["message"] === "string" ? record["message"].trim() : "";
+
   if (!response.ok || !accepted) {
+    if (
+      response.status === 404 ||
+      recordCode === "SS02" ||
+      /not\s*found|no\s+transaction/i.test(recordMessage)
+    ) {
+      return {
+        status: "not_found",
+        amountPesewas: 0,
+        currency: "GHS",
+        providerReference: cleanRef,
+        rawData: isRecord(record?.["data"]) ? record["data"] : null,
+      };
+    }
     const message =
-      record && typeof record["message"] === "string"
-        ? record["message"]
-        : `Could not verify payment status with Moolre (${response.status}).`;
+      recordMessage || `Could not verify payment status with Moolre (${response.status}).`;
     throw new Error(message);
   }
-  const data = isRecord(record["data"]) ? record["data"] : null;
-  const recordCode = typeof record["code"] === "string" ? record["code"].trim().toUpperCase() : "";
+  const data = isRecord(record?.["data"]) ? record["data"] : null;
   const txStatusRaw = data?.["txstatus"];
   const txStatusNum = Number(txStatusRaw);
   let status: "success" | "failed" | "pending" | "not_found" = "pending";
@@ -576,9 +655,15 @@ export async function verifyMoolreTransaction(reference: string): Promise<{
     typeof data?.["currency"] === "string" && data["currency"].trim()
       ? data["currency"].trim().toUpperCase()
       : "GHS";
-  const rawAmount = Number(data?.["amount"] ?? data?.["value"]);
-  const amountPesewas =
-    Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount * 100) : 0;
+  const parsedAmount = Number(data?.["amount"]);
+  const parsedValue = Number(data?.["value"]);
+  const effectiveAmount =
+    Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? parsedAmount
+      : Number.isFinite(parsedValue) && parsedValue > 0
+        ? parsedValue
+        : 0;
+  const amountPesewas = effectiveAmount > 0 ? Math.round(effectiveAmount * 100) : 0;
   const rawTxId = data?.["transactionid"];
   const providerReference =
     typeof rawTxId === "string" && rawTxId.trim()

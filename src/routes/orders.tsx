@@ -353,11 +353,12 @@ function Orders() {
     .filter(
       (o) =>
         o.paymentMode === "momo" &&
+        o.paymentProvider === "korapay" &&
         !o.momoConfirmed &&
-        Boolean(o.korapayReference) &&
+        (Boolean(o.korapayReference) || Boolean(o.korapayReferences?.length)) &&
         !["cancelled", "delivered"].includes(o.status),
     )
-    .map((o) => `${o.id}:${o.korapayReference ?? ""}`)
+    .map((o) => `${o.id}:${o.korapayReference ?? o.korapayReferences?.[0] ?? ""}`)
     .sort()
     .join("|");
 
@@ -369,8 +370,9 @@ function Orders() {
       const candidates = (connectedOrders ?? []).filter(
         (o) =>
           o.paymentMode === "momo" &&
+          o.paymentProvider === "korapay" &&
           !o.momoConfirmed &&
-          Boolean(o.korapayReference) &&
+          (Boolean(o.korapayReference) || Boolean(o.korapayReferences?.length)) &&
           !["cancelled", "delivered"].includes(o.status),
       );
       if (candidates.length === 0) return;
@@ -385,7 +387,8 @@ function Orders() {
 
       for (const candidate of orderedCandidates.slice(0, 3)) {
         if (cancelled) return;
-        const refKey = `${candidate.id}:${candidate.korapayReference ?? ""}`;
+        const primaryRef = candidate.korapayReference ?? candidate.korapayReferences?.[0] ?? "";
+        const refKey = `${candidate.id}:${primaryRef}`;
         const lastAt = lastMoolreVerifyAtRef.current[refKey] ?? 0;
         if (!force && Date.now() - lastAt < 12_000) continue;
         lastMoolreVerifyAtRef.current[refKey] = Date.now();
@@ -397,7 +400,7 @@ function Orders() {
           const res = await checkKorapayOrderPaymentStatusFn({
             data: {
               orderId: candidate.id,
-              ...(candidate.korapayReference ? { reference: candidate.korapayReference } : {}),
+              ...(primaryRef ? { reference: primaryRef } : {}),
             },
           });
           if (cancelled) return;
@@ -1234,6 +1237,151 @@ function Orders() {
                             focusedConnected.customerMarkedPaidAt ||
                             focusedConnected.momoPaymentReference,
                           );
+                          if (isInstantOrder) {
+                            return (
+                              <div className="cg-kv-card space-y-2.5">
+                                <strong className="flex items-center gap-1.5 text-xs">
+                                  <Smartphone size={14} />
+                                  {alreadyMarked
+                                    ? `Marked paid — waiting for ${focusedConnected.vendorName} to confirm`
+                                    : `Instant MoMo · Send directly to ${focusedConnected.vendorName}`}
+                                </strong>
+                                <p className="small m-0">
+                                  Send{" "}
+                                  <strong className="tabular-nums">{money(payablePesewas)}</strong>{" "}
+                                  straight to <strong>{vendorMomo || "vendor MoMo"}</strong>
+                                  {vendorInfo?.momoAccountName
+                                    ? ` (${vendorInfo.momoAccountName})`
+                                    : ""}{" "}
+                                  with reference <strong>{focusedConnected.orderNumber}</strong>
+                                  {alreadyMarked
+                                    ? ". The vendor can see your order and will confirm payment received once it arrives on their phone."
+                                    : ", then tap Mark as paid below so the vendor confirms receipt."}
+                                </p>
+                                {vendorMomo && (
+                                  <button
+                                    type="button"
+                                    className="outline-button w-full"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(vendorMomo);
+                                        toast.success("Vendor MoMo number copied.");
+                                      } catch {
+                                        toast.info(`MoMo: ${vendorMomo}`);
+                                      }
+                                    }}
+                                  >
+                                    <Copy size={13} /> Copy {vendorMomo}
+                                  </button>
+                                )}
+                                <input
+                                  aria-label="Optional MoMo transaction reference"
+                                  placeholder="Optional MoMo transaction ID / reference"
+                                  maxLength={80}
+                                  value={
+                                    momoReferenceDrafts[focusedConnected.id] ??
+                                    focusedConnected.momoPaymentReference ??
+                                    ""
+                                  }
+                                  onChange={(event) =>
+                                    setMomoReferenceDrafts((drafts) => ({
+                                      ...drafts,
+                                      [focusedConnected.id]: event.target.value,
+                                    }))
+                                  }
+                                />
+                                <label className="block pt-1 text-xs font-semibold text-foreground">
+                                  Upload MoMo screenshot (optional)
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp"
+                                    disabled={uploadingReceiptId === focusedConnected.id}
+                                    className="mt-1 block w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground"
+                                    onChange={async (event) => {
+                                      const file = event.target.files?.[0];
+                                      if (!file) return;
+                                      setUploadingReceiptId(focusedConnected.id);
+                                      try {
+                                        const prepared = await prepareLowDataWebpUpload(file, {
+                                          maxDimension: 900,
+                                          quality: 0.72,
+                                        });
+                                        const refValue = (
+                                          momoReferenceDrafts[focusedConnected.id] ??
+                                          focusedConnected.momoPaymentReference ??
+                                          ""
+                                        ).trim();
+                                        await uploadOrderPaymentScreenshotFn({
+                                          data: {
+                                            orderId: focusedConnected.id,
+                                            screenshotUrl: prepared.base64Data,
+                                            ...(refValue ? { reference: refValue } : {}),
+                                          },
+                                        });
+                                        await queryClient.invalidateQueries({
+                                          queryKey: ["connected-orders"],
+                                        });
+                                        toast.success(
+                                          "Payment screenshot uploaded! Kitchen can now verify it.",
+                                        );
+                                      } catch (err) {
+                                        toast.error(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "Could not upload screenshot.",
+                                        );
+                                      } finally {
+                                        setUploadingReceiptId(null);
+                                        event.target.value = "";
+                                      }
+                                    }}
+                                  />
+                                </label>
+                                {focusedConnected.paymentScreenshotUrl && (
+                                  <div className="flex items-center gap-2 rounded-lg border border-border bg-background p-2 text-xs text-muted-foreground">
+                                    <img
+                                      src={focusedConnected.paymentScreenshotUrl}
+                                      alt="Uploaded payment receipt"
+                                      className="h-12 w-12 rounded object-cover"
+                                    />
+                                    <span>Receipt screenshot attached for vendor review.</span>
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  className={
+                                    alreadyMarked
+                                      ? "outline-button w-full"
+                                      : "primary-button min-h-[44px] w-full"
+                                  }
+                                  disabled={momoReferenceMutation.isPending}
+                                  onClick={() => {
+                                    const trimmedRef = (
+                                      momoReferenceDrafts[focusedConnected.id] ??
+                                      focusedConnected.momoPaymentReference ??
+                                      ""
+                                    ).trim();
+                                    momoReferenceMutation.mutate(
+                                      trimmedRef
+                                        ? {
+                                            orderId: focusedConnected.id,
+                                            reference: trimmedRef,
+                                          }
+                                        : { orderId: focusedConnected.id },
+                                    );
+                                  }}
+                                >
+                                  <CheckCircle2 size={14} />
+                                  {momoReferenceMutation.isPending
+                                    ? "Saving…"
+                                    : alreadyMarked
+                                      ? "Update payment reference"
+                                      : "I have sent the MoMo — Mark as paid"}
+                                </button>
+                              </div>
+                            );
+                          }
+
                           return (
                             <div className="cg-kv-card space-y-2">
                               {verifyingMoolreOrderId === focusedConnected.id && (
@@ -1246,31 +1394,30 @@ function Orders() {
                               )}
                               <strong className="flex items-center gap-1.5 text-xs">
                                 <Smartphone size={14} />
-                                {isInstantOrder
-                                  ? alreadyMarked
-                                    ? "Pay to vendor via MoMo (or awaiting manual check)"
-                                    : `Pay ${focusedConnected.vendorName} via MoMo PIN prompt`
-                                  : `Pay ${focusedConnected.vendorName} via Moolre MoMo`}
+                                {`Pay ${focusedConnected.vendorName} via Moolre MoMo`}
                               </strong>
                               <p className="small">
                                 Enter your MoMo number below and tap <strong>Pay to vendor</strong>.
-                                Moolre pops up a USSD prompt for{" "}
-                                <span className="tabular-nums">{money(payablePesewas)}</span> and
-                                confirms straight to the kitchen. Delivery stays cash to your
-                                courier.
+                                Moolre sends a USSD PIN prompt for{" "}
+                                <span className="tabular-nums">{money(payablePesewas)}</span> (or
+                                pay via Moolre checkout page). Once verified, your order goes
+                                straight to the kitchen. Delivery stays cash to your courier.
                               </p>
                               <DirectMomoStkBox
                                 purpose="customer_order"
                                 targetId={focusedConnected.id}
                                 orderIdForStatusCheck={focusedConnected.id}
-                                existingReference={focusedConnected.korapayReference}
+                                existingReference={
+                                  focusedConnected.korapayReference ||
+                                  focusedConnected.korapayReferences?.[0]
+                                }
                                 amountPesewas={payablePesewas}
                                 vendorName={focusedConnected.vendorName}
                                 vendorMomoNumber={vendorMomo}
                                 vendorMomoName={
                                   vendorInfo?.momoAccountName || focusedConnected.vendorName
                                 }
-                                isInstantVendorPayout={isInstantOrder}
+                                isInstantVendorPayout={false}
                                 defaultName={account?.fullName ?? ""}
                                 defaultPhone={
                                   focusedConnected.deliveryContactPhone || account?.phone || ""
@@ -1314,146 +1461,6 @@ function Orders() {
                                   ]);
                                 }}
                               />
-
-                              {isInstantOrder && (
-                                <details className="mt-2 rounded-lg border border-border bg-muted/30 p-2.5 text-left">
-                                  <summary className="cursor-pointer text-xs font-semibold text-foreground">
-                                    Having USSD trouble? Send manually via *170# to{" "}
-                                    {vendorMomo || "vendor"} instead
-                                  </summary>
-                                  <div className="mt-2.5 space-y-2">
-                                    <p className="small">
-                                      Send{" "}
-                                      <strong className="tabular-nums">
-                                        {money(payablePesewas)}
-                                      </strong>{" "}
-                                      to <strong>{vendorMomo || "vendor MoMo"}</strong>
-                                      {vendorInfo?.momoAccountName
-                                        ? ` (${vendorInfo.momoAccountName})`
-                                        : ""}
-                                      {alreadyMarked
-                                        ? ". The kitchen will confirm receipt and start preparing."
-                                        : ", then tap mark as paid below."}
-                                    </p>
-                                    {vendorMomo && (
-                                      <button
-                                        type="button"
-                                        className="outline-button w-full"
-                                        onClick={async () => {
-                                          try {
-                                            await navigator.clipboard.writeText(vendorMomo);
-                                            toast.success("Vendor MoMo number copied.");
-                                          } catch {
-                                            toast.info(`MoMo: ${vendorMomo}`);
-                                          }
-                                        }}
-                                      >
-                                        <Copy size={13} /> Copy {vendorMomo}
-                                      </button>
-                                    )}
-                                    <input
-                                      aria-label="Optional MoMo transaction reference"
-                                      placeholder="Optional MoMo transaction ID / reference"
-                                      maxLength={80}
-                                      value={
-                                        momoReferenceDrafts[focusedConnected.id] ??
-                                        focusedConnected.momoPaymentReference ??
-                                        ""
-                                      }
-                                      onChange={(event) =>
-                                        setMomoReferenceDrafts((drafts) => ({
-                                          ...drafts,
-                                          [focusedConnected.id]: event.target.value,
-                                        }))
-                                      }
-                                    />
-                                    <label className="block pt-1 text-xs font-semibold text-foreground">
-                                      Upload MoMo screenshot (optional)
-                                      <input
-                                        type="file"
-                                        accept="image/png,image/jpeg,image/webp"
-                                        disabled={uploadingReceiptId === focusedConnected.id}
-                                        className="mt-1 block w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground"
-                                        onChange={async (event) => {
-                                          const file = event.target.files?.[0];
-                                          if (!file) return;
-                                          setUploadingReceiptId(focusedConnected.id);
-                                          try {
-                                            const prepared = await prepareLowDataWebpUpload(file, {
-                                              maxDimension: 900,
-                                              quality: 0.72,
-                                            });
-                                            const refValue = (
-                                              momoReferenceDrafts[focusedConnected.id] ??
-                                              focusedConnected.momoPaymentReference ??
-                                              ""
-                                            ).trim();
-                                            await uploadOrderPaymentScreenshotFn({
-                                              data: {
-                                                orderId: focusedConnected.id,
-                                                screenshotUrl: prepared.base64Data,
-                                                ...(refValue ? { reference: refValue } : {}),
-                                              },
-                                            });
-                                            await queryClient.invalidateQueries({
-                                              queryKey: ["connected-orders"],
-                                            });
-                                            toast.success(
-                                              "Payment screenshot uploaded! Kitchen can now verify it.",
-                                            );
-                                          } catch (err) {
-                                            toast.error(
-                                              err instanceof Error
-                                                ? err.message
-                                                : "Could not upload screenshot.",
-                                            );
-                                          } finally {
-                                            setUploadingReceiptId(null);
-                                            event.target.value = "";
-                                          }
-                                        }}
-                                      />
-                                    </label>
-                                    {focusedConnected.paymentScreenshotUrl && (
-                                      <div className="flex items-center gap-2 rounded-lg border border-border bg-background p-2 text-xs text-muted-foreground">
-                                        <img
-                                          src={focusedConnected.paymentScreenshotUrl}
-                                          alt="Uploaded payment receipt"
-                                          className="h-12 w-12 rounded object-cover"
-                                        />
-                                        <span>Receipt screenshot attached for vendor review.</span>
-                                      </div>
-                                    )}
-                                    <button
-                                      type="button"
-                                      className="outline-button w-full"
-                                      disabled={momoReferenceMutation.isPending}
-                                      onClick={() => {
-                                        const trimmedRef = (
-                                          momoReferenceDrafts[focusedConnected.id] ??
-                                          focusedConnected.momoPaymentReference ??
-                                          ""
-                                        ).trim();
-                                        momoReferenceMutation.mutate(
-                                          trimmedRef
-                                            ? {
-                                                orderId: focusedConnected.id,
-                                                reference: trimmedRef,
-                                              }
-                                            : { orderId: focusedConnected.id },
-                                        );
-                                      }}
-                                    >
-                                      <CheckCircle2 size={14} />
-                                      {momoReferenceMutation.isPending
-                                        ? "Saving…"
-                                        : alreadyMarked
-                                          ? "Update payment reference"
-                                          : "I sent manually via *170# — mark as paid"}
-                                    </button>
-                                  </div>
-                                </details>
-                              )}
                             </div>
                           );
                         })()}

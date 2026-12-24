@@ -2742,6 +2742,48 @@ export async function rateOrderVendor(
   };
 }
 
+function appendOrderKorapayReference(order: ConnectedOrder, ref: string): void {
+  const clean = ref.trim();
+  if (!clean) return;
+  order.korapayReference = clean;
+  const existing = Array.isArray(order.korapayReferences) ? order.korapayReferences : [];
+  const next = [clean, ...existing.filter((r) => r && r !== clean)].slice(0, 5);
+  order.korapayReferences = next;
+}
+
+function getOrderCandidateKorapayReferences(order: ConnectedOrder, extraRef?: string): string[] {
+  const refs: string[] = [];
+  const push = (val?: string | null) => {
+    const clean = (val ?? "").trim();
+    if (clean && !refs.includes(clean)) refs.push(clean);
+  };
+  push(extraRef);
+  push(order.korapayReference);
+  if (Array.isArray(order.korapayReferences)) {
+    for (const r of order.korapayReferences) push(r);
+  }
+  return refs;
+}
+
+function isUnpaidMoolreOrderHiddenFromVendor(order: ConnectedOrder): boolean {
+  return (
+    order.paymentMode === "momo" &&
+    order.paymentProvider === "korapay" &&
+    !order.momoConfirmed &&
+    !(order.isCustomOrder && order.customQuoteStatus === "pending_vendor")
+  );
+}
+
+function matchesMoolreAmountWithFeeTolerance(
+  paidPesewas: number,
+  expectedPesewas: number,
+): boolean {
+  if (paidPesewas <= 0 || expectedPesewas <= 0) return false;
+  // Moolre may deduct or add a 1–5% mobile money processing fee between `value` and `amount`.
+  const minAcceptable = Math.max(1, Math.floor(expectedPesewas * 0.94));
+  return paidPesewas >= minAcceptable;
+}
+
 export async function beginCustomerOrderKorapay(
   token: string | null | undefined,
   input: { orderId: string; customerEmail?: string },
@@ -2803,7 +2845,7 @@ export async function beginCustomerOrderKorapay(
   if (order.paymentProvider !== "manual_momo") {
     order.paymentProvider = "korapay";
   }
-  order.korapayReference = checkout.reference;
+  appendOrderKorapayReference(order, checkout.reference);
   order.updatedAt = new Date().toISOString();
   await updateLiveOrder(order, previousUpdatedAt);
   writeOpsDb(db);
@@ -2851,7 +2893,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
     order.vendorCashSettled = true;
     order.paymentProvider = "korapay";
     order.korapayPaidAt = paidAtIso;
-    if (reference) order.korapayReference = reference;
+    if (reference) appendOrderKorapayReference(order, reference);
     if (order.status === "awaiting_payment") {
       order.status = "placed";
     }
@@ -3206,7 +3248,11 @@ export async function reconcileVerifiedMoolreOrderFallback(input: {
   await loadLiveOrders(db);
   const targetOrder =
     (input.orderIdHint ? db.orders.find((o) => o.id === input.orderIdHint) : undefined) ??
-    db.orders.find((o) => o.korapayReference === cleanRef);
+    db.orders.find(
+      (o) =>
+        o.korapayReference === cleanRef ||
+        (Array.isArray(o.korapayReferences) && o.korapayReferences.includes(cleanRef)),
+    );
   if (!targetOrder) {
     return { settled: false };
   }
@@ -3214,7 +3260,7 @@ export async function reconcileVerifiedMoolreOrderFallback(input: {
   const expectedPayablePesewas = charge.payable
     ? charge.chargePesewas
     : customerFoodPayablePesewas(targetOrder);
-  if (expectedPayablePesewas <= 0 || input.amountPesewas < expectedPayablePesewas) {
+  if (!matchesMoolreAmountWithFeeTolerance(input.amountPesewas, expectedPayablePesewas)) {
     return { settled: false };
   }
   const res = await notifyVendorAfterKorapayOrderPaid(targetOrder.id, cleanRef);
@@ -4771,13 +4817,64 @@ export async function getVendorPortalData(
     loadVendorAndDishRatings(db),
     claims?.role === "vendor" ? loadVendorWalletAndPayouts(db, claims.sub) : Promise.resolve(),
   ]);
+  // Quietly verify up to 3 recent unpaid Moolre orders for this vendor so any customer payment
+  // already confirmed by Moolre immediately flips to paid & appears on the kitchen board.
+  if (claims?.role === "vendor" && isMoolreConfigured()) {
+    const sixHoursAgoMs = Date.now() - 6 * 60 * 60 * 1000;
+    const pendingMoolre = db.orders
+      .filter(
+        (o) =>
+          o.vendorId === claims.sub &&
+          isUnpaidMoolreOrderHiddenFromVendor(o) &&
+          !["cancelled", "delivered"].includes(o.status) &&
+          getOrderCandidateKorapayReferences(o).length > 0 &&
+          new Date(o.updatedAt || o.createdAt).getTime() >= sixHoursAgoMs,
+      )
+      .slice(0, 3);
+    let reconciledAny = false;
+    for (const candidate of pendingMoolre) {
+      const refs = getOrderCandidateKorapayReferences(candidate);
+      const charge = resolveKorapayOrderCharge(candidate);
+      const expectedPayable = charge.payable
+        ? charge.chargePesewas
+        : customerFoodPayablePesewas(candidate);
+      for (const ref of refs) {
+        try {
+          const verified = await verifyMoolreTransaction(ref);
+          if (
+            verified.status === "success" &&
+            verified.currency === "GHS" &&
+            matchesMoolreAmountWithFeeTolerance(verified.amountPesewas, expectedPayable)
+          ) {
+            await notifyVendorAfterKorapayOrderPaid(candidate.id, ref);
+            reconciledAny = true;
+            break;
+          }
+        } catch {
+          // Non-fatal background check; order remains hidden until Moolre confirms.
+        }
+      }
+    }
+    if (reconciledAny) {
+      const freshDb = readOpsDb();
+      await loadLiveOrders(freshDb);
+      db.orders = freshDb.orders;
+    }
+  }
+
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
   const mergedVendors = getMergedVendors(db, accounts);
   const myVendor =
     claims?.role === "vendor" ? mergedVendors.find((v) => v.id === claims.sub) : undefined;
   const orders = isVendorOrAdmin
     ? attachCourierPhotos(
-        db.orders.filter((o) => claims?.role === "admin" || o.vendorId === claims.sub),
+        db.orders.filter((o) => {
+          if (claims?.role === "admin") return true;
+          if (o.vendorId !== claims?.sub) return false;
+          // Never show unpaid Moolre orders on the vendor dashboard until payment is verified.
+          if (isUnpaidMoolreOrderHiddenFromVendor(o)) return false;
+          return true;
+        }),
         accounts,
         db.courierRatings,
         db.vendorRatings,
@@ -10019,7 +10116,7 @@ export async function initiateDirectMomoStkCharge(
     if (targetOrder.paymentProvider !== "manual_momo") {
       targetOrder.paymentProvider = "korapay";
     }
-    targetOrder.korapayReference = stk.reference;
+    appendOrderKorapayReference(targetOrder, stk.reference);
     targetOrder.updatedAt = nowIso;
     await updateLiveOrder(targetOrder, previousUpdatedAt);
   } else if (tipOrder) {
@@ -10107,7 +10204,11 @@ export async function checkKorapayOrderPaymentStatus(
   let reference = (input.reference ?? "").trim();
   let targetOrder = input.orderId ? db.orders.find((o) => o.id === input.orderId) : undefined;
   if (!targetOrder && reference) {
-    targetOrder = db.orders.find((o) => o.korapayReference === reference);
+    targetOrder = db.orders.find(
+      (o) =>
+        o.korapayReference === reference ||
+        (Array.isArray(o.korapayReferences) && o.korapayReferences.includes(reference)),
+    );
   }
   if (input.orderId && !targetOrder) {
     throw new Error("Order not found.");
@@ -10122,26 +10223,33 @@ export async function checkKorapayOrderPaymentStatus(
       throw new Error("You can only check payment for your own order.");
     }
     if (!reference) {
-      reference = targetOrder.korapayReference ?? "";
+      reference = targetOrder.korapayReference ?? targetOrder.korapayReferences?.[0] ?? "";
     }
   }
-  if (!reference) {
+  const candidateReferences = targetOrder
+    ? getOrderCandidateKorapayReferences(targetOrder, reference)
+    : reference
+      ? [reference]
+      : [];
+  if (candidateReferences.length === 0) {
     throw new Error("No Moolre transaction reference found yet. Send a MoMo prompt first.");
   }
+  const primaryReference = candidateReferences[0]!;
 
   // If the order is already confirmed, self-heal any missing instant vendor payout and return immediately.
   if (targetOrder?.momoConfirmed) {
     let payoutStatus = targetOrder.vendorPayoutStatus;
     let payoutDest = targetOrder.vendorPayoutDestination;
     if (isMoolreAutoPayoutsEnabled() && payoutStatus !== "paid" && payoutStatus !== "processing") {
-      const healed = await notifyVendorAfterKorapayOrderPaid(targetOrder.id, reference).catch(
-        () => undefined,
-      );
+      const healed = await notifyVendorAfterKorapayOrderPaid(
+        targetOrder.id,
+        primaryReference,
+      ).catch(() => undefined);
       if (healed?.vendorPayoutStatus) payoutStatus = healed.vendorPayoutStatus;
       if (healed?.vendorPayoutDestination) payoutDest = healed.vendorPayoutDestination;
     }
     return {
-      reference,
+      reference: primaryReference,
       status: "success",
       settled: true,
       message:
@@ -10151,92 +10259,133 @@ export async function checkKorapayOrderPaymentStatus(
     };
   }
 
-  const verified = await verifyMoolreTransaction(reference);
-  if (verified.status === "success" && verified.currency === "GHS" && verified.amountPesewas > 0) {
-    let rec: Record<string, unknown> | null = null;
+  let sawFailed = false;
+  let sawPending = false;
+  let lastCheckedRef = primaryReference;
+  let lastStatus = "pending";
+
+  for (const candidateRef of candidateReferences) {
+    lastCheckedRef = candidateRef;
+    let verified: Awaited<ReturnType<typeof verifyMoolreTransaction>>;
     try {
-      const result = await applyMoolrePaymentEvent({
-        kind: "payment",
-        status: "success",
-        reference,
-        providerReference: verified.providerReference,
-        amountPesewas: verified.amountPesewas,
-        feePesewas: 0,
-        currency: verified.currency,
-        eventName: "payment.succeeded",
-        message: "Verified via Moolre status check",
-      });
-      rec =
-        result && typeof result === "object" && !Array.isArray(result)
-          ? (result as Record<string, unknown>)
-          : null;
-    } catch (rpcError) {
-      console.error("[Moolre] Status check RPC fallback triggered:", rpcError);
+      verified = await verifyMoolreTransaction(candidateRef);
+    } catch (verifyErr) {
+      if (candidateReferences.length > 1) {
+        continue;
+      }
+      throw verifyErr;
+    }
+    lastStatus = verified.status;
+    if (verified.status === "failed") {
+      sawFailed = true;
+      continue;
+    }
+    if (verified.status !== "success") {
+      if (verified.status === "pending") sawPending = true;
+      continue;
     }
 
-    if (rec && rec["ok"] === true && rec["status"] === "succeeded") {
-      const purpose = typeof rec["purpose"] === "string" ? rec["purpose"] : "";
-      const targetId =
-        typeof rec["orderId"] === "string" && rec["orderId"]
-          ? rec["orderId"]
-          : (targetOrder?.id ?? "");
-      if (purpose === "customer_order" && targetId) {
-        const notified = await notifyVendorAfterKorapayOrderPaid(targetId, reference).catch(
-          () => undefined,
-        );
+    if (verified.currency === "GHS" && verified.amountPesewas > 0) {
+      const expectedPayablePesewas = targetOrder
+        ? (() => {
+            const charge = resolveKorapayOrderCharge(targetOrder);
+            return charge.payable ? charge.chargePesewas : customerFoodPayablePesewas(targetOrder);
+          })()
+        : 0;
+      const rpcAmountPesewas =
+        expectedPayablePesewas > 0 &&
+        matchesMoolreAmountWithFeeTolerance(verified.amountPesewas, expectedPayablePesewas)
+          ? expectedPayablePesewas
+          : verified.amountPesewas;
+
+      let rec: Record<string, unknown> | null = null;
+      try {
+        const result = await applyMoolrePaymentEvent({
+          kind: "payment",
+          status: "success",
+          reference: candidateRef,
+          providerReference: verified.providerReference,
+          amountPesewas: rpcAmountPesewas,
+          feePesewas: 0,
+          currency: verified.currency,
+          eventName: "payment.succeeded",
+          message: "Verified via Moolre status check",
+        });
+        rec =
+          result && typeof result === "object" && !Array.isArray(result)
+            ? (result as Record<string, unknown>)
+            : null;
+      } catch (rpcError) {
+        console.error("[Moolre] Status check RPC fallback triggered:", rpcError);
+      }
+
+      if (rec && rec["ok"] === true && rec["status"] === "succeeded") {
+        const purpose = typeof rec["purpose"] === "string" ? rec["purpose"] : "";
+        const targetId =
+          typeof rec["orderId"] === "string" && rec["orderId"]
+            ? rec["orderId"]
+            : (targetOrder?.id ?? "");
+        if (purpose === "customer_order" && targetId) {
+          const notified = await notifyVendorAfterKorapayOrderPaid(targetId, candidateRef).catch(
+            () => undefined,
+          );
+          return {
+            reference: candidateRef,
+            status: "success",
+            settled: true,
+            message:
+              notified?.vendorPayoutStatus === "paid" ||
+              notified?.vendorPayoutStatus === "processing"
+                ? `Payment verified via Moolre and sent straight to the vendor's MoMo${notified.vendorPayoutDestination ? ` (${notified.vendorPayoutDestination})` : ""}!`
+                : "Payment verified and confirmed!",
+          };
+        }
+        if (rec["duplicate"] !== true) {
+          if (purpose === "courier_tip") {
+            await settleCourierTipAfterKorapayPaid({
+              orderId: targetId,
+              reference: candidateRef,
+            }).catch(() => undefined);
+          } else if (purpose === "blue_gate_fee") {
+            await settleBlueGateFeeAfterKorapayPaid({
+              pickupId: targetId,
+              reference: candidateRef,
+            }).catch(() => undefined);
+          }
+        }
         return {
-          reference,
+          reference: candidateRef,
+          status: "success",
+          settled: true,
+          message: "Payment verified and confirmed!",
+        };
+      }
+
+      // Fallback when Moolre's server-side status API explicitly confirmed txstatus=1 (success)
+      // but the legacy payment-intent RPC did not settle (e.g., fee delta, discounted food total, or missing intent row).
+      const fallback = await reconcileVerifiedMoolreOrderFallback({
+        reference: candidateRef,
+        amountPesewas: verified.amountPesewas,
+        currency: verified.currency,
+        ...(targetOrder?.id ? { orderIdHint: targetOrder.id } : {}),
+      });
+      if (fallback.settled) {
+        return {
+          reference: candidateRef,
           status: "success",
           settled: true,
           message:
-            notified?.vendorPayoutStatus === "paid" || notified?.vendorPayoutStatus === "processing"
-              ? `Payment verified via Moolre and sent straight to the vendor's MoMo${notified.vendorPayoutDestination ? ` (${notified.vendorPayoutDestination})` : ""}!`
+            fallback.vendorPayoutStatus === "paid" || fallback.vendorPayoutStatus === "processing"
+              ? `Payment verified via Moolre and sent straight to the vendor's MoMo${fallback.vendorPayoutDestination ? ` (${fallback.vendorPayoutDestination})` : ""}!`
               : "Payment verified and confirmed!",
         };
       }
-      if (rec["duplicate"] !== true) {
-        if (purpose === "courier_tip") {
-          await settleCourierTipAfterKorapayPaid({ orderId: targetId, reference }).catch(
-            () => undefined,
-          );
-        } else if (purpose === "blue_gate_fee") {
-          await settleBlueGateFeeAfterKorapayPaid({ pickupId: targetId, reference }).catch(
-            () => undefined,
-          );
-        }
-      }
-      return {
-        reference,
-        status: "success",
-        settled: true,
-        message: "Payment verified and confirmed!",
-      };
-    }
-
-    // Fallback when Moolre's server-side status API explicitly confirmed txstatus=1 (success)
-    // but the legacy payment-intent RPC did not settle (e.g., discounted food total or missing intent row).
-    const fallback = await reconcileVerifiedMoolreOrderFallback({
-      reference,
-      amountPesewas: verified.amountPesewas,
-      currency: verified.currency,
-      ...(targetOrder?.id ? { orderIdHint: targetOrder.id } : {}),
-    });
-    if (fallback.settled) {
-      return {
-        reference,
-        status: "success",
-        settled: true,
-        message:
-          fallback.vendorPayoutStatus === "paid" || fallback.vendorPayoutStatus === "processing"
-            ? `Payment verified via Moolre and sent straight to the vendor's MoMo${fallback.vendorPayoutDestination ? ` (${fallback.vendorPayoutDestination})` : ""}!`
-            : "Payment verified and confirmed!",
-      };
     }
   }
 
-  if (verified.status === "failed") {
+  if (sawFailed && !sawPending) {
     return {
-      reference,
+      reference: lastCheckedRef,
       status: "failed",
       settled: false,
       message: "The MoMo payment did not complete or was declined. You can try again.",
@@ -10244,8 +10393,8 @@ export async function checkKorapayOrderPaymentStatus(
   }
 
   return {
-    reference,
-    status: verified.status || "pending",
+    reference: primaryReference,
+    status: sawPending ? "pending" : lastStatus || "pending",
     settled: false,
     message:
       "Payment is still waiting for your MoMo PIN approval. Approve the prompt on your phone and tap Check again.",

@@ -140,6 +140,28 @@ export const Route = createFileRoute("/api/moolre/webhook")({
                 console.error("[Moolre] Blue Gate fee settlement failed:", bgError);
               }
             }
+            const settledByRpc =
+              isRecord(result) && result["ok"] === true && result["status"] === "succeeded";
+            if (!settledByRpc && evt.status === "success" && evt.amountPesewas > 0) {
+              try {
+                const { reconcileVerifiedMoolreOrderFallback } = await import("@/lib/ops.server");
+                const fallback = await reconcileVerifiedMoolreOrderFallback({
+                  reference: evt.reference,
+                  amountPesewas: evt.amountPesewas,
+                  currency: evt.currency,
+                });
+                if (fallback.settled) {
+                  processedResults.push({
+                    reference: evt.reference,
+                    kind: "payment",
+                    result: { ok: true, status: "succeeded", fallback: true, ...fallback },
+                  });
+                  continue;
+                }
+              } catch (fallbackError) {
+                console.error("[Moolre] Webhook non-throw fallback failed:", fallbackError);
+              }
+            }
             processedResults.push({ reference: evt.reference, kind: "payment", result });
           } catch (error) {
             if (evt.status === "success" && evt.amountPesewas > 0) {

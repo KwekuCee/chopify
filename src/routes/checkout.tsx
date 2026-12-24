@@ -45,6 +45,7 @@ import {
 import { selectSingleOrderDiscount } from "@/lib/growth";
 import {
   beginCustomerOrderKorapayFn,
+  checkKorapayOrderPaymentStatusFn,
   getMyReferralSummaryFn,
   getMySavedDeliverySpotsFn,
   getPublicOpsConfigFn,
@@ -132,6 +133,9 @@ function Checkout() {
   const [placedIsCustomPendingQuote, setPlacedIsCustomPendingQuote] = useState(false);
   const [placedPayableFoodPesewas, setPlacedPayableFoodPesewas] = useState<number | null>(null);
   const [placedMomoConfirmed, setPlacedMomoConfirmed] = useState(false);
+  const [placedKorapayReference, setPlacedKorapayReference] = useState<string | undefined>(
+    undefined,
+  );
   const [placedPaymentProvider, setPlacedPaymentProvider] = useState<OrderPaymentProvider>("cash");
   const [placedVendorMomo, setPlacedVendorMomo] = useState("");
   const [placedVendorMomoName, setPlacedVendorMomoName] = useState("");
@@ -221,6 +225,48 @@ function Checkout() {
     officeAddress,
     korapayEmail,
   ]);
+
+  // Auto-verify a Moolre payment when returning to this tab after paying on Moolre or approving USSD.
+  useEffect(() => {
+    if (!order || placedPaymentProvider !== "korapay" || placedMomoConfirmed) return;
+    let cancelled = false;
+    const verifyNow = async () => {
+      try {
+        const res = await checkKorapayOrderPaymentStatusFn({
+          data: {
+            orderId: order.id,
+            ...(placedKorapayReference ? { reference: placedKorapayReference } : {}),
+          },
+        });
+        if (!cancelled && res.settled) {
+          setPlacedMomoConfirmed(true);
+          setOrder((prev) => (prev ? { ...prev, status: "placed" } : prev));
+          toast.success(res.message || "Payment verified via Moolre!");
+          await Promise.all([
+            qc.invalidateQueries({ queryKey: ["orders"] }),
+            qc.invalidateQueries({ queryKey: ["connected-orders"] }),
+            qc.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+            qc.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+            qc.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+          ]);
+        }
+      } catch {
+        // Silent background check
+      }
+    };
+    const onReturn = () => {
+      if (document.visibilityState === "visible") {
+        void verifyNow();
+      }
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [order, placedPaymentProvider, placedMomoConfirmed, placedKorapayReference, qc]);
 
   const selectedHandover =
     activeHandoverPoints.find((hp) => hp.id === selectedHandoverId) ?? activeHandoverPoints[0];
@@ -328,6 +374,7 @@ function Checkout() {
       setPlacedIsCustomPendingQuote(isCustomPendingQuote);
       setPlacedPayableFoodPesewas(payableFoodPesewas);
       setPlacedMomoConfirmed(Boolean(connectedOrder.momoConfirmed));
+      setPlacedKorapayReference(connectedOrder.korapayReference);
       setPlacedPaymentProvider(paymentProvider);
       setPlacedVendorMomo(vendorMomo);
       setPlacedVendorMomoName(vendorMomoName);
@@ -351,9 +398,16 @@ function Checkout() {
         return;
       }
 
-      if (paymentProvider === "korapay" || paymentProvider === "manual_momo") {
+      if (paymentProvider === "korapay") {
         toast.success(
-          `Order ${placedOrder.order_number} saved! Enter your MoMo number below and tap Pay to vendor.`,
+          `Order ${placedOrder.order_number} saved! Pay via Moolre below — the kitchen receives your order as soon as payment is confirmed.`,
+        );
+        return;
+      }
+
+      if (paymentProvider === "manual_momo") {
+        toast.success(
+          `Order ${placedOrder.order_number} sent to ${vendorName}! Send MoMo to their number below and tap Mark as paid.`,
         );
         return;
       }
@@ -387,6 +441,7 @@ function Checkout() {
       });
     },
     onSuccess: (checkout) => {
+      setPlacedKorapayReference(checkout.reference);
       setKorapayError(null);
       setKorapayRedirecting(true);
       toast.success("Redirecting to Moolre checkout…");
@@ -450,28 +505,32 @@ function Checkout() {
           {isAwaitingCustomQuote
             ? "CUSTOM ORDER SENT · WAITING FOR KITCHEN PRICE"
             : isAwaitingKorapay
-              ? "ORDER SAVED · PAY TO VENDOR VIA MOOLRE"
+              ? "ORDER SAVED · PAY VIA MOOLRE TO SEND TO KITCHEN"
               : isAwaitingDirectMomo
                 ? markedPaidAt
-                  ? "MARKED PAID · AWAITING VENDOR CONFIRMATION"
-                  : "ORDER SAVED · PAY TO VENDOR VIA MOMO"
+                  ? "MARKED PAID · AWAITING VENDOR APPROVAL"
+                  : "ORDER SENT TO VENDOR · PAY INSTANT MOMO"
                 : "ORDER SAVED · KITCHEN NOTIFIED"}
         </span>
         <h1>
           {isAwaitingCustomQuote
             ? "Waiting for kitchen to price your items."
-            : isAwaitingKorapay || (isAwaitingDirectMomo && !markedPaidAt)
-              ? `Pay ${confirmedVendor} via MoMo PIN prompt.`
-              : isAwaitingDirectMomo && markedPaidAt
-                ? "Payment marked — waiting on kitchen."
-                : "Your lunch order is placed."}
+            : isAwaitingKorapay
+              ? `Pay ${confirmedVendor} via Moolre.`
+              : isAwaitingDirectMomo && !markedPaidAt
+                ? `Send Instant MoMo to ${confirmedVendor}.`
+                : isAwaitingDirectMomo && markedPaidAt
+                  ? "Payment marked — waiting on vendor approval."
+                  : "Your lunch order is placed."}
         </h1>
         <p>
           {isAwaitingCustomQuote
             ? `${confirmedVendor} has received your custom order request and will set the price for each item right now. Once the kitchen sends your price, you can review the itemized quote and pay in Orders before cooking begins.`
-            : isAwaitingKorapay || isAwaitingDirectMomo
-              ? `Enter your MoMo number below and tap Pay to vendor. Moolre pops up a USSD PIN prompt on your phone and confirms payment straight to ${confirmedVendor}. Delivery stays cash to your courier.`
-              : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
+            : isAwaitingKorapay
+              ? `Complete payment via Moolre USSD PIN prompt or hosted checkout below. Your order goes straight to ${confirmedVendor}'s dashboard once payment is verified. Delivery stays cash to your courier.`
+              : isAwaitingDirectMomo
+                ? `Send ${money(payableFoodPesewas)} straight to ${confirmedVendor}'s MoMo number below and tap Mark as paid. ${confirmedVendor} already sees your order and will confirm payment received on their dashboard.`
+                : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
         </p>
 
         {smsDispatchInfo && !isAwaitingKorapay && !isAwaitingDirectMomo && (
@@ -496,17 +555,13 @@ function Checkout() {
               push, SMS, and email so you can pay in <strong>Track live delivery</strong>.
             </p>
           </div>
-        ) : isAwaitingKorapay || isAwaitingDirectMomo ? (
+        ) : isAwaitingKorapay ? (
           <div className="pay-vendor-card">
-            <span className="eyebrow">
-              {isAwaitingDirectMomo
-                ? "INSTANT MOMO TO VENDOR · CONFIRMED VIA MOOLRE"
-                : "VERIFIED MOOLRE CHECKOUT · FOOD ONLY"}
-            </span>
+            <span className="eyebrow">VERIFIED MOOLRE CHECKOUT · FOOD ONLY</span>
             <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
             <p>
-              Pay food for order <strong>{order.order_number}</strong> via instant MoMo USSD prompt.
-              Delivery fee{" "}
+              Pay food for order <strong>{order.order_number}</strong> via Moolre USSD PIN prompt or
+              hosted page. Delivery fee{" "}
               <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
               cash to the courier at handover.
             </p>
@@ -514,11 +569,12 @@ function Checkout() {
               purpose="customer_order"
               targetId={order.id}
               orderIdForStatusCheck={order.id}
+              existingReference={placedKorapayReference}
               amountPesewas={payableFoodPesewas}
               vendorName={confirmedVendor}
               vendorMomoNumber={placedVendorMomo}
               vendorMomoName={placedVendorMomoName}
-              isInstantVendorPayout={isAwaitingDirectMomo}
+              isInstantVendorPayout={false}
               defaultName={account?.fullName ?? ""}
               defaultPhone={deliveryContactPhone || account?.phone || ""}
               defaultEmail={korapayEmail || account?.email || user?.email || ""}
@@ -540,112 +596,118 @@ function Checkout() {
                 ]);
               }}
             />
-
-            {isAwaitingDirectMomo && (
-              <details className="mt-4 rounded-xl border border-border bg-muted/30 p-3 text-left">
-                <summary className="cursor-pointer text-xs font-semibold text-foreground">
-                  Having USSD trouble? Send manually via *170# to {placedVendorMomo || "vendor"}{" "}
-                  instead
-                </summary>
-                <div className="mt-3 space-y-2">
-                  <p className="m-0 text-xs text-muted-foreground">
-                    Send <strong className="tabular-nums">{money(payableFoodPesewas)}</strong> to{" "}
-                    <strong>{placedVendorMomo || "vendor MoMo number"}</strong>
-                    {placedVendorMomoName ? ` (${placedVendorMomoName})` : ""} with reference{" "}
-                    <strong>{order.order_number}</strong>, then mark as paid below.
-                  </p>
-                  {placedVendorMomo && (
-                    <button
-                      type="button"
-                      className="outline-button text-xs"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(placedVendorMomo);
-                          toast.success("Vendor MoMo number copied.");
-                        } catch {
-                          toast.info(`MoMo number: ${placedVendorMomo}`);
-                        }
-                      }}
-                    >
-                      <Copy size={13} /> Copy {placedVendorMomo}
-                    </button>
-                  )}
-                  {markedPaidAt ? (
-                    <div className="checkout-info mt-2 text-left">
-                      <CheckCircle2 size={18} />
-                      <span>
-                        <strong>Marked as paid.</strong> {confirmedVendor} has been notified to
-                        confirm receipt on their MoMo and begin preparing your meal.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="mt-2 space-y-2">
-                      <label className="auth-phone-label" htmlFor="direct-momo-ref">
-                        MoMo transaction ID / reference (optional)
-                      </label>
-                      <input
-                        id="direct-momo-ref"
-                        className="auth-text-input"
-                        maxLength={80}
-                        placeholder="e.g. 2418920341"
-                        value={momoRefInput}
-                        onChange={(e) => setMomoRefInput(e.target.value)}
-                      />
-                      <label
-                        className="auth-phone-label block pt-1"
-                        htmlFor="direct-momo-screenshot"
-                      >
-                        Upload payment screenshot (optional)
-                      </label>
-                      <input
-                        id="direct-momo-screenshot"
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          try {
-                            const prepared = await prepareLowDataWebpUpload(file, {
-                              maxDimension: 900,
-                              quality: 0.72,
-                            });
-                            await uploadOrderPaymentScreenshotFn({
-                              data: {
-                                orderId: order.id,
-                                screenshotUrl: prepared.base64Data,
-                                ...(momoRefInput.trim() ? { reference: momoRefInput.trim() } : {}),
-                              },
-                            });
-                            setMarkedPaidAt(new Date().toISOString());
-                            toast.success(
-                              "Payment screenshot uploaded! Kitchen notified to confirm.",
-                            );
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error ? err.message : "Could not upload screenshot.",
-                            );
-                          } finally {
-                            e.target.value = "";
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="outline-button w-full"
-                        disabled={markDirectMomoPaidMutation.isPending}
-                        onClick={() => markDirectMomoPaidMutation.mutate()}
-                      >
-                        <CheckCircle2 size={16} />
-                        {markDirectMomoPaidMutation.isPending
-                          ? "Marking as paid…"
-                          : "I sent manually via *170# — mark as paid"}
-                      </button>
-                    </div>
+          </div>
+        ) : isAwaitingDirectMomo ? (
+          <div className="pay-vendor-card">
+            <span className="eyebrow">INSTANT MOMO · DIRECT TO VENDOR (VENDOR APPROVES)</span>
+            <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
+            <p>
+              Send <strong className="tabular-nums">{money(payableFoodPesewas)}</strong> directly to{" "}
+              <strong>{confirmedVendor}</strong> using the MoMo details below with reference{" "}
+              <strong>{order.order_number}</strong>. Delivery fee{" "}
+              <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
+              cash to your courier at handover.
+            </p>
+            <div className="mt-3 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 p-3">
+                <div>
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Vendor MoMo number
+                  </span>
+                  <strong className="block font-mono text-base font-bold tabular-nums text-foreground">
+                    {placedVendorMomo || "Contact vendor"}
+                  </strong>
+                  {placedVendorMomoName && (
+                    <span className="text-xs text-muted-foreground">{placedVendorMomoName}</span>
                   )}
                 </div>
-              </details>
-            )}
+                {placedVendorMomo && (
+                  <button
+                    type="button"
+                    className="outline-button text-xs"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(placedVendorMomo);
+                        toast.success("Vendor MoMo number copied.");
+                      } catch {
+                        toast.info(`MoMo number: ${placedVendorMomo}`);
+                      }
+                    }}
+                  >
+                    <Copy size={13} /> Copy number
+                  </button>
+                )}
+              </div>
+
+              {markedPaidAt ? (
+                <div className="checkout-info my-0 text-left">
+                  <CheckCircle2 size={18} />
+                  <span>
+                    <strong>Marked as paid.</strong> {confirmedVendor} can see your order and will
+                    tap Confirm payment received once the MoMo arrives on their phone.
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <label className="auth-phone-label block" htmlFor="direct-momo-ref">
+                    MoMo transaction ID / reference (optional)
+                  </label>
+                  <input
+                    id="direct-momo-ref"
+                    className="auth-text-input"
+                    maxLength={80}
+                    placeholder="e.g. 2418920341"
+                    value={momoRefInput}
+                    onChange={(e) => setMomoRefInput(e.target.value)}
+                  />
+                  <label className="auth-phone-label block pt-1" htmlFor="direct-momo-screenshot">
+                    Upload MoMo screenshot (optional)
+                  </label>
+                  <input
+                    id="direct-momo-screenshot"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const prepared = await prepareLowDataWebpUpload(file, {
+                          maxDimension: 900,
+                          quality: 0.72,
+                        });
+                        await uploadOrderPaymentScreenshotFn({
+                          data: {
+                            orderId: order.id,
+                            screenshotUrl: prepared.base64Data,
+                            ...(momoRefInput.trim() ? { reference: momoRefInput.trim() } : {}),
+                          },
+                        });
+                        setMarkedPaidAt(new Date().toISOString());
+                        toast.success("Payment screenshot uploaded! Kitchen notified to confirm.");
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not upload screenshot.",
+                        );
+                      } finally {
+                        e.target.value = "";
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="primary-button min-h-[46px] w-full"
+                    disabled={markDirectMomoPaidMutation.isPending}
+                    onClick={() => markDirectMomoPaidMutation.mutate()}
+                  >
+                    <CheckCircle2 size={16} />
+                    {markDirectMomoPaidMutation.isPending
+                      ? "Marking as paid…"
+                      : "I have sent the MoMo — Mark as paid"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         ) : null}
         <div className="confirmation-card">
@@ -980,19 +1042,36 @@ function Checkout() {
             <Smartphone size={22} />
             <span>
               <strong className="inline-flex flex-wrap items-center gap-2">
-                {`Pay to ${vendorName} via MoMo PIN prompt`}
+                {isInstantMomoVendor
+                  ? `Instant MoMo to ${vendorName}`
+                  : `Pay to ${vendorName} via Moolre MoMo`}
                 <span className="subtle-tag">
-                  {isInstantMomoVendor ? "Instant MoMo · Moolre" : "Moolre verified"}
+                  {isInstantMomoVendor ? "Instant MoMo · Vendor approves" : "Moolre verified"}
                 </span>
               </strong>
               <small>
-                Pay food subtotal{" "}
-                <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span> right on
-                your phone — enter your MoMo number after placing, approve the USSD PIN prompt, and
-                Moolre confirms straight to {vendorName}
-                {selectedVendorSummary?.momoNumber ? ` (${selectedVendorSummary.momoNumber})` : ""}.
-                Delivery <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays
-                cash to your courier at handover.
+                {isInstantMomoVendor ? (
+                  <>
+                    Send food subtotal{" "}
+                    <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span>{" "}
+                    straight to {vendorName}
+                    {selectedVendorSummary?.momoNumber
+                      ? ` (${selectedVendorSummary.momoNumber})`
+                      : ""}{" "}
+                    and tap Mark as paid — the vendor confirms payment received on their dashboard.
+                    Delivery <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays
+                    cash to your courier at handover.
+                  </>
+                ) : (
+                  <>
+                    Pay food subtotal{" "}
+                    <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span> right
+                    on your phone via Moolre USSD PIN prompt or checkout link. Once verified, your
+                    order goes straight to {vendorName}. Delivery{" "}
+                    <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
+                    your courier at handover.
+                  </>
+                )}
               </small>
             </span>
             <span className="radio-dot" />
@@ -1018,8 +1097,8 @@ function Checkout() {
             <ShieldCheck size={19} />
             <span>
               {isInstantMomoVendor
-                ? `After placing your order, enter your MoMo number and tap Pay to vendor. Moolre pops up a USSD PIN prompt for ${money(effectiveFoodTotalPesewas)}, confirms payment straight to ${vendorName}, and releases their payout to their MoMo.`
-                : `${BRAND_NAME} confirms your MoMo USSD PIN prompt automatically via Moolre before alerting ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
+                ? `Your order goes straight to ${vendorName}'s dashboard. Send ${money(effectiveFoodTotalPesewas)} to their MoMo number, mark as paid, and they will confirm receipt and begin cooking.`
+                : `${BRAND_NAME} verifies your Moolre payment automatically before sending the order to ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
             </span>
           </div>
 
@@ -1162,15 +1241,15 @@ function Checkout() {
           <strong>
             {mode === "momo"
               ? isInstantMomoVendor
-                ? "Instant MoMo to vendor · confirmed via Moolre."
-                : "Verified checkout & smart dispatch."
+                ? "Instant MoMo · Vendor approves payment."
+                : "Verified Moolre checkout & smart dispatch."
               : "Direct kitchen confirmation."}
           </strong>
           <p>
             {mode === "momo"
               ? isInstantMomoVendor
-                ? `Right after you place your order, we show ${vendorName}'s MoMo number and pre-filled ${money(effectiveFoodTotalPesewas)} food total. Enter your MoMo number, tap Pay to vendor, and enter your PIN on the USSD prompt to confirm straight to the kitchen.`
-                : `We prepare a MoMo USSD PIN prompt or Moolre checkout for the ${money(effectiveFoodTotalPesewas)} food payable. Once verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
+                ? `Right after you place your order, we show ${vendorName}'s MoMo number for ${money(effectiveFoodTotalPesewas)}. Send the MoMo, tap Mark as paid, and ${vendorName} will confirm payment received on their dashboard.`
+                : `We prepare a Moolre USSD PIN prompt or hosted checkout for the ${money(effectiveFoodTotalPesewas)} food payable. Once verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
               : `Your order goes straight to ${vendorName}. Online couriers are alerted when the kitchen marks it ready, and you share your 4-digit PIN (or photo fallback) at ${deliveryType === "office" ? "your office" : "the handover point"}.`}
           </p>
         </div>

@@ -146,6 +146,7 @@ export type ConnectedOrder = {
   paymentMode: "momo" | "cash";
   paymentProvider?: OrderPaymentProvider;
   korapayReference?: string;
+  korapayReferences?: string[];
   korapayPaidAt?: string;
   momoConfirmed: boolean;
   momoPaymentReference?: string;

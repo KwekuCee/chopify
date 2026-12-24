@@ -663,4 +663,385 @@ describe("Moolre payment integration", () => {
     process.env["MOOLRE_PAYOUTS_ENABLED"] = "true";
     expect(isMoolreAutoPayoutsEnabled()).toBe(true);
   });
+
+  it("automatically triggers the 3rd Moolre USSD prompt request when OTP verification returns TP17", async () => {
+    process.env["MOOLRE_API_PUBKEY"] = "pub-key";
+    process.env["MOOLRE_API_USER"] = "chopify_user";
+    process.env["MOOLRE_ACCOUNT_NUMBER"] = "1000000000001";
+    process.env["SUPABASE_URL"] = "https://example.supabase.co";
+    process.env["SUPABASE_SERVICE_ROLE_KEY"] = "test-service-role-key";
+
+    const paymentRequests: Array<{ body: Record<string, unknown>; idempotencyKey: string | null }> =
+      [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/rest/v1/rpc/chopgate_create_korapay_payment_intent")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url === "https://api.moolre.com/open/transact/payment") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        const headers = new Headers(init?.headers);
+        paymentRequests.push({ body, idempotencyKey: headers.get("Idempotency-Key") });
+        // Call 1: no otpcode -> TP14 (SMS OTP required)
+        if (paymentRequests.length === 1) {
+          return new Response(
+            JSON.stringify({
+              status: 1,
+              code: "TP14",
+              message: "Verification Required. Enter OTP sent via SMS.",
+              data: { sessionid: "sess_tp17" },
+            }),
+            { status: 200 },
+          );
+        }
+        // Call 2: with otpcode -> TP17 (Phone verified ONLY — USSD prompt NOT sent yet!)
+        if (paymentRequests.length === 2) {
+          expect(body["otpcode"]).toBe("654321");
+          return new Response(
+            JSON.stringify({
+              status: 1,
+              code: "TP17",
+              message: "Phone no. Verification Successful.",
+              data: { sessionid: "sess_tp17" },
+            }),
+            { status: 200 },
+          );
+        }
+        // Call 3: automatic follow-up WITHOUT otpcode -> TR099 (Actual USSD prompt dispatched!)
+        expect(body["otpcode"]).toBeUndefined();
+        expect(body["sessionid"]).toBe("sess_tp17");
+        return new Response(
+          JSON.stringify({
+            status: 1,
+            code: "TR099",
+            message: "Payment initiated. Kindly complete the prompt on your phone.",
+            data: { transactionid: "MOO-USSD-99", txstatus: 0 },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const step1 = await chargeMoolreMobileMoneyStk({
+      accountId: "7b944dc0-93d6-4d59-9640-66f28f857712",
+      amountPesewas: 100,
+      customerEmail: "steve@example.com",
+      customerName: "Steve",
+      mobileNumberLocal: "0208858011",
+      channel: "TELECEL",
+      purpose: "customer_order",
+      orderId: "ord-ussd-1",
+      returnPath: "/orders",
+    });
+    expect(step1.requiresOtp).toBe(true);
+    expect(step1.sessionId).toBe("sess_tp17");
+
+    const step2And3 = await chargeMoolreMobileMoneyStk({
+      accountId: "7b944dc0-93d6-4d59-9640-66f28f857712",
+      amountPesewas: 100,
+      customerEmail: "steve@example.com",
+      customerName: "Steve",
+      mobileNumberLocal: "0208858011",
+      channel: "TELECEL",
+      purpose: "customer_order",
+      orderId: "ord-ussd-1",
+      returnPath: "/orders",
+      otpCode: "654321",
+      existingReference: step1.reference,
+      ...(step1.sessionId ? { sessionId: step1.sessionId } : {}),
+    });
+
+    expect(paymentRequests).toHaveLength(3);
+    expect(paymentRequests[0]?.idempotencyKey).toBe(`${step1.reference}-init`);
+    expect(paymentRequests[1]?.idempotencyKey).toBe(`${step1.reference}-otp`);
+    expect(paymentRequests[2]?.idempotencyKey).toBe(step1.reference);
+    expect(paymentRequests[2]?.body["otpcode"]).toBeUndefined();
+    expect(step2And3.requiresOtp).toBe(false);
+    expect(step2And3.status).toBe("processing");
+    expect(step2And3.providerReference).toBe("MOO-USSD-99");
+    expect(step2And3.message).toContain("complete the prompt on your phone");
+  });
+
+  it("hides unpaid Moolre orders from vendor dashboard until verified across references and keeps Instant MoMo orders visible for vendor approval", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const dataDir = path.join(process.cwd(), ".chopgate-data");
+    const authFile = path.join(dataDir, "auth-db.json");
+    const opsFile = path.join(dataDir, "ops-db.json");
+    const hadAuth = fs.existsSync(authFile);
+    const hadOps = fs.existsSync(opsFile);
+    const authBackup = hadAuth ? fs.readFileSync(authFile, "utf8") : null;
+    const opsBackup = hadOps ? fs.readFileSync(opsFile, "utf8") : null;
+
+    process.env["MNOTIFY_BMS_API_KEY"] = "test-sms-key";
+    process.env["ADMIN_PASSCODE"] = "MoolreHideAdmin!99";
+    process.env["MOOLRE_API_KEY"] = "test-priv-key";
+    process.env["MOOLRE_API_PUBKEY"] = "test-pub-key";
+    process.env["MOOLRE_API_USER"] = "chopify_user";
+    process.env["MOOLRE_ACCOUNT_NUMBER"] = "1000000000001";
+    process.env["MOOLRE_PAYOUTS_ENABLED"] = "false";
+
+    const smsMessages: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("mnotify")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { message?: string };
+          if (parsed.message) smsMessages.push(parsed.message);
+          return new Response(JSON.stringify({ status: "success", code: "2000" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }),
+    );
+
+    try {
+      const moolreServer = await import("@/lib/moolre.server");
+      const {
+        getAdminTotpStatus,
+        requestSmsOtp,
+        resetAdminTotpWithPasscode,
+        saveAccountOnboarding,
+        verifyAdminTotpLogin,
+        verifySmsOtp,
+      } = await import("@/lib/auth.server");
+      const {
+        beginCustomerOrderKorapay,
+        checkKorapayOrderPaymentStatus,
+        createVendorMenuItem,
+        getVendorPortalData,
+        initiateDirectMomoStkCharge,
+        placeConnectedOrderAndNotify,
+        updatePartnerManagement,
+        updateVendorConnectedOrder,
+        updateVendorPayoutMode,
+      } = await import("@/lib/ops.server");
+
+      const suffix = String(Date.now()).slice(-6);
+      const vPhone = `+233553${suffix}`;
+      const cPhone = `+233203${suffix}`;
+
+      await requestSmsOtp({ role: "vendor", fullName: `HideTest Vendor ${suffix}`, phone: vPhone });
+      const vOtp = /\b(\d{6})\b/.exec(smsMessages[smsMessages.length - 1] ?? "")![1]!;
+      const vendorSession = await verifySmsOtp({
+        role: "vendor",
+        fullName: `HideTest Vendor ${suffix}`,
+        phone: vPhone,
+        code: vOtp,
+      });
+      await saveAccountOnboarding(vendorSession.token, {
+        email: `hide.vendor.${suffix}@example.com`,
+        newPassword: "VendorPassword!12",
+        vendorProfile: {
+          shopName: `HideTest Kitchen ${suffix}`,
+          shopDescription: "Fresh office meals",
+          cuisine: "Rice & Grill",
+          momoNumber: `0553${suffix}`,
+          momoAccountName: `HideTest Kitchen ${suffix}`,
+          menuMode: "daily",
+          dailyCapacity: 40,
+          openingHours: "08:00 - 15:00",
+          ghanaCardId: "GHA-112233445-6",
+          hygieneCertNumber: "FDA-2026-01",
+          hygieneCertExpiry: "2028-01-01",
+          shopAddress: "Osu, Accra",
+          shopPlaceId: `place-hide-${suffix}`,
+          shopLat: 5.556,
+          shopLng: -0.18,
+          priceParityDeclared: true,
+        },
+      });
+
+      await requestSmsOtp({
+        role: "customer",
+        fullName: `HideTest Buyer ${suffix}`,
+        phone: cPhone,
+      });
+      const cOtp = /\b(\d{6})\b/.exec(smsMessages[smsMessages.length - 1] ?? "")![1]!;
+      const customerSession = await verifySmsOtp({
+        role: "customer",
+        fullName: `HideTest Buyer ${suffix}`,
+        phone: cPhone,
+        code: cOtp,
+      });
+
+      const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const decodeB32 = (s: string) => {
+        let bits = 0;
+        let val = 0;
+        const out: number[] = [];
+        for (const ch of s.toUpperCase().replace(/[^A-Z2-7]/g, "")) {
+          val = (val << 5) | BASE32.indexOf(ch);
+          bits += 5;
+          if (bits >= 8) {
+            out.push((val >>> (bits - 8)) & 0xff);
+            bits -= 8;
+          }
+        }
+        return Buffer.from(out);
+      };
+      const totpCode = (secret: string) => {
+        const counter = Math.floor(Date.now() / 1000 / 30);
+        const buf = Buffer.alloc(8);
+        buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+        buf.writeUInt32BE(counter >>> 0, 4);
+        const h = createHmac("sha1", decodeB32(secret)).update(buf).digest();
+        const off = h[h.length - 1]! & 0x0f;
+        const bin =
+          ((h[off]! & 0x7f) << 24) |
+          ((h[off + 1]! & 0xff) << 16) |
+          ((h[off + 2]! & 0xff) << 8) |
+          (h[off + 3]! & 0xff);
+        return String(bin % 1_000_000).padStart(6, "0");
+      };
+      const initTotp = await getAdminTotpStatus();
+      const totpStatus = initTotp.enrolled
+        ? await resetAdminTotpWithPasscode({ username: "admin", passcode: "MoolreHideAdmin!99" })
+        : initTotp;
+      const adminSession = await verifyAdminTotpLogin({
+        username: "admin",
+        code: totpCode(totpStatus.setup!.manualKey),
+      });
+      await updatePartnerManagement(adminSession.token, {
+        partnerId: vendorSession.account!.id,
+        partnerKind: "vendor",
+        status: "active",
+      });
+
+      const dish = await createVendorMenuItem(vendorSession.token, {
+        vendorId: vendorSession.account!.id,
+        name: `Test Plate ${suffix}`,
+        pricePesewas: 100,
+      });
+
+      // 1. Vendor is on Moolre payment mode (korapay_next_day)
+      await updateVendorPayoutMode(vendorSession.token, {
+        vendorId: vendorSession.account!.id,
+        payoutMode: "korapay_next_day",
+      });
+
+      const moolreOrder = await placeConnectedOrderAndNotify(customerSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "momo",
+        paymentProvider: "korapay",
+        notes: "",
+        deliveryType: "handover_point",
+      });
+      expect(moolreOrder.order.paymentProvider).toBe("korapay");
+      expect(moolreOrder.order.momoConfirmed).toBe(false);
+
+      // Unpaid Moolre order MUST NOT appear on the vendor dashboard!
+      vi.spyOn(moolreServer, "isMoolreConfigured").mockReturnValue(true);
+      const verifySpy = vi.spyOn(moolreServer, "verifyMoolreTransaction").mockResolvedValue({
+        status: "pending",
+        amountPesewas: 0,
+        currency: "GHS",
+        providerReference: "",
+        rawData: null,
+      });
+      const portalWhileUnpaid = await getVendorPortalData(vendorSession.token);
+      expect(portalWhileUnpaid.orders.some((o) => o.id === moolreOrder.order.id)).toBe(false);
+
+      // Customer first tries STK (REF-STK), then opens Moolre hosted checkout (REF-HOSTED),
+      // and pays on REF-HOSTED where Moolre reports net value 0.98 (2 pesewas gateway fee).
+      vi.spyOn(moolreServer, "chargeMoolreMobileMoneyStk").mockResolvedValue({
+        reference: `REF-STK-${suffix}`,
+        providerReference: "STK-1",
+        status: "processing",
+        requiresOtp: false,
+        message: "Prompt sent",
+      });
+      await initiateDirectMomoStkCharge(customerSession.token, {
+        purpose: "customer_order",
+        targetId: moolreOrder.order.id,
+        customerName: `HideTest Buyer ${suffix}`,
+        momoPhone: `0203${suffix}`,
+        momoNetwork: "telecel",
+      });
+      vi.spyOn(moolreServer, "createMoolreCheckout").mockResolvedValue({
+        reference: `REF-HOSTED-${suffix}`,
+        checkoutUrl: "https://pay.moolre.com/checkout/test",
+      });
+      await beginCustomerOrderKorapay(customerSession.token, {
+        orderId: moolreOrder.order.id,
+        customerEmail: `hide-buyer-${suffix}@example.com`,
+      });
+
+      verifySpy.mockImplementation(async (ref) => {
+        if (ref === `REF-HOSTED-${suffix}`) {
+          return {
+            status: "success",
+            amountPesewas: 98, // 2% fee delta on GH¢1.00
+            currency: "GHS",
+            providerReference: "MOO-HOSTED-OK",
+            rawData: { txstatus: 1, value: "0.98" },
+          };
+        }
+        return {
+          status: "not_found",
+          amountPesewas: 0,
+          currency: "GHS",
+          providerReference: ref,
+          rawData: null,
+        };
+      });
+      vi.spyOn(moolreServer, "applyMoolrePaymentEvent").mockResolvedValue({
+        ok: false,
+        reason: "amount_mismatch",
+      });
+
+      // Even if client passes the OLD STK ref, checkKorapayOrderPaymentStatus checks ALL order refs!
+      const checkRes = await checkKorapayOrderPaymentStatus(customerSession.token, {
+        orderId: moolreOrder.order.id,
+        reference: `REF-STK-${suffix}`,
+      });
+      expect(checkRes.settled).toBe(true);
+      expect(checkRes.reference).toBe(`REF-HOSTED-${suffix}`);
+
+      // Once paid and confirmed, the Moolre order MUST now appear on the vendor dashboard!
+      const portalAfterPaid = await getVendorPortalData(vendorSession.token);
+      const visiblePaid = portalAfterPaid.orders.find((o) => o.id === moolreOrder.order.id);
+      expect(visiblePaid).toBeDefined();
+      expect(visiblePaid?.momoConfirmed).toBe(true);
+      expect(visiblePaid?.status).toBe("placed");
+
+      // 2. Vendor switches to Instant MoMo (vendor approves payment manually)
+      await updateVendorPayoutMode(vendorSession.token, {
+        vendorId: vendorSession.account!.id,
+        payoutMode: "instant_momo",
+      });
+      const instantOrder = await placeConnectedOrderAndNotify(customerSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "momo",
+        paymentProvider: "manual_momo",
+        notes: "",
+        deliveryType: "handover_point",
+      });
+      expect(instantOrder.order.paymentProvider).toBe("manual_momo");
+      expect(instantOrder.order.momoConfirmed).toBe(false);
+
+      // Instant MoMo order MUST appear right away on vendor dashboard so vendor can approve payment!
+      const portalInstant = await getVendorPortalData(vendorSession.token);
+      expect(portalInstant.orders.some((o) => o.id === instantOrder.order.id)).toBe(true);
+
+      // Vendor approves payment received themselves -> flips to momoConfirmed & placed!
+      const confirmedByVendor = await updateVendorConnectedOrder(vendorSession.token, {
+        orderId: instantOrder.order.id,
+        momoConfirmed: true,
+      });
+      expect(confirmedByVendor.momoConfirmed).toBe(true);
+      expect(confirmedByVendor.status).toBe("placed");
+    } finally {
+      delete process.env["MNOTIFY_BMS_API_KEY"];
+      delete process.env["ADMIN_PASSCODE"];
+      if (hadAuth && authBackup !== null) fs.writeFileSync(authFile, authBackup, "utf8");
+      else if (fs.existsSync(authFile)) fs.unlinkSync(authFile);
+      if (hadOps && opsBackup !== null) fs.writeFileSync(opsFile, opsBackup, "utf8");
+      else if (fs.existsSync(opsFile)) fs.unlinkSync(opsFile);
+    }
+  });
 });

@@ -619,7 +619,19 @@ function VendorPortal() {
   const todayKey = getGhanaWeekdayKey();
 
   const connectedVendorOrders: BatchOrder[] = (vendorPortalData?.orders ?? [])
-    .filter((o) => o.vendorId === vendorId)
+    .filter((o) => {
+      if (o.vendorId !== vendorId) return false;
+      // Defense-in-depth: never show unpaid Moolre orders until payment is verified & confirmed.
+      if (
+        o.paymentMode === "momo" &&
+        o.paymentProvider === "korapay" &&
+        !o.momoConfirmed &&
+        !(o.isCustomOrder && o.customQuoteStatus === "pending_vendor")
+      ) {
+        return false;
+      }
+      return true;
+    })
     .map((o) => ({
       id: o.id,
       orderNumber: o.orderNumber,
@@ -681,6 +693,12 @@ function VendorPortal() {
     .filter(
       (o) =>
         o.vendor_id === vendorId &&
+        !(
+          o.payment_mode === "momo" &&
+          (vendorPortalData?.payoutMode ?? mergedVendorRecord?.payoutMode ?? "korapay_next_day") !==
+            "instant_momo" &&
+          !confirmedMomoIds[o.id]
+        ) &&
         !connectedVendorOrders.some((co) => co.orderNumber === o.order_number),
     )
     .map((o) => ({
@@ -1589,11 +1607,12 @@ function VendorPortal() {
                   >
                     <CreditCard size={20} />
                     <span>
-                      <strong>Moolre · Next-day settlement</strong>
+                      <strong>Moolre payment · Auto-verified</strong>
                       <small>
-                        Customers pay online via Moolre. {ratePct}% commission is deducted
-                        automatically; your full {keepPct}% settles tomorrow to withdraw. Transfer
-                        fees come from Chopify’s {ratePct}%, never your share.
+                        Customers pay via Moolre USSD PIN prompt or checkout link. Orders only
+                        appear on your dashboard once paid and verified. {ratePct}% commission is
+                        deducted automatically; your full {keepPct}% goes straight to your MoMo /
+                        wallet.
                       </small>
                     </span>
                     <span className="radio-dot" />
@@ -1605,10 +1624,11 @@ function VendorPortal() {
                   >
                     <Smartphone size={20} />
                     <span>
-                      <strong>Instant via your MoMo</strong>
+                      <strong>Instant MoMo · Direct to you (you approve)</strong>
                       <small>
-                        Customers pay straight to your MoMo number and mark as paid. You confirm
-                        receipt before processing. Commission is billed on the weekly statement.
+                        Customers send MoMo straight to your number and mark as paid. Orders appear
+                        right away on your dashboard — you tap Confirm MoMo received once you see
+                        the money on your phone. Commission is billed weekly.
                       </small>
                     </span>
                     <span className="radio-dot" />
@@ -2885,7 +2905,9 @@ function VendorPortal() {
                 Payout method for online orders
               </h2>
               <span className="status-pill whitespace-nowrap shrink-0">
-                {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "MOOLRE · NEXT-DAY"}
+                {activePayoutMode === "instant_momo"
+                  ? "INSTANT MOMO · VENDOR APPROVES"
+                  : "MOOLRE · AUTO-VERIFIED"}
               </span>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
@@ -2906,7 +2928,9 @@ function VendorPortal() {
                       queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
                       queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
                     ]);
-                    toast.success("Switched to Moolre next-day settlement.");
+                    toast.success(
+                      "Switched to Moolre payment. Orders will appear on your dashboard once payment is verified.",
+                    );
                   } catch (err) {
                     toast.error(
                       err instanceof Error ? err.message : "Could not update payout mode.",
@@ -2918,10 +2942,11 @@ function VendorPortal() {
               >
                 <CreditCard size={20} />
                 <span>
-                  <strong>Moolre · Settle next day</strong>
+                  <strong>Moolre payment · Auto-verified</strong>
                   <small>
-                    {ratePct}% deducted automatically at checkout; withdraw your full {keepPct}% the
-                    next day. Transfer fees come from Chopify’s {ratePct}%.
+                    Customers pay via Moolre USSD PIN prompt or checkout link. Orders stay hidden
+                    until verified, {ratePct}% commission is deducted automatically, and your{" "}
+                    {keepPct}% settles to your MoMo / wallet.
                   </small>
                 </span>
                 <span className="radio-dot" />
@@ -2944,7 +2969,7 @@ function VendorPortal() {
                       queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
                     ]);
                     toast.success(
-                      "Switched to Instant MoMo. Confirmed Moolre payments settle straight to your MoMo immediately.",
+                      "Switched to Instant MoMo. Customers pay straight to your MoMo and you confirm payment received on your dashboard.",
                     );
                   } catch (err) {
                     toast.error(
@@ -2957,11 +2982,11 @@ function VendorPortal() {
               >
                 <Smartphone size={20} />
                 <span>
-                  <strong>Instant via your MoMo</strong>
+                  <strong>Instant MoMo · Direct to you (you approve)</strong>
                   <small>
-                    Customers pay via MoMo PIN prompt on their phone, Moolre confirms straight to
-                    you, and your {keepPct}% net share releases immediately to{" "}
-                    {vendorMomo || "your MoMo number"}.
+                    Customers send MoMo straight to {vendorMomo || "your MoMo number"} and mark as
+                    paid. Orders appear immediately so you confirm receipt before cooking.
+                    Commission is billed weekly.
                   </small>
                 </span>
                 <span className="radio-dot" />

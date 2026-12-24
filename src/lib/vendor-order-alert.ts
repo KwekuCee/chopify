@@ -23,6 +23,7 @@ export function isOrderAwaitingVendorAcceptance(
   vendorId: string,
 ): boolean {
   if (!vendorId || order.vendorId !== vendorId) return false;
+  if (order.paymentProvider === "korapay" && !order.momoConfirmed) return false;
   if (order.status === "placed") return true;
   if (order.status === "awaiting_payment" && order.paymentProvider !== "korapay") {
     return true;
