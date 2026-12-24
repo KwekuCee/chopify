@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   computeVendorSimpleSummary,
   mergeVendorOrdersForSimpleView,
+  resolveVendorOrderDisplayStatus,
 } from "../lib/vendor-simple-summary.ts";
 import type {
   ConnectedOrder,
@@ -188,4 +189,26 @@ test("computeVendorSimpleSummary combines KoraPay wallet entries and direct orde
   assert.equal(summary.moneyReceivedPesewas, 17300);
   assert.equal(summary.myMoneyDisplayPesewas, 17300);
   assert.equal(summary.pendingBalancePesewas, 9200);
+});
+
+test("resolveVendorOrderDisplayStatus preserves delivered and in-transit statuses over stale ready overrides", () => {
+  assert.equal(resolveVendorOrderDisplayStatus("delivered"), "delivered");
+  assert.equal(resolveVendorOrderDisplayStatus("delivered", "ready"), "delivered");
+  assert.equal(resolveVendorOrderDisplayStatus("delivered", "accepted"), "delivered");
+  assert.equal(resolveVendorOrderDisplayStatus("picked_up", "ready"), "picked_up");
+  assert.equal(resolveVendorOrderDisplayStatus("at_gate", "ready"), "at_gate");
+  assert.equal(resolveVendorOrderDisplayStatus("cancelled", "accepted"), "rejected");
+  assert.equal(resolveVendorOrderDisplayStatus("placed", "accepted"), "accepted");
+
+  const merged = mergeVendorOrdersForSimpleView({
+    connectedOrders: [
+      makeOrder({ id: "d1", orderNumber: "CH-DEL-1", status: "delivered" }),
+      makeOrder({ id: "p1", orderNumber: "CH-PK-1", status: "picked_up" }),
+    ],
+    vendorId: "vendor-1",
+    accountId: "vendor-1",
+    statusOverrides: { d1: "ready", p1: "ready" },
+  });
+  assert.equal(merged.find((o) => o.id === "d1")?.status, "delivered");
+  assert.equal(merged.find((o) => o.id === "p1")?.status, "picked_up");
 });

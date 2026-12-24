@@ -7,6 +7,67 @@ import type {
 
 export type VendorOrderOverrideMap = Record<string, ConnectedOrder["status"]>;
 export type VendorFlagMap = Record<string, boolean>;
+export type VendorPortalOrderStatus =
+  | "awaiting_payment"
+  | "placed"
+  | "accepted"
+  | "preparing"
+  | "ready"
+  | "picked_up"
+  | "at_gate"
+  | "delivered"
+  | "rejected";
+
+const VENDOR_STATUS_RANK: Record<VendorPortalOrderStatus, number> = {
+  awaiting_payment: 0,
+  placed: 1,
+  accepted: 2,
+  preparing: 3,
+  ready: 4,
+  picked_up: 5,
+  at_gate: 6,
+  delivered: 7,
+  rejected: 8,
+};
+
+function normalizeToVendorPortalStatus(raw: string | undefined): VendorPortalOrderStatus | null {
+  if (!raw) return null;
+  if (raw === "cancelled" || raw === "rejected") return "rejected";
+  if (
+    raw === "awaiting_payment" ||
+    raw === "placed" ||
+    raw === "accepted" ||
+    raw === "preparing" ||
+    raw === "ready" ||
+    raw === "picked_up" ||
+    raw === "at_gate" ||
+    raw === "delivered"
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+/**
+ * Resolves the status shown on the vendor dashboard.
+ * Preserves courier-driven statuses (`picked_up`, `at_gate`, `delivered`) and ensures
+ * stale optimistic overrides (like `ready`) can never downgrade a delivered or cancelled order.
+ */
+export function resolveVendorOrderDisplayStatus(
+  serverStatus: ConnectedOrder["status"] | string,
+  localOverride?: string,
+): VendorPortalOrderStatus {
+  const normalizedServer = normalizeToVendorPortalStatus(serverStatus) ?? "placed";
+  const normalizedOverride = normalizeToVendorPortalStatus(localOverride);
+  if (!normalizedOverride) return normalizedServer;
+  if (normalizedServer === "delivered" || normalizedServer === "rejected") {
+    return normalizedServer;
+  }
+  if (VENDOR_STATUS_RANK[normalizedOverride] < VENDOR_STATUS_RANK[normalizedServer]) {
+    return normalizedServer;
+  }
+  return normalizedOverride;
+}
 
 export type VendorSimpleSummary = {
   incomingOrders: ConnectedOrder[];
@@ -66,21 +127,9 @@ export function mergeVendorOrdersForSimpleView({
   settledCashIds?: VendorFlagMap;
 }): ConnectedOrder[] {
   const mapOrder = (order: ConnectedOrder): ConnectedOrder => {
-    const overrideStatus = statusOverrides[order.id];
+    const displayStatus = resolveVendorOrderDisplayStatus(order.status, statusOverrides[order.id]);
     const resolvedStatus: ConnectedOrder["status"] =
-      overrideStatus === "rejected"
-        ? "cancelled"
-        : overrideStatus === "placed" ||
-            overrideStatus === "awaiting_payment" ||
-            overrideStatus === "accepted" ||
-            overrideStatus === "preparing" ||
-            overrideStatus === "ready" ||
-            overrideStatus === "picked_up" ||
-            overrideStatus === "at_gate" ||
-            overrideStatus === "delivered" ||
-            overrideStatus === "cancelled"
-          ? overrideStatus
-          : order.status;
+      displayStatus === "rejected" ? "cancelled" : displayStatus;
 
     const momoConfirmed =
       order.paymentProvider === "korapay"

@@ -557,9 +557,9 @@ export function VendorSimpleDashboard({
             {readyOrDoneOrders.length > 0 && (
               <div className="space-y-2 pt-3">
                 <h3 className="text-sm font-bold text-muted-foreground">
-                  Already marked ready ({readyOrDoneOrders.length})
+                  Ready &amp; delivered ({readyOrDoneOrders.length})
                 </h3>
-                {readyOrDoneOrders.slice(0, 8).map((order) => (
+                {readyOrDoneOrders.slice(0, 12).map((order) => (
                   <motion.div
                     key={order.id}
                     layout
@@ -571,8 +571,16 @@ export function VendorSimpleDashboard({
                         {money(order.foodTotalPesewas)}
                       </span>
                     </div>
-                    <span className="capitalize text-muted-foreground">
-                      {order.status.replace("_", " ")}
+                    <span
+                      className={
+                        order.status === "delivered"
+                          ? "rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-400"
+                          : "capitalize text-muted-foreground"
+                      }
+                    >
+                      {order.status === "delivered"
+                        ? "Delivered"
+                        : order.status.replaceAll("_", " ")}
                     </span>
                   </motion.div>
                 ))}

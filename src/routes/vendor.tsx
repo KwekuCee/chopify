@@ -118,7 +118,13 @@ import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 
-type VendorOrderStatus =
+import {
+  resolveVendorOrderDisplayStatus,
+  type VendorPortalOrderStatus,
+} from "@/lib/vendor-simple-summary";
+
+type VendorOrderStatus = VendorPortalOrderStatus;
+type WritableVendorOrderStatus =
   "awaiting_payment" | "placed" | "accepted" | "preparing" | "ready" | "rejected";
 
 type BatchOrder = {
@@ -222,7 +228,9 @@ function VendorPortal() {
   const [settledCashIds, setSettledCashIds] = useState<Record<string, boolean>>({});
   const [verifyingMoolreOrderId, setVerifyingMoolreOrderId] = useState<string | null>(null);
   const lastVendorMoolreVerifyAtRef = useRef<Record<string, number>>({});
-  const [orderFilter, setOrderFilter] = useState<"all" | "action" | "cooking" | "ready">("all");
+  const [orderFilter, setOrderFilter] = useState<
+    "all" | "action" | "cooking" | "ready" | "delivered"
+  >("all");
   const [orderQuery, setOrderQuery] = useState("");
   const {
     soundEnabled,
@@ -675,17 +683,7 @@ function VendorPortal() {
       deliveryProofNote: o.deliveryProofNote,
       notes: o.notes,
       rawStatus: o.status,
-      status:
-        statusOverrides[o.id] ??
-        (o.status === "placed" ||
-        o.status === "awaiting_payment" ||
-        o.status === "accepted" ||
-        o.status === "preparing" ||
-        o.status === "ready"
-          ? o.status
-          : o.status === "cancelled"
-            ? "rejected"
-            : "ready"),
+      status: resolveVendorOrderDisplayStatus(o.status, statusOverrides[o.id]),
       source: "connected",
     }));
 
@@ -736,7 +734,10 @@ function VendorPortal() {
       return o.status === "accepted" || o.status === "preparing";
     }
     if (orderFilter === "ready") {
-      return o.status === "ready";
+      return o.status === "ready" || o.status === "picked_up" || o.status === "at_gate";
+    }
+    if (orderFilter === "delivered") {
+      return o.status === "delivered";
     }
     return true;
   });
@@ -918,7 +919,11 @@ function VendorPortal() {
     }
   };
 
-  const updateOrderStatus = async (order: BatchOrder, next: VendorOrderStatus, label: string) => {
+  const updateOrderStatus = async (
+    order: BatchOrder,
+    next: WritableVendorOrderStatus,
+    label: string,
+  ) => {
     if (order.isCustomOrder && order.customQuoteStatus !== "approved" && next !== "rejected") {
       toast.error(
         order.customQuoteStatus === "quoted"
@@ -944,6 +949,12 @@ function VendorPortal() {
           queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
           queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
         ]);
+        setStatusOverrides((prev) => {
+          if (!(order.id in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[order.id];
+          return copy;
+        });
       } catch (err) {
         setStatusOverrides((prev) => {
           const copy = { ...prev };
@@ -1931,7 +1942,11 @@ function VendorPortal() {
               },
               {
                 id: "ready" as const,
-                label: `Ready (${batchOrders.filter((o) => o.status === "ready").length})`,
+                label: `Ready (${batchOrders.filter((o) => o.status === "ready" || o.status === "picked_up" || o.status === "at_gate").length})`,
+              },
+              {
+                id: "delivered" as const,
+                label: `Delivered (${batchOrders.filter((o) => o.status === "delivered").length})`,
               },
             ].map((chip) => (
               <button
@@ -1960,7 +1975,10 @@ function VendorPortal() {
                   }`
                 : "Lunch order";
               const statusTone =
-                order.status === "ready"
+                order.status === "delivered" ||
+                order.status === "ready" ||
+                order.status === "picked_up" ||
+                order.status === "at_gate"
                   ? "tone-ready"
                   : order.status === "accepted" || order.status === "preparing"
                     ? "tone-cooking"
@@ -2004,7 +2022,10 @@ function VendorPortal() {
                         )}
                       <span className={`status-pill ${statusTone}`}>
                         {order.status === "awaiting_payment" && <AlertCircle size={12} />}
-                        {order.status === "ready" && <CheckCircle2 size={12} />}
+                        {(order.status === "ready" ||
+                          order.status === "picked_up" ||
+                          order.status === "at_gate" ||
+                          order.status === "delivered") && <CheckCircle2 size={12} />}
                         {order.status.replaceAll("_", " ").toUpperCase()}
                       </span>
                       {order.status !== "rejected" && (
@@ -2402,6 +2423,14 @@ function VendorPortal() {
                         {order.status === "ready" && (
                           <span className="small muted">
                             Ready for delivery · Online couriers alerted
+                          </span>
+                        )}
+                        {(order.status === "picked_up" || order.status === "at_gate") && (
+                          <span className="small muted">With courier · Out for delivery</span>
+                        )}
+                        {order.status === "delivered" && (
+                          <span className="small font-semibold text-emerald-700 dark:text-emerald-400">
+                            Delivered to customer
                           </span>
                         )}
                       </div>
