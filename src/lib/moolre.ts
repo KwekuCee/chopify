@@ -1,8 +1,54 @@
-import { normalizeGhanaMomoLocalNumber, type MomoNetwork } from "./money";
+import {
+  computeNextDaySettlementIso,
+  normalizeGhanaMomoLocalNumber,
+  normalizeMomoNetwork,
+  type MomoNetwork,
+  type VendorPayoutMode,
+} from "./money";
 
 export const DEFAULT_MOOLRE_API_URL = "https://api.moolre.com";
 
 export type MoolreChannel = "MTN" | "TELECEL" | "AT";
+
+export type VendorSettlementPlan = {
+  settlesImmediately: boolean;
+  settlesAt: string;
+  destinationLocalNumber: string;
+  destinationNetwork: MomoNetwork;
+  destinationChannel: MoolreChannel;
+  shouldAutoDisburse: boolean;
+};
+
+/**
+ * Determines whether a Moolre-verified customer food payment settles to the vendor
+ * immediately (instant_momo mode -> immediate wallet unlock + optional auto-transfer
+ * straight to the vendor's MoMo number) or on the next calendar day (korapay_next_day).
+ */
+export function resolveVendorSettlementPlan(input: {
+  payoutMode: VendorPayoutMode;
+  paidAtIso: string;
+  vendorMomoNumber?: string | null;
+  vendorMomoNetwork?: MomoNetwork | "" | string | null;
+  autoPayoutsEnabled: boolean;
+}): VendorSettlementPlan {
+  const settlesImmediately = input.payoutMode === "instant_momo";
+  const settlesAt = settlesImmediately
+    ? input.paidAtIso
+    : computeNextDaySettlementIso(input.paidAtIso);
+  const destinationLocalNumber = normalizeGhanaMomoLocalNumber(input.vendorMomoNumber);
+  const destinationNetwork: MomoNetwork = normalizeMomoNetwork(input.vendorMomoNetwork) || "mtn";
+  const destinationChannel: MoolreChannel = mapNetworkToMoolreChannel(destinationNetwork) || "MTN";
+  return {
+    settlesImmediately,
+    settlesAt,
+    destinationLocalNumber,
+    destinationNetwork,
+    destinationChannel,
+    shouldAutoDisburse: Boolean(
+      settlesImmediately && input.autoPayoutsEnabled && destinationLocalNumber,
+    ),
+  };
+}
 
 export type ParsedMoolreSignature = {
   timestamp: number;

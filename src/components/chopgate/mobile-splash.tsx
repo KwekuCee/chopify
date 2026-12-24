@@ -41,10 +41,14 @@ export function MobileSplashScreen() {
     } catch {
       // Ignore storage errors (private mode)
     }
+  }, []);
+
+  useEffect(() => {
+    if (!visible || typeof window === "undefined") return;
 
     const timeout = window.setTimeout(
       () => setVisible(false),
-      prefersReduced ? REDUCED_MOTION_DURATION_MS : SPLASH_DURATION_MS,
+      reducedMotion ? REDUCED_MOTION_DURATION_MS : SPLASH_DURATION_MS,
     );
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -58,7 +62,7 @@ export function MobileSplashScreen() {
       window.clearTimeout(timeout);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [visible, reducedMotion]);
 
   return (
     <AnimatePresence>

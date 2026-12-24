@@ -2744,7 +2744,7 @@ function VendorPortal() {
                 Payout method for online orders
               </h2>
               <span className="status-pill whitespace-nowrap shrink-0">
-                {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "KORAPAY · NEXT-DAY"}
+                {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "MOOLRE · NEXT-DAY"}
               </span>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
@@ -2803,7 +2803,7 @@ function VendorPortal() {
                       queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
                     ]);
                     toast.success(
-                      "Switched to Instant MoMo. Customers will pay your MoMo number directly.",
+                      "Switched to Instant MoMo. Confirmed Moolre payments settle straight to your MoMo immediately.",
                     );
                   } catch (err) {
                     toast.error(
@@ -2818,8 +2818,9 @@ function VendorPortal() {
                 <span>
                   <strong>Instant via your MoMo</strong>
                   <small>
-                    Customers send straight to {vendorMomo || "your MoMo number"} and mark as paid.
-                    You confirm receipt before preparing.
+                    Customers pay via MoMo PIN prompt on their phone, Moolre confirms straight to
+                    you, and your {keepPct}% net share releases immediately to{" "}
+                    {vendorMomo || "your MoMo number"}.
                   </small>
                 </span>
                 <span className="radio-dot" />

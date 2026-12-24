@@ -22,6 +22,7 @@ import { setMemoryAuthToken } from "@/lib/auth-memory";
 import { getMyAccountFn, googleSessionBridgeFn, signOutSessionFn } from "@/lib/auth.functions";
 import { syncExistingWebPushSubscription } from "@/hooks/use-web-push";
 import type { SupportTicketCategory } from "@/lib/ops-types";
+import { addCartItem, changeCartItemQty, getCartLineKey, removeCartItem } from "@/lib/cart-utils";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
 export type AuthDialogMode = "signin" | "register";
@@ -81,7 +82,8 @@ type Store = {
   notes: string;
   setNotes: (notes: string) => void;
   add: (item: MenuItem & { options?: string[]; itemNotes?: string; isCustom?: boolean }) => void;
-  change: (id: string, delta: number) => void;
+  change: (lineKeyOrId: string, delta: number) => void;
+  remove: (lineKeyOrId: string) => void;
   clear: () => void;
   authOpen: boolean;
   setAuthOpen: (open: boolean) => void;
@@ -187,6 +189,11 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     setActiveRole("customer");
     setCart([]);
     setNotes("");
+    try {
+      window.localStorage.removeItem("chopgate_cart_v1");
+    } catch {
+      // Ignore storage errors
+    }
     await supabase.auth.signOut();
   };
 
@@ -277,6 +284,34 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("chopgate_cart_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { items?: CartLine[]; notes?: string };
+      if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+        setCart(parsed.items);
+      }
+      if (typeof parsed.notes === "string" && parsed.notes) {
+        setNotes(parsed.notes);
+      }
+    } catch {
+      // Ignore malformed local basket
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (cart.length === 0 && !notes) {
+        window.localStorage.removeItem("chopgate_cart_v1");
+      } else {
+        window.localStorage.setItem("chopgate_cart_v1", JSON.stringify({ items: cart, notes }));
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [cart, notes]);
+
+  useEffect(() => {
     loaded.current = false;
     if (!user) return;
     let cancelled = false;
@@ -299,56 +334,72 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     };
   }, [user]);
 
-  useEffect(() => {
-    if (!user || !loaded.current) return;
-    const timer = setTimeout(() => {
-      supabase
+  const flushSupabaseCart = useCallback(
+    (nextItems: CartLine[], nextNotes: string) => {
+      if (!user || !loaded.current) return;
+      void supabase
         .from("customer_carts")
-        .upsert({ user_id: user.id, items: JSON.parse(JSON.stringify(cart)), notes })
+        .upsert({
+          user_id: user.id,
+          items: JSON.parse(JSON.stringify(nextItems)),
+          notes: nextNotes,
+        })
         .then(({ error }) => {
           if (error) toast.error("Your basket could not be saved.");
         });
-    }, 400);
+    },
+    [user],
+  );
+
+  useEffect(() => {
+    if (!user || !loaded.current) return;
+    const timer = setTimeout(() => {
+      flushSupabaseCart(cart, notes);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [cart, notes, user]);
+  }, [cart, notes, user, flushSupabaseCart]);
 
   const add = (item: MenuItem & { options?: string[]; itemNotes?: string; isCustom?: boolean }) => {
-    if (!item.available) return;
-    if (cart[0] && cart[0].vendor_id !== item.vendor_id) {
-      toast.info("One kitchen per order. Clear your basket to try another.");
+    const result = addCartItem(cart, item);
+    if (!result.ok) {
+      if (result.reason === "different_vendor") {
+        toast.info("One kitchen per order. Clear your basket to try another.");
+      }
       return;
     }
-    setCart((prev) => {
-      const existing = prev.find(
-        (line) =>
-          line.id === item.id &&
-          JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
-          (line.itemNotes ?? "") === (item.itemNotes ?? ""),
-      );
-      if (existing && existing.quantity >= 20) {
-        return prev;
-      }
-      return existing
-        ? prev.map((line) =>
-            line.id === item.id &&
-            JSON.stringify(line.options ?? []) === JSON.stringify(item.options ?? []) &&
-            (line.itemNotes ?? "") === (item.itemNotes ?? "")
-              ? { ...line, quantity: Math.min(20, line.quantity + 1) }
-              : line,
-          )
-        : [...prev, { ...item, quantity: 1 }];
-    });
+    setCart(result.nextCart);
     toast.success(`${item.name} added to your basket`);
   };
 
-  const change = (id: string, delta: number) =>
-    setCart((prev) =>
-      prev
-        .map((line) =>
-          line.id === id ? { ...line, quantity: Math.min(20, line.quantity + delta) } : line,
-        )
-        .filter((line) => line.quantity > 0),
+  const change = (lineKeyOrId: string, delta: number) => {
+    const nextCart = changeCartItemQty(cart, lineKeyOrId, delta);
+    setCart(nextCart);
+    if (nextCart.length < cart.length) {
+      flushSupabaseCart(nextCart, notes);
+    }
+  };
+
+  const remove = (lineKeyOrId: string) => {
+    const target = cart.find(
+      (line) => getCartLineKey(line) === lineKeyOrId || line.id === lineKeyOrId,
     );
+    const nextCart = removeCartItem(cart, lineKeyOrId);
+    setCart(nextCart);
+    flushSupabaseCart(nextCart, notes);
+    if (target) {
+      toast.info(`${target.name} removed from your basket`);
+    }
+  };
+
+  const clear = () => {
+    const hadItems = cart.length > 0;
+    setCart([]);
+    setNotes("");
+    flushSupabaseCart([], "");
+    if (hadItems) {
+      toast.info("Basket cleared");
+    }
+  };
 
   return (
     <Context.Provider
@@ -362,10 +413,8 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         setNotes,
         add,
         change,
-        clear: () => {
-          setCart([]);
-          setNotes("");
-        },
+        remove,
+        clear,
         authOpen,
         setAuthOpen,
         authMode,

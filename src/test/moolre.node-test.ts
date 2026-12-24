@@ -8,6 +8,7 @@ import {
   normalizeGhanaMomoForMoolre,
   parseMoolreSignatureHeader,
   parseMoolreWebhookEvents,
+  resolveVendorSettlementPlan,
   validateMoolreApiUrl,
   validateMoolreCheckoutUrl,
 } from "../lib/moolre";
@@ -217,4 +218,56 @@ test("isOrderCommissionDeductedAtSource recognizes both moolre and legacy korapa
     isOrderCommissionDeductedAtSource({ paymentProvider: "manual_momo", momoConfirmed: true }),
     false,
   );
+});
+
+test("resolveVendorSettlementPlan settles instant_momo immediately and korapay_next_day tomorrow", () => {
+  const paidAtIso = "2026-08-12T11:30:00.000Z";
+
+  const instantAuto = resolveVendorSettlementPlan({
+    payoutMode: "instant_momo",
+    paidAtIso,
+    vendorMomoNumber: "+233 55 987 6543",
+    vendorMomoNetwork: "telecel",
+    autoPayoutsEnabled: true,
+  });
+  assert.deepEqual(instantAuto, {
+    settlesImmediately: true,
+    settlesAt: paidAtIso,
+    destinationLocalNumber: "0559876543",
+    destinationNetwork: "telecel",
+    destinationChannel: "TELECEL",
+    shouldAutoDisburse: true,
+  });
+
+  const instantManualPayouts = resolveVendorSettlementPlan({
+    payoutMode: "instant_momo",
+    paidAtIso,
+    vendorMomoNumber: "0241234567",
+    vendorMomoNetwork: "mtn",
+    autoPayoutsEnabled: false,
+  });
+  assert.equal(instantManualPayouts.settlesImmediately, true);
+  assert.equal(instantManualPayouts.settlesAt, paidAtIso);
+  assert.equal(instantManualPayouts.shouldAutoDisburse, false);
+
+  const instantMissingPhone = resolveVendorSettlementPlan({
+    payoutMode: "instant_momo",
+    paidAtIso,
+    vendorMomoNumber: "",
+    vendorMomoNetwork: "mtn",
+    autoPayoutsEnabled: true,
+  });
+  assert.equal(instantMissingPhone.settlesImmediately, true);
+  assert.equal(instantMissingPhone.shouldAutoDisburse, false);
+
+  const nextDay = resolveVendorSettlementPlan({
+    payoutMode: "korapay_next_day",
+    paidAtIso,
+    vendorMomoNumber: "0241234567",
+    vendorMomoNetwork: "mtn",
+    autoPayoutsEnabled: true,
+  });
+  assert.equal(nextDay.settlesImmediately, false);
+  assert.equal(nextDay.settlesAt, "2026-08-13T00:00:00.000Z");
+  assert.equal(nextDay.shouldAutoDisburse, false);
 });

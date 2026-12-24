@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMoolreWebhookEvents } from "@/lib/moolre";
+import * as moolreServer from "@/lib/moolre.server";
 import {
   applyMoolrePaymentEvent,
   applyMoolreTransferEvent,
@@ -10,6 +13,23 @@ import {
   isValidMoolreSignature,
   verifyMoolreTransaction,
 } from "@/lib/moolre.server";
+import {
+  createVendorMenuItem,
+  getVendorPortalData,
+  initiateDirectMomoStkCharge,
+  notifyVendorAfterKorapayOrderPaid,
+  placeConnectedOrderAndNotify,
+  updatePartnerManagement,
+  updateVendorPayoutMode,
+} from "@/lib/ops.server";
+import {
+  getAdminTotpStatus,
+  requestSmsOtp,
+  resetAdminTotpWithPasscode,
+  saveAccountOnboarding,
+  verifyAdminTotpLogin,
+  verifySmsOtp,
+} from "@/lib/auth.server";
 
 const envKeys = [
   "MOOLRE_API_URL",
@@ -323,5 +343,263 @@ describe("Moolre payment integration", () => {
       p_amount_pesewas: 4500,
       p_currency: "GHS",
     });
+  });
+
+  it("allows Moolre USSD STK payment on instant_momo orders and auto-transfers vendor net share to vendor MoMo", async () => {
+    const authFile = path.resolve(process.cwd(), ".data", "chopify-auth.json");
+    const opsFile = path.resolve(process.cwd(), ".data", "chopify-ops.json");
+    const hadAuth = fs.existsSync(authFile);
+    const hadOps = fs.existsSync(opsFile);
+    const authBackup = hadAuth ? fs.readFileSync(authFile, "utf8") : null;
+    const opsBackup = hadOps ? fs.readFileSync(opsFile, "utf8") : null;
+
+    try {
+      const suffix = String(Math.floor(1000000 + Math.random() * 8999999));
+      const vPhone = `55${suffix}`;
+      const cPhone = `54${suffix}`;
+      const vendorLocalMomo = `0${vPhone}`;
+      const customerLocalMomo = `0${cPhone}`;
+
+      process.env["MNOTIFY_BMS_API_KEY"] = "mnotify_test_key";
+      const smsMessages: string[] = [];
+      const transferBodies: Array<Record<string, unknown>> = [];
+
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("mnotify.com/api/sms/quick")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { message?: string };
+          if (body.message) smsMessages.push(body.message);
+          return new Response(
+            JSON.stringify({ status: "success", code: "2000", message: "Message sent" }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://api.moolre.com/open/transact/payment") {
+          return new Response(
+            JSON.stringify({
+              status: 1,
+              code: "TR099",
+              message: "USSD prompt sent",
+              data: { transactionid: "MOO-STK-INST1", txstatus: 0 },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "https://api.moolre.com/open/transact/transfer") {
+          transferBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          return new Response(
+            JSON.stringify({
+              status: 1,
+              code: "TR01",
+              message: "Transfer initiated",
+              data: { transactionid: "MOO-TRF-INST1", txstatus: 1 },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/rest/v1/rpc/")) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.includes("/rest/v1/")) {
+          return new Response(
+            JSON.stringify({
+              code: "PGRST205",
+              message: "Could not find the table in schema cache",
+            }),
+            { status: 404 },
+          );
+        }
+        return new Response(null, { status: 204 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      process.env["MOOLRE_API_URL"] = "https://api.moolre.com";
+      process.env["MOOLRE_API_KEY"] = "private-live-key";
+      process.env["MOOLRE_API_USER"] = "chopify_user";
+      process.env["MOOLRE_ACCOUNT_NUMBER"] = "1000000000001";
+      process.env["PUBLIC_APP_URL"] = "https://chopify.shop";
+      delete process.env["SUPABASE_URL"];
+      delete process.env["SUPABASE_SERVICE_ROLE_KEY"];
+
+      await requestSmsOtp({ role: "vendor", fullName: `Instant Kitchen ${suffix}`, phone: vPhone });
+      const vOtp = /\b(\d{6})\b/.exec(smsMessages[smsMessages.length - 1] ?? "")![1]!;
+      const vendorSession = await verifySmsOtp({
+        role: "vendor",
+        fullName: `Instant Kitchen ${suffix}`,
+        phone: vPhone,
+        code: vOtp,
+      });
+      await saveAccountOnboarding(vendorSession.token, {
+        email: `instant.vendor.${suffix}@example.com`,
+        newPassword: "VendorPassword!12",
+        vendorProfile: {
+          shopName: `Instant Kitchen ${suffix}`,
+          shopDescription: "Fresh office meals",
+          cuisine: "Ghanaian",
+          momoNumber: vendorLocalMomo,
+          momoAccountName: `Instant Kitchen ${suffix}`,
+          menuMode: "daily",
+          dailyCapacity: 40,
+          openingHours: "08:00 - 15:00",
+          ghanaCardId: "GHA-112233445-6",
+          hygieneCertNumber: "FDA-2026-01",
+          hygieneCertExpiry: "2028-01-01",
+          shopAddress: "Osu, Accra",
+          shopPlaceId: `place-${suffix}`,
+          shopLat: 5.556,
+          shopLng: -0.18,
+          priceParityDeclared: true,
+        },
+      });
+
+      await requestSmsOtp({ role: "customer", fullName: `Buyer ${suffix}`, phone: cPhone });
+      const cOtp = /\b(\d{6})\b/.exec(smsMessages[smsMessages.length - 1] ?? "")![1]!;
+      const customerSession = await verifySmsOtp({
+        role: "customer",
+        fullName: `Buyer ${suffix}`,
+        phone: cPhone,
+        code: cOtp,
+      });
+
+      const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const decodeB32 = (s: string) => {
+        let bits = 0;
+        let val = 0;
+        const out: number[] = [];
+        for (const ch of s.toUpperCase().replace(/[^A-Z2-7]/g, "")) {
+          val = (val << 5) | BASE32.indexOf(ch);
+          bits += 5;
+          if (bits >= 8) {
+            out.push((val >>> (bits - 8)) & 0xff);
+            bits -= 8;
+          }
+        }
+        return Buffer.from(out);
+      };
+      const totpCode = (secret: string) => {
+        const counter = Math.floor(Date.now() / 1000 / 30);
+        const buf = Buffer.alloc(8);
+        buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+        buf.writeUInt32BE(counter >>> 0, 4);
+        const h = createHmac("sha1", decodeB32(secret)).update(buf).digest();
+        const off = h[h.length - 1]! & 0x0f;
+        const bin =
+          ((h[off]! & 0x7f) << 24) |
+          ((h[off + 1]! & 0xff) << 16) |
+          ((h[off + 2]! & 0xff) << 8) |
+          (h[off + 3]! & 0xff);
+        return String(bin % 1_000_000).padStart(6, "0");
+      };
+      process.env["ADMIN_PASSCODE"] = "MoolreTestAdmin!99";
+      const initTotp = await getAdminTotpStatus();
+      const totpStatus = initTotp.enrolled
+        ? await resetAdminTotpWithPasscode({ username: "admin", passcode: "MoolreTestAdmin!99" })
+        : initTotp;
+      const adminSession = await verifyAdminTotpLogin({
+        username: "admin",
+        code: totpCode(totpStatus.setup!.manualKey),
+      });
+      await updatePartnerManagement(adminSession.token, {
+        partnerId: vendorSession.account!.id,
+        partnerKind: "vendor",
+        status: "active",
+      });
+
+      await updateVendorPayoutMode(vendorSession.token, {
+        vendorId: vendorSession.account!.id,
+        payoutMode: "instant_momo",
+        momoNetwork: "mtn",
+      });
+      const dish = await createVendorMenuItem(vendorSession.token, {
+        vendorId: vendorSession.account!.id,
+        name: `Jollof Express ${suffix}`,
+        pricePesewas: 5000,
+      });
+
+      // Order 1: instant_momo with auto-payouts disabled -> immediately available in wallet (not held until tomorrow)
+      const orderNoAuto = await placeConnectedOrderAndNotify(customerSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "momo",
+        paymentProvider: "manual_momo",
+        notes: "",
+        deliveryType: "handover_point",
+      });
+      expect(orderNoAuto.order.paymentProvider).toBe("manual_momo");
+
+      await notifyVendorAfterKorapayOrderPaid(orderNoAuto.order.id, `MOO-INST-UNLOCK-${suffix}`);
+      const portalAfterUnlock = await getVendorPortalData(vendorSession.token);
+      expect(portalAfterUnlock.walletSummary?.pendingPesewas).toBe(0);
+      expect(portalAfterUnlock.walletSummary?.availablePesewas).toBe(4600);
+      expect(portalAfterUnlock.walletSummary?.totalCommissionRetainedPesewas).toBe(400);
+
+      // Order 2: instant_momo with auto-payouts enabled -> auto-transfers vendor net share (92% = GH¢46.00) to vendorLocalMomo
+      const orderWithAuto = await placeConnectedOrderAndNotify(customerSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "momo",
+        paymentProvider: "manual_momo",
+        notes: "",
+        deliveryType: "handover_point",
+      });
+      vi.spyOn(moolreServer, "isMoolreAutoPayoutsEnabled").mockReturnValue(true);
+
+      const notified = await notifyVendorAfterKorapayOrderPaid(
+        orderWithAuto.order.id,
+        `MOO-INST-AUTO-${suffix}`,
+      );
+      expect(notified.notified).toBe(true);
+      expect(transferBodies).toHaveLength(1);
+      expect(transferBodies[0]).toMatchObject({
+        channel: "MTN",
+        receiver: vendorLocalMomo,
+        amount: "46.00",
+        currency: "GHS",
+        sendername: "Chopify",
+      });
+
+      const vendorPortal = await getVendorPortalData(vendorSession.token);
+      const instantPayout = (vendorPortal.payouts ?? []).find((p) =>
+        p.reference.startsWith("VINST"),
+      );
+      expect(instantPayout).toBeDefined();
+      expect(instantPayout?.destinationMomoNumber).toBe(vendorLocalMomo);
+      expect(instantPayout?.amountPesewas).toBe(4600);
+      expect(instantPayout?.status).toBe("paid");
+
+      // Also verify initiateDirectMomoStkCharge allows instant_momo orders (doesn't reject manual_momo)
+      const order3 = await placeConnectedOrderAndNotify(customerSession.token, {
+        vendorId: vendorSession.account!.id,
+        items: [{ id: dish.id, quantity: 1 }],
+        paymentMode: "momo",
+        paymentProvider: "manual_momo",
+        notes: "",
+        deliveryType: "handover_point",
+      });
+      vi.spyOn(moolreServer, "isMoolreConfigured").mockReturnValue(true);
+      vi.spyOn(moolreServer, "chargeMoolreMobileMoneyStk").mockResolvedValue({
+        reference: `CHOPINST${suffix}`,
+        providerReference: "MOO-STK-3",
+        status: "processing",
+        requiresOtp: false,
+        message: "USSD prompt sent",
+      });
+      const stk = await initiateDirectMomoStkCharge(customerSession.token, {
+        purpose: "customer_order",
+        targetId: order3.order.id,
+        customerName: `Buyer ${suffix}`,
+        momoPhone: customerLocalMomo,
+        momoNetwork: "mtn",
+      });
+      expect(stk.status).toBe("processing");
+      expect(stk.amountPesewas).toBe(5000);
+    } finally {
+      delete process.env["MNOTIFY_BMS_API_KEY"];
+      delete process.env["ADMIN_PASSCODE"];
+      if (hadAuth && authBackup !== null) fs.writeFileSync(authFile, authBackup, "utf8");
+      else if (fs.existsSync(authFile)) fs.unlinkSync(authFile);
+      if (hadOps && opsBackup !== null) fs.writeFileSync(opsFile, opsBackup, "utf8");
+      else if (fs.existsSync(opsFile)) fs.unlinkSync(opsFile);
+    }
   });
 });

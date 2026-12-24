@@ -1,6 +1,6 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowLeft, Star, Clock3, Plus, ShieldCheck, PencilLine } from "lucide-react";
+import { ArrowLeft, Star, Clock3, Plus, ShieldCheck, PencilLine, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {
@@ -18,6 +18,7 @@ import {
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
 import { useChopGate } from "@/components/chopgate/provider";
+import { getMenuItemCartQuantity } from "@/lib/cart-utils";
 import { DELIVERY_FEE_PESEWAS, money, validateCustomOrderRequest } from "@/lib/money";
 import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { buildBreadcrumbJsonLd, buildVendorJsonLd } from "@/lib/seo";
@@ -112,7 +113,7 @@ function Menu() {
     return () => window.clearInterval(timer);
   }, []);
   const vendor = data.vendors.find((v) => v.id === vendorId);
-  const { add } = useChopGate();
+  const { add, cart, remove } = useChopGate();
   if (!vendor) return null;
   const todayKey = getGhanaWeekdayKey();
   const resolvedMode = getVendorMenuMode(vendor.id, data.vendorSchedules);
@@ -237,19 +238,42 @@ function Menu() {
                   <p>{item.description}</p>
                   <div className="menu-item-bottom">
                     <b>{money(item.price_pesewas)}</b>
-                    <button
-                      className="add-button"
-                      disabled={!item.available}
-                      onClick={() => {
-                        setSelectedItem(item);
-                        setPepper("Normal");
-                        setExtraProtein("");
-                        setItemNotes("");
-                      }}
-                    >
-                      {item.available ? "Add to basket" : "Sold out"}
-                      <Plus size={17} />
-                    </button>
+                    {(() => {
+                      const inCartQty = getMenuItemCartQuantity(cart, item.id);
+                      return (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {inCartQty > 0 && (
+                            <button
+                              type="button"
+                              className="cart-remove-btn"
+                              aria-label={`Remove ${item.name} from basket`}
+                              onClick={() => remove(item.id)}
+                            >
+                              <Trash2 size={13} />
+                              Remove ({inCartQty})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="add-button"
+                            disabled={!item.available}
+                            onClick={() => {
+                              setSelectedItem(item);
+                              setPepper("Normal");
+                              setExtraProtein("");
+                              setItemNotes("");
+                            }}
+                          >
+                            {item.available
+                              ? inCartQty > 0
+                                ? "Add another"
+                                : "Add to basket"
+                              : "Sold out"}
+                            <Plus size={17} />
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </article>

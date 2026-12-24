@@ -1709,8 +1709,8 @@ function AdminDashboard() {
                     <strong>{money(o.foodTotalPesewas + o.deliveryFeePesewas)}</strong> (
                     {o.paymentProvider === "korapay"
                       ? o.momoConfirmed
-                        ? "KORAPAY · Verified"
-                        : "KORAPAY · Awaiting webhook"
+                        ? "MOOLRE · Verified"
+                        : "MOOLRE · Awaiting webhook"
                       : `${o.paymentMode.toUpperCase()}${
                           o.paymentMode === "momo"
                             ? o.momoConfirmed

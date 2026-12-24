@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, CreditCard, KeyRound, RefreshCw, Smartphone } from "lucide-react";
+import { CheckCircle2, Copy, CreditCard, KeyRound, RefreshCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { money } from "@/lib/money";
 import {
@@ -14,6 +14,10 @@ type DirectMomoStkBoxProps = {
   orderIdForStatusCheck?: string;
   amountPesewas: number;
   tipAmountPesewas?: number;
+  vendorName?: string;
+  vendorMomoNumber?: string;
+  vendorMomoName?: string;
+  isInstantVendorPayout?: boolean;
   defaultName?: string;
   defaultPhone?: string;
   defaultEmail?: string;
@@ -32,6 +36,10 @@ export function DirectMomoStkBox({
   orderIdForStatusCheck,
   amountPesewas,
   tipAmountPesewas,
+  vendorName,
+  vendorMomoNumber,
+  vendorMomoName,
+  isInstantVendorPayout = false,
   defaultName = "",
   defaultPhone = "",
   defaultEmail = "",
@@ -58,18 +66,12 @@ export function DirectMomoStkBox({
   } | null>(null);
 
   const resolvedEmail = (showEmailInput ? emailInput : defaultEmail || emailInput).trim();
+  const isOrderPayment = purpose === "customer_order";
+  const hasVendorDetails = Boolean(isOrderPayment && (vendorName || vendorMomoNumber));
 
   const handleSendPrompt = async (submitOtp = false) => {
-    if (!customerName.trim()) {
-      toast.error("Enter the full name on your Mobile Money account.");
-      return;
-    }
     if (!momoPhone.trim()) {
       toast.error("Enter your 10-digit Ghana Mobile Money number.");
-      return;
-    }
-    if (showEmailInput && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-      toast.error("Enter a valid receipt email address.");
       return;
     }
     if (submitOtp && !/^\d{4,8}$/.test(otpInput.replace(/\D/g, ""))) {
@@ -83,7 +85,7 @@ export function DirectMomoStkBox({
         data: {
           purpose,
           targetId,
-          customerName: customerName.trim(),
+          customerName: customerName.trim() || "Chopify Customer",
           momoPhone: momoPhone.trim(),
           momoNetwork,
           ...(resolvedEmail ? { customerEmail: resolvedEmail } : {}),
@@ -98,7 +100,7 @@ export function DirectMomoStkBox({
         },
       });
       if (res.settled) {
-        toast.success(res.message || "Payment confirmed! Thank you.");
+        toast.success(res.message || "Payment confirmed to vendor!");
         await onSettled();
         return;
       }
@@ -109,7 +111,7 @@ export function DirectMomoStkBox({
           ...(res.sessionId ? { sessionId: res.sessionId } : {}),
           message:
             res.message ||
-            "Moolre sent a one-time verification code via SMS to confirm your MoMo number. Enter it below to receive your PIN prompt.",
+            "Moolre sent a one-time verification code via SMS to confirm your MoMo number. Enter it below to trigger the USSD PIN prompt.",
         });
         toast.info("Enter the SMS verification code from Moolre below.");
         return;
@@ -120,9 +122,9 @@ export function DirectMomoStkBox({
         requiresOtp: false,
         message:
           res.message ||
-          `PIN prompt sent to ${momoPhone.trim()}. Approve on your phone and tap Check payment below.`,
+          `USSD PIN prompt sent to ${momoPhone.trim()} for ${money(amountPesewas)}. Enter your MoMo PIN on your phone, then tap Confirm payment received.`,
       });
-      toast.success("MoMo PIN prompt sent to your phone!");
+      toast.success("MoMo USSD PIN prompt sent to your phone!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not send MoMo PIN prompt.");
     } finally {
@@ -140,16 +142,21 @@ export function DirectMomoStkBox({
         },
       });
       if (res.settled) {
-        toast.success(res.message || "Payment confirmed!");
+        toast.success(
+          res.message ||
+            (isInstantVendorPayout
+              ? "Payment confirmed via MoMo! Vendor notified and payout released."
+              : "Payment confirmed via MoMo! Kitchen notified."),
+        );
         await onSettled();
         return;
       }
       toast.info(
         res.message ||
-          "Still waiting for your MoMo PIN confirmation. Enter your PIN on your phone and check again.",
+          "Still waiting for your MoMo PIN confirmation. Enter your PIN on your phone and tap confirm again.",
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not check payment status yet.");
+      toast.error(err instanceof Error ? err.message : "Could not confirm payment status yet.");
     } finally {
       setCheckingPayment(false);
     }
@@ -157,13 +164,63 @@ export function DirectMomoStkBox({
 
   return (
     <div className="mt-3 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground">
-          <Smartphone size={14} className="text-primary" />
-          Instant MoMo PIN prompt via Moolre (no *170# needed)
-        </strong>
-        <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
-      </div>
+      {hasVendorDetails && (
+        <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                Paying vendor
+              </span>
+              <strong className="block text-sm font-bold text-foreground">
+                {vendorName || "Kitchen"}
+              </strong>
+              {vendorMomoNumber && (
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground">
+                  <span className="font-mono font-semibold tabular-nums">{vendorMomoNumber}</span>
+                  {vendorMomoName && (
+                    <span className="text-muted-foreground">({vendorMomoName})</span>
+                  )}
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(vendorMomoNumber);
+                        toast.success("Vendor MoMo number copied.");
+                      } catch {
+                        toast.info(`Vendor MoMo: ${vendorMomoNumber}`);
+                      }
+                    }}
+                  >
+                    <Copy size={11} /> Copy
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="text-right">
+              <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
+              <span className="mt-1 block text-[11px] font-medium text-muted-foreground">
+                {isInstantVendorPayout ? "Instant MoMo confirmation" : "Moolre verified"}
+              </span>
+            </div>
+          </div>
+          <p className="mb-0 mt-2 text-[11px] leading-relaxed text-muted-foreground">
+            Enter your own MoMo number below and tap <strong>Pay to vendor</strong>. A USSD prompt
+            for <strong className="tabular-nums">{money(amountPesewas)}</strong> will pop up on your
+            phone — enter your MoMo PIN to confirm payment straight to the vendor.
+          </p>
+        </div>
+      )}
+
+      {!hasVendorDetails && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground">
+            <Smartphone size={14} className="text-primary" />
+            Instant MoMo PIN prompt via Moolre
+          </strong>
+          <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
+        </div>
+      )}
 
       {korapayError && (
         <div className="preview-alert my-0 text-left">
@@ -172,18 +229,19 @@ export function DirectMomoStkBox({
       )}
 
       <div className="grid gap-2.5 sm:grid-cols-2">
-        <label className="text-xs font-semibold text-foreground">
-          Account holder name
+        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          Your Ghana MoMo number (receives USSD PIN prompt)
           <input
-            type="text"
-            className="auth-text-input mt-1"
-            placeholder="e.g. Ama Mensah"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
+            type="tel"
+            inputMode="tel"
+            className="auth-text-input mt-1 tabular-nums"
+            placeholder="024 000 0000"
+            value={momoPhone}
+            onChange={(e) => setMomoPhone(e.target.value)}
           />
         </label>
         <label className="text-xs font-semibold text-foreground">
-          Mobile Money network
+          Your MoMo network
           <select
             className="auth-text-input mt-1"
             value={momoNetwork}
@@ -194,20 +252,29 @@ export function DirectMomoStkBox({
             <option value="airteltigo">AT Money (AirtelTigo)</option>
           </select>
         </label>
-        <label className="text-xs font-semibold text-foreground sm:col-span-2">
-          Ghana MoMo number
+        <label className="text-xs font-semibold text-foreground">
+          Amount (pre-filled)
           <input
-            type="tel"
-            inputMode="tel"
-            className="auth-text-input mt-1 tabular-nums"
-            placeholder="024 000 0000"
-            value={momoPhone}
-            onChange={(e) => setMomoPhone(e.target.value)}
+            type="text"
+            readOnly
+            aria-label="Pre-filled payment amount"
+            className="auth-text-input mt-1 bg-muted/50 font-semibold tabular-nums"
+            value={money(amountPesewas)}
+          />
+        </label>
+        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          Name on your MoMo account
+          <input
+            type="text"
+            className="auth-text-input mt-1"
+            placeholder="e.g. Ama Mensah"
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
           />
         </label>
         {showEmailInput && (
           <label className="text-xs font-semibold text-foreground sm:col-span-2">
-            Receipt email (for Moolre payment receipt)
+            Receipt email (optional for MoMo prompt; needed for card page)
             <input
               type="email"
               className="auth-text-input mt-1"
@@ -255,7 +322,7 @@ export function DirectMomoStkBox({
         <div className="checkout-info my-0 text-left">
           <CheckCircle2 size={16} className="shrink-0" />
           <span className="text-xs">
-            <strong>Prompt sent (ref {stkInfo.reference}):</strong> {stkInfo.message}
+            <strong>USSD prompt sent (ref {stkInfo.reference}):</strong> {stkInfo.message}
           </span>
         </div>
       )}
@@ -269,10 +336,12 @@ export function DirectMomoStkBox({
         >
           <Smartphone size={16} />
           {sendingPrompt
-            ? "Sending PIN prompt…"
+            ? "Sending USSD prompt…"
             : stkInfo && !stkInfo.requiresOtp
-              ? `Resend MoMo PIN prompt · ${money(amountPesewas)}`
-              : `Send PIN prompt to my phone · ${money(amountPesewas)}`}
+              ? `Resend MoMo prompt · ${money(amountPesewas)}`
+              : isOrderPayment
+                ? `Pay to vendor · ${money(amountPesewas)}`
+                : `Send PIN prompt · ${money(amountPesewas)}`}
         </button>
 
         {stkInfo && !stkInfo.requiresOtp && (
@@ -283,14 +352,14 @@ export function DirectMomoStkBox({
             onClick={() => void handleCheckStatus()}
           >
             <RefreshCw size={15} className={checkingPayment ? "animate-spin" : ""} />
-            {checkingPayment ? "Verifying payment…" : "I've entered my MoMo PIN — Check payment"}
+            {checkingPayment ? "Confirming via MoMo…" : "Confirm payment received"}
           </button>
         )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
         <span className="text-[11px] text-muted-foreground">
-          Prefer card or Moolre checkout page?
+          Prefer card or Moolre hosted page?
         </span>
         <button
           type="button"
