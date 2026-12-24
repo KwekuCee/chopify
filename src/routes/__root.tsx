@@ -18,6 +18,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { MobileSplashScreen } from "@/components/chopgate/mobile-splash";
 import { AppUpdateModal } from "@/components/chopgate/app-update-modal";
 import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
+import { CourierLiveAlertProvider } from "@/components/chopgate/courier-live-alert-monitor";
 import { BRAND_NAME } from "@/lib/catalog";
 import { isChunkLoadErrorMessage, performHardAppRefresh } from "@/lib/app-update";
 
@@ -208,12 +209,14 @@ function RootComponent() {
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <ChopGateProvider>
           <VendorLiveAlertProvider>
-            <Shell>
-              <Outlet />
-            </Shell>
-            <Toaster />
-            <MobileSplashScreen />
-            <AppUpdateModal />
+            <CourierLiveAlertProvider>
+              <Shell>
+                <Outlet />
+              </Shell>
+              <Toaster />
+              <MobileSplashScreen />
+              <AppUpdateModal />
+            </CourierLiveAlertProvider>
           </VendorLiveAlertProvider>
         </ChopGateProvider>
       </MotionConfig>

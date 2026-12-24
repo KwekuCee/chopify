@@ -4474,56 +4474,84 @@ a.role-pill:hover {
   flex-shrink: 0;
 }
 .cg-milestone-bar {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 2px;
+}
+.cg-milestone-track {
+  position: absolute;
+  top: 15px;
+  left: 10%;
+  right: 10%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  z-index: 0;
+}
+.cg-milestone-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition:
+    width 0.35s ease,
+    background-color 0.25s ease;
+}
+.cg-milestone-bar.is-delivered .cg-milestone-fill {
+  background: #10b981;
 }
 .cg-milestone-step {
   position: relative;
   display: grid;
   justify-items: center;
-  gap: 6px;
+  gap: 7px;
   text-align: center;
-}
-.cg-milestone-step::before {
-  content: "";
-  position: absolute;
-  top: 11px;
-  left: -50%;
-  right: 50%;
-  height: 2px;
-  background: var(--border);
-  z-index: 0;
-}
-.cg-milestone-step:first-child::before {
-  display: none;
-}
-.cg-milestone-step.done::before {
-  background: var(--primary);
+  z-index: 1;
 }
 .cg-milestone-node {
   position: relative;
   z-index: 1;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--card);
-  border: 2px solid var(--border);
+  border: 2.5px solid var(--border);
   display: grid;
   place-items: center;
   color: var(--primary-foreground);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
 }
 .cg-milestone-step.done .cg-milestone-node {
   background: var(--primary);
   border-color: var(--primary);
 }
+.cg-milestone-step.current .cg-milestone-node {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 18%, transparent);
+}
+.cg-milestone-bar.is-delivered .cg-milestone-step.done .cg-milestone-node {
+  background: #10b981;
+  border-color: #10b981;
+  color: #ffffff;
+  box-shadow: 0 0 0 4px color-mix(in oklch, #10b981 20%, transparent);
+}
 .cg-milestone-step small {
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.2;
   font-weight: 600;
   color: var(--muted-foreground);
 }
 .cg-milestone-step.done small {
   color: var(--foreground);
+}
+.cg-milestone-bar.is-delivered .cg-milestone-step.done small {
+  color: #047857;
+  font-weight: 700;
 }
 .cg-handover-strip {
   display: flex;

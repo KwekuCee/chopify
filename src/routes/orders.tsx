@@ -967,6 +967,10 @@ function Orders() {
 
                 <DeliveryDetailsPanel
                   order={focusedOrder}
+                  onClearNotification={() => {
+                    void clearOrderTrackingNotifications([focusedOrder.orderNumber]);
+                    toast.success(`Notification cleared for ${focusedOrder.orderNumber}.`);
+                  }}
                   extraActions={
                     <>
                       {focusedConnected?.isCustomOrder &&

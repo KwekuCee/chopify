@@ -91,8 +91,9 @@ export type TrackingStageMeta = {
 
 export const TRACKING_STAGES = [
   { key: "ordered", label: "Placed" },
-  { key: "kitchen", label: "Preparing" },
-  { key: "transit", label: "Picked up" },
+  { key: "accepted", label: "Accepted" },
+  { key: "ready", label: "Ready" },
+  { key: "transit", label: "On the way" },
   { key: "delivered", label: "Delivered" },
 ] as const;
 
@@ -100,7 +101,7 @@ export function getTrackingMeta(status: string): TrackingStageMeta {
   switch (status) {
     case "delivered":
       return {
-        step: 3,
+        step: 4,
         percent: 100,
         shortLabel: "Delivered",
         statusTitle: "Delivered & handed over",
@@ -108,33 +109,33 @@ export function getTrackingMeta(status: string): TrackingStageMeta {
       };
     case "at_gate":
       return {
-        step: 2,
-        percent: 92,
+        step: 3,
+        percent: 90,
         shortLabel: "At drop",
         statusTitle: "Courier arrived at drop point",
         badgeTone: "arrived",
       };
     case "picked_up":
       return {
-        step: 2,
-        percent: 72,
-        shortLabel: "In transit",
+        step: 3,
+        percent: 75,
+        shortLabel: "On the way",
         statusTitle: "Picked up · En route to you",
         badgeTone: "transit",
       };
     case "ready":
       return {
-        step: 1,
-        percent: 52,
+        step: 2,
+        percent: 50,
         shortLabel: "Ready",
-        statusTitle: "Packed & waiting for pickup",
+        statusTitle: "Packed & waiting for courier",
         badgeTone: "active",
       };
     case "accepted":
     case "preparing":
       return {
         step: 1,
-        percent: 38,
+        percent: 25,
         shortLabel: status === "accepted" ? "Accepted" : "Cooking",
         statusTitle: status === "accepted" ? "Accepted by kitchen" : "Kitchen cooking fresh",
         badgeTone: "active",
@@ -151,8 +152,8 @@ export function getTrackingMeta(status: string): TrackingStageMeta {
     default:
       return {
         step: 0,
-        percent: 18,
-        shortLabel: status === "awaiting_payment" ? "Awaiting payment" : "Sent",
+        percent: 8,
+        shortLabel: status === "awaiting_payment" ? "Awaiting payment" : "Placed",
         statusTitle: status === "awaiting_payment" ? "Awaiting food payment" : "Order received",
         badgeTone: "active",
       };
@@ -537,6 +538,14 @@ export function RecentDeliveryCard({
   );
 }
 
+function formatWhatsappDigits(phone: string | null | undefined): string {
+  const clean = (phone || "").replace(/\s+/g, "");
+  if (!clean) return "";
+  return clean.startsWith("0")
+    ? `233${clean.slice(1)}`
+    : clean.replace(/^\+/, "").replace(/\D/g, "");
+}
+
 export function LiveRouteMapView({
   order,
   catalogItems,
@@ -562,9 +571,7 @@ export function LiveRouteMapView({
         : 140 + ((progressT - 0.72) / 0.28) * 32;
 
   const courierPhoneClean = (order.assignedCourierPhone || "").replace(/\s+/g, "");
-  const whatsappPhone = courierPhoneClean.startsWith("0")
-    ? `233${courierPhoneClean.slice(1)}`
-    : courierPhoneClean.replace(/^\+/, "");
+  const whatsappPhone = formatWhatsappDigits(order.assignedCourierPhone);
 
   return (
     <div className="cg-live-map-shell">
@@ -755,10 +762,10 @@ export function LiveRouteMapView({
             <span className="block truncate text-xs text-white/75">
               {order.assignedCourierName
                 ? order.status === "delivered"
-                  ? "Handover verified"
+                  ? `Handover verified${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
                   : order.status === "at_gate"
-                    ? `Waiting at ${shortPlaceName(order.dropPoint)}`
-                    : "Chopify dispatch courier"
+                    ? `Waiting at ${shortPlaceName(order.dropPoint)}${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
+                    : `Accepted your order${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
                 : "Alert sent to verified nearby couriers"}
             </span>
           </div>
@@ -811,9 +818,11 @@ export function LiveRouteMapView({
 export function DeliveryDetailsPanel({
   order,
   extraActions,
+  onClearNotification,
 }: {
   order: TrackingOrderView;
   extraActions?: React.ReactNode;
+  onClearNotification?: (() => void) | undefined;
 }) {
   const meta = getTrackingMeta(order.status);
   const timeline = buildTrackingTimeline(order);
@@ -822,14 +831,27 @@ export function DeliveryDetailsPanel({
     order.items.length > 0
       ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")
       : "Lunch pack";
+  const isDelivered = order.status === "delivered";
+  const linePercent =
+    TRACKING_STAGES.length > 1
+      ? Math.min(100, Math.max(0, (meta.step / (TRACKING_STAGES.length - 1)) * 100))
+      : 0;
+  const courierPhoneClean = (order.assignedCourierPhone || "").replace(/\s+/g, "");
+  const whatsappPhone = formatWhatsappDigits(order.assignedCourierPhone);
 
   return (
     <div className="cg-details-panel">
-      {/* Header + 4-stage milestone line */}
+      {/* Header + 5-step connected horizontal progress line */}
       <div className="cg-details-header">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="cg-details-icon">
+            <span
+              className={`cg-details-icon ${
+                isDelivered
+                  ? "!bg-emerald-100 !text-emerald-700 dark:!bg-emerald-950/60 dark:!text-emerald-300"
+                  : ""
+              }`}
+            >
               <PackageCheck size={18} />
             </span>
             <div>
@@ -854,22 +876,57 @@ export function DeliveryDetailsPanel({
               </div>
             </div>
           </div>
-          <span className={`cg-track-badge tone-${meta.badgeTone}`}>{meta.shortLabel}</span>
+          <span
+            className={`cg-track-badge tone-${meta.badgeTone} ${
+              isDelivered ? "!bg-emerald-600 !text-white" : ""
+            }`}
+          >
+            {meta.shortLabel}
+          </span>
         </div>
 
         {order.status !== "cancelled" && order.status !== "locked" && (
-          <div className="cg-milestone-bar" aria-label="Delivery milestone progress">
+          <div
+            className={`cg-milestone-bar ${isDelivered ? "is-delivered" : ""}`}
+            aria-label="Delivery milestone progress"
+          >
+            <div className="cg-milestone-track" aria-hidden="true">
+              <div className="cg-milestone-fill" style={{ width: `${linePercent}%` }} />
+            </div>
             {TRACKING_STAGES.map((stage, idx) => {
               const reached = idx <= meta.step;
+              const current = idx === meta.step;
               return (
-                <div key={stage.key} className={`cg-milestone-step ${reached ? "done" : ""}`}>
+                <div
+                  key={stage.key}
+                  className={`cg-milestone-step ${reached ? "done" : ""} ${current ? "current" : ""}`}
+                >
                   <span className="cg-milestone-node">
-                    {reached ? <Check size={11} strokeWidth={3} /> : null}
+                    {reached ? <Check size={12} strokeWidth={3} /> : null}
                   </span>
                   <small>{stage.label}</small>
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {isDelivered && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-50 px-3.5 py-2.5 dark:bg-emerald-950/30">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+              <Check size={14} strokeWidth={3} className="shrink-0" />
+              <span>Order delivered — you have been Chopified!</span>
+            </div>
+            {onClearNotification && (
+              <button
+                type="button"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-white px-3 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:bg-emerald-900/40 dark:text-emerald-100 dark:hover:bg-emerald-900/60"
+                onClick={onClearNotification}
+              >
+                <Check size={13} strokeWidth={2.5} />
+                Clear notification
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -935,16 +992,46 @@ export function DeliveryDetailsPanel({
           {order.assignedCourierName && (
             <div>
               <dt>Courier</dt>
-              <dd className="inline-flex items-center justify-end gap-1.5">
-                <span>{order.assignedCourierName}</span>
-                {(order.assignedCourierRatingCount ?? 0) > 0 &&
-                order.assignedCourierRating != null ? (
-                  <span className="courier-rating-inline tabular-nums">
-                    <Star size={11} fill="currentColor" />
-                    {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-normal text-muted-foreground">New courier</span>
+              <dd className="flex flex-col items-end gap-1">
+                <div className="inline-flex items-center justify-end gap-1.5">
+                  <span>{order.assignedCourierName}</span>
+                  {(order.assignedCourierRatingCount ?? 0) > 0 &&
+                  order.assignedCourierRating != null ? (
+                    <span className="courier-rating-inline tabular-nums">
+                      <Star size={11} fill="currentColor" />
+                      {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-normal text-muted-foreground">
+                      Verified rider
+                    </span>
+                  )}
+                </div>
+                {(courierPhoneClean || whatsappPhone) && (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {courierPhoneClean && (
+                      <a
+                        href={`tel:${courierPhoneClean}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                      >
+                        <Phone size={11} />
+                        {order.assignedCourierPhone}
+                      </a>
+                    )}
+                    {whatsappPhone && (
+                      <a
+                        href={`https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
+                          `Hi ${order.assignedCourierName}, checking on Chopify order ${order.orderNumber}.`,
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      >
+                        <MessageCircle size={11} />
+                        WhatsApp
+                      </a>
+                    )}
+                  </div>
                 )}
               </dd>
             </div>

@@ -175,8 +175,11 @@ self.addEventListener("push", (event) => {
       await self.registration.showNotification(normalized.title, normalized.options);
 
       if (normalized.urgent || normalized.repeatAlert) {
+        const isCourierPush =
+          typeof normalized.options?.data?.url === "string" &&
+          normalized.options.data.url.startsWith("/courier");
         await broadcastToClients({
-          type: "VENDOR_ORDER_ALERT",
+          type: isCourierPush ? "COURIER_ORDER_ALERT" : "VENDOR_ORDER_ALERT",
           tag: normalized.tag,
           orderNumber: normalized.orderNumber,
         });
@@ -188,9 +191,12 @@ self.addEventListener("push", (event) => {
         return;
       }
 
-      // Keep pulsing urgent vendor order alerts safely within the service worker
+      // Keep pulsing urgent vendor/courier order alerts safely within the service worker
       // wake window until accepted or dismissed. Foreground PWA handles infinite looping.
       if (normalized.repeatAlert) {
+        const isCourierPush =
+          typeof normalized.options?.data?.url === "string" &&
+          normalized.options.data.url.startsWith("/courier");
         for (let attempt = 0; attempt < 2; attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, 12000));
           const stillOpen = await hasOpenNotificationByTag(normalized.tag);
@@ -200,7 +206,7 @@ self.addEventListener("push", (event) => {
             renotify: true,
           });
           await broadcastToClients({
-            type: "VENDOR_ORDER_ALERT",
+            type: isCourierPush ? "COURIER_ORDER_ALERT" : "VENDOR_ORDER_ALERT",
             tag: normalized.tag,
             orderNumber: normalized.orderNumber,
           });
@@ -249,6 +255,58 @@ self.addEventListener("message", (event) => {
   }
   if (
     data.type === "SHOW_VENDOR_ORDER_NOTIFICATION" &&
+    data.payload &&
+    typeof data.payload === "object"
+  ) {
+    const normalized = normalizeNotificationOptions({
+      ...data.payload,
+      urgent: true,
+      requireInteraction: true,
+      renotify: data.renotify !== false,
+    });
+    event.waitUntil(self.registration.showNotification(normalized.title, normalized.options));
+    return;
+  }
+  if (
+    data.type === "SHOW_COURIER_STANDBY_NOTIFICATION" &&
+    data.payload &&
+    typeof data.payload === "object"
+  ) {
+    const normalized = normalizeNotificationOptions({
+      ...data.payload,
+      tag: typeof data.payload.tag === "string" ? data.payload.tag : "chopify-courier-standby",
+      url: "/courier",
+      urgent: false,
+      repeatAlert: false,
+      requireInteraction: true,
+      renotify: false,
+    });
+    event.waitUntil(
+      self.registration.showNotification(normalized.title, {
+        ...normalized.options,
+        silent: true,
+      }),
+    );
+    return;
+  }
+  if (data.type === "CLEAR_COURIER_STANDBY_NOTIFICATION") {
+    const tag =
+      typeof data.tag === "string" && data.tag.trim()
+        ? data.tag.trim().slice(0, 80)
+        : "chopify-courier-standby";
+    event.waitUntil(closeNotificationsByTag(tag));
+    return;
+  }
+  if (
+    data.type === "CLEAR_COURIER_ORDER_NOTIFICATION" &&
+    typeof data.tag === "string" &&
+    data.tag.trim()
+  ) {
+    event.waitUntil(closeNotificationsByTag(data.tag.trim().slice(0, 80)));
+    return;
+  }
+  if (
+    data.type === "SHOW_COURIER_ORDER_NOTIFICATION" &&
     data.payload &&
     typeof data.payload === "object"
   ) {

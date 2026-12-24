@@ -70,6 +70,121 @@ export function buildWasenderTextPayload(to: string, text: string): { to: string
   };
 }
 
+const DEFAULT_CHOPIFY_APP_ORIGIN = "https://chopify.shop";
+const ALLOWED_BRAND_IMAGE_HOSTS = new Set(["chopify.shop", "www.chopify.shop"]);
+
+/**
+ * Builds a safe HTTPS deep link into the Chopify web app / installed PWA so
+ * WhatsApp alerts open straight to the exact vendor, courier, or customer order.
+ */
+export function buildWhatsappActionUrl(baseUrl: string | undefined, path: string): string {
+  const safePath = path.startsWith("/") && !path.startsWith("//") ? path : "/orders";
+  const candidate = baseUrl?.trim();
+  if (!candidate) return `${DEFAULT_CHOPIFY_APP_ORIGIN}${safePath}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:") return `${DEFAULT_CHOPIFY_APP_ORIGIN}${safePath}`;
+    return `${parsed.origin}${safePath}`;
+  } catch {
+    return `${DEFAULT_CHOPIFY_APP_ORIGIN}${safePath}`;
+  }
+}
+
+/**
+ * Allows attaching only safe HTTPS brand images from Chopify's origin or an
+ * explicitly trusted app origin to avoid leaking internal/SSRF URLs.
+ */
+export function validateWhatsappImageUrl(
+  rawUrl: string | undefined,
+  trustedBaseUrl?: string,
+): string | null {
+  const candidate = rawUrl?.trim();
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (ALLOWED_BRAND_IMAGE_HOSTS.has(host)) return parsed.toString();
+    if (trustedBaseUrl) {
+      const trusted = new URL(trustedBaseUrl);
+      if (trusted.protocol === "https:" && trusted.hostname.toLowerCase() === host) {
+        return parsed.toString();
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildWasenderImagePayload(
+  to: string,
+  text: string,
+  imageUrl: string,
+): { to: string; text: string; imageUrl: string } {
+  const cleanText = text.trim().slice(0, MAX_WASENDER_TEXT_LENGTH);
+  return {
+    to: to.trim(),
+    text: cleanText,
+    imageUrl: imageUrl.trim(),
+  };
+}
+
+export type BrandedWhatsappField = {
+  label: string;
+  value: string;
+};
+
+export type BrandedWhatsappMessageInput = {
+  badge: string;
+  title: string;
+  body: string;
+  fields?: BrandedWhatsappField[];
+  actionLabel?: string;
+  actionUrl?: string;
+  footer?: string;
+};
+
+/**
+ * Formats a clean, high-readability Chopify-branded WhatsApp message card
+ * using WhatsApp-native bold/monospace structure and concise line breaks.
+ */
+export function formatBrandedWhatsappMessage(input: BrandedWhatsappMessageInput): string {
+  const badge = input.badge.trim().toUpperCase();
+  const title = input.title.trim();
+  const body = input.body.trim();
+  const lines: string[] = [`*CHOPIFY*  ·  *${badge}*`, `━━━━━━━━━━━━━━━━━━`, `*${title}*`];
+
+  if (body) {
+    lines.push("", body);
+  }
+
+  const validFields = (input.fields ?? [])
+    .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+    .filter((f) => f.label && f.value);
+
+  if (validFields.length > 0) {
+    lines.push("");
+    for (const field of validFields) {
+      lines.push(`• *${field.label}:* ${field.value}`);
+    }
+  }
+
+  if (input.actionUrl && input.actionUrl.trim()) {
+    const label = input.actionLabel?.trim() || "Open Chopify";
+    lines.push("", `━━━━━━━━━━━━━━━━━━`, `👉 *${label}*`, input.actionUrl.trim());
+  }
+
+  if (input.footer?.trim()) {
+    lines.push("", `_${input.footer.trim()}_`);
+  } else {
+    lines.push("", `_Chopify · Fresh food, delivered fast_`);
+  }
+
+  return lines.join("\n").slice(0, MAX_WASENDER_TEXT_LENGTH);
+}
+
 export function extractWasenderError(payload: unknown, rawText: string, status: number): string {
   if (payload && typeof payload === "object") {
     const rec = payload as Record<string, unknown>;

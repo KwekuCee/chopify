@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildSupportWhatsappUrl,
+  buildWasenderImagePayload,
   buildWasenderTextPayload,
+  buildWhatsappActionUrl,
   DEFAULT_WASENDER_API_URL,
   extractWasenderError,
+  formatBrandedWhatsappMessage,
   formatWasenderPhone,
   isWasenderSessionDisconnected,
   MAX_WASENDER_TEXT_LENGTH,
@@ -13,6 +16,7 @@ import {
   SUPPORT_WHATSAPP_DIGITS,
   SUPPORT_WHATSAPP_NUMBER,
   validateWasenderApiUrl,
+  validateWhatsappImageUrl,
 } from "../lib/whatsapp.ts";
 import { resolveWasenderConfig, verifyWasenderWebhookSignature } from "../lib/whatsapp.server.ts";
 
@@ -189,4 +193,67 @@ test("buildSupportWhatsappUrl always targets Chopify official WhatsApp support +
     buildSupportWhatsappUrl("Chopify support - CHP-1042"),
     "https://wa.me/233538865802?text=Chopify%20support%20-%20CHP-1042",
   );
+});
+
+test("buildWhatsappActionUrl enforces HTTPS and safe relative paths", () => {
+  assert.equal(
+    buildWhatsappActionUrl("https://chopify.shop", "/courier?order=CH-1001"),
+    "https://chopify.shop/courier?order=CH-1001",
+  );
+  assert.equal(
+    buildWhatsappActionUrl("http://insecure.example", "/orders?order=CH-1001"),
+    "https://chopify.shop/orders?order=CH-1001",
+  );
+  assert.equal(
+    buildWhatsappActionUrl("https://chopify.shop", "//evil.example/steal"),
+    "https://chopify.shop/orders",
+  );
+});
+
+test("validateWhatsappImageUrl allows only trusted HTTPS image URLs", () => {
+  assert.equal(
+    validateWhatsappImageUrl("https://chopify.shop/images/chopify-logo.png"),
+    "https://chopify.shop/images/chopify-logo.png",
+  );
+  assert.equal(
+    validateWhatsappImageUrl("https://custom.chopify.test/logo.png", "https://custom.chopify.test"),
+    "https://custom.chopify.test/logo.png",
+  );
+  assert.equal(validateWhatsappImageUrl("http://chopify.shop/images/chopify-logo.png"), null);
+  assert.equal(validateWhatsappImageUrl("https://evil.example/logo.png"), null);
+  assert.equal(validateWhatsappImageUrl("https://user:pass@chopify.shop/logo.png"), null);
+
+  const imgPayload = buildWasenderImagePayload(
+    "+233241234567",
+    "Hello Chopify",
+    "https://chopify.shop/images/chopify-logo.png",
+  );
+  assert.deepEqual(imgPayload, {
+    to: "+233241234567",
+    text: "Hello Chopify",
+    imageUrl: "https://chopify.shop/images/chopify-logo.png",
+  });
+});
+
+test("formatBrandedWhatsappMessage produces clean structured Chopify cards", () => {
+  const msg = formatBrandedWhatsappMessage({
+    badge: "courier assigned",
+    title: "Order CH-4455 Accepted",
+    body: "Kojo Mensah has accepted your delivery run.",
+    fields: [
+      { label: "Courier", value: "Kojo Mensah" },
+      { label: "Contact", value: "0241234567" },
+      { label: "Empty", value: "   " },
+    ],
+    actionLabel: "Track Live Order",
+    actionUrl: "https://chopify.shop/orders?order=CH-4455",
+  });
+  assert.match(msg, /\*CHOPIFY\* {2}· {2}\*COURIER ASSIGNED\*/);
+  assert.match(msg, /\*Order CH-4455 Accepted\*/);
+  assert.match(msg, /• \*Courier:\* Kojo Mensah/);
+  assert.match(msg, /• \*Contact:\* 0241234567/);
+  assert.doesNotMatch(msg, /Empty/);
+  assert.match(msg, /👉 \*Track Live Order\*/);
+  assert.match(msg, /https:\/\/chopify\.shop\/orders\?order=CH-4455/);
+  assert.doesNotMatch(msg, /Shopify/i);
 });

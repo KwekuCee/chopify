@@ -1527,6 +1527,8 @@ export async function checkMnotifySmsBalance(token: string | null | undefined): 
 export async function sendNotifySmsBatch(input: {
   recipients: string[];
   message: string;
+  whatsappMessage?: string | undefined;
+  whatsappImageUrl?: string | undefined;
   senderId?: string | undefined;
   contactNames?: Record<string, string>;
   preferWhatsapp?: boolean | undefined;
@@ -1573,7 +1575,8 @@ export async function sendNotifySmsBatch(input: {
   const waPromise = attemptWa
     ? sendWasenderWhatsappBatch({
         recipients: uniquePhones,
-        text: input.message,
+        text: input.whatsappMessage?.trim() || input.message,
+        ...(input.whatsappImageUrl ? { imageUrl: input.whatsappImageUrl } : {}),
       })
     : Promise.resolve(null);
 

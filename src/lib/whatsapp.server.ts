@@ -2,11 +2,13 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  buildWasenderImagePayload,
   buildWasenderTextPayload,
   extractWasenderError,
   formatWasenderPhone,
   isWasenderSessionDisconnected,
   validateWasenderApiUrl,
+  validateWhatsappImageUrl,
   type WasenderMessageDeliveryStatus,
   type WasenderSessionStatus,
 } from "./whatsapp";
@@ -193,6 +195,7 @@ const REQUEST_TIMEOUT_MS = 8_000;
 export async function sendWasenderWhatsappMessage(input: {
   to: string;
   text: string;
+  imageUrl?: string | undefined;
   forceAttempt?: boolean;
 }): Promise<WasenderSendResult> {
   const cfg = resolveWasenderConfig();
@@ -229,8 +232,8 @@ export async function sendWasenderWhatsappMessage(input: {
     };
   }
 
-  const payload = buildWasenderTextPayload(recipient, input.text);
-  if (!payload.text) {
+  const textPayload = buildWasenderTextPayload(recipient, input.text);
+  if (!textPayload.text) {
     return {
       ok: false,
       status: 400,
@@ -238,22 +241,38 @@ export async function sendWasenderWhatsappMessage(input: {
     };
   }
 
+  const safeImageUrl = validateWhatsappImageUrl(
+    input.imageUrl,
+    process.env["PUBLIC_APP_URL"]?.trim(),
+  );
+  const payload = safeImageUrl
+    ? buildWasenderImagePayload(recipient, input.text, safeImageUrl)
+    : textPayload;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  try {
-    const response = await fetch(cfg.endpoint, {
+  const postPayload = async (bodyObj: Record<string, unknown>) => {
+    const res = await fetch(cfg.endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${cfg.apiKey}`,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(bodyObj),
       signal: controller.signal,
     });
+    const raw = await res.text().catch(() => "");
+    return { response: res, rawText: raw };
+  };
 
-    const rawText = await response.text().catch(() => "");
+  try {
+    let { response, rawText } = await postPayload(payload);
+    // If provider rejects the optional imageUrl field, fall back cleanly to branded text.
+    if (!response.ok && safeImageUrl && response.status !== 401 && response.status !== 403) {
+      ({ response, rawText } = await postPayload(textPayload));
+    }
     let parsed: unknown = null;
     if (rawText) {
       try {
@@ -320,6 +339,7 @@ export async function sendWasenderWhatsappMessage(input: {
 export async function sendWasenderWhatsappBatch(input: {
   recipients: string[];
   text: string;
+  imageUrl?: string | undefined;
 }): Promise<{
   sentPhones: string[];
   failedPhones: string[];
@@ -332,7 +352,11 @@ export async function sendWasenderWhatsappBatch(input: {
   let lastError: string | undefined;
 
   for (const phone of input.recipients) {
-    const res = await sendWasenderWhatsappMessage({ to: phone, text: input.text });
+    const res = await sendWasenderWhatsappMessage({
+      to: phone,
+      text: input.text,
+      ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
+    });
     if (res.ok) {
       sentPhones.push(phone);
       if (!firstMessageId && res.messageId) firstMessageId = res.messageId;

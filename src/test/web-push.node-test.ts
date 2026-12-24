@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildCourierOrderAlertPushPayload,
   buildOrderTrackingPushPayload,
   buildVendorOrderAlertPushPayload,
   buildWebPushPayload,
+  COURIER_STANDBY_TAG,
+  getCourierOrderAlertTag,
   getOrderTrackingTag,
   getVendorOrderAlertTag,
   isValidPushEndpointUrl,
@@ -278,6 +281,44 @@ describe("vendor persistent urgent order alerts", () => {
     assert.equal(parsed.stopAlert, false);
     assert.equal(parsed.requireInteraction, true);
     assert.equal(parsed.url, "/vendor");
+  });
+});
+
+describe("courier persistent standby & ready-for-delivery alerts", () => {
+  it("shares one stable tag across ready, claimed, and cancelled courier stages", () => {
+    assert.equal(COURIER_STANDBY_TAG, "chopify-courier-standby");
+    const tag = getCourierOrderAlertTag("CH-8812");
+    assert.equal(tag, "courier-order-ch-8812");
+
+    const ready = buildCourierOrderAlertPushPayload({
+      orderNumber: "CH-8812",
+      stage: "ready",
+      vendorName: "Mama Tee Kitchen",
+      vendorLocation: "Osu",
+      dropTypeLabel: "Gate handover",
+      deliveryFeePesewas: 800,
+    });
+    const claimed = buildCourierOrderAlertPushPayload({
+      orderNumber: "CH-8812",
+      stage: "claimed",
+    });
+    const cancelled = buildCourierOrderAlertPushPayload({
+      orderNumber: "CH-8812",
+      stage: "cancelled",
+    });
+
+    assert.equal(ready.tag, tag);
+    assert.equal(ready.urgent, true);
+    assert.equal(ready.repeatAlert, true);
+    assert.equal(ready.requireInteraction, true);
+    assert.equal(ready.url, "/courier?order=CH-8812");
+    assert.match(ready.body, /GH¢8\.00/);
+
+    assert.equal(claimed.tag, tag);
+    assert.equal(claimed.stopAlert, true);
+    assert.equal(claimed.clearOnClose, true);
+    assert.equal(cancelled.tag, tag);
+    assert.equal(cancelled.stopAlert, true);
   });
 });
 

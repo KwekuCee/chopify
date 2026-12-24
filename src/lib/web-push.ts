@@ -235,6 +235,75 @@ export function buildVendorOrderAlertPushPayload(input: {
   };
 }
 
+export const COURIER_STANDBY_TAG = "chopify-courier-standby";
+
+export type CourierOrderPushStage = "ready" | "claimed" | "cancelled";
+
+export function getCourierOrderAlertTag(orderNumber: string): string {
+  const cleaned = orderNumber
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "");
+  return `courier-order-${cleaned || "live"}`.slice(0, 80);
+}
+
+export function buildCourierOrderAlertPushPayload(input: {
+  orderNumber: string;
+  stage: CourierOrderPushStage;
+  vendorName?: string | undefined;
+  vendorLocation?: string | undefined;
+  dropTypeLabel?: string | undefined;
+  deliveryFeePesewas?: number | undefined;
+}): WebPushPayload {
+  const orderNumber = input.orderNumber.trim();
+  const tag = getCourierOrderAlertTag(orderNumber);
+  const url = `/courier?order=${encodeURIComponent(orderNumber)}`;
+
+  if (input.stage === "claimed" || input.stage === "cancelled") {
+    return {
+      title:
+        input.stage === "claimed"
+          ? `Run claimed · ${orderNumber}`
+          : `Run cancelled · ${orderNumber}`,
+      body:
+        input.stage === "claimed"
+          ? "Order accepted. Alarm cleared."
+          : "Order cancelled. Alarm cleared.",
+      url: "/courier",
+      tag,
+      orderNumber,
+      requireInteraction: false,
+      renotify: false,
+      urgent: false,
+      repeatAlert: false,
+      stopAlert: true,
+      clearOnClose: true,
+      autoCloseMs: 3500,
+    };
+  }
+
+  const vendor = input.vendorName?.trim() || "a Chopify kitchen";
+  const location = input.vendorLocation?.trim() ? ` (${input.vendorLocation.trim()})` : "";
+  const dropType = input.dropTypeLabel?.trim() || "Delivery";
+  const feeText =
+    typeof input.deliveryFeePesewas === "number" && Number.isFinite(input.deliveryFeePesewas)
+      ? `GH¢${(Math.max(0, Math.round(input.deliveryFeePesewas)) / 100).toFixed(2)}`
+      : "";
+
+  return {
+    title: `DELIVERY READY · ${orderNumber}`,
+    body: `${vendor}${location} · ${dropType}${feeText ? ` · Earn ${feeText}` : ""}. Tap to accept now!`,
+    url,
+    tag,
+    orderNumber,
+    requireInteraction: true,
+    renotify: true,
+    urgent: true,
+    repeatAlert: true,
+    actions: [{ action: "open", title: "Accept Run" }],
+  };
+}
+
 function buildProgressBar(step: number, totalSteps: number): string {
   const clamped = Math.max(0, Math.min(totalSteps, step));
   return `${"■".repeat(clamped)}${"□".repeat(totalSteps - clamped)}`;

@@ -24,6 +24,8 @@ import {
   Upload,
   Star,
   Check,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -51,6 +53,7 @@ import {
 } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
+import { useCourierLiveAlert } from "@/components/chopgate/courier-live-alert-monitor";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
@@ -122,6 +125,7 @@ export function CourierPortal() {
     setCourierTab,
   } = useChopGate();
   const queryClient = useQueryClient();
+  const courierAlert = useCourierLiveAlert();
   const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
@@ -1246,9 +1250,67 @@ export function CourierPortal() {
             <span className="subtle-tag">MNOTIFY BMS SMS FEED</span>
           </div>
           <p className="small muted mb-4">
-            Approved couriers marked Online receive an instant SMS alert as soon as a kitchen marks
-            an order Ready for delivery so you can accept the run and pick it up.
+            Approved couriers marked Online receive instant WhatsApp, SMS, and loud Chopify Courier
+            alerts as soon as a kitchen marks an order Ready for delivery.
           </p>
+          {courierAlert.eligible && (
+            <div className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-50/70 p-4 dark:bg-emerald-950/25">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                    <BellRing size={16} className="shrink-0" />
+                    <span>
+                      {courierAlert.standbyActive
+                        ? "Chopify Courier · Looking for orders (standby pinned)"
+                        : "Persistent standby & loud courier alarm"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-emerald-800/80 dark:text-emerald-300/80">
+                    Keeps Chopify Courier active on your phone and rings loudly until you claim or
+                    mute ready runs.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => void courierAlert.toggleSound()}
+                  >
+                    {courierAlert.soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                    {courierAlert.soundEnabled ? "Alarm ON" : "Alarm Muted"}
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => void courierAlert.testChime()}
+                  >
+                    <BellRing size={14} />
+                    Test ringtone
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => void courierAlert.toggleStandbyNotification()}
+                  >
+                    {courierAlert.standbyEnabled ? "Standby ON" : "Standby OFF"}
+                  </button>
+                  {courierAlert.wakeLockSupported && (
+                    <button
+                      type="button"
+                      className="outline-button"
+                      onClick={() => courierAlert.toggleKeepAwake()}
+                    >
+                      {courierAlert.keepAwake
+                        ? courierAlert.wakeLockActive
+                          ? "Screen Awake"
+                          : "Awake Ready"
+                        : "Allow Sleep"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
           {isCourierAccount && courierStatus === "active" && bondSatisfied && !online && (
             <div
               className="preview-alert mb-4 flex flex-wrap items-center justify-between gap-3"
