@@ -243,14 +243,14 @@ export function BlueGateBookingSection({
             }
           >
             <option value="cash_on_delivery">Pay GH¢7.00 cash on delivery</option>
-            <option value="korapay">Prepay GH¢7.00 online via KoraPay (MoMo / Card)</option>
+            <option value="korapay">Prepay GH¢7.00 online via Moolre (MoMo / Card)</option>
           </select>
         </label>
         <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-xs text-muted-foreground">
             Delivery fee is <strong className="tabular-nums text-foreground">GH¢7.00 flat</strong>{" "}
             {feePaymentMode === "korapay"
-              ? "— prepay safely via KoraPay after booking."
+              ? "— prepay safely via Moolre after booking."
               : "— paid cash to your Chopify courier at handover."}
           </span>
           <button
@@ -306,7 +306,7 @@ export function BlueGateBookingSection({
                   {booking.feePaymentStatus === "paid"
                     ? "GH¢7.00 fee paid"
                     : booking.feePaymentMode === "korapay"
-                      ? "GH¢7.00 fee awaiting KoraPay"
+                      ? "GH¢7.00 fee awaiting Moolre"
                       : "GH¢7.00 fee due on delivery"}
                 </strong>
               </p>
@@ -358,14 +358,14 @@ export function BlueGateBookingSection({
                             toast.error(
                               err instanceof Error
                                 ? err.message
-                                : "Could not start KoraPay checkout.",
+                                : "Could not start Moolre checkout.",
                             );
                             setPayingPickupId(null);
                           }
                         }}
                       >
                         <CreditCard size={13} />
-                        {payingPickupId === booking.id ? "Opening KoraPay…" : "Pay GH¢7.00 online"}
+                        {payingPickupId === booking.id ? "Opening Moolre…" : "Pay GH¢7.00 online"}
                       </button>
                     </>
                   )}
@@ -393,7 +393,7 @@ export function BlueGateBookingSection({
                     defaultEmail={account?.email ?? ""}
                     showEmailInput={!account?.email}
                     fallbackPending={payingPickupId === booking.id}
-                    fallbackLabel="Pay GH¢7.00 on KoraPay page"
+                    fallbackLabel="Pay GH¢7.00 on Moolre page"
                     onFallbackCheckout={async (email) => {
                       setPayingPickupId(booking.id);
                       try {
@@ -406,7 +406,7 @@ export function BlueGateBookingSection({
                         window.location.assign(res.checkoutUrl);
                       } catch (err) {
                         toast.error(
-                          err instanceof Error ? err.message : "Could not start KoraPay checkout.",
+                          err instanceof Error ? err.message : "Could not start Moolre checkout.",
                         );
                         setPayingPickupId(null);
                       }

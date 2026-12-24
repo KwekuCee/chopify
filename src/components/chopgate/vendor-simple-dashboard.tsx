@@ -481,7 +481,7 @@ export function VendorSimpleDashboard({
                           ? "Waiting for customer payment…"
                           : "Set item prices above first"
                         : awaitingKorapay
-                          ? "Waiting for KoraPay payment…"
+                          ? "Waiting for Moolre payment…"
                           : busyOrderId === order.id
                             ? "Accepting…"
                             : order.paymentMode === "momo" && !order.momoConfirmed
@@ -604,7 +604,7 @@ export function VendorSimpleDashboard({
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
                   {money(availableBalancePesewas)}
                 </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">KoraPay settled balance</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">Moolre settled balance</p>
               </div>
               <div className="rounded-2xl border border-border bg-card p-4">
                 <div className="text-xs font-semibold text-muted-foreground">
@@ -625,9 +625,7 @@ export function VendorSimpleDashboard({
                 <p className="mt-1 text-[11px] text-muted-foreground">Confirmed / delivered</p>
               </div>
               <div className="rounded-2xl border border-border bg-card p-4">
-                <div className="text-xs font-semibold text-muted-foreground">
-                  KoraPay net earned
-                </div>
+                <div className="text-xs font-semibold text-muted-foreground">Moolre net earned</div>
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
                   {money(walletEarnedNetPesewas + summary.korapayFallbackPesewas)}
                 </div>
@@ -690,7 +688,7 @@ export function VendorSimpleDashboard({
                         <div className="font-bold tabular-nums">{order.orderNumber}</div>
                         <div className="truncate text-xs text-muted-foreground">
                           {order.paymentProvider === "korapay"
-                            ? "KoraPay online"
+                            ? "Moolre online"
                             : order.paymentMode === "momo"
                               ? "Direct MoMo"
                               : "Cash"}{" "}

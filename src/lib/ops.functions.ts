@@ -848,6 +848,9 @@ export const initiateDirectMomoStkChargeFn = createServerFn({ method: "POST" })
       momoNetwork: "mtn" | "telecel" | "airteltigo";
       customerEmail?: string;
       tipAmountPesewas?: number;
+      otpCode?: string;
+      existingReference?: string;
+      sessionId?: string;
     }) => data,
   )
   .handler(async ({ data }) => {

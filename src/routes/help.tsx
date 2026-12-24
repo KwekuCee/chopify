@@ -11,7 +11,7 @@ export const Route = createFileRoute("/help")({
   head: () =>
     pageHead(
       `Help & FAQ · ${BRAND_NAME} Accra Lunch Delivery`,
-      "Answers on Chopify 11:30 AM cut-off, 12:30 PM Parliament House & Accra office drops, GH¢5.00 delivery fees, MoMo/KoraPay payments, and order tracking.",
+      "Answers on Chopify 11:30 AM cut-off, 12:30 PM Parliament House & Accra office drops, GH¢5.00 delivery fees, MoMo/Moolre payments, and order tracking.",
       foodImages["jollof"],
       "/help",
       {
@@ -87,7 +87,7 @@ function Help() {
             <option value="customer">Customer Orders &amp; Delivery</option>
             <option value="vendor">Vendor Kitchen Partner</option>
             <option value="courier">Courier Dispatch &amp; Bond</option>
-            <option value="payment">Payment / MoMo / KoraPay</option>
+            <option value="payment">Payment / MoMo / Moolre</option>
             <option value="general">General</option>
           </select>
           <input

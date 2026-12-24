@@ -1344,7 +1344,7 @@ export function CourierPortal() {
                 <p>
                   {sec?.securityBondReference
                     ? `Ref: ${sec.securityBondReference}`
-                    : "Pay or top up via KoraPay below"}
+                    : "Pay or top up via Moolre below"}
                   {` · ${money(serviceChargePerDrop)}/drop deducted automatically`}
                 </p>
               </div>
@@ -1366,13 +1366,13 @@ export function CourierPortal() {
               <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
                 <strong className="text-xs block">
                   {bondSatisfied
-                    ? "Top up Security Bond through KoraPay"
-                    : "Pay the refundable Security Bond through KoraPay"}
+                    ? "Top up Security Bond through Moolre"
+                    : "Pay the refundable Security Bond through Moolre"}
                 </strong>
                 <p className="small muted">
                   {bondSatisfied
                     ? `Your bond is active (${money(bondPostedPesewas)} left). Top up ${money(bondOutstandingPesewas)} or more to restore the full ${money(requiredBondPesewas)} balance.`
-                    : `Pay at least the outstanding ${money(bondOutstandingPesewas)} by MoMo checkout. The balance is credited automatically after KoraPay verifies the payment.`}
+                    : `Pay at least the outstanding ${money(bondOutstandingPesewas)} by MoMo checkout. The balance is credited automatically after Moolre verifies the payment.`}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
@@ -1405,7 +1405,7 @@ export function CourierPortal() {
                     }}
                   >
                     {submittingBond
-                      ? "Opening KoraPay…"
+                      ? "Opening Moolre…"
                       : bondSatisfied
                         ? "Top up Security Bond"
                         : "Pay Security Bond"}
@@ -1512,7 +1512,7 @@ export function CourierPortal() {
                   disabled={submittingTopup}
                   onClick={() => void handleTopUp(amt)}
                 >
-                  {submittingTopup ? "Opening KoraPay…" : `+ Top up ${money(amt)}`}
+                  {submittingTopup ? "Opening Moolre…" : `+ Top up ${money(amt)}`}
                 </button>
               ))}
               <button
@@ -2040,7 +2040,7 @@ export function CourierPortal() {
                       {order.paymentMode === "cash"
                         ? ` + ${money(order.foodCashPesewas)} vendor food cash`
                         : order.paymentProvider === "korapay"
-                          ? " · food paid via KoraPay"
+                          ? " · food paid via Moolre"
                           : " · food paid via MoMo"}
                       )
                     </p>

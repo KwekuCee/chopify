@@ -30,7 +30,7 @@ export const CHOPIFY_FAQ_ITEMS: FaqItem[] = [
   {
     question: "How can I pay for my order?",
     answer:
-      "You can pay via Mobile Money (MTN, Telecel, AT), bank card via KoraPay, or Cash on Delivery for food orders up to GH¢300.00.",
+      "You can pay via Mobile Money (MTN, Telecel, AT), bank card via Moolre, or Cash on Delivery for food orders up to GH¢300.00.",
   },
   {
     question: "How do I track my order or verify handover?",
@@ -189,7 +189,7 @@ export function buildHomeJsonLd(imageUrl?: string): Record<string, unknown> {
         },
         areaServed,
         currenciesAccepted: "GHS",
-        paymentAccepted: "Cash on Delivery, Mobile Money, Card via KoraPay",
+        paymentAccepted: "Cash on Delivery, Mobile Money, Card via Moolre",
         priceRange: "GH¢15 - GH¢65",
         hasOfferCatalog: offerCatalog,
         openingHoursSpecification: [

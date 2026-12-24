@@ -195,7 +195,7 @@ export function ContactSupportModal() {
                   <option value="customer">Customer Orders &amp; Delivery</option>
                   <option value="vendor">Vendor Kitchen Partner</option>
                   <option value="courier">Courier Dispatch &amp; Bond</option>
-                  <option value="payment">MoMo / KoraPay / Billing</option>
+                  <option value="payment">MoMo / Moolre / Billing</option>
                   <option value="general">General / Legal / Privacy</option>
                 </select>
               </div>

@@ -113,10 +113,10 @@ function TermsOfServicePage() {
             <li>
               <strong>Cash-on-delivery cap &amp; optional courier tips:</strong> Cash food orders
               are capped at {money(RIDER_CASH_CAP_PESEWAS)} per order. Orders above{" "}
-              {money(RIDER_CASH_CAP_PESEWAS)} require KoraPay MoMo or card prepayment. After
+              {money(RIDER_CASH_CAP_PESEWAS)} require Moolre MoMo or card prepayment. After
               delivery, customers may optionally tip their courier between{" "}
               {money(MIN_COURIER_TIP_PESEWAS)} and {money(MAX_COURIER_TIP_PESEWAS)} via Mobile Money
-              or KoraPay (100% goes to the courier).
+              or Moolre (100% goes to the courier).
             </li>
             <li>
               <strong>Mandatory 4-digit handover code:</strong> You must present your 4-digit order
@@ -201,8 +201,8 @@ function TermsOfServicePage() {
               <strong>Platform commission:</strong> Partner kitchens pay a standard{" "}
               {Number((DEFAULT_VENDOR_COMMISSION_BPS / 100).toFixed(2))}% platform commission (or
               their agreed partner tier up to 15%) on completed food subtotals—deducted at source on
-              KoraPay next-day payouts or billed weekly for direct Cash/MoMo orders. Delivery fees
-              are excluded, and Chopify absorbs all platform promo/referral discounts and KoraPay
+              Moolre next-day payouts or billed weekly for direct Cash/MoMo orders. Delivery fees
+              are excluded, and Chopify absorbs all platform promo/referral discounts and Moolre
               gateway fees.
             </li>
             <li>

@@ -292,8 +292,8 @@ export function buildTrackingTimeline(order: TrackingOrderView) {
       text: `Order placed with ${order.vendorName} (${
         order.paymentProvider === "korapay"
           ? order.momoConfirmed
-            ? "KoraPay verified"
-            : "KoraPay food checkout"
+            ? "Moolre verified"
+            : "Moolre food checkout"
           : order.paymentMode === "momo"
             ? "MoMo to kitchen"
             : "Cash on delivery"
@@ -964,8 +964,8 @@ export function DeliveryDetailsPanel({
               {money(totalPesewas)} (
               {order.paymentProvider === "korapay"
                 ? order.momoConfirmed
-                  ? "KoraPay verified + cash delivery"
-                  : "KoraPay pending + cash delivery"
+                  ? "Moolre verified + cash delivery"
+                  : "Moolre pending + cash delivery"
                 : order.paymentMode === "momo"
                   ? "MoMo + cash delivery"
                   : "Cash at delivery"}

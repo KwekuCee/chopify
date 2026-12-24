@@ -599,12 +599,13 @@ export function summarizeVendorWallet(
  */
 export function isOrderCommissionDeductedAtSource(order: {
   commissionDeductedAtSource?: boolean | undefined;
-  paymentProvider?: "korapay" | "manual_momo" | "cash" | string | undefined;
+  paymentProvider?: "moolre" | "korapay" | "manual_momo" | "cash" | string | undefined;
   momoConfirmed?: boolean | undefined;
 }): boolean {
   return (
     order.commissionDeductedAtSource === true ||
-    (order.paymentProvider === "korapay" && order.momoConfirmed === true)
+    ((order.paymentProvider === "korapay" || order.paymentProvider === "moolre") &&
+      order.momoConfirmed === true)
   );
 }
 

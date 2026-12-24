@@ -719,7 +719,7 @@ describe("Comprehensive Upgrade v3 features", () => {
         orderId: korapayOrder.order.id,
         reference: "MOMO-FAKE-1234",
       }),
-    ).rejects.toThrow("KoraPay");
+    ).rejects.toThrow("Moolre");
     await expect(
       updateVendorConnectedOrder(vendorSession.token, {
         orderId: korapayOrder.order.id,

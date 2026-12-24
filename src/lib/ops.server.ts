@@ -75,9 +75,7 @@ import {
   isSafePaymentScreenshotUrl,
   isTimeInBreakWindow,
   isVendorApprovedForCatalog,
-  mapNetworkToKorapayStkNetwork,
   MIN_VENDOR_PAYOUT_PESEWAS,
-  normalizeGhanaMomoInternationalNumber,
   normalizeMomoNetwork,
   normalizeVendorPayoutMode,
   outsideBreakDeliveryFeePesewas,
@@ -88,6 +86,7 @@ import {
   validateCustomOrderRequest,
   validateDeliveryProof,
 } from "./money";
+import { mapNetworkToMoolreChannel, normalizeGhanaMomoForMoolre } from "./moolre";
 import {
   getSupabaseAdminClient,
   hasSupabaseAdminConfig,
@@ -95,24 +94,24 @@ import {
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
 import {
-  applyKorapayWebhook,
-  chargeKorapayMobileMoneyStk,
-  createKorapayCheckout,
-  disburseKorapayMobileMoney,
+  applyMoolrePaymentEvent,
+  chargeMoolreMobileMoneyStk,
+  createMoolreCheckout,
+  disburseMoolreMobileMoney,
   getCourierBondLedger,
   getCourierCreditWallet,
-  getKorapayPaymentStatus,
+  getMoolrePaymentStatus,
   getVendorCommissionStatement,
   getVendorOpenCommissionStatement,
-  isKorapayAutoPayoutsEnabled,
-  isKorapayConfigured,
+  isMoolreAutoPayoutsEnabled,
+  isMoolreConfigured,
   requestVendorPayoutRpc,
   resolveVendorPayoutRpc,
   setVendorSettlementStatus,
   settleCourierDeliveryCharge,
   upsertVendorCommissionStatement,
-  verifyKorapayTransaction,
-} from "./korapay.server";
+  verifyMoolreTransaction,
+} from "./moolre.server";
 import {
   buildVendorSpotlightCopy,
   calculateCustomQuoteBreakdownTotal,
@@ -1111,7 +1110,7 @@ function creditVendorWalletForKorapayOrderLocal(
       platformFeePesewas: 0,
       settlesAt,
       reference,
-      note: `KoraPay food order ${order.orderNumber} (${(split.commissionBps / 100).toFixed(0)}% commission retained; fees borne by platform)`,
+      note: `Moolre food order ${order.orderNumber} (${(split.commissionBps / 100).toFixed(0)}% commission retained; fees borne by platform)`,
       createdAt: paidAtIso,
     });
   }
@@ -1736,7 +1735,7 @@ export async function getPublicOpsConfig(): Promise<PublicOpsConfig> {
     extraVendors: vendors.filter((v) => v.source === "signup" && v.status === "active"),
     vendorRatings,
     dishRatings,
-    korapayConfigured: isKorapayConfigured(),
+    korapayConfigured: isMoolreConfigured(),
     outsideBreakOrdersToday,
     outsideBreakFeePesewas: outsideBreakDeliveryFeePesewas(outsideBreakOrdersToday + 1),
   };
@@ -2205,12 +2204,12 @@ export async function placeConnectedOrderAndNotify(
       id: `sms-${randomUUID().slice(0, 8)}`,
       orderId: order.id,
       orderNumber: order.orderNumber,
-      title: `Awaiting KoraPay · ${order.orderNumber}`,
-      message: "Kitchen SMS will be sent automatically as soon as KoraPay confirms food payment.",
+      title: `Awaiting Moolre · ${order.orderNumber}`,
+      message: "Kitchen SMS will be sent automatically as soon as Moolre confirms food payment.",
       recipientCount: 0,
       recipientsMasked: [],
       channel: "preview",
-      providerMessage: "Waiting for verified KoraPay food payment before alerting kitchen.",
+      providerMessage: "Waiting for verified Moolre food payment before alerting kitchen.",
       createdAt: order.createdAt,
     };
   } else {
@@ -2265,7 +2264,7 @@ export async function placeConnectedOrderAndNotify(
 
   const smsAuditNote =
     order.paymentProvider === "korapay" && !order.momoConfirmed
-      ? "vendor SMS held awaiting KoraPay payment"
+      ? "vendor SMS held awaiting Moolre payment"
       : `vendor SMS ${smsAlert.channel === "notify" ? "sent" : "not confirmed"} (${smsAlert.recipientCount} recipient(s))`;
 
   appendAudit(
@@ -2729,7 +2728,7 @@ export async function beginCustomerOrderKorapay(
 }> {
   const caller = await getAccountFromToken(token);
   if (!caller || caller.role !== "customer" || !caller.account) {
-    throw new Error("Sign in as the customer who placed this order to pay via KoraPay.");
+    throw new Error("Sign in as the customer who placed this order to pay via Moolre.");
   }
   const db = readOpsDb();
   await loadLiveOrders(db);
@@ -2754,10 +2753,10 @@ export async function beginCustomerOrderKorapay(
 
   const resolvedEmail = (input.customerEmail?.trim() || caller.account.email || "").toLowerCase();
   if (!resolvedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-    throw new Error("Enter a valid email address before starting KoraPay checkout.");
+    throw new Error("Enter a valid email address before starting Moolre checkout.");
   }
 
-  const checkout = await createKorapayCheckout({
+  const checkout = await createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas: charge.chargePesewas,
     customerEmail: resolvedEmail,
@@ -2858,7 +2857,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
   const accounts = await listRegisteredAccountsInternal();
   const vendor = getMergedVendors(db, accounts).find((v) => v.id === order.vendorId);
   const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
-  const smsMessage = `Chopify: PAID order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Food GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified via KoraPay. Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} settles tomorrow. Open the Vendor Portal to accept and prepare.`;
+  const smsMessage = `Chopify: PAID order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Food GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified via Moolre. Net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} settles tomorrow. Open the Vendor Portal to accept and prepare.`;
   const smsRes = await sendNotifySmsBatch({
     recipients: vendor?.phone ? [vendor.phone] : [],
     message: smsMessage,
@@ -2867,7 +2866,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
   const smsAlert = buildSmsDispatchAlert({
     orderId: order.id,
     orderNumber: order.orderNumber,
-    title: `Paid Order · ${order.orderNumber} (KoraPay Verified)`,
+    title: `Paid Order · ${order.orderNumber} (Moolre Verified)`,
     message: smsMessage,
     res: smsRes,
     createdAt: nowIso,
@@ -2877,9 +2876,9 @@ export async function notifyVendorAfterKorapayOrderPaid(
 
   appendAudit(
     db,
-    "KoraPay Webhook",
+    "Moolre Webhook",
     order.orderNumber,
-    "KoraPay food payment verified",
+    "Moolre food payment verified",
     `GH¢${(order.foodTotalPesewas / 100).toFixed(2)} verified (${resolvedRef}). Commission GH¢${(walletCredit.commissionPesewas / 100).toFixed(2)} (${(rateBps / 100).toFixed(0)}%) retained; vendor net GH¢${(walletCredit.vendorNetPesewas / 100).toFixed(2)} settles next day.`,
   );
   if (mutated && !hasSupabaseAdminConfig()) {
@@ -2907,7 +2906,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
         itemsSummary,
         foodTotalPesewas: order.foodTotalPesewas,
         customerName: order.customerName,
-        paidLabel: "KoraPay Paid",
+        paidLabel: "Moolre Paid",
       }),
     );
   }
@@ -2941,7 +2940,7 @@ export async function submitCustomerMomoReference(
     throw new Error("This order is not using direct MoMo payment.");
   }
   if (order.paymentProvider === "korapay") {
-    throw new Error("This order uses verified KoraPay checkout. Tap Pay now with KoraPay instead.");
+    throw new Error("This order uses verified Moolre checkout. Tap Pay now with Moolre instead.");
   }
   if (order.status === "cancelled" || order.status === "delivered") {
     throw new Error("This order can no longer accept a payment update.");
@@ -3826,7 +3825,7 @@ async function notifyCustomerOrderStatus(
     } else {
       const paymentLabel =
         order.paymentProvider === "korapay"
-          ? "KoraPay (food paid online)"
+          ? "Moolre (food paid online)"
           : order.paymentMode === "momo"
             ? "Mobile Money"
             : "Cash on delivery";
@@ -4299,7 +4298,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function numberField(value: unknown, label: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 0) {
-    throw new Error(`KoraPay returned an invalid ${label}.`);
+    throw new Error(`Payment ledger returned an invalid ${label}.`);
   }
   return parsed;
 }
@@ -4307,7 +4306,7 @@ function numberField(value: unknown, label: string): number {
 function signedIntegerField(value: unknown, label: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed)) {
-    throw new Error(`KoraPay returned an invalid ${label}.`);
+    throw new Error(`Payment ledger returned an invalid ${label}.`);
   }
   return parsed;
 }
@@ -4372,7 +4371,7 @@ function normalizeVendorCommissionStatement(value: unknown): VendorCommissionSta
     status !== "overdue" &&
     status !== "paid"
   ) {
-    throw new Error("KoraPay returned an invalid vendor commission status.");
+    throw new Error("Payment ledger returned an invalid vendor commission status.");
   }
   return {
     periodStart: String(value["period_start"] ?? ""),
@@ -4556,7 +4555,7 @@ export async function getVendorPortalData(
     ...(claims?.role === "vendor"
       ? { walletEntries: myWalletEntries.slice(0, 50), payouts: myPayouts.slice(0, 50) }
       : {}),
-    korapayConfigured: isKorapayConfigured(),
+    korapayConfigured: isMoolreConfigured(),
     ratingAverage: myRatingSummary?.average ?? null,
     ratingCount: myRatingSummary?.count ?? 0,
     recentReviews: myRatingSummary?.recentReviews ?? [],
@@ -4591,13 +4590,13 @@ export async function beginVendorCommissionPayment(
       statement.periodStart,
     );
     if (isRecord(rawStatement) && typeof rawStatement["payment_reference"] === "string") {
-      const pending = await getKorapayPaymentStatus(
+      const pending = await getMoolrePaymentStatus(
         caller.account.id,
         rawStatement["payment_reference"],
       );
       if (isRecord(pending) && pending["status"] === "pending") {
         if (typeof pending["checkout_url"] !== "string" || !pending["checkout_url"]) {
-          throw new Error("A KoraPay checkout is already being prepared. Try again shortly.");
+          throw new Error("A Moolre checkout is already being prepared. Try again shortly.");
         }
         return {
           reference: rawStatement["payment_reference"],
@@ -4607,7 +4606,7 @@ export async function beginVendorCommissionPayment(
     }
   }
 
-  return createKorapayCheckout({
+  return createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas: statement.amountDuePesewas,
     customerEmail: caller.account.email ?? "",
@@ -4653,7 +4652,7 @@ export async function updateVendorConnectedOrder(
     !order.momoConfirmed
   ) {
     throw new Error(
-      "KoraPay food payments are verified automatically by KoraPay — manual confirmation is disabled.",
+      "Moolre food payments are verified automatically by Moolre — manual confirmation is disabled.",
     );
   }
   if (
@@ -4662,7 +4661,7 @@ export async function updateVendorConnectedOrder(
     input.status &&
     ["accepted", "preparing", "ready"].includes(input.status)
   ) {
-    throw new Error("Wait for verified KoraPay payment confirmation before preparing this order.");
+    throw new Error("Wait for verified Moolre payment confirmation before preparing this order.");
   }
   if (
     order.isCustomOrder &&
@@ -4805,7 +4804,7 @@ export async function updateVendorPayoutMode(
     "Updated vendor payout mode",
     payoutMode === "instant_momo"
       ? "Switched to Instant MoMo (customer pays directly to vendor MoMo and marks paid)."
-      : "Switched to KoraPay Next-Day Settlement (commission deducted automatically at source).",
+      : "Switched to Moolre Next-Day Settlement (commission deducted automatically at source).",
   );
   writeOpsDb(db);
   return {
@@ -4881,7 +4880,7 @@ export async function requestVendorPayout(
 ): Promise<VendorPayoutRecord> {
   const caller = await getAccountFromToken(token);
   if (!caller || caller.role !== "vendor" || !caller.account) {
-    throw new Error("Sign in as a Vendor to withdraw from your KoraPay wallet.");
+    throw new Error("Sign in as a Vendor to withdraw from your Moolre wallet.");
   }
   if (caller.account.id !== input.vendorId) {
     throw new Error("You can only withdraw from your own kitchen wallet.");
@@ -4914,14 +4913,14 @@ export async function requestVendorPayout(
   );
   if (currentMode !== "korapay_next_day" && summary.availablePesewas <= 0) {
     throw new Error(
-      "Switch your payout mode to KoraPay (next-day settlement) to receive and withdraw KoraPay payouts.",
+      "Switch your payout mode to Moolre (next-day settlement) to receive and withdraw Moolre payouts.",
     );
   }
   if (summary.availablePesewas <= 0) {
     throw new Error(
       summary.pendingPesewas > 0
         ? `No settled balance available yet. GH¢${(summary.pendingPesewas / 100).toFixed(2)} from today's orders settles tomorrow.`
-        : "Your available KoraPay wallet balance is GH¢0.00.",
+        : "Your available Moolre wallet balance is GH¢0.00.",
     );
   }
 
@@ -4998,10 +4997,10 @@ export async function requestVendorPayout(
     await setVendorAccountPayoutMode(caller.account.id, currentMode, network);
   }
 
-  // If automated KoraPay payouts are explicitly enabled, initiate transfer immediately.
-  // Never auto-mark as "paid" — wait for signed transfer.success webhook or admin confirmation.
-  if (isKorapayAutoPayoutsEnabled()) {
-    const disburseRes = await disburseKorapayMobileMoney({
+  // If automated Moolre payouts are explicitly enabled, initiate transfer immediately.
+  // Never auto-mark as "paid" — wait for signed payout.succeeded webhook or admin confirmation.
+  if (isMoolreAutoPayoutsEnabled()) {
+    const disburseRes = await disburseMoolreMobileMoney({
       reference,
       amountPesewas: requestedAmount,
       mobileNumber: normalizedMomo,
@@ -5030,14 +5029,14 @@ export async function requestVendorPayout(
       });
       appendAudit(
         db,
-        "KoraPay Disbursement",
+        "Moolre Disbursement",
         reference,
-        "Vendor payout rejected by KoraPay — refunded to wallet",
+        "Vendor payout rejected by Moolre — refunded to wallet",
         disburseRes.message,
       );
       writeOpsDb(db);
       throw new Error(
-        `KoraPay rejected the transfer (${disburseRes.message}). Your GH¢${(requestedAmount / 100).toFixed(2)} has been returned to your available wallet balance.`,
+        `Moolre rejected the transfer (${disburseRes.message}). Your GH¢${(requestedAmount / 100).toFixed(2)} has been returned to your available wallet balance.`,
       );
     }
   }
@@ -5125,12 +5124,12 @@ export function syncVendorPayoutWebhookLocal(input: {
   const resolved = applyVendorPayoutResolutionLocal(db, payout, input.nextStatus, {
     providerReference: input.providerReference,
     transferFeePesewas: input.transferFeePesewas,
-    reason: input.reason || "KoraPay transfer failed",
+    reason: input.reason || "Moolre transfer failed",
   });
   if (!resolved.duplicate) {
     appendAudit(
       db,
-      "KoraPay Webhook",
+      "Moolre Webhook",
       payout.reference,
       input.nextStatus === "paid"
         ? "Vendor payout transfer succeeded"
@@ -5374,9 +5373,7 @@ export async function updateAdminOrder(
       order.paymentProvider === "korapay" &&
       !order.momoConfirmed
     ) {
-      throw new Error(
-        "KoraPay customer orders are verified automatically via signed webhook only.",
-      );
+      throw new Error("Moolre customer orders are verified automatically via signed webhook only.");
     }
     order.momoConfirmed = input.momoConfirmed;
     if (input.momoConfirmed && order.status === "awaiting_payment") {
@@ -7350,7 +7347,7 @@ export async function beginCourierBondPayment(
   if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
     throw new Error("Enter a valid bond amount.");
   }
-  return createKorapayCheckout({
+  return createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas,
     customerEmail: caller.account.email ?? "",
@@ -7372,7 +7369,7 @@ export async function beginCourierCreditTopup(
   if (!Number.isSafeInteger(amountPesewas) || amountPesewas < 1000) {
     throw new Error("Courier Credit top-ups start at GH¢10.00.");
   }
-  return createKorapayCheckout({
+  return createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas,
     customerEmail: caller.account.email ?? "",
@@ -8278,7 +8275,7 @@ export async function beginCourierTipKorapay(
   const courierNetwork: MomoNetwork =
     normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork) || "mtn";
 
-  const checkout = await createKorapayCheckout({
+  const checkout = await createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas: validated.amountPesewas,
     customerEmail: resolvedEmail,
@@ -8320,7 +8317,7 @@ export async function beginCourierTipKorapay(
     caller.account.fullName || order.customerName,
     order.orderNumber,
     "Courier tip checkout started",
-    `GH¢${(validated.amountPesewas / 100).toFixed(2)} tip via KoraPay for ${tip.courierName} (${checkout.reference}).`,
+    `GH¢${(validated.amountPesewas / 100).toFixed(2)} tip via Moolre for ${tip.courierName} (${checkout.reference}).`,
   );
   writeOpsDb(db);
   return { tip, checkoutUrl: checkout.checkoutUrl };
@@ -8354,8 +8351,8 @@ export async function settleCourierTipAfterKorapayPaid(input: {
   }
 
   let disbursed = false;
-  if (isKorapayAutoPayoutsEnabled()) {
-    const res = await disburseKorapayMobileMoney({
+  if (isMoolreAutoPayoutsEnabled()) {
+    const res = await disburseMoolreMobileMoney({
       reference: tip.payoutReference,
       amountPesewas: tip.amountPesewas,
       mobileNumber: tip.courierPhone,
@@ -8376,7 +8373,7 @@ export async function settleCourierTipAfterKorapayPaid(input: {
       }
       appendAudit(
         db,
-        "KoraPay Tip Payout",
+        "Moolre Tip Payout",
         tip.orderNumber,
         "Courier tip auto-disbursement initiated",
         `GH¢${(tip.amountPesewas / 100).toFixed(2)} sent to ${tip.courierName} (${tip.courierPhone} · ${tip.courierNetwork.toUpperCase()}).`,
@@ -8389,7 +8386,7 @@ export async function settleCourierTipAfterKorapayPaid(input: {
       }
       appendAudit(
         db,
-        "KoraPay Tip Payout",
+        "Moolre Tip Payout",
         tip.orderNumber,
         "Courier tip auto-disbursement held",
         res.message,
@@ -8398,17 +8395,17 @@ export async function settleCourierTipAfterKorapayPaid(input: {
   } else {
     appendAudit(
       db,
-      "KoraPay Webhook",
+      "Moolre Webhook",
       tip.orderNumber,
       "Courier tip paid (awaiting MoMo payout)",
-      `GH¢${(tip.amountPesewas / 100).toFixed(2)} collected for ${tip.courierName}. Enable KORAPAY_PAYOUTS_ENABLED=true for automatic MoMo release.`,
+      `GH¢${(tip.amountPesewas / 100).toFixed(2)} collected for ${tip.courierName}. Enable MOOLRE_PAYOUTS_ENABLED=true for automatic MoMo release.`,
     );
   }
 
   writeOpsDb(db);
   void sendWebPushToAccount(tip.courierAccountId, {
     title: `You received a GH¢${(tip.amountPesewas / 100).toFixed(2)} tip!`,
-    body: `Order ${tip.orderNumber} customer tipped you via KoraPay${disbursed ? " — sent to your MoMo!" : " — queued for MoMo release."}`,
+    body: `Order ${tip.orderNumber} customer tipped you via Moolre${disbursed ? " — sent to your MoMo!" : " — queued for MoMo release."}`,
     url: "/courier",
     tag: `courier-tip-${tip.orderNumber}`,
   });
@@ -8446,7 +8443,7 @@ export function syncCourierTipTransferWebhookLocal(input: {
   }
   appendAudit(
     db,
-    "KoraPay Webhook",
+    "Moolre Webhook",
     tip.orderNumber,
     input.nextStatus === "paid" ? "Courier tip MoMo disbursed" : "Courier tip MoMo failed",
     input.nextStatus === "paid"
@@ -8666,7 +8663,7 @@ export async function updateBlueGatePickupStatus(
     `Blue Gate pickup ${input.status}`,
     input.status === "delivered"
       ? pickup.feePaymentMode === "korapay" && pickup.feePaymentStatus === "paid"
-        ? "Handover PIN verified. GH¢7.00 fee was prepaid via KoraPay."
+        ? "Handover PIN verified. GH¢7.00 fee was prepaid via Moolre."
         : "Handover PIN verified. Flat GH¢7.00 fee collected."
       : cleanedPhoto
         ? "Picked up package from outside rider at Blue Gate with photo proof."
@@ -9109,8 +9106,8 @@ export async function beginBlueGateFeeKorapay(
   if (!caller || !caller.account || caller.role !== "customer") {
     throw new Error("Sign in as a Customer to prepay the Blue Gate pickup fee.");
   }
-  if (!isKorapayConfigured()) {
-    throw new Error("Online KoraPay payment is not enabled yet. Pay GH¢7.00 on delivery instead.");
+  if (!isMoolreConfigured()) {
+    throw new Error("Online Moolre payment is not enabled yet. Pay GH¢7.00 on delivery instead.");
   }
   const db = readOpsDb();
   const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
@@ -9129,7 +9126,7 @@ export async function beginBlueGateFeeKorapay(
     throw new Error("Add an email address to your account before paying online.");
   }
 
-  const checkout = await createKorapayCheckout({
+  const checkout = await createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas: BLUE_GATE_PICKUP_FEE_PESEWAS,
     customerEmail,
@@ -9164,10 +9161,10 @@ export async function settleBlueGateFeeAfterKorapayPaid(input: {
   pickup.updatedAt = new Date().toISOString();
   appendAudit(
     db,
-    "KoraPay",
+    "Moolre",
     pickup.bookingNumber,
     "Blue Gate pickup fee paid online",
-    `GH¢7.00 settled via KoraPay (${input.reference}).`,
+    `GH¢7.00 settled via Moolre (${input.reference}).`,
   );
   writeOpsDb(db);
   void sendWebPushToAccount(pickup.customerAccountId, {
@@ -9582,11 +9579,16 @@ export async function initiateDirectMomoStkCharge(
     momoNetwork: MomoNetwork;
     customerEmail?: string;
     tipAmountPesewas?: number;
+    otpCode?: string;
+    existingReference?: string;
+    sessionId?: string;
   },
 ): Promise<{
   reference: string;
   providerReference: string;
   status: string;
+  requiresOtp?: boolean;
+  sessionId?: string;
   message: string;
   amountPesewas: number;
   settled: boolean;
@@ -9595,16 +9597,16 @@ export async function initiateDirectMomoStkCharge(
   if (!caller || !caller.account || caller.role !== "customer") {
     throw new Error("Sign in as a Customer to send a Mobile Money PIN prompt.");
   }
-  if (!isKorapayConfigured()) {
-    throw new Error("KoraPay online MoMo gateway is not configured on the server yet.");
+  if (!isMoolreConfigured()) {
+    throw new Error("Moolre online MoMo gateway is not configured on the server yet.");
   }
 
-  const stkNetwork = mapNetworkToKorapayStkNetwork(input.momoNetwork);
-  if (!stkNetwork) {
+  const moolreChannel = mapNetworkToMoolreChannel(input.momoNetwork);
+  if (!moolreChannel) {
     throw new Error("Choose MTN MoMo, Telecel Cash, or AirtelTigo Money.");
   }
-  const mobileNumberIntl = normalizeGhanaMomoInternationalNumber(input.momoPhone);
-  if (!mobileNumberIntl) {
+  const mobileNumberLocal = normalizeGhanaMomoForMoolre(input.momoPhone);
+  if (!mobileNumberLocal) {
     throw new Error("Enter a valid 10-digit Ghana MoMo number (e.g. 024 000 0000).");
   }
   const payerName = input.customerName.trim() || caller.account.fullName || "Chopify Customer";
@@ -9674,18 +9676,21 @@ export async function initiateDirectMomoStkCharge(
     narration = `Chopify Blue Gate pickup fee (${targetPickup.bookingNumber})`;
   }
 
-  const stk = await chargeKorapayMobileMoneyStk({
+  const stk = await chargeMoolreMobileMoneyStk({
     accountId: caller.account.id,
     amountPesewas,
     customerEmail: resolvedEmail,
     customerName: payerName,
-    mobileNumberIntl,
-    stkNetwork,
+    mobileNumberLocal,
+    channel: moolreChannel,
     purpose: input.purpose,
     orderId: input.targetId,
     ...(vendorId ? { vendorId } : {}),
     returnPath,
     narration,
+    ...(input.otpCode ? { otpCode: input.otpCode } : {}),
+    ...(input.existingReference ? { existingReference: input.existingReference } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
   });
 
   const nowIso = new Date().toISOString();
@@ -9706,36 +9711,39 @@ export async function initiateDirectMomoStkCharge(
     targetOrder.updatedAt = nowIso;
     await updateLiveOrder(targetOrder, previousUpdatedAt);
   } else if (tipOrder) {
-    const accounts = await listRegisteredAccountsInternal();
-    const courierAccount = accounts.find((a) => a.id === tipOrder!.assignedCourierId);
-    const courierPhone = normalizeGhanaPhone(
-      courierAccount?.courierProfile?.momoNumber ||
-        courierAccount?.phone ||
-        tipOrder.assignedCourierPhone ||
-        "",
-    );
-    const courierNetwork: MomoNetwork =
-      normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork) || "mtn";
-    db.courierTips.unshift({
-      id: `tip-${randomUUID()}`,
-      orderId: tipOrder.id,
-      orderNumber: tipOrder.orderNumber,
-      customerAccountId: caller.account.id,
-      courierAccountId: tipOrder.assignedCourierId!,
-      courierName: tipOrder.assignedCourierName || courierAccount?.fullName || "Courier",
-      courierPhone,
-      courierNetwork,
-      amountPesewas,
-      korapayReference: stk.reference,
-      payoutReference: `CHOPTIP${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`,
-      providerReference: stk.providerReference,
-      status: "pending_payment",
-      failureReason: "",
-      paidAt: null,
-      disbursedAt: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
+    const existingTip = db.courierTips.find((t) => t.korapayReference === stk.reference);
+    if (!existingTip) {
+      const accounts = await listRegisteredAccountsInternal();
+      const courierAccount = accounts.find((a) => a.id === tipOrder!.assignedCourierId);
+      const courierPhone = normalizeGhanaPhone(
+        courierAccount?.courierProfile?.momoNumber ||
+          courierAccount?.phone ||
+          tipOrder.assignedCourierPhone ||
+          "",
+      );
+      const courierNetwork: MomoNetwork =
+        normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork) || "mtn";
+      db.courierTips.unshift({
+        id: `tip-${randomUUID()}`,
+        orderId: tipOrder.id,
+        orderNumber: tipOrder.orderNumber,
+        customerAccountId: caller.account.id,
+        courierAccountId: tipOrder.assignedCourierId!,
+        courierName: tipOrder.assignedCourierName || courierAccount?.fullName || "Courier",
+        courierPhone,
+        courierNetwork,
+        amountPesewas,
+        korapayReference: stk.reference,
+        payoutReference: `CHOPTIP${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`,
+        providerReference: stk.providerReference,
+        status: "pending_payment",
+        failureReason: "",
+        paidAt: null,
+        disbursedAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
     tipOrder.courierTipPesewas = amountPesewas;
     tipOrder.courierTipStatus = "pending_payment";
     tipOrder.updatedAt = nowIso;
@@ -9758,6 +9766,8 @@ export async function initiateDirectMomoStkCharge(
     reference: stk.reference,
     providerReference: stk.providerReference,
     status: settled ? "success" : stk.status,
+    requiresOtp: stk.requiresOtp,
+    ...(stk.sessionId ? { sessionId: stk.sessionId } : {}),
     message: settled
       ? "Payment confirmed!"
       : stk.message || "MoMo PIN prompt sent to your phone. Approve it and tap Check payment.",
@@ -9794,21 +9804,21 @@ export async function checkKorapayOrderPaymentStatus(
     reference = order.korapayReference ?? "";
   }
   if (!reference) {
-    throw new Error("No KoraPay transaction reference found yet. Send a MoMo prompt first.");
+    throw new Error("No Moolre transaction reference found yet. Send a MoMo prompt first.");
   }
 
-  const verified = await verifyKorapayTransaction(reference);
+  const verified = await verifyMoolreTransaction(reference);
   if (verified.status === "success" && verified.currency === "GHS" && verified.amountPesewas > 0) {
-    const result = await applyKorapayWebhook({
-      event: "charge.success",
-      data: {
-        reference,
-        payment_reference: reference,
-        transaction_reference: verified.providerReference,
-        status: "success",
-        currency: verified.currency,
-        amount: Number((verified.amountPesewas / 100).toFixed(2)),
-      },
+    const result = await applyMoolrePaymentEvent({
+      kind: "payment",
+      status: "success",
+      reference,
+      providerReference: verified.providerReference,
+      amountPesewas: verified.amountPesewas,
+      feePesewas: 0,
+      currency: verified.currency,
+      eventName: "payment.succeeded",
+      message: "Verified via Moolre status check",
     });
     const rec =
       result && typeof result === "object" && !Array.isArray(result)

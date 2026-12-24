@@ -1,0 +1,898 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  mapNetworkToMoolreChannel,
+  normalizeGhanaMomoForMoolre,
+  parseMoolreSignatureHeader,
+  validateMoolreApiUrl,
+  validateMoolreCheckoutUrl,
+  type MoolreChannel,
+  type ParsedMoolreWebhookEvent,
+} from "./moolre";
+import { hasSupabaseAdminConfig, resolveSupabaseAdminEnv } from "./supabase-admin.server";
+
+export type MoolrePaymentPurpose =
+  | "vendor_commission"
+  | "courier_bond"
+  | "courier_credit_topup"
+  | "customer_order"
+  | "courier_tip"
+  | "blue_gate_fee";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function getMoolrePrivateKeyOrEmpty(): string {
+  return process.env["MOOLRE_API_KEY"]?.trim() || "";
+}
+
+function getMoolrePublicKeyOrEmpty(): string {
+  return process.env["MOOLRE_API_PUBKEY"]?.trim() || getMoolrePrivateKeyOrEmpty();
+}
+
+function getMoolreApiUserOrEmpty(): string {
+  return process.env["MOOLRE_API_USER"]?.trim() || "";
+}
+
+function getMoolreAccountNumberOrEmpty(): string {
+  return process.env["MOOLRE_ACCOUNT_NUMBER"]?.trim() || "";
+}
+
+function getMoolreWebhookSecretOrEmpty(): string {
+  return (
+    process.env["MOOLRE_WEBHOOK_SECRET"]?.trim() ||
+    process.env["MOOLRE_SIGNING_SECRET"]?.trim() ||
+    ""
+  );
+}
+
+export function isMoolreConfigured(): boolean {
+  return Boolean(getMoolrePublicKeyOrEmpty()) && hasSupabaseAdminConfig();
+}
+
+export function isMoolreAutoPayoutsEnabled(): boolean {
+  return (
+    isMoolreConfigured() &&
+    Boolean(getMoolrePrivateKeyOrEmpty()) &&
+    process.env["MOOLRE_PAYOUTS_ENABLED"]?.trim().toLowerCase() === "true"
+  );
+}
+
+export function getMoolreApiBaseUrl(): string {
+  return validateMoolreApiUrl(process.env["MOOLRE_API_URL"]);
+}
+
+function requireSupabaseConfig() {
+  const config = resolveSupabaseAdminEnv();
+  if (!config.url || !config.serviceRoleKey) {
+    throw new Error(
+      "Moolre payments require SUPABASE_URL and the server-only SUPABASE_SERVICE_ROLE_KEY.",
+    );
+  }
+  return config;
+}
+
+async function callPaymentRpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  const { url, serviceRoleKey } = requireSupabaseConfig();
+  const headers = new Headers({
+    apikey: serviceRoleKey,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
+  if (!serviceRoleKey.startsWith("sb_secret_")) {
+    headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+  }
+
+  const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(args),
+  });
+  const responseText = await response.text();
+  let responseBody: unknown = null;
+  if (responseText) {
+    try {
+      responseBody = JSON.parse(responseText) as unknown;
+    } catch {
+      throw new Error(`Supabase RPC ${name} returned invalid JSON.`);
+    }
+  }
+  if (!response.ok) {
+    const message =
+      isRecord(responseBody) && typeof responseBody["message"] === "string"
+        ? responseBody["message"]
+        : `Supabase RPC ${name} failed with status ${response.status}.`;
+    const lowerMessage = message.toLowerCase();
+    if (
+      (isRecord(responseBody) && responseBody["code"] === "PGRST202") ||
+      lowerMessage.includes("could not find the function") ||
+      (lowerMessage.includes("function public.") && lowerMessage.includes("does not exist"))
+    ) {
+      throw new Error(
+        "Payment ledger procedures are missing in Supabase. Run the payment SQL migrations in the Supabase SQL Editor.",
+      );
+    }
+    if (
+      lowerMessage.includes("unsupported payment purpose") ||
+      lowerMessage.includes("korapay_payment_intents_purpose_check") ||
+      lowerMessage.includes("korapay_payment_intents_scope_check")
+    ) {
+      throw new Error(
+        "Database payment rules need an update for courier tips, Blue Gate fees, and promo discounts. Run supabase/upgrades-v8-tips-momo-stk-vendors.sql in the Supabase SQL Editor.",
+      );
+    }
+    throw new Error(message);
+  }
+  return responseBody as T;
+}
+
+function getPublicAppUrl(): string {
+  const configured = process.env["PUBLIC_APP_URL"]?.trim();
+  const vercelHost = process.env["VERCEL_URL"]?.trim();
+  const value = configured || (vercelHost ? `https://${vercelHost}` : "");
+  if (!value) {
+    throw new Error("Set PUBLIC_APP_URL or VERCEL_URL before starting Moolre checkout.");
+  }
+  const url = new URL(value);
+  if (url.protocol !== "https:") {
+    throw new Error("PUBLIC_APP_URL must use HTTPS for Moolre checkout and webhook delivery.");
+  }
+  return url.origin;
+}
+
+export function getMoolreWebhookUrl(): string {
+  const explicit = process.env["MOOLRE_WEBHOOK_URL"]?.trim();
+  if (explicit) {
+    const parsed = new URL(explicit);
+    if (parsed.protocol !== "https:") {
+      throw new Error("MOOLRE_WEBHOOK_URL must use HTTPS.");
+    }
+    return parsed.toString();
+  }
+  return `${getPublicAppUrl()}/api/moolre/webhook`;
+}
+
+function buildMoolreHeaders(
+  kind: "public" | "private",
+  idempotencyKey?: string,
+): Record<string, string> {
+  const apiKey = kind === "private" ? getMoolrePrivateKeyOrEmpty() : getMoolrePublicKeyOrEmpty();
+  if (!apiKey) {
+    throw new Error(
+      kind === "private"
+        ? "Moolre payouts require the server-only MOOLRE_API_KEY."
+        : "Moolre is not configured. Set MOOLRE_API_KEY (or MOOLRE_API_PUBKEY) on the server.",
+    );
+  }
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  const apiUser = getMoolreApiUserOrEmpty();
+  if (apiUser) {
+    headers["X-API-USER"] = apiUser;
+  }
+  if (kind === "private") {
+    headers["X-API-KEY"] = apiKey;
+  } else {
+    headers["X-API-PUBKEY"] = apiKey;
+    // Also send X-API-KEY when only a single key is configured and pubkey is not distinct.
+    if (!process.env["MOOLRE_API_PUBKEY"]?.trim()) {
+      headers["X-API-KEY"] = apiKey;
+    }
+  }
+  if (idempotencyKey) {
+    headers["Idempotency-Key"] = idempotencyKey.slice(0, 128);
+  }
+  return headers;
+}
+
+function isMoolreSuccessFlag(value: unknown): boolean {
+  return value === 1 || value === "1" || value === true || value === "true";
+}
+
+async function markPaymentInitializationFailed(reference: string): Promise<void> {
+  await callPaymentRpc("chopgate_process_korapay_webhook", {
+    p_reference: reference,
+    p_provider_reference: "",
+    p_event: "charge.failed",
+    p_data_status: "failed",
+    p_amount_pesewas: 0,
+    p_currency: "GHS",
+  });
+}
+
+export type MoolreCheckoutInput = {
+  accountId: string;
+  amountPesewas: number;
+  customerEmail: string;
+  customerName: string;
+  purpose: MoolrePaymentPurpose;
+  returnPath: string;
+  vendorId?: string;
+  periodStart?: string;
+  orderId?: string;
+  narration?: string;
+  channels?: Array<"mobile_money" | "card">;
+};
+
+export async function createMoolreCheckout(input: MoolreCheckoutInput): Promise<{
+  reference: string;
+  checkoutUrl: string;
+}> {
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+    throw new Error("Enter a valid payment amount.");
+  }
+  const customerEmail = input.customerEmail.trim().toLowerCase();
+  if (!customerEmail) {
+    throw new Error("Add an email address to your account before making a Moolre payment.");
+  }
+
+  const baseUrl = getMoolreApiBaseUrl();
+  const headers = buildMoolreHeaders("public");
+  const appUrl = getPublicAppUrl();
+  const webhookUrl = getMoolreWebhookUrl();
+  const returnPath = input.returnPath.trim();
+  if (!returnPath.startsWith("/") || returnPath.startsWith("//")) {
+    throw new Error("Invalid Moolre return path.");
+  }
+
+  const reference = `CHOP${randomUUID().replace(/-/g, "").toUpperCase()}`;
+  const intentArgs: Record<string, unknown> = {
+    p_reference: reference,
+    p_account_id: input.accountId,
+    p_purpose: input.purpose,
+    p_amount_pesewas: amountPesewas,
+    p_vendor_id: input.vendorId ?? null,
+    p_period_start: input.periodStart ?? null,
+  };
+  if (
+    input.purpose === "customer_order" ||
+    input.purpose === "courier_tip" ||
+    input.purpose === "blue_gate_fee"
+  ) {
+    intentArgs["p_order_id"] = input.orderId ?? null;
+  }
+  await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+
+  const defaultNarration =
+    input.purpose === "vendor_commission"
+      ? "Weekly Chopify vendor commission"
+      : input.purpose === "courier_bond"
+        ? "Refundable Chopify courier security bond"
+        : input.purpose === "customer_order"
+          ? "Chopify customer lunch order"
+          : input.purpose === "courier_tip"
+            ? "Chopify courier tip"
+            : input.purpose === "blue_gate_fee"
+              ? "Chopify Blue Gate pickup fee"
+              : "Chopify courier credit top-up";
+
+  const accountNumber = getMoolreAccountNumberOrEmpty();
+  const payload: Record<string, unknown> = {
+    type: 1,
+    amount: (amountPesewas / 100).toFixed(2),
+    email: customerEmail,
+    externalref: reference,
+    currency: "GHS",
+    reusable: 0,
+    callback: webhookUrl,
+    redirect: `${appUrl}${returnPath}`,
+    metadata: {
+      purpose: input.purpose,
+      customerName: input.customerName.trim() || customerEmail,
+      narration: (input.narration?.trim() || defaultNarration).slice(0, 120),
+    },
+  };
+  if (accountNumber) {
+    payload["accountnumber"] = accountNumber;
+  }
+
+  const response = await fetch(`${baseUrl}/embed/link`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const responseText = await response.text();
+  let responseBody: unknown;
+  try {
+    responseBody = JSON.parse(responseText) as unknown;
+  } catch {
+    throw new Error("Moolre returned an invalid response; the payment intent remains pending.");
+  }
+  const responseRecord = isRecord(responseBody) ? responseBody : null;
+  const accepted = responseRecord !== null && isMoolreSuccessFlag(responseRecord["status"]);
+  if (!response.ok || !accepted) {
+    const message =
+      responseRecord && typeof responseRecord["message"] === "string"
+        ? responseRecord["message"]
+        : `Moolre checkout initialization failed with status ${response.status}.`;
+    if (response.status < 500 && responseRecord && !isMoolreSuccessFlag(responseRecord["status"])) {
+      await markPaymentInitializationFailed(reference);
+    }
+    throw new Error(message);
+  }
+  const data = isRecord(responseRecord["data"]) ? responseRecord["data"] : null;
+  const rawUrl =
+    data?.["authorization_url"] ?? data?.["url"] ?? data?.["link"] ?? data?.["checkout_url"];
+  const checkoutUrl = validateMoolreCheckoutUrl(rawUrl);
+  await callPaymentRpc("chopgate_set_korapay_checkout_url", {
+    p_reference: reference,
+    p_checkout_url: checkoutUrl,
+  });
+  return { reference, checkoutUrl };
+}
+
+export async function chargeMoolreMobileMoneyStk(input: {
+  accountId: string;
+  amountPesewas: number;
+  customerEmail: string;
+  customerName: string;
+  mobileNumberLocal: string;
+  channel: MoolreChannel;
+  purpose: MoolrePaymentPurpose;
+  returnPath: string;
+  vendorId?: string;
+  orderId?: string;
+  narration?: string;
+  otpCode?: string;
+  existingReference?: string;
+  sessionId?: string;
+}): Promise<{
+  reference: string;
+  providerReference: string;
+  status: "otp_required" | "processing" | "success";
+  requiresOtp: boolean;
+  sessionId?: string;
+  message: string;
+}> {
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+    throw new Error("Enter a valid payment amount.");
+  }
+  const payer = normalizeGhanaMomoForMoolre(input.mobileNumberLocal);
+  if (!payer) {
+    throw new Error("Enter a valid 10-digit Ghana Mobile Money number (e.g. 024 000 0000).");
+  }
+
+  const baseUrl = getMoolreApiBaseUrl();
+  const returnPath = input.returnPath.trim();
+  if (!returnPath.startsWith("/") || returnPath.startsWith("//")) {
+    throw new Error("Invalid Moolre return path.");
+  }
+
+  const cleanOtp = (input.otpCode ?? "").replace(/\D/g, "").slice(0, 10);
+  const cleanExistingRef = (input.existingReference ?? "").trim();
+  const isOtpContinuation = Boolean(cleanOtp && /^CHOP[A-Z0-9]{10,64}$/.test(cleanExistingRef));
+  const reference = isOtpContinuation
+    ? cleanExistingRef
+    : `CHOP${randomUUID().replace(/-/g, "").toUpperCase()}`;
+
+  if (!isOtpContinuation) {
+    const intentArgs: Record<string, unknown> = {
+      p_reference: reference,
+      p_account_id: input.accountId,
+      p_purpose: input.purpose,
+      p_amount_pesewas: amountPesewas,
+      p_vendor_id: input.vendorId ?? null,
+      p_period_start: null,
+      p_order_id: input.orderId ?? null,
+    };
+    await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+  }
+
+  const headers = buildMoolreHeaders("public", isOtpContinuation ? `${reference}-otp` : reference);
+  const accountNumber = getMoolreAccountNumberOrEmpty();
+  const payload: Record<string, unknown> = {
+    type: 1,
+    channel: input.channel,
+    currency: "GHS",
+    payer,
+    amount: (amountPesewas / 100).toFixed(2),
+    externalref: reference,
+    reference: (input.narration?.trim() || "Chopify Mobile Money payment").slice(0, 120),
+  };
+  if (accountNumber) {
+    payload["accountnumber"] = accountNumber;
+  }
+  if (cleanOtp) {
+    payload["otpcode"] = cleanOtp;
+  }
+  if (input.sessionId?.trim()) {
+    payload["sessionid"] = input.sessionId.trim();
+  }
+
+  const response = await fetch(`${baseUrl}/open/transact/payment`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const responseText = await response.text();
+  let responseBody: unknown;
+  try {
+    responseBody = JSON.parse(responseText) as unknown;
+  } catch {
+    throw new Error("Moolre returned an invalid response while sending your MoMo PIN prompt.");
+  }
+  const responseRecord = isRecord(responseBody) ? responseBody : null;
+  const code =
+    typeof responseRecord?.["code"] === "string" ? responseRecord["code"].trim().toUpperCase() : "";
+  const messageText =
+    typeof responseRecord?.["message"] === "string" ? responseRecord["message"].trim() : "";
+  const data = isRecord(responseRecord?.["data"]) ? responseRecord["data"] : null;
+
+  // Moolre returns code TP14 / 200_OTP_REQ when first-time MoMo numbers need an SMS OTP verification.
+  const requiresOtp =
+    code === "TP14" ||
+    code === "200_OTP_REQ" ||
+    (isMoolreSuccessFlag(responseRecord?.["status"]) && /otp/i.test(messageText));
+
+  if (requiresOtp) {
+    const providerReference =
+      typeof data?.["transactionid"] === "string"
+        ? data["transactionid"]
+        : typeof data?.["reference"] === "string"
+          ? data["reference"]
+          : reference;
+    const sessionId =
+      typeof data?.["sessionid"] === "string" && data["sessionid"].trim()
+        ? data["sessionid"].trim()
+        : undefined;
+    return {
+      reference,
+      providerReference,
+      status: "otp_required",
+      requiresOtp: true,
+      ...(sessionId ? { sessionId } : {}),
+      message:
+        messageText ||
+        "Moolre sent a verification OTP SMS to your phone. Enter the code below to trigger your MoMo PIN prompt.",
+    };
+  }
+
+  const accepted = responseRecord !== null && isMoolreSuccessFlag(responseRecord["status"]);
+  if (!response.ok || !accepted) {
+    const message = messageText || `MoMo prompt could not start (status ${response.status}).`;
+    if (
+      !isOtpContinuation &&
+      response.status < 500 &&
+      responseRecord &&
+      !isMoolreSuccessFlag(responseRecord["status"])
+    ) {
+      await markPaymentInitializationFailed(reference);
+    }
+    throw new Error(message);
+  }
+
+  const providerReference =
+    typeof data?.["transactionid"] === "string"
+      ? data["transactionid"]
+      : typeof data?.["reference"] === "string"
+        ? data["reference"]
+        : reference;
+  const txStatus = Number(data?.["txstatus"]);
+  const chargeStatus: "processing" | "success" =
+    txStatus === 1 || code === "P01" ? "success" : "processing";
+  const providerMessage =
+    (typeof data?.["message"] === "string" && data["message"].trim()) ||
+    messageText ||
+    "MoMo PIN prompt sent to your phone. Approve it and tap Check payment.";
+
+  return {
+    reference,
+    providerReference,
+    status: chargeStatus,
+    requiresOtp: false,
+    message: providerMessage,
+  };
+}
+
+export async function verifyMoolreTransaction(reference: string): Promise<{
+  status: "success" | "failed" | "pending" | "not_found";
+  amountPesewas: number;
+  currency: string;
+  providerReference: string;
+  rawData: Record<string, unknown> | null;
+}> {
+  const cleanRef = reference.trim();
+  if (!cleanRef) {
+    throw new Error("Missing Moolre payment reference to verify.");
+  }
+  const baseUrl = getMoolreApiBaseUrl();
+  const apiKey = getMoolrePrivateKeyOrEmpty() || getMoolrePublicKeyOrEmpty();
+  if (!apiKey) {
+    throw new Error("Moolre is not configured on the server.");
+  }
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "X-API-KEY": apiKey,
+  };
+  const apiUser = getMoolreApiUserOrEmpty();
+  if (apiUser) headers["X-API-USER"] = apiUser;
+
+  const accountNumber = getMoolreAccountNumberOrEmpty();
+  const body: Record<string, unknown> = {
+    type: 1,
+    idtype: 1,
+    id: cleanRef,
+  };
+  if (accountNumber) body["accountnumber"] = accountNumber;
+
+  const response = await fetch(`${baseUrl}/open/transact/status`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const responseText = await response.text();
+  let responseBody: unknown = null;
+  try {
+    responseBody = responseText ? (JSON.parse(responseText) as unknown) : null;
+  } catch {
+    throw new Error("Could not parse Moolre verification response.");
+  }
+  const record = isRecord(responseBody) ? responseBody : null;
+  const accepted = record !== null && isMoolreSuccessFlag(record["status"]);
+  if (!response.ok || !accepted) {
+    const message =
+      record && typeof record["message"] === "string"
+        ? record["message"]
+        : `Could not verify payment status with Moolre (${response.status}).`;
+    throw new Error(message);
+  }
+  const data = isRecord(record["data"]) ? record["data"] : null;
+  const txStatusRaw = data?.["txstatus"];
+  const txStatusNum = Number(txStatusRaw);
+  let status: "success" | "failed" | "pending" | "not_found" = "pending";
+  if (txStatusRaw !== undefined && txStatusRaw !== null && Number.isFinite(txStatusNum)) {
+    if (txStatusNum === 1) status = "success";
+    else if (txStatusNum === 2) status = "failed";
+    else if (txStatusNum === 3) status = "not_found";
+    else status = "pending";
+  } else if (typeof data?.["status"] === "string") {
+    const s = data["status"].toLowerCase();
+    if (s === "success" || s === "succeeded") status = "success";
+    else if (s === "failed") status = "failed";
+  }
+  const currency =
+    typeof data?.["currency"] === "string" && data["currency"].trim()
+      ? data["currency"].trim().toUpperCase()
+      : "GHS";
+  const rawAmount = Number(data?.["amount"]);
+  const amountPesewas =
+    Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount * 100) : 0;
+  const providerReference =
+    typeof data?.["transactionid"] === "string"
+      ? data["transactionid"]
+      : typeof data?.["thirdpartyref"] === "string"
+        ? data["thirdpartyref"]
+        : typeof data?.["externalref"] === "string"
+          ? data["externalref"]
+          : cleanRef;
+  return { status, amountPesewas, currency, providerReference, rawData: data };
+}
+
+/**
+ * Verifies Moolre's `X-Moolre-Signature` header (`t=<unix>,v1=<hex>`) using HMAC-SHA256
+ * over `<t>.<rawBody>` and enforces a 5-minute replay window with constant-time equality.
+ */
+export function isValidMoolreSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  options?: {
+    secretOverride?: string;
+    nowSeconds?: number;
+    maxSkewSeconds?: number;
+  },
+): boolean {
+  const secret = (options?.secretOverride ?? getMoolreWebhookSecretOrEmpty()).trim();
+  if (!secret || !signatureHeader) return false;
+  const parsed = parseMoolreSignatureHeader(signatureHeader);
+  if (!parsed) return false;
+  const nowSeconds = options?.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const maxSkewSeconds = options?.maxSkewSeconds ?? 300;
+  if (Math.abs(nowSeconds - parsed.timestamp) > maxSkewSeconds) {
+    return false;
+  }
+  const expectedHex = createHmac("sha256", secret)
+    .update(`${parsed.timestamp}.${rawBody}`)
+    .digest("hex");
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  const providedBuf = Buffer.from(parsed.v1, "hex");
+  return expectedBuf.length === providedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+}
+
+/**
+ * Constant-time check for Moolre payment callbacks that include `data.secret`
+ * instead of the `X-Moolre-Signature` header.
+ */
+export function isValidMoolreCallbackSecret(parsedBody: unknown, secretOverride?: string): boolean {
+  const secret = (secretOverride ?? getMoolreWebhookSecretOrEmpty()).trim();
+  if (!secret || !isRecord(parsedBody) || !isRecord(parsedBody["data"])) return false;
+  const provided = parsedBody["data"]["secret"];
+  if (typeof provided !== "string" || !provided.trim()) return false;
+  const expectedBuf = Buffer.from(secret, "utf8");
+  const providedBuf = Buffer.from(provided.trim(), "utf8");
+  return expectedBuf.length === providedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+}
+
+/**
+ * Authenticates an incoming Moolre webhook or callback request.
+ * - If `X-Moolre-Signature` is present, strict HMAC-SHA256 verification is required.
+ * - If `X-Moolre-Signature` is absent, falls back strictly to constant-time `data.secret` check.
+ * - Unsigned requests are always rejected.
+ */
+export function verifyMoolreWebhookRequest(
+  rawBody: string,
+  signatureHeader: string | null,
+  parsedBody: unknown,
+  options?: { secretOverride?: string; nowSeconds?: number },
+): boolean {
+  if (signatureHeader && signatureHeader.trim()) {
+    return isValidMoolreSignature(rawBody, signatureHeader, options);
+  }
+  return isValidMoolreCallbackSecret(parsedBody, options?.secretOverride);
+}
+
+export async function applyMoolrePaymentEvent(event: ParsedMoolreWebhookEvent): Promise<unknown> {
+  if (!event.reference) {
+    throw new Error("Moolre payment webhook is missing an external reference.");
+  }
+  const isFailureEvent = event.status === "failed";
+  if (!isFailureEvent && event.amountPesewas <= 0) {
+    throw new Error("Moolre payment webhook is missing a valid amount.");
+  }
+  return callPaymentRpc("chopgate_process_korapay_webhook", {
+    p_reference: event.reference,
+    p_provider_reference: event.providerReference || event.reference,
+    p_event: isFailureEvent ? "charge.failed" : "charge.success",
+    p_data_status: isFailureEvent ? "failed" : "success",
+    p_amount_pesewas: event.amountPesewas,
+    p_currency: (event.currency || "GHS").toUpperCase(),
+  });
+}
+
+export async function applyMoolreTransferEvent(event: ParsedMoolreWebhookEvent): Promise<unknown> {
+  if (!event.reference) {
+    throw new Error("Moolre payout webhook is missing an external reference.");
+  }
+  const isFailureEvent = event.status === "failed";
+  return callPaymentRpc("chopgate_process_korapay_transfer_webhook", {
+    p_reference: event.reference,
+    p_provider_reference: event.providerReference || event.reference,
+    p_event: isFailureEvent ? "transfer.failed" : "transfer.success",
+    p_data_status: isFailureEvent ? "failed" : "success",
+    p_fee_pesewas: Math.max(0, Math.round(event.feePesewas)),
+    p_reason: event.message || "",
+  });
+}
+
+export async function disburseMoolreMobileMoney(input: {
+  reference: string;
+  amountPesewas: number;
+  mobileNumber: string;
+  network: "mtn" | "telecel" | "airteltigo";
+  customerName: string;
+  customerEmail: string;
+  narration: string;
+}): Promise<
+  | {
+      ok: true;
+      providerReference: string;
+      status: string;
+    }
+  | {
+      ok: false;
+      permanentFailure: boolean;
+      message: string;
+    }
+> {
+  const amountPesewas = Math.round(input.amountPesewas);
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+    return { ok: false, permanentFailure: true, message: "Invalid payout amount." };
+  }
+  const channel = mapNetworkToMoolreChannel(input.network);
+  if (!channel) {
+    return { ok: false, permanentFailure: true, message: "Unsupported Mobile Money network." };
+  }
+  const receiver = normalizeGhanaMomoForMoolre(input.mobileNumber);
+  if (!receiver) {
+    return {
+      ok: false,
+      permanentFailure: true,
+      message: "Recipient phone number must be a valid 10-digit Ghana Mobile Money number.",
+    };
+  }
+
+  const baseUrl = getMoolreApiBaseUrl();
+  const headers = buildMoolreHeaders("private", input.reference);
+  const accountNumber = getMoolreAccountNumberOrEmpty();
+  const payload: Record<string, unknown> = {
+    type: 1,
+    channel,
+    currency: "GHS",
+    amount: (amountPesewas / 100).toFixed(2),
+    receiver,
+    externalref: input.reference,
+    reference: input.narration.slice(0, 120),
+    sendername: "Chopify",
+  };
+  if (accountNumber) {
+    payload["accountnumber"] = accountNumber;
+  }
+
+  const response = await fetch(`${baseUrl}/open/transact/transfer`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const responseText = await response.text();
+  let parsed: unknown = null;
+  try {
+    parsed = responseText ? (JSON.parse(responseText) as unknown) : null;
+  } catch {
+    return {
+      ok: false,
+      permanentFailure: false,
+      message: "Moolre returned an unreadable disbursement response; payout left pending review.",
+    };
+  }
+  const record = isRecord(parsed) ? parsed : null;
+  const accepted = record !== null && isMoolreSuccessFlag(record["status"]);
+  if (!response.ok || !accepted) {
+    const message =
+      record && typeof record["message"] === "string"
+        ? record["message"]
+        : `Moolre disbursement failed with status ${response.status}.`;
+    return {
+      ok: false,
+      permanentFailure:
+        response.status >= 400 &&
+        response.status < 500 &&
+        record !== null &&
+        !isMoolreSuccessFlag(record["status"]),
+      message,
+    };
+  }
+  const data = isRecord(record["data"]) ? record["data"] : null;
+  const providerReference =
+    typeof data?.["transactionid"] === "string"
+      ? data["transactionid"]
+      : typeof data?.["externalref"] === "string"
+        ? data["externalref"]
+        : input.reference;
+  const txStatus = Number(data?.["txstatus"]);
+  const status = txStatus === 1 ? "success" : "processing";
+  return { ok: true, providerReference, status };
+}
+
+// ============================================================================
+// Shared Supabase Ledger & Settlement RPCs (backward-compatible DB procedures)
+// ============================================================================
+
+export async function upsertVendorCommissionStatement(input: {
+  vendorId: string;
+  periodStart: string;
+  periodEnd: string;
+  orderCount: number;
+  foodSubtotalPesewas: number;
+  amountDuePesewas: number;
+  issuedAt: string;
+  dueAt: string;
+  graceUntil: string;
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_upsert_vendor_commission_statement", {
+    p_vendor_id: input.vendorId,
+    p_period_start: input.periodStart,
+    p_period_end: input.periodEnd,
+    p_order_count: input.orderCount,
+    p_food_subtotal_pesewas: input.foodSubtotalPesewas,
+    p_amount_due_pesewas: input.amountDuePesewas,
+    p_issued_at: input.issuedAt,
+    p_due_at: input.dueAt,
+    p_grace_until: input.graceUntil,
+  });
+}
+
+export async function getVendorCommissionStatement(
+  vendorId: string,
+  periodStart: string,
+): Promise<unknown> {
+  return callPaymentRpc("chopgate_get_vendor_commission_statement", {
+    p_vendor_id: vendorId,
+    p_period_start: periodStart,
+  });
+}
+
+export async function getVendorOpenCommissionStatement(vendorId: string): Promise<unknown> {
+  return callPaymentRpc("chopgate_get_vendor_open_commission_statement", {
+    p_vendor_id: vendorId,
+  });
+}
+
+export async function setVendorSettlementStatus(input: {
+  vendorId: string;
+  status: "accruing" | "issued" | "paid" | "grace" | "paused";
+  note: string;
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_set_vendor_settlement_status", {
+    p_vendor_id: input.vendorId,
+    p_status: input.status,
+    p_note: input.note,
+  });
+}
+
+export async function getCourierCreditWallet(accountId: string): Promise<unknown> {
+  return callPaymentRpc("chopgate_get_courier_credit_wallet", {
+    p_account_id: accountId,
+  });
+}
+
+export async function getCourierBondLedger(accountId: string): Promise<unknown> {
+  return callPaymentRpc("chopgate_get_courier_bond_ledger", {
+    p_account_id: accountId,
+  });
+}
+
+export async function settleCourierDeliveryCharge(input: {
+  orderId: string;
+  expectedUpdatedAt: string;
+  orderData: Record<string, unknown>;
+  courierAccountId: string;
+  chargePesewas: number;
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_settle_courier_delivery_charge", {
+    p_order_id: input.orderId,
+    p_expected_updated_at: input.expectedUpdatedAt,
+    p_order_data: input.orderData,
+    p_courier_account_id: input.courierAccountId,
+    p_charge_pesewas: input.chargePesewas,
+  });
+}
+
+export async function getMoolrePaymentStatus(
+  accountId: string,
+  reference: string,
+): Promise<unknown> {
+  return callPaymentRpc("chopgate_get_korapay_payment_status", {
+    p_account_id: accountId,
+    p_reference: reference,
+  });
+}
+
+export async function requestVendorPayoutRpc(input: {
+  payoutId: string;
+  vendorId: string;
+  reference: string;
+  amountPesewas: number;
+  momoNumber: string;
+  momoName: string;
+  network: "" | "mtn" | "telecel" | "airteltigo";
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_request_vendor_payout", {
+    p_payout_id: input.payoutId,
+    p_vendor_id: input.vendorId,
+    p_reference: input.reference,
+    p_amount_pesewas: input.amountPesewas,
+    p_momo_number: input.momoNumber,
+    p_momo_name: input.momoName,
+    p_network: input.network,
+  });
+}
+
+export async function resolveVendorPayoutRpc(input: {
+  payoutId: string;
+  nextStatus: "processing" | "paid" | "failed" | "cancelled";
+  providerReference?: string;
+  transferFeePesewas?: number;
+  reason?: string;
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_resolve_vendor_payout", {
+    p_payout_id: input.payoutId,
+    p_next_status: input.nextStatus,
+    p_provider_reference: input.providerReference ?? "",
+    p_transfer_fee_pesewas: Math.max(0, Math.round(input.transferFeePesewas ?? 0)),
+    p_reason: input.reason ?? "",
+  });
+}

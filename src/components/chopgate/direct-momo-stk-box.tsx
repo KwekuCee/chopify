@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, CreditCard, RefreshCw, Smartphone } from "lucide-react";
+import { CheckCircle2, CreditCard, KeyRound, RefreshCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { money } from "@/lib/money";
 import {
@@ -47,16 +47,19 @@ export function DirectMomoStkBox({
   const [momoPhone, setMomoPhone] = useState(defaultPhone);
   const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("mtn");
   const [emailInput, setEmailInput] = useState(defaultEmail);
+  const [otpInput, setOtpInput] = useState("");
   const [sendingPrompt, setSendingPrompt] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [stkInfo, setStkInfo] = useState<{
     reference: string;
     message: string;
+    requiresOtp?: boolean;
+    sessionId?: string;
   } | null>(null);
 
   const resolvedEmail = (showEmailInput ? emailInput : defaultEmail || emailInput).trim();
 
-  const handleSendPrompt = async () => {
+  const handleSendPrompt = async (submitOtp = false) => {
     if (!customerName.trim()) {
       toast.error("Enter the full name on your Mobile Money account.");
       return;
@@ -67,6 +70,10 @@ export function DirectMomoStkBox({
     }
     if (showEmailInput && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
       toast.error("Enter a valid receipt email address.");
+      return;
+    }
+    if (submitOtp && !/^\d{4,8}$/.test(otpInput.replace(/\D/g, ""))) {
+      toast.error("Enter the numeric OTP code sent by Moolre via SMS.");
       return;
     }
 
@@ -81,6 +88,13 @@ export function DirectMomoStkBox({
           momoNetwork,
           ...(resolvedEmail ? { customerEmail: resolvedEmail } : {}),
           ...(purpose === "courier_tip" && tipAmountPesewas != null ? { tipAmountPesewas } : {}),
+          ...(submitOtp && stkInfo?.reference
+            ? {
+                otpCode: otpInput.replace(/\D/g, ""),
+                existingReference: stkInfo.reference,
+                ...(stkInfo.sessionId ? { sessionId: stkInfo.sessionId } : {}),
+              }
+            : {}),
         },
       });
       if (res.settled) {
@@ -88,8 +102,22 @@ export function DirectMomoStkBox({
         await onSettled();
         return;
       }
+      if (res.requiresOtp || res.status === "otp_required") {
+        setStkInfo({
+          reference: res.reference,
+          requiresOtp: true,
+          ...(res.sessionId ? { sessionId: res.sessionId } : {}),
+          message:
+            res.message ||
+            "Moolre sent a one-time verification code via SMS to confirm your MoMo number. Enter it below to receive your PIN prompt.",
+        });
+        toast.info("Enter the SMS verification code from Moolre below.");
+        return;
+      }
+      setOtpInput("");
       setStkInfo({
         reference: res.reference,
+        requiresOtp: false,
         message:
           res.message ||
           `PIN prompt sent to ${momoPhone.trim()}. Approve on your phone and tap Check payment below.`,
@@ -132,7 +160,7 @@ export function DirectMomoStkBox({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground">
           <Smartphone size={14} className="text-primary" />
-          Instant MoMo PIN prompt (no *170# needed)
+          Instant MoMo PIN prompt via Moolre (no *170# needed)
         </strong>
         <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
       </div>
@@ -179,7 +207,7 @@ export function DirectMomoStkBox({
         </label>
         {showEmailInput && (
           <label className="text-xs font-semibold text-foreground sm:col-span-2">
-            Receipt email (required by KoraPay)
+            Receipt email (for Moolre payment receipt)
             <input
               type="email"
               className="auth-text-input mt-1"
@@ -194,7 +222,36 @@ export function DirectMomoStkBox({
         )}
       </div>
 
-      {stkInfo && (
+      {stkInfo?.requiresOtp && (
+        <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left">
+          <p className="m-0 text-xs font-semibold text-foreground">
+            <KeyRound size={13} className="mr-1 inline" />
+            SMS verification required (first-time MoMo number)
+          </p>
+          <p className="m-0 text-xs text-muted-foreground">{stkInfo.message}</p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={8}
+              className="auth-text-input flex-1 tabular-nums"
+              placeholder="Enter Moolre SMS OTP"
+              value={otpInput}
+              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 8))}
+            />
+            <button
+              type="button"
+              className="primary-button min-h-[42px]"
+              disabled={sendingPrompt}
+              onClick={() => void handleSendPrompt(true)}
+            >
+              {sendingPrompt ? "Verifying OTP…" : "Verify OTP & Send PIN Prompt"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {stkInfo && !stkInfo.requiresOtp && (
         <div className="checkout-info my-0 text-left">
           <CheckCircle2 size={16} className="shrink-0" />
           <span className="text-xs">
@@ -208,17 +265,17 @@ export function DirectMomoStkBox({
           type="button"
           className="primary-button min-h-[44px] flex-1"
           disabled={sendingPrompt}
-          onClick={() => void handleSendPrompt()}
+          onClick={() => void handleSendPrompt(false)}
         >
           <Smartphone size={16} />
           {sendingPrompt
             ? "Sending PIN prompt…"
-            : stkInfo
+            : stkInfo && !stkInfo.requiresOtp
               ? `Resend MoMo PIN prompt · ${money(amountPesewas)}`
               : `Send PIN prompt to my phone · ${money(amountPesewas)}`}
         </button>
 
-        {stkInfo && (
+        {stkInfo && !stkInfo.requiresOtp && (
           <button
             type="button"
             className="outline-button min-h-[44px] flex-1"
@@ -233,7 +290,7 @@ export function DirectMomoStkBox({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
         <span className="text-[11px] text-muted-foreground">
-          Prefer card or KoraPay checkout page?
+          Prefer card or Moolre checkout page?
         </span>
         <button
           type="button"
@@ -243,8 +300,8 @@ export function DirectMomoStkBox({
         >
           <CreditCard size={14} />
           {fallbackPending
-            ? "Opening KoraPay…"
-            : fallbackLabel || `Open KoraPay checkout · ${money(amountPesewas)}`}
+            ? "Opening Moolre…"
+            : fallbackLabel || `Open Moolre checkout · ${money(amountPesewas)}`}
         </button>
       </div>
     </div>

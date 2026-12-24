@@ -417,18 +417,18 @@ function Orders() {
     mutationFn: async (input: { orderId: string; customerEmail?: string }) => {
       const resolvedEmail = (input.customerEmail || account?.email || user?.email || "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-        throw new Error("Enter a valid receipt email address to pay via KoraPay.");
+        throw new Error("Enter a valid receipt email address to pay via Moolre.");
       }
       return beginCustomerOrderKorapayFn({
         data: { orderId: input.orderId, customerEmail: resolvedEmail },
       });
     },
     onSuccess: (checkout) => {
-      toast.success("Redirecting to KoraPay checkout…");
+      toast.success("Redirecting to Moolre checkout…");
       window.location.assign(checkout.checkoutUrl);
     },
     onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not start KoraPay checkout."),
+      toast.error(error instanceof Error ? error.message : "Could not start Moolre checkout."),
   });
 
   const momoReferenceMutation = useMutation({
@@ -954,7 +954,7 @@ function Orders() {
                                         }))
                                       }
                                       fallbackPending={payKorapayMutation.isPending}
-                                      fallbackLabel={`Pay ${money(quotePayable)} on KoraPay page`}
+                                      fallbackLabel={`Pay ${money(quotePayable)} on Moolre page`}
                                       onFallbackCheckout={(email) =>
                                         payKorapayMutation.mutate({
                                           orderId: focusedConnected.id,
@@ -1099,12 +1099,12 @@ function Orders() {
                               return (
                                 <div className="cg-kv-card space-y-2">
                                   <strong className="block text-xs">
-                                    Complete verified KoraPay food payment
+                                    Complete verified Moolre food payment
                                   </strong>
                                   <p className="small">
                                     Pay the food subtotal{" "}
                                     <span className="tabular-nums">{money(payablePesewas)}</span>{" "}
-                                    via direct MoMo PIN prompt or KoraPay checkout. The kitchen is
+                                    via direct MoMo PIN prompt or Moolre checkout. The kitchen is
                                     alerted automatically once verified. Delivery stays cash to your
                                     courier.
                                   </p>
@@ -1131,7 +1131,7 @@ function Orders() {
                                       }))
                                     }
                                     fallbackPending={payKorapayMutation.isPending}
-                                    fallbackLabel={`Pay ${money(payablePesewas)} on KoraPay page`}
+                                    fallbackLabel={`Pay ${money(payablePesewas)} on Moolre page`}
                                     onFallbackCheckout={(email) =>
                                       payKorapayMutation.mutate({
                                         orderId: focusedConnected.id,
@@ -1454,14 +1454,14 @@ function Orders() {
                                       : focusedConnected.courierTipStatus === "paid_pending_payout"
                                         ? "Paid · releasing to MoMo"
                                         : focusedConnected.courierTipStatus === "pending_payment"
-                                          ? "Awaiting KoraPay"
+                                          ? "Awaiting Moolre"
                                           : "Payout failed"}
                                   </span>
                                 )}
                             </div>
                             <p className="text-[11px] text-muted-foreground">
                               100% of your tip is sent to the courier&apos;s Mobile Money number
-                              after KoraPay confirms payment.
+                              after Moolre confirms payment.
                             </p>
                             <div className="flex flex-wrap gap-1.5">
                               {COURIER_TIP_PRESETS_PESEWAS.map((preset) => {
@@ -1530,7 +1530,7 @@ function Orders() {
                                     toast.error(
                                       err instanceof Error
                                         ? err.message
-                                        : "Could not start KoraPay tip checkout.",
+                                        : "Could not start Moolre tip checkout.",
                                     );
                                   } finally {
                                     setTippingOrderId(null);
@@ -1585,7 +1585,7 @@ function Orders() {
                                       }))
                                     }
                                     fallbackPending={tippingOrderId === focusedConnected.id}
-                                    fallbackLabel={`Send ${money(tipPesewas)} tip on KoraPay page`}
+                                    fallbackLabel={`Send ${money(tipPesewas)} tip on Moolre page`}
                                     onFallbackCheckout={async (email) => {
                                       setTippingOrderId(focusedConnected.id);
                                       try {
@@ -1601,7 +1601,7 @@ function Orders() {
                                         toast.error(
                                           err instanceof Error
                                             ? err.message
-                                            : "Could not start KoraPay tip checkout.",
+                                            : "Could not start Moolre tip checkout.",
                                         );
                                       } finally {
                                         setTippingOrderId(null);

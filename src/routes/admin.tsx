@@ -529,7 +529,7 @@ function AdminDashboard() {
   const [adjReason, setAdjReason] = useState("");
   const [savingAdj, setSavingAdj] = useState(false);
 
-  // KoraPay vendor payout resolution drafts
+  // Moolre vendor payout resolution drafts
   const [payoutRefDrafts, setPayoutRefDrafts] = useState<Record<string, string>>({});
   const [payoutFeeDrafts, setPayoutFeeDrafts] = useState<Record<string, string>>({});
   const [payoutReasonDrafts, setPayoutReasonDrafts] = useState<Record<string, string>>({});
@@ -1564,7 +1564,7 @@ function AdminDashboard() {
               {(adminData?.courierTips?.length ?? 0) > 0 && (
                 <div className="space-y-2 pt-2 border-t border-border">
                   <div className="section-heading mb-1">
-                    <h2>Courier tips (KoraPay MoMo payouts)</h2>
+                    <h2>Courier tips (Moolre MoMo payouts)</h2>
                     <span className="subtle-tag tabular-nums">
                       {adminData?.courierTips?.length ?? 0} TIPS
                     </span>
@@ -1788,7 +1788,7 @@ function AdminDashboard() {
                       !o.momoConfirmed &&
                       (o.paymentProvider === "korapay" ? (
                         <span className="subtle-tag shrink-0 self-center">
-                          Verified via KoraPay webhook only
+                          Verified via Moolre webhook only
                         </span>
                       ) : (
                         <button
@@ -1924,7 +1924,7 @@ function AdminDashboard() {
                             {v.name} <span className="small muted">({v.source})</span>
                           </span>
                           <span className="subtle-tag">
-                            {v.payoutMode === "instant_momo" ? "Instant MoMo" : "KoraPay next-day"}
+                            {v.payoutMode === "instant_momo" ? "Instant MoMo" : "Moolre next-day"}
                           </span>
                           {isPendingVendor && (
                             <span className="status-pill bg-amber-100 text-amber-900 border-amber-300">
@@ -2539,25 +2539,25 @@ function AdminDashboard() {
             <div className="section-heading">
               <h2>
                 <CreditCard size={18} className="inline mr-2 text-primary" />
-                KoraPay vendor payouts &amp; platform fee ledger
+                Moolre vendor payouts &amp; platform fee ledger
               </h2>
               <span className="subtle-tag">
                 {vendorWalletOverview?.pendingPayoutsCount ?? 0} PENDING
               </span>
             </div>
             <p className="small muted mb-4">
-              KoraPay automatically deducts each vendor’s commission percentage (8%–15%) at source
+              Moolre automatically deducts each vendor’s commission percentage (8%–15%) at source
               and unlocks their full net share the next day. All gateway &amp; transfer fees are
               charged strictly against Chopify’s retained commission — never subtracted from a
               vendor’s payout.
             </p>
             <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <div className="metric-card">
-                <span>Commission retained (KoraPay)</span>
+                <span>Commission retained (Moolre)</span>
                 <b className="tabular-nums">
                   {money(vendorWalletOverview?.totalRetainedCommissionPesewas ?? 0)}
                 </b>
-                <p>Deducted at source across KoraPay food orders</p>
+                <p>Deducted at source across Moolre food orders</p>
               </div>
               <div className="metric-card">
                 <span>Platform-borne transfer fees</span>
@@ -2585,7 +2585,7 @@ function AdminDashboard() {
               </div>
             </div>
             {vendorPayouts.length === 0 ? (
-              <p className="small muted">No vendor KoraPay withdrawal requests yet.</p>
+              <p className="small muted">No vendor Moolre withdrawal requests yet.</p>
             ) : (
               <div className="space-y-3">
                 {vendorPayouts.map((payout) => {
@@ -2615,7 +2615,7 @@ function AdminDashboard() {
                           <div className="grid gap-2 md:grid-cols-3">
                             <input
                               aria-label={`Transfer reference for ${payout.reference}`}
-                              placeholder="KoraPay / transfer ref"
+                              placeholder="Moolre / transfer ref"
                               value={payoutRefDrafts[payout.id] ?? payout.providerReference ?? ""}
                               onChange={(e) =>
                                 setPayoutRefDrafts((prev) => ({
@@ -2776,7 +2776,7 @@ function AdminDashboard() {
               </button>
             </div>
             <p className="small muted mb-4">
-              Weekly invoices cover Cash and Instant MoMo orders only (KoraPay commission is already
+              Weekly invoices cover Cash and Instant MoMo orders only (Moolre commission is already
               retained at source above).
             </p>
             <table className="ops-table">
@@ -2800,9 +2800,9 @@ function AdminDashboard() {
                       <span className="block text-[11px] muted">
                         {row.vendor.payoutMode === "instant_momo"
                           ? "Instant MoMo"
-                          : "KoraPay next-day"}
+                          : "Moolre next-day"}
                         {row.korapayRetainedPesewas > 0
-                          ? ` · ${money(row.korapayRetainedPesewas)} already retained via KoraPay`
+                          ? ` · ${money(row.korapayRetainedPesewas)} already retained via Moolre`
                           : ""}
                       </span>
                     </td>

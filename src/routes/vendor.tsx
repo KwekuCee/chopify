@@ -409,7 +409,7 @@ function VendorPortal() {
     mutationFn: () => beginVendorCommissionPaymentFn(),
     onSuccess: ({ checkoutUrl }) => window.location.assign(checkoutUrl),
     onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not start KoraPay checkout."),
+      toast.error(error instanceof Error ? error.message : "Could not start Moolre checkout."),
   });
 
   useEffect(() => {
@@ -836,7 +836,7 @@ function VendorPortal() {
       return;
     }
     if (order.paymentProvider === "korapay" && !order.momoConfirmed && next !== "rejected") {
-      toast.error("Wait for KoraPay to verify this customer's food payment before preparing it.");
+      toast.error("Wait for Moolre to verify this customer's food payment before preparing it.");
       return;
     }
     const previousOverride = statusOverrides[order.id];
@@ -879,7 +879,7 @@ function VendorPortal() {
       return;
     }
     if (order.paymentProvider === "korapay") {
-      toast.error("KoraPay orders are verified automatically when payment settles.");
+      toast.error("Moolre orders are verified automatically when payment settles.");
       return;
     }
     setConfirmedMomoIds((prev) => ({ ...prev, [order.id]: true }));
@@ -1515,9 +1515,9 @@ function VendorPortal() {
                   >
                     <CreditCard size={20} />
                     <span>
-                      <strong>KoraPay · Next-day settlement</strong>
+                      <strong>Moolre · Next-day settlement</strong>
                       <small>
-                        Customers pay online via KoraPay. {ratePct}% commission is deducted
+                        Customers pay online via Moolre. {ratePct}% commission is deducted
                         automatically; your full {keepPct}% settles tomorrow to withdraw. Transfer
                         fees come from Chopify’s {ratePct}%, never your share.
                       </small>
@@ -1999,7 +1999,7 @@ function VendorPortal() {
                           order.paymentProvider === "korapay" ? (
                             <>
                               <ShieldCheck size={14} className="inline mr-1 text-primary" />
-                              <strong>KoraPay checkout</strong> ·{" "}
+                              <strong>Moolre checkout</strong> ·{" "}
                               {order.momoConfirmed
                                 ? order.vendorNetPesewas != null
                                   ? `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
@@ -2138,7 +2138,7 @@ function VendorPortal() {
                                     ? "Waiting for customer to pay your price quote."
                                     : "Send itemized prices to the customer first."
                                   : order.paymentProvider === "korapay" && !order.momoConfirmed
-                                    ? "Unlocked automatically when KoraPay confirms customer payment."
+                                    ? "Unlocked automatically when Moolre confirms customer payment."
                                     : order.paymentMode === "momo" && !order.momoConfirmed
                                       ? "Tap Confirm MoMo received first once you verify payment on your phone."
                                       : undefined
@@ -2765,7 +2765,7 @@ function VendorPortal() {
                       queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
                       queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
                     ]);
-                    toast.success("Switched to KoraPay next-day settlement.");
+                    toast.success("Switched to Moolre next-day settlement.");
                   } catch (err) {
                     toast.error(
                       err instanceof Error ? err.message : "Could not update payout mode.",
@@ -2777,7 +2777,7 @@ function VendorPortal() {
               >
                 <CreditCard size={20} />
                 <span>
-                  <strong>KoraPay · Settle next day</strong>
+                  <strong>Moolre · Settle next day</strong>
                   <small>
                     {ratePct}% deducted automatically at checkout; withdraw your full {keepPct}% the
                     next day. Transfer fees come from Chopify’s {ratePct}%.
@@ -2832,7 +2832,7 @@ function VendorPortal() {
               <div className="section-heading">
                 <h2>
                   <CreditCard size={18} className="inline mr-2 text-primary" />
-                  KoraPay settlement wallet
+                  Moolre settlement wallet
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="subtle-tag">KEEP {keepPct}% · FEES BORNE BY CHOPIFY</span>
@@ -2878,7 +2878,7 @@ function VendorPortal() {
                 <div className="metric-card">
                   <span>Available to withdraw</span>
                   <b className="tabular-nums">{money(walletSummary.availablePesewas)}</b>
-                  <p>Settled KoraPay earnings ready for MoMo payout</p>
+                  <p>Settled Moolre earnings ready for MoMo payout</p>
                 </div>
                 <div className="metric-card">
                   <span>Pending (settles tomorrow)</span>
@@ -2886,7 +2886,7 @@ function VendorPortal() {
                   <p>
                     {walletSummary.nextSettlementAt
                       ? `Unlocks ${new Date(walletSummary.nextSettlementAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} at 00:00 GMT`
-                      : "Today’s KoraPay orders unlock the next day"}
+                      : "Today’s Moolre orders unlock the next day"}
                   </p>
                 </div>
                 <div className="metric-card">
@@ -2894,7 +2894,7 @@ function VendorPortal() {
                   <b className="tabular-nums">
                     {money(walletSummary.totalCommissionRetainedPesewas)}
                   </b>
-                  <p>Deducted automatically on KoraPay; covers gateway &amp; transfer fees</p>
+                  <p>Deducted automatically on Moolre; covers gateway &amp; transfer fees</p>
                 </div>
                 <div className="metric-card">
                   <span>Total withdrawn / requested</span>
@@ -2906,8 +2906,8 @@ function VendorPortal() {
               <div className="checkout-info mt-4">
                 <ShieldCheck size={19} />
                 <span>
-                  <strong>How KoraPay settlement works:</strong> Your {ratePct}% platform charge is
-                  retained automatically as each payment enters KoraPay. On a GH¢100.00 meal,{" "}
+                  <strong>How Moolre settlement works:</strong> Your {ratePct}% platform charge is
+                  retained automatically as each payment enters Moolre. On a GH¢100.00 meal,{" "}
                   <strong>{money(Math.round((10000 * ratePct) / 100))}</strong> is kept by Chopify
                   and <strong>{money(10000 - Math.round((10000 * ratePct) / 100))}</strong> (
                   {keepPct}
@@ -2999,7 +2999,7 @@ function VendorPortal() {
                           ]);
                           toast.success(
                             payout.status === "processing"
-                              ? `Withdrawal ${money(payout.amountPesewas)} submitted to KoraPay (ref ${payout.reference}).`
+                              ? `Withdrawal ${money(payout.amountPesewas)} submitted to Moolre (ref ${payout.reference}).`
                               : `Withdrawal request for ${money(payout.amountPesewas)} submitted (ref ${payout.reference}).`,
                           );
                         } catch (err) {
@@ -3028,8 +3028,8 @@ function VendorPortal() {
                 </div>
                 {walletSummary.availablePesewas === 0 && walletSummary.pendingPesewas > 0 && (
                   <p className="small muted">
-                    {money(walletSummary.pendingPesewas)} from today’s KoraPay orders is locked
-                    until tomorrow (00:00 GMT) and will become withdrawable automatically.
+                    {money(walletSummary.pendingPesewas)} from today’s Moolre orders is locked until
+                    tomorrow (00:00 GMT) and will become withdrawable automatically.
                   </p>
                 )}
               </div>
@@ -3152,7 +3152,7 @@ function VendorPortal() {
             <div className="metric-card">
               <span>Food value subtotal</span>
               <b>{money(weeklyFoodPesewas)}</b>
-              <p>Excludes KoraPay orders (already deducted at source)</p>
+              <p>Excludes Moolre orders (already deducted at source)</p>
             </div>
             <div className="metric-card">
               <span>
@@ -3249,7 +3249,7 @@ function VendorPortal() {
                 <strong>Payment instructions:</strong>{" "}
                 {weeklySurplusCreditPesewas > 0
                   ? `You owe GH¢0.00 this week. Chopify owes your kitchen ${money(weeklySurplusCreditPesewas)} in excess promo/referral reimbursement credit.`
-                  : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} through KoraPay before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
+                  : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} through Moolre before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
               </span>
             </div>
 
@@ -3267,8 +3267,8 @@ function VendorPortal() {
                 {isPaidStatement
                   ? "Weekly statement paid"
                   : commissionPaymentMutation.isPending
-                    ? "Opening KoraPay…"
-                    : `Pay ${money(weeklyCommissionPesewas)} with KoraPay`}
+                    ? "Opening Moolre…"
+                    : `Pay ${money(weeklyCommissionPesewas)} with Moolre`}
               </button>
               <button
                 className="outline-button"

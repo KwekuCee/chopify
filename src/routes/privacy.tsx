@@ -65,7 +65,7 @@ const PRIVACY_SECTIONS = [
     title: "Payment privacy",
     summary: "No card numbers or mobile money PINs are stored on Chopify servers.",
     bullets: [
-      "Mobile Money (MoMo) and card transactions are processed externally through KoraPay’s encrypted payment checkout.",
+      "Mobile Money (MoMo) and card transactions are processed externally through Moolre’s encrypted payment checkout.",
       `Cash-on-delivery orders remain strictly capped at ${money(RIDER_CASH_CAP_PESEWAS)} per order and per active courier run.`,
       "Chopify stores transaction references, settlement amounts in integer pesewas, and payment status only—never financial PINs, CVVs, or wallet secrets.",
     ],

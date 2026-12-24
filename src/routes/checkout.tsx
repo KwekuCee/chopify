@@ -247,7 +247,7 @@ function Checkout() {
         !isInstantMomoVendor &&
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)
       ) {
-        throw new Error("Enter a valid receipt email address to pay via KoraPay.");
+        throw new Error("Enter a valid receipt email address to pay via Moolre.");
       }
 
       const requestedProvider: OrderPaymentProvider =
@@ -362,7 +362,7 @@ function Checkout() {
 
       if (paymentProvider === "korapay") {
         toast.success(
-          `Order ${placedOrder.order_number} saved! Send a MoMo PIN prompt below or open KoraPay checkout.`,
+          `Order ${placedOrder.order_number} saved! Send a MoMo PIN prompt below or open Moolre checkout.`,
         );
         return;
       }
@@ -387,7 +387,7 @@ function Checkout() {
 
   const retryKorapayMutation = useMutation({
     mutationFn: async (emailOverride?: string) => {
-      if (!order) throw new Error("Place the order before starting KoraPay checkout.");
+      if (!order) throw new Error("Place the order before starting Moolre checkout.");
       const resolvedEmail = (
         emailOverride ||
         korapayEmail ||
@@ -396,7 +396,7 @@ function Checkout() {
         ""
       ).trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-        throw new Error("Enter a valid receipt email address to pay via KoraPay.");
+        throw new Error("Enter a valid receipt email address to pay via Moolre.");
       }
       return beginCustomerOrderKorapayFn({
         data: { orderId: order.id, customerEmail: resolvedEmail },
@@ -405,12 +405,12 @@ function Checkout() {
     onSuccess: (checkout) => {
       setKorapayError(null);
       setKorapayRedirecting(true);
-      toast.success("Redirecting to KoraPay checkout…");
+      toast.success("Redirecting to Moolre checkout…");
       window.location.assign(checkout.checkoutUrl);
     },
     onError: (error) => {
       const message =
-        error instanceof Error ? error.message : "Could not start KoraPay checkout right now.";
+        error instanceof Error ? error.message : "Could not start Moolre checkout right now.";
       setKorapayError(message);
       toast.error(message);
     },
@@ -488,7 +488,7 @@ function Checkout() {
           {isAwaitingCustomQuote
             ? `${confirmedVendor} has received your custom order request and will set the price for each item right now. Once the kitchen sends your price, you can review the itemized quote and pay in Orders before cooking begins.`
             : isAwaitingKorapay
-              ? "Your order is saved, and the kitchen will be alerted automatically as soon as KoraPay verifies your food payment. Delivery stays cash to your courier."
+              ? "Your order is saved, and the kitchen will be alerted automatically as soon as Moolre verifies your food payment. Delivery stays cash to your courier."
               : isAwaitingDirectMomo
                 ? `Send the food subtotal directly to ${confirmedVendor}'s MoMo number below and tap “I have paid”. Once ${confirmedVendor} confirms receipt, they will prepare your meal.`
                 : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
@@ -538,7 +538,7 @@ function Checkout() {
               onEmailChange={setKorapayEmail}
               korapayError={korapayError}
               fallbackPending={retryKorapayMutation.isPending || korapayRedirecting}
-              fallbackLabel={`Pay ${money(payableFoodPesewas)} on KoraPay page`}
+              fallbackLabel={`Pay ${money(payableFoodPesewas)} on Moolre page`}
               onFallbackCheckout={(email) => retryKorapayMutation.mutate(email)}
               onSettled={async () => {
                 setPlacedMomoConfirmed(true);
@@ -670,7 +670,7 @@ function Checkout() {
               : ""}{" "}
             (
             {placedPaymentProvider === "korapay"
-              ? "KoraPay verified checkout"
+              ? "Moolre verified checkout"
               : placedPaymentProvider === "manual_momo"
                 ? "Instant MoMo to vendor"
                 : "Cash to courier"}
@@ -987,7 +987,7 @@ function Checkout() {
               <strong className="inline-flex flex-wrap items-center gap-2">
                 {isInstantMomoVendor
                   ? `Instant MoMo to ${vendorName}`
-                  : "Pay food via KoraPay (MoMo / Card)"}
+                  : "Pay food via Moolre (MoMo / Card)"}
                 <span className="subtle-tag">
                   {isInstantMomoVendor ? "Direct to kitchen" : "Verified"}
                 </span>
@@ -1005,7 +1005,7 @@ function Checkout() {
                   <>
                     Pay food subtotal{" "}
                     <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span>{" "}
-                    securely via KoraPay (MoMo PIN prompt or card). Delivery{" "}
+                    securely via Moolre (MoMo PIN prompt or card). Delivery{" "}
                     <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
                     your courier at handover.
                   </>
@@ -1034,7 +1034,7 @@ function Checkout() {
           {mode === "momo" && !isInstantMomoVendor && !account?.email && !user?.email && (
             <div className="mt-3">
               <label className="auth-phone-label" htmlFor="checkout-korapay-email">
-                Receipt email (required for KoraPay)
+                Receipt email (required for Moolre)
               </label>
               <input
                 id="checkout-korapay-email"
@@ -1051,7 +1051,7 @@ function Checkout() {
             <span>
               {isInstantMomoVendor
                 ? `${vendorName} accepts instant MoMo transfers directly. After placing your order, send ${money(effectiveFoodTotalPesewas)} to their MoMo number and mark it paid — the kitchen confirms receipt and starts preparing.`
-                : `${BRAND_NAME} verifies KoraPay food payments automatically before alerting ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
+                : `${BRAND_NAME} verifies Moolre food payments automatically before alerting ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
             </span>
           </div>
 
@@ -1202,7 +1202,7 @@ function Checkout() {
             {mode === "momo"
               ? isInstantMomoVendor
                 ? `We show ${vendorName}'s MoMo number right after you place your order. Send ${money(effectiveFoodTotalPesewas)} for food, tap “I have paid”, and the kitchen confirms receipt before cooking.`
-                : `We prepare a MoMo PIN prompt or KoraPay checkout for the ${money(effectiveFoodTotalPesewas)} food payable. Once verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
+                : `We prepare a MoMo PIN prompt or Moolre checkout for the ${money(effectiveFoodTotalPesewas)} food payable. Once verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
               : `Your order goes straight to ${vendorName}. Online couriers are alerted when the kitchen marks it ready, and you share your 4-digit PIN (or photo fallback) at ${deliveryType === "office" ? "your office" : "the handover point"}.`}
           </p>
         </div>
@@ -1239,7 +1239,7 @@ function Checkout() {
         >
           {mutation.isPending
             ? mode === "momo" && !isInstantMomoVendor
-              ? "Saving order for MoMo PIN / KoraPay…"
+              ? "Saving order for MoMo PIN / Moolre…"
               : "Placing order…"
             : maintenanceMode
               ? "Paused for maintenance"

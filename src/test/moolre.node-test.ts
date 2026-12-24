@@ -1,0 +1,220 @@
+import { createHmac } from "node:crypto";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isOrderCommissionDeductedAtSource } from "../lib/money";
+import {
+  DEFAULT_MOOLRE_API_URL,
+  mapNetworkToMoolreChannel,
+  normalizeGhanaMomoForMoolre,
+  parseMoolreSignatureHeader,
+  parseMoolreWebhookEvents,
+  validateMoolreApiUrl,
+  validateMoolreCheckoutUrl,
+} from "../lib/moolre";
+import {
+  isValidMoolreCallbackSecret,
+  isValidMoolreSignature,
+  verifyMoolreWebhookRequest,
+} from "../lib/moolre.server";
+
+test("validateMoolreApiUrl accepts HTTPS moolre.com URLs and rejects unsafe hosts", () => {
+  assert.equal(validateMoolreApiUrl(undefined), DEFAULT_MOOLRE_API_URL);
+  assert.equal(validateMoolreApiUrl("https://api.moolre.com/"), "https://api.moolre.com");
+  assert.equal(
+    validateMoolreApiUrl("https://sandbox.moolre.com/v1/"),
+    "https://sandbox.moolre.com/v1",
+  );
+
+  assert.throws(() => validateMoolreApiUrl("http://api.moolre.com"));
+  assert.throws(() => validateMoolreApiUrl("https://localhost:8080"));
+  assert.throws(() => validateMoolreApiUrl("https://127.0.0.1"));
+  assert.throws(() => validateMoolreApiUrl("https://evil-moolre.com"));
+  assert.throws(() => validateMoolreApiUrl("https://moolre.com.attacker.tld"));
+});
+
+test("validateMoolreCheckoutUrl accepts HTTPS moolre.com checkout links and blocks others", () => {
+  assert.equal(
+    validateMoolreCheckoutUrl("https://pay.moolre.com/link/abc123"),
+    "https://pay.moolre.com/link/abc123",
+  );
+  assert.throws(() => validateMoolreCheckoutUrl("http://pay.moolre.com/link/abc123"));
+  assert.throws(() => validateMoolreCheckoutUrl("https://checkout.evil.example/pay"));
+  assert.throws(() => validateMoolreCheckoutUrl("javascript:alert(1)"));
+  assert.throws(() => validateMoolreCheckoutUrl(""));
+});
+
+test("mapNetworkToMoolreChannel and normalizeGhanaMomoForMoolre format Ghana MoMo payloads", () => {
+  assert.equal(mapNetworkToMoolreChannel("mtn"), "MTN");
+  assert.equal(mapNetworkToMoolreChannel("telecel"), "TELECEL");
+  assert.equal(mapNetworkToMoolreChannel("vodafone"), "TELECEL");
+  assert.equal(mapNetworkToMoolreChannel("airteltigo"), "AT");
+  assert.equal(mapNetworkToMoolreChannel("at"), "AT");
+  assert.equal(mapNetworkToMoolreChannel("unknown"), "");
+
+  assert.equal(normalizeGhanaMomoForMoolre("024 123 4567"), "0241234567");
+  assert.equal(normalizeGhanaMomoForMoolre("+233 55 987 6543"), "0559876543");
+  assert.equal(normalizeGhanaMomoForMoolre("233201112222"), "0201112222");
+  assert.equal(normalizeGhanaMomoForMoolre("12345"), "");
+});
+
+test("parseMoolreSignatureHeader & isValidMoolreSignature enforce HMAC-SHA256 and 5-min window", () => {
+  const secret = "whsec_moolre_test_1234567890";
+  const rawBody = JSON.stringify({ status: 1, code: "P11", data: { event: "payout.succeeded" } });
+  const nowSec = 1_760_000_000;
+  const v1 = createHmac("sha256", secret).update(`${nowSec}.${rawBody}`).digest("hex");
+  const header = `t=${nowSec},v1=${v1}`;
+
+  assert.deepEqual(parseMoolreSignatureHeader(header), { timestamp: nowSec, v1 });
+  assert.equal(
+    isValidMoolreSignature(rawBody, header, { secretOverride: secret, nowSeconds: nowSec + 30 }),
+    true,
+  );
+  // Tampered payload fails
+  assert.equal(
+    isValidMoolreSignature(`${rawBody} `, header, {
+      secretOverride: secret,
+      nowSeconds: nowSec + 30,
+    }),
+    false,
+  );
+  // Expired timestamp (>300s replay) fails
+  assert.equal(
+    isValidMoolreSignature(rawBody, header, { secretOverride: secret, nowSeconds: nowSec + 301 }),
+    false,
+  );
+  // Wrong secret fails
+  assert.equal(
+    isValidMoolreSignature(rawBody, header, { secretOverride: "wrong-secret", nowSeconds: nowSec }),
+    false,
+  );
+  // Malformed header fails
+  assert.equal(parseMoolreSignatureHeader("v1=nothex"), null);
+});
+
+test("verifyMoolreWebhookRequest requires signature header when present and supports callback secret", () => {
+  const secret = "moolre_signing_secret_xyz";
+  const callbackBody = {
+    status: 1,
+    code: "P01",
+    data: {
+      txstatus: 1,
+      externalref: "CHOPORDER123",
+      amount: "25.00",
+      secret,
+    },
+  };
+  const rawCallback = JSON.stringify(callbackBody);
+
+  // Valid legacy callback secret with no X-Moolre-Signature header
+  assert.equal(isValidMoolreCallbackSecret(callbackBody, secret), true);
+  assert.equal(
+    verifyMoolreWebhookRequest(rawCallback, null, callbackBody, { secretOverride: secret }),
+    true,
+  );
+
+  // If X-Moolre-Signature IS provided but invalid, it MUST NOT fall back to data.secret
+  assert.equal(
+    verifyMoolreWebhookRequest(rawCallback, "t=1760000000,v1=" + "0".repeat(64), callbackBody, {
+      secretOverride: secret,
+      nowSeconds: 1_760_000_000,
+    }),
+    false,
+  );
+
+  // Unsigned request without secret is rejected
+  assert.equal(
+    verifyMoolreWebhookRequest(
+      JSON.stringify({ status: 1, data: { externalref: "CHOP1", amount: "10.00" } }),
+      null,
+      { status: 1, data: { externalref: "CHOP1", amount: "10.00" } },
+      { secretOverride: secret },
+    ),
+    false,
+  );
+});
+
+test("parseMoolreWebhookEvents normalizes data.hooks payouts and direct payment callbacks", () => {
+  const payoutWebhook = {
+    status: 1,
+    code: "P11",
+    message: "Payout successful",
+    data: {
+      event: "payout.succeeded",
+      event_id: "evt_01",
+      currency: "GHS",
+      hooks: [
+        {
+          status: 1,
+          code: "SS01",
+          message: "Transaction Successful",
+          data: {
+            transactionid: "10000001",
+            externalref: "CHOPPAY999",
+            amount: "25.00",
+            fee: "0.50",
+            currency: "GHS",
+            receiver: "0240000001",
+            channel: "MTN",
+            txstatus: 1,
+          },
+        },
+      ],
+    },
+  };
+
+  const payoutEvents = parseMoolreWebhookEvents(payoutWebhook);
+  assert.equal(payoutEvents.length, 1);
+  assert.deepEqual(payoutEvents[0], {
+    kind: "payout",
+    status: "success",
+    reference: "CHOPPAY999",
+    providerReference: "10000001",
+    amountPesewas: 2500,
+    feePesewas: 50,
+    currency: "GHS",
+    eventName: "payout.succeeded",
+    message: "Transaction Successful",
+  });
+
+  const paymentCallback = {
+    status: 1,
+    code: "P01",
+    message: "Payment successful",
+    data: {
+      txstatus: 1,
+      payer: "0241234567",
+      externalref: "CHOPORDER42",
+      transactionid: "TX-8881",
+      amount: "45.50",
+      currency: "GHS",
+    },
+  };
+  const paymentEvents = parseMoolreWebhookEvents(paymentCallback);
+  assert.equal(paymentEvents.length, 1);
+  assert.deepEqual(paymentEvents[0], {
+    kind: "payment",
+    status: "success",
+    reference: "CHOPORDER42",
+    providerReference: "TX-8881",
+    amountPesewas: 4550,
+    feePesewas: 0,
+    currency: "GHS",
+    eventName: "payment.success",
+    message: "Payment successful",
+  });
+});
+
+test("isOrderCommissionDeductedAtSource recognizes both moolre and legacy korapay orders", () => {
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "moolre", momoConfirmed: true }),
+    true,
+  );
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "korapay", momoConfirmed: true }),
+    true,
+  );
+  assert.equal(
+    isOrderCommissionDeductedAtSource({ paymentProvider: "manual_momo", momoConfirmed: true }),
+    false,
+  );
+});
