@@ -165,6 +165,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
           },
         }),
       },
+      {
+        children: `(function(){var K="chopify_client_boot_reload";function isModErr(m){return typeof m==="string"&&(m.indexOf("Failed to fetch dynamically imported module")!==-1||m.indexOf("Importing a module script failed")!==-1||m.indexOf("error loading dynamically imported module")!==-1);}function recover(ev,msg){if(!isModErr(msg))return;try{var last=Number(window.sessionStorage.getItem(K)||"0");var now=Date.now();if(now-last<15000)return;window.sessionStorage.setItem(K,String(now));if(ev&&ev.preventDefault)ev.preventDefault();window.location.reload();}catch(_){}}window.addEventListener("unhandledrejection",function(ev){var r=ev&&ev.reason;recover(ev,r&&typeof r==="object"&&"message"in r?String(r.message):String(r||""));});window.addEventListener("error",function(ev){recover(ev,ev&&ev.message?String(ev.message):"");});})();`,
+      },
     ],
     links: [
       {

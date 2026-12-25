@@ -955,6 +955,19 @@ export async function disburseMoolreMobileMoney(input: {
     };
   }
   const accountNumber = getMoolreAccountNumberOrEmpty();
+  if (!accountNumber) {
+    return {
+      ok: false,
+      permanentFailure: true,
+      message:
+        "MOOLRE_ACCOUNT_NUMBER is missing on the server. Set your Moolre wallet account number before sending payouts.",
+    };
+  }
+  const cleanReference = (input.narration || "")
+    .replace(/[^a-zA-Z0-9\s-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 50);
   const payload: Record<string, unknown> = {
     type: 1,
     channel,
@@ -962,11 +975,9 @@ export async function disburseMoolreMobileMoney(input: {
     amount: (amountPesewas / 100).toFixed(2),
     receiver,
     externalref: input.reference,
-    reference: (input.narration || "").trim().slice(0, 120),
+    reference: cleanReference,
+    accountnumber: accountNumber,
   };
-  if (accountNumber) {
-    payload["accountnumber"] = accountNumber;
-  }
 
   let response: Response;
   try {
@@ -1016,9 +1027,14 @@ export async function disburseMoolreMobileMoney(input: {
   const txStatus = hasNumericTxStatus ? Number(rawTxStatus) : NaN;
   const accepted = record !== null && isMoolreSuccessFlag(record["status"]);
   const pendingCodes = new Set(["PY01", "PY02", "TR01", "TR02", "TP11", "TP18"]);
+  const finalSuccessCodes = new Set(["OBGH01", "OTGH01", "OBNG01", "TR08", "GHQ03", "OM03"]);
   const looksPending =
     pendingCodes.has(recordCode) ||
     /pending|processing|queued|in progress|timed?\s*out/i.test(recordMessage);
+
+  console.info(
+    `[Moolre] Transfer response for ${input.reference}: HTTP ${response.status}, status=${String(record?.["status"])}, code=${recordCode || "none"}, txstatus=${hasNumericTxStatus ? txStatus : "none"}, amount=${payload["amount"]}, channel=${channel}`,
+  );
 
   // Moolre can return HTTP 200 with { status: 0, message: "..." } on definitive rejections
   // (e.g. AIN01 failed auth, insufficient balance, invalid receiver), or { status: 1, data: { txstatus: 2 } }.
@@ -1058,7 +1074,10 @@ export async function disburseMoolreMobileMoney(input: {
         : typeof data?.["externalref"] === "string"
           ? data["externalref"]
           : input.reference;
-  const status = txStatus === 1 ? "success" : "processing";
+  const status =
+    txStatus === 1 || (!hasNumericTxStatus && finalSuccessCodes.has(recordCode))
+      ? "success"
+      : "processing";
   return { ok: true, providerReference, status };
 }
 

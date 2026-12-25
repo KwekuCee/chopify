@@ -6191,7 +6191,7 @@ export async function requestVendorPayout(
       network,
       customerName: destinationName,
       customerEmail: caller.account.email || "payouts@chopify.shop",
-      narration: `Chopify ${resolvedPeriod} payout (${payout.vendorName})`,
+      narration: `Chopify ${resolvedPeriod} payout`,
     });
     if (disburseRes.ok) {
       const nextStatus: "paid" | "processing" =

@@ -1206,4 +1206,56 @@ describe("Moolre payment integration", () => {
     expect(goodHealth.keyMatchesPubkey).toBe(false);
     expect(goodHealth.issues).toEqual([]);
   });
+
+  it("treats OBGH01 as success without txstatus, strips narration punctuation, and requires MOOLRE_ACCOUNT_NUMBER", async () => {
+    process.env["MOOLRE_API_KEY"] = "private-key";
+    process.env["MOOLRE_API_USER"] = "chopify_user";
+    delete process.env["MOOLRE_ACCOUNT_NUMBER"];
+
+    const missingAcct = await disburseMoolreMobileMoney({
+      reference: "CHOPPAYNOACCT1",
+      amountPesewas: 500,
+      mobileNumber: "0550160237",
+      network: "mtn",
+      customerName: "Vendor",
+      customerEmail: "vendor@example.com",
+      narration: "Chopify daily payout (Shop Name)",
+    });
+    expect(missingAcct.ok).toBe(false);
+    if (!missingAcct.ok) {
+      expect(missingAcct.permanentFailure).toBe(true);
+      expect(missingAcct.message).toContain("MOOLRE_ACCOUNT_NUMBER");
+    }
+
+    process.env["MOOLRE_ACCOUNT_NUMBER"] = "1000000000001";
+    let sentBody: Record<string, unknown> = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            status: 1,
+            code: "OBGH01",
+            message: "Transfer processed successfully",
+            data: { transactionid: "778899" },
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const res = await disburseMoolreMobileMoney({
+      reference: "CHOPPAYOBGH01",
+      amountPesewas: 100,
+      mobileNumber: "0550160237",
+      network: "mtn",
+      customerName: "Vendor",
+      customerEmail: "vendor@example.com",
+      narration: "Chopify daily payout (Shop Name)",
+    });
+    expect(res).toEqual({ ok: true, providerReference: "778899", status: "success" });
+    expect(sentBody["reference"]).toBe("Chopify daily payout Shop Name");
+    expect(sentBody["accountnumber"]).toBe("1000000000001");
+  });
 });
