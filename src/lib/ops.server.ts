@@ -5921,10 +5921,35 @@ export async function requestVendorPayout(
     throw new Error("Select your Mobile Money network (MTN MoMo, Telecel Cash, or AT Money).");
   }
 
-  // Always derive destination strictly from the authenticated vendor's stored profile
-  const rawMomo = (caller.account.vendorProfile?.momoNumber || caller.account.phone || "").trim();
+  // Always fetch the receiver strictly from the authenticated vendor's registered MoMo number.
+  let rawMomo = (caller.account.vendorProfile?.momoNumber || "").trim();
+  if (hasSupabaseAdminConfig() && (!rawMomo || !normalizeGhanaMomoForMoolre(rawMomo))) {
+    const { url } = resolveSupabaseAdminEnv();
+    const restHeaders = buildSupabaseRestAdminHeaders();
+    if (url && restHeaders) {
+      try {
+        const vRes = await fetch(
+          `${url}/rest/v1/vendors?select=momo_number&id=eq.${encodeURIComponent(caller.account.id)}&limit=1`,
+          { headers: restHeaders },
+        );
+        if (vRes.ok) {
+          const rows = (await vRes.json()) as unknown;
+          if (Array.isArray(rows) && isRecord(rows[0])) {
+            const dbMomo = String(rows[0]["momo_number"] ?? "").trim();
+            if (dbMomo) rawMomo = dbMomo;
+          }
+        }
+      } catch {
+        // Fall through to account phone fallback below
+      }
+    }
+  }
+  if (!rawMomo) {
+    rawMomo = (caller.account.phone || "").trim();
+  }
+  const receiverLocalMomo = normalizeGhanaMomoForMoolre(rawMomo);
   const normalizedMomo = normalizeGhanaPhone(rawMomo);
-  if (!normalizedMomo || normalizedMomo.length < 13) {
+  if (!receiverLocalMomo || !normalizedMomo || normalizedMomo.length < 13) {
     throw new Error("Save a valid Ghana MoMo number in your Shop profile before withdrawing.");
   }
   const destinationName = (
@@ -6162,7 +6187,7 @@ export async function requestVendorPayout(
     const disburseRes = await disburseMoolreMobileMoney({
       reference,
       amountPesewas: requestedAmount,
-      mobileNumber: normalizedMomo,
+      mobileNumber: receiverLocalMomo,
       network,
       customerName: destinationName,
       customerEmail: caller.account.email || "payouts@chopify.shop",

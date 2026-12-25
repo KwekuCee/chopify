@@ -265,14 +265,22 @@ describe("Moolre payment integration", () => {
     const transferCall = fetchMock.mock.calls.find(
       ([url]) => String(url) === "https://api.moolre.com/open/transact/transfer",
     );
-    expect(JSON.parse(String(transferCall?.[1]?.body))).toMatchObject({
+    const transferBody = JSON.parse(String(transferCall?.[1]?.body)) as Record<string, unknown>;
+    expect(transferBody).toMatchObject({
       type: 1,
       channel: "TELECEL",
+      currency: "GHS",
       receiver: "0554443333",
       amount: "92.00",
       externalref: "CHOPPAYOUT1",
-      sendername: "Chopify",
+      reference: "Chopify vendor settlement",
+      accountnumber: "1000000000001",
     });
+    expect(transferBody).not.toHaveProperty("sendername");
+    const transferHeaders = new Headers(transferCall?.[1]?.headers as HeadersInit | undefined);
+    expect(transferHeaders.get("X-API-USER")).toBe("chopify_user");
+    expect(transferHeaders.get("X-API-KEY")).toBe("private-key");
+    expect(transferHeaders.get("Idempotency-Key")).toBeNull();
   });
 
   it("verifies signed Moolre webhooks and forwards normalized events to Supabase settlement RPCs", async () => {
@@ -554,12 +562,13 @@ describe("Moolre payment integration", () => {
       expect(notified.notified).toBe(true);
       expect(transferBodies).toHaveLength(1);
       expect(transferBodies[0]).toMatchObject({
+        type: 1,
         channel: "MTN",
         receiver: vendorLocalMomo,
         amount: "46.00",
         currency: "GHS",
-        sendername: "Chopify",
       });
+      expect(transferBodies[0]).not.toHaveProperty("sendername");
 
       const vendorPortal = await getVendorPortalData(vendorSession.token);
       const instantPayout = (vendorPortal.payouts ?? []).find((p) =>

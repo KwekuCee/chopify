@@ -941,7 +941,12 @@ export async function disburseMoolreMobileMoney(input: {
   let headers: Record<string, string>;
   try {
     baseUrl = getMoolreApiBaseUrl();
-    headers = buildMoolreHeaders("private", input.reference);
+    const baseHeaders = buildMoolreHeaders("private");
+    headers = {
+      "Content-Type": "application/json",
+      ...(baseHeaders["X-API-USER"] ? { "X-API-USER": baseHeaders["X-API-USER"] } : {}),
+      ...(baseHeaders["X-API-KEY"] ? { "X-API-KEY": baseHeaders["X-API-KEY"] } : {}),
+    };
   } catch (err) {
     return {
       ok: false,
@@ -957,8 +962,7 @@ export async function disburseMoolreMobileMoney(input: {
     amount: (amountPesewas / 100).toFixed(2),
     receiver,
     externalref: input.reference,
-    reference: input.narration.slice(0, 120),
-    sendername: "Chopify",
+    reference: (input.narration || "").trim().slice(0, 120),
   };
   if (accountNumber) {
     payload["accountnumber"] = accountNumber;
