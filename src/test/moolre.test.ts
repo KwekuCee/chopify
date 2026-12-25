@@ -10,6 +10,8 @@ import {
   chargeMoolreMobileMoneyStk,
   createMoolreCheckout,
   disburseMoolreMobileMoney,
+  formatMoolreTransferError,
+  getMoolrePayoutHealth,
   isMoolreAutoPayoutsEnabled,
   isValidMoolreSignature,
   verifyMoolreTransaction,
@@ -1158,5 +1160,41 @@ describe("Moolre payment integration", () => {
       providerReference: "987654",
       status: "success",
     });
+  });
+
+  it("reports non-secret payout health diagnostics and explains AIN01/AIN04/AIN05 auth errors", () => {
+    process.env["MOOLRE_API_KEY"] = ' "same-key-val" ';
+    process.env["MOOLRE_API_PUBKEY"] = "'same-key-val'";
+    delete process.env["MOOLRE_API_USER"];
+    delete process.env["MOOLRE_ACCOUNT_NUMBER"];
+
+    const badHealth = getMoolrePayoutHealth();
+    expect(badHealth.keyMatchesPubkey).toBe(true);
+    expect(badHealth.hasApiUser).toBe(false);
+    expect(badHealth.hasAccountNumber).toBe(false);
+    expect(badHealth.issues.some((i) => i.includes("MOOLRE_API_KEY is identical"))).toBe(true);
+    expect(badHealth.issues.some((i) => i.includes("MOOLRE_API_USER is missing"))).toBe(true);
+    expect(badHealth.issues.some((i) => i.includes("MOOLRE_ACCOUNT_NUMBER is missing"))).toBe(true);
+
+    const ain01 = formatMoolreTransferError("AIN01", "Failed authentication", 200);
+    expect(ain01).toContain("AIN01");
+    expect(ain01).toContain("MOOLRE_API_KEY currently matches MOOLRE_API_PUBKEY");
+    expect(ain01).not.toContain("same-key-val");
+
+    const ain04 = formatMoolreTransferError("AIN04", "API Access not activated", 200);
+    expect(ain04).toContain("AIN04");
+    expect(ain04).toContain("enable API Access");
+
+    const ain05 = formatMoolreTransferError("AIN05", "Rejected for wallet", 200);
+    expect(ain05).toContain("AIN05");
+    expect(ain05).toContain("MOOLRE_ACCOUNT_NUMBER");
+
+    process.env["MOOLRE_API_KEY"] = "private-distinct-key";
+    process.env["MOOLRE_API_PUBKEY"] = "public-distinct-key";
+    process.env["MOOLRE_API_USER"] = "chopify_user";
+    process.env["MOOLRE_ACCOUNT_NUMBER"] = "1000000000001";
+    const goodHealth = getMoolrePayoutHealth();
+    expect(goodHealth.keyMatchesPubkey).toBe(false);
+    expect(goodHealth.issues).toEqual([]);
   });
 });

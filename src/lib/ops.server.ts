@@ -117,6 +117,7 @@ import {
   getCourierBondLedger,
   getCourierCreditWallet,
   getMoolrePaymentStatus,
+  getMoolrePayoutHealth,
   getVendorCommissionStatement,
   getVendorOpenCommissionStatement,
   isMoolreAutoPayoutsEnabled,
@@ -6307,20 +6308,41 @@ export async function resolveAdminVendorPayout(
   const providerReference = (input.providerReference ?? "").trim().slice(0, 120);
   const reason = (input.reason ?? "").trim().slice(0, 240);
 
-  if (hasSupabaseAdminConfig()) {
-    await resolveVendorPayoutRpc({
-      payoutId: payout.id,
-      nextStatus,
-      providerReference,
-      transferFeePesewas,
-      reason,
-    });
-  }
   applyVendorPayoutResolutionLocal(db, payout, nextStatus, {
     providerReference,
     transferFeePesewas,
     reason: reason || "Rejected by coordinator — returned to vendor wallet",
   });
+  if (hasSupabaseAdminConfig()) {
+    const rpcOk = await resolveVendorPayoutRpc({
+      payoutId: payout.id,
+      nextStatus,
+      providerReference,
+      transferFeePesewas,
+      reason,
+    })
+      .then(() => true)
+      .catch(() => false);
+    if (!rpcOk) {
+      await updateVendorPayoutRowSupabase(payout);
+    }
+  }
+  // Keep linked order payout statuses synchronized so rejected payouts unlock immediately for retry.
+  const orderPayoutStatus: "paid" | "failed" = nextStatus === "paid" ? "paid" : "failed";
+  for (const order of db.orders) {
+    if (
+      order.vendorId === payout.vendorId &&
+      (order.vendorPayoutReference === payout.reference ||
+        (payout.providerReference && order.vendorPayoutReference === payout.providerReference))
+    ) {
+      const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+      order.vendorPayoutStatus = orderPayoutStatus;
+      order.updatedAt = new Date().toISOString();
+      if (hasSupabaseAdminConfig()) {
+        await updateLiveOrder(order, prevUpdatedAt).catch(() => {});
+      }
+    }
+  }
   appendAudit(
     db,
     "Admin",
@@ -6415,6 +6437,7 @@ export async function getAdminDashboardData(
     vendorSettlements: db.vendorSettlements,
     vendorPayouts: enrichedPayouts,
     vendorWalletOverview: computeAdminVendorWalletOverview(db),
+    moolrePayoutHealth: getMoolrePayoutHealth(),
     blueGatePickups: db.blueGatePickups,
     courierTips: db.courierTips,
     promoCodes: db.promoCodes,

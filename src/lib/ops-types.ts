@@ -570,6 +570,16 @@ export type AdminDashboardData = {
   vendorSettlements: Record<string, VendorBillingSettlement>;
   vendorPayouts?: VendorPayoutRecord[];
   vendorWalletOverview?: AdminVendorWalletOverview;
+  moolrePayoutHealth?: {
+    configured: boolean;
+    autoPayoutsEnabled: boolean;
+    hasApiKey: boolean;
+    hasApiUser: boolean;
+    hasAccountNumber: boolean;
+    keyMatchesPubkey: boolean;
+    apiUrl: string;
+    issues: string[];
+  };
   blueGatePickups?: BlueGatePickupRecord[];
   courierTips?: CourierTipRecord[];
   promoCodes?: PromoCodeRecord[];

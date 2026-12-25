@@ -679,6 +679,7 @@ function AdminDashboard() {
     vendorSettlements,
     vendorPayouts = [],
     vendorWalletOverview,
+    moolrePayoutHealth,
     financialAdjustments,
     finances,
     notifyConfigured,
@@ -2600,6 +2601,57 @@ function AdminDashboard() {
                 </p>
               </div>
             </div>
+            {moolrePayoutHealth && (
+              <div
+                className={`mb-4 rounded-xl border p-3.5 text-xs ${
+                  moolrePayoutHealth.issues.length > 0
+                    ? "border-amber-500/50 bg-amber-50/70 text-amber-950 dark:bg-amber-950/25 dark:text-amber-200"
+                    : "border-emerald-500/40 bg-emerald-50/60 text-emerald-950 dark:bg-emerald-950/20 dark:text-emerald-200"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                  <span>
+                    {moolrePayoutHealth.issues.length > 0
+                      ? "Moolre transfer authentication needs attention"
+                      : "Moolre transfer credentials configured"}
+                  </span>
+                  <span className="font-mono text-[11px] opacity-80">
+                    {moolrePayoutHealth.apiUrl}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                  <span>
+                    Private key (MOOLRE_API_KEY):{" "}
+                    <strong>
+                      {!moolrePayoutHealth.hasApiKey
+                        ? "Missing"
+                        : moolrePayoutHealth.keyMatchesPubkey
+                          ? "Matches Public Key (fix required)"
+                          : "Set"}
+                    </strong>
+                  </span>
+                  <span>
+                    API user (MOOLRE_API_USER):{" "}
+                    <strong>{moolrePayoutHealth.hasApiUser ? "Set" : "Missing"}</strong>
+                  </span>
+                  <span>
+                    Account # (MOOLRE_ACCOUNT_NUMBER):{" "}
+                    <strong>{moolrePayoutHealth.hasAccountNumber ? "Set" : "Missing"}</strong>
+                  </span>
+                  <span>
+                    Auto-payouts:{" "}
+                    <strong>{moolrePayoutHealth.autoPayoutsEnabled ? "On" : "Off"}</strong>
+                  </span>
+                </div>
+                {moolrePayoutHealth.issues.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px]">
+                    {moolrePayoutHealth.issues.map((issue) => (
+                      <li key={issue}>{issue}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {vendorPayouts.length === 0 ? (
               <p className="small muted">No vendor Moolre withdrawal requests yet.</p>
             ) : (
@@ -2628,6 +2680,11 @@ function AdminDashboard() {
                       </div>
                       {isOpen ? (
                         <div className="mt-3 space-y-2">
+                          {payout.failureReason && (
+                            <p className="rounded-lg border border-amber-500/40 bg-amber-50/70 px-3 py-2 text-xs text-amber-950 dark:bg-amber-950/25 dark:text-amber-200">
+                              {payout.failureReason}
+                            </p>
+                          )}
                           <div className="grid gap-2 md:grid-cols-3">
                             <input
                               aria-label={`Transfer reference for ${payout.reference}`}

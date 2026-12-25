@@ -22,28 +22,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+function readCleanMoolreEnv(name: string): string {
+  const raw = process.env[name]?.trim() || "";
+  if (
+    raw.length >= 2 &&
+    ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+  ) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
 function getMoolrePrivateKeyOrEmpty(): string {
-  return process.env["MOOLRE_API_KEY"]?.trim() || "";
+  return readCleanMoolreEnv("MOOLRE_API_KEY");
+}
+
+function getMoolreRawPublicKeyOrEmpty(): string {
+  return readCleanMoolreEnv("MOOLRE_API_PUBKEY");
 }
 
 function getMoolrePublicKeyOrEmpty(): string {
-  return process.env["MOOLRE_API_PUBKEY"]?.trim() || getMoolrePrivateKeyOrEmpty();
+  return getMoolreRawPublicKeyOrEmpty() || getMoolrePrivateKeyOrEmpty();
 }
 
 function getMoolreApiUserOrEmpty(): string {
-  return process.env["MOOLRE_API_USER"]?.trim() || "";
+  return readCleanMoolreEnv("MOOLRE_API_USER");
 }
 
 function getMoolreAccountNumberOrEmpty(): string {
-  return process.env["MOOLRE_ACCOUNT_NUMBER"]?.trim() || "";
+  return readCleanMoolreEnv("MOOLRE_ACCOUNT_NUMBER");
 }
 
 function getMoolreWebhookSecretOrEmpty(): string {
-  return (
-    process.env["MOOLRE_WEBHOOK_SECRET"]?.trim() ||
-    process.env["MOOLRE_SIGNING_SECRET"]?.trim() ||
-    ""
-  );
+  return readCleanMoolreEnv("MOOLRE_WEBHOOK_SECRET") || readCleanMoolreEnv("MOOLRE_SIGNING_SECRET");
 }
 
 export function isMoolreConfigured(): boolean {
@@ -51,13 +62,128 @@ export function isMoolreConfigured(): boolean {
 }
 
 export function isMoolreAutoPayoutsEnabled(): boolean {
-  const explicit = process.env["MOOLRE_PAYOUTS_ENABLED"]?.trim().toLowerCase();
+  const explicit = readCleanMoolreEnv("MOOLRE_PAYOUTS_ENABLED").toLowerCase();
   if (explicit === "false" || explicit === "0" || explicit === "off") return false;
   return isMoolreConfigured() && Boolean(getMoolrePrivateKeyOrEmpty());
 }
 
 export function getMoolreApiBaseUrl(): string {
   return validateMoolreApiUrl(process.env["MOOLRE_API_URL"]);
+}
+
+export type MoolrePayoutHealth = {
+  configured: boolean;
+  autoPayoutsEnabled: boolean;
+  hasApiKey: boolean;
+  hasApiUser: boolean;
+  hasAccountNumber: boolean;
+  keyMatchesPubkey: boolean;
+  apiUrl: string;
+  issues: string[];
+};
+
+/**
+ * Non-secret static diagnostic check for Moolre transfer/payout configuration.
+ * Never returns credential values; safe to show strictly in the Admin console.
+ */
+export function getMoolrePayoutHealth(): MoolrePayoutHealth {
+  const privateKey = getMoolrePrivateKeyOrEmpty();
+  const rawPubKey = getMoolreRawPublicKeyOrEmpty();
+  const apiUser = getMoolreApiUserOrEmpty();
+  const accountNumber = getMoolreAccountNumberOrEmpty();
+  const autoPayoutsEnabled = isMoolreAutoPayoutsEnabled();
+  const explicitOff = ["false", "0", "off"].includes(
+    readCleanMoolreEnv("MOOLRE_PAYOUTS_ENABLED").toLowerCase(),
+  );
+  const keyMatchesPubkey = Boolean(privateKey && rawPubKey && privateKey === rawPubKey);
+
+  let apiUrl = "https://api.moolre.com";
+  const issues: string[] = [];
+  try {
+    apiUrl = getMoolreApiBaseUrl();
+  } catch (err) {
+    issues.push(err instanceof Error ? err.message : "MOOLRE_API_URL is invalid.");
+  }
+
+  if (!privateKey) {
+    issues.push(
+      "MOOLRE_API_KEY is missing. Set it to your Moolre Private API Key (not your Public Key).",
+    );
+  }
+  if (keyMatchesPubkey) {
+    issues.push(
+      "MOOLRE_API_KEY is identical to MOOLRE_API_PUBKEY. Moolre transfers require your separate Private API Key — pasting the Public Key causes 'Failed authentication' (AIN01).",
+    );
+  }
+  if (!apiUser) {
+    issues.push(
+      "MOOLRE_API_USER is missing. Moolre requires your exact Moolre username in the X-API-USER header for transfers.",
+    );
+  }
+  if (!accountNumber) {
+    issues.push(
+      "MOOLRE_ACCOUNT_NUMBER is missing. Set the Moolre wallet account number linked to your Private API Key.",
+    );
+  }
+  if (explicitOff) {
+    issues.push(
+      "MOOLRE_PAYOUTS_ENABLED is set to false. Set it to true to enable instant automatic MoMo transfers.",
+    );
+  }
+
+  return {
+    configured: isMoolreConfigured(),
+    autoPayoutsEnabled,
+    hasApiKey: Boolean(privateKey),
+    hasApiUser: Boolean(apiUser),
+    hasAccountNumber: Boolean(accountNumber),
+    keyMatchesPubkey,
+    apiUrl,
+    issues,
+  };
+}
+
+export function formatMoolreTransferError(
+  code: string,
+  rawMessage: string,
+  httpStatus: number,
+): string {
+  const upperCode = code.trim().toUpperCase();
+  const cleanMessage = rawMessage.trim();
+  const looksAuthError =
+    upperCode === "AIN01" ||
+    upperCode === "AIN02" ||
+    upperCode === "AIN03" ||
+    upperCode === "AIN04" ||
+    upperCode === "AIN05" ||
+    httpStatus === 401 ||
+    httpStatus === 403 ||
+    /failed\s*auth|auth(?:entication)?\s*fail|invalid\s*(?:api\s*)?key|unauthori[sz]ed|api\s*access\s*not\s*activated/i.test(
+      cleanMessage,
+    );
+
+  if (!looksAuthError) {
+    return cleanMessage || `Moolre disbursement failed with status ${httpStatus}.`;
+  }
+
+  const health = getMoolrePayoutHealth();
+  if (upperCode === "AIN04" || /api\s*access\s*not\s*activated/i.test(cleanMessage)) {
+    return "Moolre API access is not activated for this wallet (AIN04). Open your Moolre dashboard and enable API Access & Transfers on that wallet.";
+  }
+  if (upperCode === "AIN02") {
+    return "Moolre wallet account number is missing (AIN02). Set MOOLRE_ACCOUNT_NUMBER to the exact wallet linked to your Private API Key.";
+  }
+  if (upperCode === "AIN03" || upperCode === "AIN05") {
+    return `Moolre rejected these credentials for the configured wallet (${upperCode}). Verify MOOLRE_API_KEY (Private Key), MOOLRE_API_USER, and MOOLRE_ACCOUNT_NUMBER all come from the same live Moolre API Service.`;
+  }
+  const extraHint = health.keyMatchesPubkey
+    ? " MOOLRE_API_KEY currently matches MOOLRE_API_PUBKEY — replace it with your separate Private API Key."
+    : !health.hasApiUser
+      ? " MOOLRE_API_USER is missing."
+      : !health.hasAccountNumber
+        ? " MOOLRE_ACCOUNT_NUMBER is missing."
+        : " Confirm MOOLRE_API_KEY is your Private API Key (not Public/VAS key), MOOLRE_API_USER matches your exact Moolre username, and both match the live wallet and API Access setting.";
+  return `Moolre authentication failed${upperCode ? ` (${upperCode})` : ""}${cleanMessage ? `: ${cleanMessage}.` : "."}${extraHint}`;
 }
 
 function requireSupabaseConfig() {
@@ -811,8 +937,18 @@ export async function disburseMoolreMobileMoney(input: {
     };
   }
 
-  const baseUrl = getMoolreApiBaseUrl();
-  const headers = buildMoolreHeaders("private", input.reference);
+  let baseUrl: string;
+  let headers: Record<string, string>;
+  try {
+    baseUrl = getMoolreApiBaseUrl();
+    headers = buildMoolreHeaders("private", input.reference);
+  } catch (err) {
+    return {
+      ok: false,
+      permanentFailure: true,
+      message: err instanceof Error ? err.message : "Moolre payout credentials are not configured.",
+    };
+  }
   const accountNumber = getMoolreAccountNumberOrEmpty();
   const payload: Record<string, unknown> = {
     type: 1,
@@ -881,9 +1017,9 @@ export async function disburseMoolreMobileMoney(input: {
     /pending|processing|queued|in progress|timed?\s*out/i.test(recordMessage);
 
   // Moolre can return HTTP 200 with { status: 0, message: "..." } on definitive rejections
-  // (e.g. insufficient balance, invalid receiver, unauthorized key/IP), or { status: 1, data: { txstatus: 2 } }.
+  // (e.g. AIN01 failed auth, insufficient balance, invalid receiver), or { status: 1, data: { txstatus: 2 } }.
   if (!response.ok || !accepted) {
-    const message = recordMessage || `Moolre disbursement failed with status ${response.status}.`;
+    const message = formatMoolreTransferError(recordCode, recordMessage, response.status);
     const explicitFailureFlag = record !== null && !isMoolreSuccessFlag(record["status"]);
     const isServerError = response.status >= 500;
     const permanentFailure =
