@@ -2525,7 +2525,6 @@ export async function placeConnectedOrderAndNotify(
     resolvePublicAppUrl(),
     `/vendor?order=${encodeURIComponent(order.orderNumber)}`,
   );
-  const logoImageUrl = buildWhatsappActionUrl(resolvePublicAppUrl(), "/images/chopify-logo.png");
   const windowLabel =
     deliveryWindow === "outside_break" ? requestedDeliveryTime : "Lunch break (12:30 PM)";
   const paymentLabel =
@@ -2538,21 +2537,21 @@ export async function placeConnectedOrderAndNotify(
   let smsAlert: SmsDispatchAlert;
   if (hasCustomOrderItem) {
     const whatsappMessage = formatBrandedWhatsappMessage({
-      badge: "CUSTOM QUOTE NEEDED",
-      title: `Order ${order.orderNumber}`,
-      body: `${order.customerName} requested a custom order for ${order.vendorName}. Set item prices and send the quote so the customer can pay.`,
+      recipientName: order.vendorName,
+      body: `${order.customerName} sent a custom order (${order.orderNumber}) for your kitchen.`,
+      secondaryBody:
+        "Set item prices and send the quote so the customer can pay and lock in preparation.",
       fields: [
         { label: "Items", value: itemsSummary },
         { label: "Delivery", value: windowLabel },
       ],
-      actionLabel: "Set Prices in Vendor Portal",
+      actionLabel: "Set prices in Vendor Portal",
       actionUrl: vendorOrderUrl,
     });
     const smsRes = await sendNotifySmsBatch({
       recipients: vendor?.phone ? [vendor.phone] : [],
       message: smsMessage,
       whatsappMessage,
-      whatsappImageUrl: logoImageUrl,
       preferWhatsapp: true,
       senderId: db.settings.notifySenderId,
     });
@@ -2596,9 +2595,8 @@ export async function placeConnectedOrderAndNotify(
     };
   } else {
     const whatsappMessage = formatBrandedWhatsappMessage({
-      badge: "NEW ORDER",
-      title: `Order ${order.orderNumber}`,
-      body: `A new lunch order for ${order.vendorName} is waiting. Open your Vendor Portal to accept and start preparing.`,
+      recipientName: order.vendorName,
+      body: `you have a new lunch order (${order.orderNumber}) waiting in your kitchen queue.`,
       fields: [
         { label: "Customer", value: order.customerName },
         { label: "Items", value: itemsSummary },
@@ -2606,14 +2604,13 @@ export async function placeConnectedOrderAndNotify(
         { label: "Payment", value: paymentLabel },
         { label: "Delivery", value: `${order.dropPoint} · ${windowLabel}` },
       ],
-      actionLabel: "Accept Order in Vendor Portal",
+      actionLabel: "Accept order",
       actionUrl: vendorOrderUrl,
     });
     const smsRes = await sendNotifySmsBatch({
       recipients: vendor?.phone ? [vendor.phone] : [],
       message: smsMessage,
       whatsappMessage,
-      whatsappImageUrl: logoImageUrl,
       preferWhatsapp: true,
       senderId: db.settings.notifySenderId,
     });
@@ -3547,26 +3544,23 @@ export async function notifyVendorAfterKorapayOrderPaid(
       resolvePublicAppUrl(),
       `/vendor?order=${encodeURIComponent(order.orderNumber)}`,
     );
-    const logoImageUrl = buildWhatsappActionUrl(resolvePublicAppUrl(), "/images/chopify-logo.png");
     const whatsappMessage = formatBrandedWhatsappMessage({
-      badge: "PAID ORDER",
-      title: `Order ${order.orderNumber} Verified`,
-      body: `Payment has been confirmed via Moolre. Open your Vendor Portal to accept and start preparing.`,
+      recipientName: order.vendorName,
+      body: `payment for order ${order.orderNumber} is verified via Moolre and ready for you to start cooking.`,
       fields: [
         { label: "Customer", value: order.customerName },
         { label: "Items", value: itemsSummary },
-        { label: "Food Total", value: `GH¢${(order.foodTotalPesewas / 100).toFixed(2)} (PAID)` },
+        { label: "Food Total", value: `GH¢${(order.foodTotalPesewas / 100).toFixed(2)} (Paid)` },
         { label: "Settlement", value: payoutSmsFragment },
         { label: "Drop Point", value: order.dropPoint },
       ],
-      actionLabel: "Accept & Prepare Order",
+      actionLabel: "Accept & prepare order",
       actionUrl: vendorOrderUrl,
     });
     const smsRes = await sendNotifySmsBatch({
       recipients: vendor?.phone ? [vendor.phone] : [],
       message: smsMessage,
       whatsappMessage,
-      whatsappImageUrl: logoImageUrl,
       preferWhatsapp: true,
       senderId: db.settings.notifySenderId,
     });
@@ -3961,18 +3955,15 @@ export async function dispatchReadyForDeliverySmsToCouriers(
     resolvePublicAppUrl(),
     `/courier?order=${encodeURIComponent(order.orderNumber)}`,
   );
-  const logoImageUrl = buildWhatsappActionUrl(resolvePublicAppUrl(), "/images/chopify-logo.png");
   const whatsappMessage = formatBrandedWhatsappMessage({
-    badge: "READY TO DELIVER",
-    title: `Pickup Ready · ${order.orderNumber}`,
-    body: `An order is packed and ready for pickup. Tap below to accept this delivery run before another courier claims it.`,
+    body: `Hi Courier, order ${order.orderNumber} is packed and ready for pickup at ${order.vendorName}${vendorLocation}.`,
+    secondaryBody: "Tap below to accept this delivery run before another courier claims it.",
     fields: [
-      { label: "Kitchen", value: `${order.vendorName}${vendorLocation}` },
       { label: "Drop Type", value: dropType },
       { label: "Drop Point", value: order.dropPoint },
       { label: "Delivery Fee", value: `GH¢${(order.deliveryFeePesewas / 100).toFixed(2)}` },
     ],
-    actionLabel: "Accept Order in Courier App",
+    actionLabel: "Accept delivery run",
     actionUrl: courierOrderUrl,
   });
 
@@ -3981,7 +3972,6 @@ export async function dispatchReadyForDeliverySmsToCouriers(
     recipients: courierPhones,
     message: smsMessage,
     whatsappMessage,
-    whatsappImageUrl: logoImageUrl,
     preferWhatsapp: true,
     senderId: db.settings.notifySenderId,
   });
@@ -4497,19 +4487,17 @@ async function notifyCustomerCourierAssigned(
     resolvePublicAppUrl(),
     `/orders?order=${encodeURIComponent(order.orderNumber)}`,
   );
-  const logoImageUrl = buildWhatsappActionUrl(resolvePublicAppUrl(), "/images/chopify-logo.png");
   const smsMsg = `Chopify: Courier ${courierName}${courierPhone ? ` (${courierPhone})` : ""} has accepted your order ${order.orderNumber} from ${order.vendorName} and is heading to pick it up. Handover PIN: ${order.handoverCode}.`;
   const whatsappMsg = formatBrandedWhatsappMessage({
-    badge: "COURIER ASSIGNED",
-    title: `Order ${order.orderNumber} Accepted`,
-    body: `${courierName} has accepted your delivery run and is heading to ${order.vendorName} to pick up your meal.`,
+    recipientName: order.customerName,
+    body: `courier ${courierName} has accepted your order ${order.orderNumber} and is heading to ${order.vendorName} to pick up your meal.`,
     fields: [
       { label: "Courier", value: courierName },
       ...(courierPhone ? [{ label: "Contact", value: courierPhone }] : []),
       { label: "Drop Point", value: order.dropPoint },
       { label: "Handover PIN", value: order.handoverCode },
     ],
-    actionLabel: "Track Live & Contact Courier",
+    actionLabel: "Track your order",
     actionUrl: trackUrl,
   });
 
@@ -4519,7 +4507,6 @@ async function notifyCustomerCourierAssigned(
       recipients: [targetPhone],
       message: smsMsg,
       whatsappMessage: whatsappMsg,
-      whatsappImageUrl: logoImageUrl,
       preferWhatsapp: true,
       senderId: db.settings.notifySenderId,
       contactNames: { [targetPhone]: order.customerName },
@@ -4607,8 +4594,6 @@ async function notifyCustomerOrderStatus(
     resolvePublicAppUrl(),
     `/orders?order=${encodeURIComponent(order.orderNumber)}`,
   );
-  const logoImageUrl = buildWhatsappActionUrl(resolvePublicAppUrl(), "/images/chopify-logo.png");
-
   const msg =
     status === "preparing"
       ? `Chopify: Great news! ${order.vendorName} is now cooking your order ${order.orderNumber}. We'll let you know once it's ready!`
@@ -4623,67 +4608,64 @@ async function notifyCustomerOrderStatus(
   const whatsappMsg =
     status === "preparing"
       ? formatBrandedWhatsappMessage({
-          badge: "COOKING NOW",
-          title: `Order ${order.orderNumber}`,
-          body: `Great news! ${order.vendorName} is now preparing your meal fresh. We'll alert you as soon as it's packed.`,
+          recipientName: order.customerName,
+          body: `${order.vendorName} is now preparing your order ${order.orderNumber} fresh.`,
+          secondaryBody:
+            "We will message you as soon as your meal is packed and ready for dispatch.",
           fields: [
             { label: "Kitchen", value: order.vendorName },
             { label: "Drop Point", value: order.dropPoint },
           ],
-          actionLabel: "Track Order Live",
+          actionLabel: "Track your order",
           actionUrl: trackUrl,
         })
       : status === "ready"
         ? formatBrandedWhatsappMessage({
-            badge: "READY FOR PICKUP",
-            title: `Order ${order.orderNumber}`,
-            body: `Your meal from ${order.vendorName} is packed and ready for a Chopify courier to pick up.`,
+            recipientName: order.customerName,
+            body: `your order ${order.orderNumber} from ${order.vendorName} is packed and ready for courier pickup.`,
             fields: [
               { label: "Kitchen", value: order.vendorName },
               { label: "Drop Point", value: order.dropPoint },
               { label: "Handover PIN", value: order.handoverCode },
             ],
-            actionLabel: "Track Order Live",
+            actionLabel: "Track your order",
             actionUrl: trackUrl,
           })
         : status === "picked_up"
           ? formatBrandedWhatsappMessage({
-              badge: "ON THE WAY",
-              title: `Order ${order.orderNumber} Picked Up`,
-              body: `${courierName} has picked up your meal and is heading straight to ${order.dropPoint}.`,
+              recipientName: order.customerName,
+              body: `${courierName} has picked up your order ${order.orderNumber} and is on the way to ${order.dropPoint}.`,
               fields: [
                 { label: "Courier", value: courierName },
                 ...(courierPhone ? [{ label: "Contact", value: courierPhone }] : []),
-                { label: "Drop Point", value: order.dropPoint },
                 { label: "Handover PIN", value: order.handoverCode },
               ],
-              actionLabel: "Track Courier Live",
+              actionLabel: "Track delivery live",
               actionUrl: trackUrl,
             })
           : status === "at_gate"
             ? formatBrandedWhatsappMessage({
-                badge: "ARRIVED AT DROP",
-                title: `Order ${order.orderNumber} Is Here`,
-                body: `${courierName} has arrived at ${order.dropPoint} with your food! Share your 4-digit PIN at handover.`,
+                recipientName: order.customerName,
+                body: `${courierName} has arrived at ${order.dropPoint} with your order ${order.orderNumber}.`,
+                secondaryBody: `Share your 4-digit handover PIN (${order.handoverCode}) at the gate to collect your meal.`,
                 fields: [
                   { label: "Courier", value: courierName },
                   ...(courierPhone ? [{ label: "Contact", value: courierPhone }] : []),
-                  { label: "Drop Point", value: order.dropPoint },
                   { label: "Handover PIN", value: order.handoverCode },
                 ],
-                actionLabel: "Open Handover PIN",
+                actionLabel: "Open handover PIN",
                 actionUrl: trackUrl,
               })
             : formatBrandedWhatsappMessage({
-                badge: "DELIVERED",
-                title: `You've Been Chopified!`,
-                body: `Order ${order.orderNumber} has been delivered. Enjoy your meal and thanks for ordering with Chopify!`,
+                recipientName: order.customerName,
+                body: `your order ${order.orderNumber} from ${order.vendorName} has been delivered — enjoy your meal!`,
+                secondaryBody:
+                  "Thank you for ordering with Chopify. You can view your receipt or rate your courier below.",
                 fields: [
                   { label: "Order", value: order.orderNumber },
-                  { label: "Kitchen", value: order.vendorName },
                   { label: "Drop Point", value: order.dropPoint },
                 ],
-                actionLabel: "View Receipt & Rate Courier",
+                actionLabel: "View receipt & rate",
                 actionUrl: trackUrl,
               });
 
@@ -4693,7 +4675,6 @@ async function notifyCustomerOrderStatus(
       recipients: [targetPhone],
       message: msg,
       whatsappMessage: whatsappMsg,
-      whatsappImageUrl: logoImageUrl,
       preferWhatsapp: true,
       senderId: db.settings.notifySenderId,
       contactNames: { [targetPhone]: order.customerName },
@@ -6916,7 +6897,13 @@ export async function testWasenderWhatsapp(
 
   const text =
     input.message?.trim() ||
-    `Chopify WasenderAPI WhatsApp live test OK (${formatGmtNow()}). OTPs and order updates are ready.`;
+    formatBrandedWhatsappMessage({
+      recipientName: "Chopify",
+      body: `your WhatsApp connection is live as of ${formatGmtNow()}.`,
+      secondaryBody: "Order updates and OTP verification codes are ready to go out automatically.",
+      actionLabel: "Open Chopify",
+      actionUrl: buildWhatsappActionUrl(resolvePublicAppUrl(), "/orders"),
+    });
 
   const waStatus = getWasenderStatus();
   if (!waStatus.configured) {

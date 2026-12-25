@@ -29,7 +29,7 @@ import {
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
 import { recordNotificationDeliveryLog } from "./notifications-log.server";
-import { shouldAttemptWhatsappForBatch } from "./whatsapp";
+import { formatWhatsappOtpMessage, shouldAttemptWhatsappForBatch } from "./whatsapp";
 import {
   resolveWasenderConfig,
   sendWasenderWhatsappBatch,
@@ -1226,6 +1226,12 @@ export async function requestSmsOtp(input: {
   });
 
   const message = `Your Chopify ${input.role} verification code is ${code}. Valid for 10 minutes.`;
+  const whatsappOtpMessage = formatWhatsappOtpMessage({
+    recipientName: fullName,
+    role: input.role,
+    code,
+    expiresMinutes: 10,
+  });
   const wasender = resolveWasenderConfig();
   const mnotify = resolveMnotifyBmsConfig();
 
@@ -1233,7 +1239,7 @@ export async function requestSmsOtp(input: {
     const waPromise = wasender.configured
       ? sendWasenderWhatsappMessage({
           to: normalizedPhone,
-          text: message,
+          text: whatsappOtpMessage,
         })
       : Promise.resolve(null);
 

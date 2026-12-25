@@ -3882,6 +3882,43 @@ a.role-pill:hover {
   #printable-a6-ticket .no-print {
     display: none !important;
   }
+
+  .cg-bond-receipt-backdrop {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    visibility: visible !important;
+  }
+
+  #printable-bond-receipt,
+  #printable-bond-receipt * {
+    visibility: visible !important;
+  }
+
+  #printable-bond-receipt {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    border: 1px solid #e5ddd8 !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    page: bond-receipt;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-bond-receipt .no-print {
+    display: none !important;
+  }
+}
+
+@page bond-receipt {
+  size: A4 portrait;
+  margin: 12mm;
 }
 
 /* Homepage standalone search + brick-red hero + live delivery tracking UX */

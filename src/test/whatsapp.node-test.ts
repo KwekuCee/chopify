@@ -9,6 +9,7 @@ import {
   extractWasenderError,
   formatBrandedWhatsappMessage,
   formatWasenderPhone,
+  formatWhatsappOtpMessage,
   isWasenderSessionDisconnected,
   MAX_WASENDER_TEXT_LENGTH,
   parseWasenderWebhookEvent,
@@ -235,25 +236,40 @@ test("validateWhatsappImageUrl allows only trusted HTTPS image URLs", () => {
   });
 });
 
-test("formatBrandedWhatsappMessage produces clean structured Chopify cards", () => {
+test("formatBrandedWhatsappMessage produces clean Wati-style Chopify cards", () => {
   const msg = formatBrandedWhatsappMessage({
-    badge: "courier assigned",
-    title: "Order CH-4455 Accepted",
-    body: "Kojo Mensah has accepted your delivery run.",
+    recipientName: "Ama Mensah",
+    body: "Kojo Mensah has accepted your order CH-4455 and is heading to the kitchen.",
+    secondaryBody: "We will alert you as soon as your courier picks up your meal.",
     fields: [
       { label: "Courier", value: "Kojo Mensah" },
       { label: "Contact", value: "0241234567" },
       { label: "Empty", value: "   " },
     ],
-    actionLabel: "Track Live Order",
+    actionLabel: "Track your order",
     actionUrl: "https://chopify.shop/orders?order=CH-4455",
   });
-  assert.match(msg, /\*CHOPIFY\* {2}· {2}\*COURIER ASSIGNED\*/);
-  assert.match(msg, /\*Order CH-4455 Accepted\*/);
-  assert.match(msg, /• \*Courier:\* Kojo Mensah/);
-  assert.match(msg, /• \*Contact:\* 0241234567/);
+  assert.ok(msg.startsWith("_chopify.shop_\n\n"));
+  assert.match(msg, /Hi Ama, Kojo Mensah has accepted your order CH-4455/);
+  assert.match(msg, /\*Courier:\* Kojo Mensah/);
+  assert.match(msg, /\*Contact:\* 0241234567/);
   assert.doesNotMatch(msg, /Empty/);
-  assert.match(msg, /👉 \*Track Live Order\*/);
-  assert.match(msg, /https:\/\/chopify\.shop\/orders\?order=CH-4455/);
+  assert.match(msg, /_Powered by chopify\.shop_/);
+  assert.match(msg, /↗ \*Track your order\*\nhttps:\/\/chopify\.shop\/orders\?order=CH-4455/);
+  assert.doesNotMatch(msg, /━━━/);
   assert.doesNotMatch(msg, /Shopify/i);
+});
+
+test("formatWhatsappOtpMessage produces Wati-style verification code cards", () => {
+  const otpMsg = formatWhatsappOtpMessage({
+    recipientName: "Kwame Boateng",
+    role: "customer",
+    code: "482910",
+    expiresMinutes: 10,
+  });
+  assert.ok(otpMsg.startsWith("_chopify.shop_\n\n"));
+  assert.match(otpMsg, /Hi Kwame, your Chopify customer verification code is \*482910\*\./);
+  assert.match(otpMsg, /expires in 10 minutes/);
+  assert.match(otpMsg, /_Powered by chopify\.shop_/);
+  assert.doesNotMatch(otpMsg, /Shopify/i);
 });

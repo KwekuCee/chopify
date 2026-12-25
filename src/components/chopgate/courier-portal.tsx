@@ -26,6 +26,7 @@ import {
   Check,
   Volume2,
   VolumeX,
+  FileText,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -86,6 +87,8 @@ import {
   type CourierShiftMode,
 } from "@/components/chopgate/courier-modern-panels";
 import { buildGoogleMapsNavUrl, deriveKitchenPickupPin } from "@/lib/portal-modernization";
+import { CourierBondReceiptModal } from "@/components/chopgate/courier-bond-receipt-modal";
+import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
 
@@ -196,6 +199,7 @@ export function CourierPortal() {
     }
   });
   const [submittingTopup, setSubmittingTopup] = useState(false);
+  const [activeBondReceipt, setActiveBondReceipt] = useState<CourierBondReceiptData | null>(null);
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
   const verifiedBondRef = useRef<string | null>(null);
 
@@ -234,6 +238,33 @@ export function CourierPortal() {
           toast.success(`${res.message} Bond held is now ${money(res.securityBondPesewas)}.`, {
             duration: 7000,
           });
+          if (res.amountPesewas > 0) {
+            const vehicleSummary = [
+              account?.courierProfile?.vehicleType || vehicleType,
+              account?.courierProfile?.plateNumber || plateNumber,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            setActiveBondReceipt({
+              id: `BOND-${res.reference.slice(-8).toUpperCase()}`,
+              reference: res.reference,
+              amountPesewas: res.amountPesewas,
+              balanceAfterPesewas: res.securityBondPesewas,
+              requiredBondPesewas:
+                courierData?.settings.courierRequiredBondPesewas ?? COURIER_REQUIRED_BOND_PESEWAS,
+              serviceChargePerDropPesewas: courierData?.settings.serviceChargePesewas ?? 150,
+              note: res.message,
+              createdAt: new Date().toISOString(),
+              courierName: account?.fullName || fullName || "Registered Courier",
+              courierPhone: account?.phone || phone || "",
+              ...(account?.email || email ? { courierEmail: account?.email || email } : {}),
+              ...(account?.courierProfile?.ghanaCardId || ghanaCardId
+                ? { ghanaCardId: account?.courierProfile?.ghanaCardId || ghanaCardId }
+                : {}),
+              ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
+              paymentProvider: "Moolre",
+            });
+          }
         } else if (res.status === "failed") {
           try {
             window.sessionStorage.removeItem("chopify_pending_moolre_bond_ref");
@@ -255,7 +286,23 @@ export function CourierPortal() {
         setVerifyingBondReturn(false);
       }
     },
-    [queryClient],
+    [
+      account?.courierProfile?.ghanaCardId,
+      account?.courierProfile?.plateNumber,
+      account?.courierProfile?.vehicleType,
+      account?.email,
+      account?.fullName,
+      account?.phone,
+      courierData?.settings.courierRequiredBondPesewas,
+      courierData?.settings.serviceChargePesewas,
+      email,
+      fullName,
+      ghanaCardId,
+      phone,
+      plateNumber,
+      queryClient,
+      vehicleType,
+    ],
   );
 
   useEffect(() => {
@@ -1539,6 +1586,53 @@ export function CourierPortal() {
                     : "Pay or top up via Moolre below"}
                   {` · ${money(serviceChargePerDrop)}/drop deducted automatically`}
                 </p>
+                {(() => {
+                  const latestDeposit = (sec?.bondLedger ?? []).find(
+                    isDownloadableBondDepositEntry,
+                  );
+                  if (!latestDeposit && !(bondPostedPesewas > 0 && sec?.securityBondReference)) {
+                    return null;
+                  }
+                  const vehicleSummary = [
+                    account?.courierProfile?.vehicleType || vehicleType,
+                    account?.courierProfile?.plateNumber || plateNumber,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <button
+                      type="button"
+                      className="outline-button mt-2 min-h-[34px] px-2.5 text-xs"
+                      onClick={() =>
+                        setActiveBondReceipt({
+                          id: latestDeposit?.id ?? `BOND-${sec!.securityBondReference!.slice(-8)}`,
+                          reference: latestDeposit?.reference ?? sec!.securityBondReference!,
+                          amountPesewas: latestDeposit?.amountPesewas ?? bondPostedPesewas,
+                          balanceAfterPesewas:
+                            latestDeposit?.balanceAfterPesewas ?? bondPostedPesewas,
+                          requiredBondPesewas,
+                          serviceChargePerDropPesewas: serviceChargePerDrop,
+                          note:
+                            latestDeposit?.note ||
+                            "Moolre-verified refundable courier security bond deposit.",
+                          createdAt: latestDeposit?.createdAt ?? new Date().toISOString(),
+                          courierName: account?.fullName || fullName || "Registered Courier",
+                          courierPhone: account?.phone || phone || "",
+                          ...(account?.email || email
+                            ? { courierEmail: account?.email || email }
+                            : {}),
+                          ...(sec?.ghanaCardId || ghanaCardId
+                            ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
+                            : {}),
+                          ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
+                          paymentProvider: "Moolre",
+                        })
+                      }
+                    >
+                      <FileText size={13} /> Receipt / PDF
+                    </button>
+                  );
+                })()}
               </div>
               <div className="metric-card">
                 <span>Probation Progress</span>
@@ -1647,25 +1741,71 @@ export function CourierPortal() {
                     <th>Amount</th>
                     <th>Bond Held After</th>
                     <th>Note</th>
+                    <th>Receipt</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sec!.bondLedger.map((entry) => (
-                    <tr key={entry.id}>
-                      <td className="uppercase text-xs">{entry.kind.replaceAll("_", " ")}</td>
-                      <td>
-                        <strong>{entry.reference}</strong>
-                      </td>
-                      <td className="tabular-nums">
-                        {entry.amountPesewas >= 0 ? "+" : "-"}
-                        {money(Math.abs(entry.amountPesewas))}
-                      </td>
-                      <td className="tabular-nums">
-                        <strong>{money(entry.balanceAfterPesewas)}</strong>
-                      </td>
-                      <td className="text-xs muted">{entry.note}</td>
-                    </tr>
-                  ))}
+                  {sec!.bondLedger.map((entry) => {
+                    const canDownloadReceipt = isDownloadableBondDepositEntry(entry);
+                    const vehicleSummary = [
+                      account?.courierProfile?.vehicleType || vehicleType,
+                      account?.courierProfile?.plateNumber || plateNumber,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <tr key={entry.id}>
+                        <td className="uppercase text-xs">{entry.kind.replaceAll("_", " ")}</td>
+                        <td>
+                          <strong>{entry.reference}</strong>
+                        </td>
+                        <td className="tabular-nums">
+                          {entry.amountPesewas >= 0 ? "+" : "-"}
+                          {money(Math.abs(entry.amountPesewas))}
+                        </td>
+                        <td className="tabular-nums">
+                          <strong>{money(entry.balanceAfterPesewas)}</strong>
+                        </td>
+                        <td className="text-xs muted">{entry.note}</td>
+                        <td>
+                          {canDownloadReceipt ? (
+                            <button
+                              type="button"
+                              className="outline-button min-h-[32px] px-2.5 text-xs whitespace-nowrap"
+                              aria-label={`Open receipt for ${entry.reference}`}
+                              onClick={() =>
+                                setActiveBondReceipt({
+                                  id: entry.id,
+                                  reference: entry.reference,
+                                  amountPesewas: entry.amountPesewas,
+                                  balanceAfterPesewas: entry.balanceAfterPesewas,
+                                  requiredBondPesewas,
+                                  serviceChargePerDropPesewas: serviceChargePerDrop,
+                                  note: entry.note,
+                                  createdAt: entry.createdAt,
+                                  courierName:
+                                    account?.fullName || fullName || "Registered Courier",
+                                  courierPhone: account?.phone || phone || "",
+                                  ...(account?.email || email
+                                    ? { courierEmail: account?.email || email }
+                                    : {}),
+                                  ...(sec?.ghanaCardId || ghanaCardId
+                                    ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
+                                    : {}),
+                                  ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
+                                  paymentProvider: "Moolre",
+                                })
+                              }
+                            >
+                              <FileText size={13} /> Receipt / PDF
+                            </button>
+                          ) : (
+                            <span className="text-xs muted">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -2602,6 +2742,11 @@ export function CourierPortal() {
           </section>
         </div>
       )}
+
+      <CourierBondReceiptModal
+        receipt={activeBondReceipt}
+        onClose={() => setActiveBondReceipt(null)}
+      />
     </div>
   );
 }

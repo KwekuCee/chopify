@@ -137,27 +137,57 @@ export type BrandedWhatsappField = {
 };
 
 export type BrandedWhatsappMessageInput = {
-  badge: string;
-  title: string;
+  badge?: string;
+  headerDomain?: string;
+  recipientName?: string;
+  title?: string;
   body: string;
+  secondaryBody?: string;
   fields?: BrandedWhatsappField[];
   actionLabel?: string;
   actionUrl?: string;
   footer?: string;
 };
 
+function extractFirstName(raw?: string): string {
+  const clean = (raw ?? "").trim();
+  if (!clean) return "";
+  const first = clean.split(/\s+/)[0] ?? "";
+  return first.slice(0, 32);
+}
+
 /**
- * Formats a clean, high-readability Chopify-branded WhatsApp message card
- * using WhatsApp-native bold/monospace structure and concise line breaks.
+ * Formats a clean, Wati-style Chopify WhatsApp Business card:
+ * subtle domain header (`chopify.shop`), concise conversational body,
+ * compact key details, subtle `Powered by chopify.shop` footer, and a clean bottom CTA.
  */
 export function formatBrandedWhatsappMessage(input: BrandedWhatsappMessageInput): string {
-  const badge = input.badge.trim().toUpperCase();
-  const title = input.title.trim();
+  const headerDomain = (input.headerDomain || "chopify.shop").trim();
+  const recipient = extractFirstName(input.recipientName);
+  const title = (input.title ?? "").trim();
   const body = input.body.trim();
-  const lines: string[] = [`*CHOPIFY*  ·  *${badge}*`, `━━━━━━━━━━━━━━━━━━`, `*${title}*`];
+  const secondaryBody = (input.secondaryBody ?? "").trim();
 
-  if (body) {
-    lines.push("", body);
+  const sections: string[] = [`_${headerDomain}_`];
+
+  const greetingBody = recipient
+    ? body.toLowerCase().startsWith("hi ")
+      ? body
+      : `Hi ${recipient}, ${body}`
+    : body;
+
+  const primaryBlock = title
+    ? greetingBody
+      ? `*${title}*\n${greetingBody}`
+      : `*${title}*`
+    : greetingBody;
+
+  if (primaryBlock) {
+    sections.push(primaryBlock);
+  }
+
+  if (secondaryBody) {
+    sections.push(secondaryBody);
   }
 
   const validFields = (input.fields ?? [])
@@ -165,24 +195,50 @@ export function formatBrandedWhatsappMessage(input: BrandedWhatsappMessageInput)
     .filter((f) => f.label && f.value);
 
   if (validFields.length > 0) {
-    lines.push("");
-    for (const field of validFields) {
-      lines.push(`• *${field.label}:* ${field.value}`);
-    }
+    sections.push(validFields.map((field) => `*${field.label}:* ${field.value}`).join("\n"));
   }
+
+  const footerText = input.footer?.trim() || "Powered by chopify.shop";
+  sections.push(`_${footerText}_`);
 
   if (input.actionUrl && input.actionUrl.trim()) {
     const label = input.actionLabel?.trim() || "Open Chopify";
-    lines.push("", `━━━━━━━━━━━━━━━━━━`, `👉 *${label}*`, input.actionUrl.trim());
+    sections.push(`↗ *${label}*\n${input.actionUrl.trim()}`);
   }
 
-  if (input.footer?.trim()) {
-    lines.push("", `_${input.footer.trim()}_`);
-  } else {
-    lines.push("", `_Chopify · Fresh food, delivered fast_`);
-  }
+  return sections.join("\n\n").slice(0, MAX_WASENDER_TEXT_LENGTH);
+}
 
-  return lines.join("\n").slice(0, MAX_WASENDER_TEXT_LENGTH);
+export type WhatsappOtpMessageInput = {
+  recipientName?: string;
+  role: string;
+  code: string;
+  expiresMinutes?: number;
+  headerDomain?: string;
+};
+
+/**
+ * Formats a clean Wati-style WhatsApp OTP verification card.
+ */
+export function formatWhatsappOtpMessage(input: WhatsappOtpMessageInput): string {
+  const recipient = extractFirstName(input.recipientName);
+  const roleLabel = input.role.trim().toLowerCase() || "account";
+  const code = input.code.trim();
+  const expiresMinutes =
+    typeof input.expiresMinutes === "number" && input.expiresMinutes > 0
+      ? Math.round(input.expiresMinutes)
+      : 10;
+
+  const opener = recipient
+    ? `Hi ${recipient}, your Chopify ${roleLabel} verification code is *${code}*.`
+    : `Hi there, your Chopify ${roleLabel} verification code is *${code}*.`;
+
+  return formatBrandedWhatsappMessage({
+    headerDomain: input.headerDomain || "chopify.shop",
+    body: opener,
+    secondaryBody: `Enter this code to continue signing in. It expires in ${expiresMinutes} minutes — never share it with anyone.`,
+    footer: "Powered by chopify.shop",
+  });
 }
 
 export function extractWasenderError(payload: unknown, rawText: string, status: number): string {
