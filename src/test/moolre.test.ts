@@ -1044,4 +1044,119 @@ describe("Moolre payment integration", () => {
       else if (fs.existsSync(opsFile)) fs.unlinkSync(opsFile);
     }
   });
+
+  it("classifies HTTP 200 rejections, txstatus=2 failures, pending codes, and network errors accurately", async () => {
+    process.env["MOOLRE_API_KEY"] = "private-key";
+    process.env["MOOLRE_API_USER"] = "chopify_user";
+    process.env["MOOLRE_ACCOUNT_NUMBER"] = "1000000000001";
+
+    const baseInput = {
+      reference: "CHOPPAYERRTEST1",
+      amountPesewas: 9200,
+      mobileNumber: "0550160237",
+      network: "mtn" as const,
+      customerName: "Vendor",
+      customerEmail: "vendor@example.com",
+      narration: "Chopify payout",
+    };
+
+    // 1. HTTP 200 with status=0 ("Insufficient balance") -> permanentFailure=true
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ status: 0, code: "TR10", message: "Insufficient wallet balance" }),
+            {
+              status: 200,
+            },
+          ),
+      ),
+    );
+    const rejected = await disburseMoolreMobileMoney(baseInput);
+    expect(rejected).toEqual({
+      ok: false,
+      permanentFailure: true,
+      message: "Insufficient wallet balance",
+    });
+
+    // 2. HTTP 200 with status=1 and data.txstatus=2 -> permanentFailure=true
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              status: 1,
+              code: "OBGH02",
+              message: "Beneficiary wallet inactive",
+              data: { txstatus: 2 },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const txFailed = await disburseMoolreMobileMoney(baseInput);
+    expect(txFailed).toEqual({
+      ok: false,
+      permanentFailure: true,
+      message: "Beneficiary wallet inactive",
+    });
+
+    // 3. HTTP 200 with status=0 and pending code TR01 -> permanentFailure=false
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ status: 0, code: "TR01", message: "Transfer pending confirmation" }),
+            {
+              status: 200,
+            },
+          ),
+      ),
+    );
+    const pendingRes = await disburseMoolreMobileMoney(baseInput);
+    expect(pendingRes).toEqual({
+      ok: false,
+      permanentFailure: false,
+      message: "Transfer pending confirmation",
+    });
+
+    // 4. Network throw -> permanentFailure=false (never crashes caller)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("socket hang up");
+      }),
+    );
+    const netErr = await disburseMoolreMobileMoney(baseInput);
+    expect(netErr.ok).toBe(false);
+    if (!netErr.ok) {
+      expect(netErr.permanentFailure).toBe(false);
+      expect(netErr.message).toContain("socket hang up");
+    }
+
+    // 5. HTTP 200 with status=1 and txstatus=1 -> ok=true, status="success"
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              status: 1,
+              code: "OBGH01",
+              data: { txstatus: 1, transactionid: 987654 },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const okRes = await disburseMoolreMobileMoney(baseInput);
+    expect(okRes).toEqual({
+      ok: true,
+      providerReference: "987654",
+      status: "success",
+    });
+  });
 });

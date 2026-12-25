@@ -232,3 +232,44 @@ export function buildVendorFilteredOrdersCsvRows(
     ];
   });
 }
+
+export type OrphanedWithdrawalOrderLike = MinimalWithdrawalOrder & {
+  vendorPayoutReference?: string | undefined;
+  vendorPayoutDestination?: string | undefined;
+};
+
+export type OrphanedWithdrawalGroup<T extends OrphanedWithdrawalOrderLike> = {
+  reference: string;
+  orders: T[];
+};
+
+/**
+ * Finds vendor orders stuck in vendorPayoutStatus="processing" with a CHOPPAY*
+ * reference that has no corresponding payout row in vendor_payouts and has been
+ * idle longer than minAgeMs (avoiding races with active in-flight transfers).
+ */
+export function findOrphanedVendorWithdrawalGroups<T extends OrphanedWithdrawalOrderLike>(
+  orders: T[],
+  knownPayoutReferences: Set<string>,
+  vendorId: string,
+  nowMs: number = Date.now(),
+  minAgeMs: number = 60_000,
+): Array<OrphanedWithdrawalGroup<T>> {
+  const groups = new Map<string, T[]>();
+  for (const order of orders) {
+    if (order.vendorId !== vendorId) continue;
+    if (order.vendorPayoutStatus !== "processing") continue;
+    const ref = (order.vendorPayoutReference || "").trim();
+    if (!ref.startsWith("CHOPPAY")) continue;
+    if (knownPayoutReferences.has(ref)) continue;
+    const updatedMs = Date.parse(order.updatedAt || order.createdAt || "");
+    if (!Number.isFinite(updatedMs) || nowMs - updatedMs < minAgeMs) continue;
+    const list = groups.get(ref) ?? [];
+    list.push(order);
+    groups.set(ref, list);
+  }
+  return Array.from(groups.entries()).map(([reference, groupedOrders]) => ({
+    reference,
+    orders: groupedOrders,
+  }));
+}

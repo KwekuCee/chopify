@@ -828,16 +828,33 @@ export async function disburseMoolreMobileMoney(input: {
     payload["accountnumber"] = accountNumber;
   }
 
-  const response = await fetch(`${baseUrl}/open/transact/transfer`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/open/transact/transfer`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.message
+        ? err.message
+        : "Network error reaching Moolre disbursement endpoint.";
+    console.error(`[Moolre] Transfer network error for ${input.reference}: ${msg}`);
+    return {
+      ok: false,
+      permanentFailure: false,
+      message: `Could not confirm transfer with Moolre (${msg}); payout left pending check.`,
+    };
+  }
   const responseText = await response.text();
   let parsed: unknown = null;
   try {
     parsed = responseText ? (JSON.parse(responseText) as unknown) : null;
   } catch {
+    console.error(
+      `[Moolre] Unreadable transfer response for ${input.reference} (HTTP ${response.status}).`,
+    );
     return {
       ok: false,
       permanentFailure: false,
@@ -845,30 +862,62 @@ export async function disburseMoolreMobileMoney(input: {
     };
   }
   const record = isRecord(parsed) ? parsed : null;
+  const recordCode =
+    typeof record?.["code"] === "string" ? record["code"].trim().toUpperCase() : "";
+  const recordMessage =
+    record && typeof record["message"] === "string" ? record["message"].trim() : "";
+  const data = isRecord(record?.["data"]) ? record["data"] : null;
+  const rawTxStatus = data?.["txstatus"];
+  const hasNumericTxStatus =
+    rawTxStatus !== undefined &&
+    rawTxStatus !== null &&
+    rawTxStatus !== "" &&
+    Number.isFinite(Number(rawTxStatus));
+  const txStatus = hasNumericTxStatus ? Number(rawTxStatus) : NaN;
   const accepted = record !== null && isMoolreSuccessFlag(record["status"]);
+  const pendingCodes = new Set(["PY01", "PY02", "TR01", "TR02", "TP11", "TP18"]);
+  const looksPending =
+    pendingCodes.has(recordCode) ||
+    /pending|processing|queued|in progress|timed?\s*out/i.test(recordMessage);
+
+  // Moolre can return HTTP 200 with { status: 0, message: "..." } on definitive rejections
+  // (e.g. insufficient balance, invalid receiver, unauthorized key/IP), or { status: 1, data: { txstatus: 2 } }.
   if (!response.ok || !accepted) {
-    const message =
-      record && typeof record["message"] === "string"
-        ? record["message"]
-        : `Moolre disbursement failed with status ${response.status}.`;
+    const message = recordMessage || `Moolre disbursement failed with status ${response.status}.`;
+    const explicitFailureFlag = record !== null && !isMoolreSuccessFlag(record["status"]);
+    const isServerError = response.status >= 500;
+    const permanentFailure =
+      !isServerError &&
+      !looksPending &&
+      ((response.status >= 400 && response.status < 500) || explicitFailureFlag);
+    console.error(
+      `[Moolre] Transfer rejected for ${input.reference} (HTTP ${response.status}, code=${recordCode || "none"}, permanent=${permanentFailure}): ${message}`,
+    );
     return {
       ok: false,
-      permanentFailure:
-        response.status >= 400 &&
-        response.status < 500 &&
-        record !== null &&
-        !isMoolreSuccessFlag(record["status"]),
+      permanentFailure,
       message,
     };
   }
-  const data = isRecord(record["data"]) ? record["data"] : null;
+  if (hasNumericTxStatus && txStatus === 2) {
+    const message = recordMessage || "Moolre marked this transfer as failed.";
+    console.error(
+      `[Moolre] Transfer returned txstatus=2 for ${input.reference} (code=${recordCode || "none"}): ${message}`,
+    );
+    return {
+      ok: false,
+      permanentFailure: true,
+      message,
+    };
+  }
   const providerReference =
     typeof data?.["transactionid"] === "string"
       ? data["transactionid"]
-      : typeof data?.["externalref"] === "string"
-        ? data["externalref"]
-        : input.reference;
-  const txStatus = Number(data?.["txstatus"]);
+      : typeof data?.["transactionid"] === "number" && Number.isFinite(data["transactionid"])
+        ? String(data["transactionid"])
+        : typeof data?.["externalref"] === "string"
+          ? data["externalref"]
+          : input.reference;
   const status = txStatus === 1 ? "success" : "processing";
   return { ok: true, providerReference, status };
 }

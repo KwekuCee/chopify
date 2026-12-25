@@ -5,9 +5,11 @@ import {
   buildVendorFilteredOrdersCsvRows,
   computeAllVendorWithdrawalBuckets,
   computeVendorMoolreWithdrawalBreakdown,
+  findOrphanedVendorWithdrawalGroups,
   isOrderEligibleForMoolreWithdrawal,
   isOrderInWithdrawalPeriod,
   type MinimalWithdrawalOrder,
+  type OrphanedWithdrawalOrderLike,
 } from "../lib/vendor-withdrawal.ts";
 
 const NOW = "2026-12-24T15:30:00.000Z";
@@ -202,4 +204,76 @@ test("buildVendorFilteredOrdersCsvRows formats vendor order fields cleanly", () 
     "",
     "",
   ]);
+});
+
+test("findOrphanedVendorWithdrawalGroups isolates stuck CHOPPAY processing orders past minAgeMs", () => {
+  const nowMs = Date.parse(NOW);
+  const oldIso = new Date(nowMs - 5 * 60 * 1000).toISOString();
+  const freshIso = new Date(nowMs - 10 * 1000).toISOString();
+
+  const orders: OrphanedWithdrawalOrderLike[] = [
+    {
+      ...makeOrder({
+        id: "stuck-1",
+        vendorPayoutStatus: "processing",
+        updatedAt: oldIso,
+      }),
+      vendorPayoutReference: "CHOPPAYAAA111",
+    },
+    {
+      ...makeOrder({
+        id: "stuck-2",
+        vendorPayoutStatus: "processing",
+        updatedAt: oldIso,
+      }),
+      vendorPayoutReference: "CHOPPAYAAA111",
+    },
+    {
+      ...makeOrder({
+        id: "fresh-inflight",
+        vendorPayoutStatus: "processing",
+        updatedAt: freshIso,
+      }),
+      vendorPayoutReference: "CHOPPAYBBB222",
+    },
+    {
+      ...makeOrder({
+        id: "known-payout",
+        vendorPayoutStatus: "processing",
+        updatedAt: oldIso,
+      }),
+      vendorPayoutReference: "CHOPPAYKNOWN",
+    },
+    {
+      ...makeOrder({
+        id: "other-vendor",
+        vendorId: "vendor-b",
+        vendorPayoutStatus: "processing",
+        updatedAt: oldIso,
+      }),
+      vendorPayoutReference: "CHOPPAYOTHER",
+    },
+    {
+      ...makeOrder({
+        id: "non-choppay-ref",
+        vendorPayoutStatus: "processing",
+        updatedAt: oldIso,
+      }),
+      vendorPayoutReference: "LEGACY123",
+    },
+  ];
+
+  const groups = findOrphanedVendorWithdrawalGroups(
+    orders,
+    new Set(["CHOPPAYKNOWN"]),
+    "vendor-a",
+    nowMs,
+    60_000,
+  );
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0]?.reference, "CHOPPAYAAA111");
+  assert.deepEqual(
+    groups[0]?.orders.map((o) => o.id),
+    ["stuck-1", "stuck-2"],
+  );
 });

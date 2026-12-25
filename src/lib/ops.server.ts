@@ -55,6 +55,7 @@ import { buildWhatsappActionUrl, formatBrandedWhatsappMessage } from "./whatsapp
 import {
   computeAllVendorWithdrawalBuckets,
   computeVendorMoolreWithdrawalBreakdown,
+  findOrphanedVendorWithdrawalGroups,
   type VendorWithdrawalPeriod,
 } from "./vendor-withdrawal";
 import {
@@ -1111,6 +1112,299 @@ async function loadVendorWalletAndPayouts(db: OpsDatabase, vendorId?: string): P
     }
   } catch {
     // Gracefully fall back to local cache before v5 SQL wallet tables are applied
+  }
+}
+
+function buildSupabaseRestAdminHeaders(extra?: Record<string, string>): Headers | null {
+  const { url, serviceRoleKey } = resolveSupabaseAdminEnv();
+  if (!url || !serviceRoleKey) return null;
+  const headers = new Headers({
+    apikey: serviceRoleKey,
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    ...(extra ?? {}),
+  });
+  if (!serviceRoleKey.startsWith("sb_secret_")) {
+    headers.set("Authorization", `Bearer ${serviceRoleKey}`);
+  }
+  return headers;
+}
+
+async function persistVendorPayoutRowSupabase(payout: VendorPayoutRecord): Promise<boolean> {
+  if (!hasSupabaseAdminConfig()) return false;
+  const { url } = resolveSupabaseAdminEnv();
+  const headers = buildSupabaseRestAdminHeaders({
+    Prefer: "resolution=merge-duplicates,return=minimal",
+  });
+  if (!url || !headers) return false;
+  try {
+    const res = await fetch(`${url}/rest/v1/vendor_payouts?on_conflict=id`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        id: payout.id,
+        vendor_id: payout.vendorId,
+        reference: payout.reference,
+        provider_reference: payout.providerReference || "",
+        amount_pesewas: Math.round(payout.amountPesewas),
+        platform_transfer_fee_pesewas: Math.round(payout.platformTransferFeePesewas || 0),
+        fee_borne_by: "platform",
+        destination_momo_number: payout.destinationMomoNumber,
+        destination_momo_name: payout.destinationMomoName || "",
+        destination_network: payout.destinationNetwork || "",
+        status: payout.status,
+        failure_reason: payout.failureReason || "",
+        requested_at: payout.requestedAt,
+        processed_at: payout.processedAt,
+        updated_at: payout.updatedAt,
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.error(`[Chopify] vendor_payouts upsert failed (${res.status}): ${text}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[Chopify] vendor_payouts upsert error:", err);
+    return false;
+  }
+}
+
+async function updateVendorPayoutRowSupabase(payout: VendorPayoutRecord): Promise<boolean> {
+  if (!hasSupabaseAdminConfig()) return false;
+  const { url } = resolveSupabaseAdminEnv();
+  const headers = buildSupabaseRestAdminHeaders({
+    Prefer: "return=minimal",
+  });
+  if (!url || !headers) return false;
+  try {
+    const res = await fetch(
+      `${url}/rest/v1/vendor_payouts?id=eq.${encodeURIComponent(payout.id)}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          status: payout.status,
+          provider_reference: payout.providerReference || "",
+          failure_reason: payout.failureReason || "",
+          processed_at: payout.processedAt,
+          updated_at: payout.updatedAt,
+        }),
+      },
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.error(`[Chopify] vendor_payouts patch failed (${res.status}): ${text}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[Chopify] vendor_payouts patch error:", err);
+    return false;
+  }
+}
+
+async function persistVendorWalletEntrySupabase(entry: VendorWalletEntry): Promise<boolean> {
+  if (!hasSupabaseAdminConfig()) return false;
+  const { url } = resolveSupabaseAdminEnv();
+  const headers = buildSupabaseRestAdminHeaders({
+    Prefer: "resolution=ignore-duplicates,return=minimal",
+  });
+  if (!url || !headers) return false;
+  try {
+    const res = await fetch(`${url}/rest/v1/vendor_wallet_entries`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        id: entry.id,
+        vendor_id: entry.vendorId,
+        order_id: entry.orderId,
+        order_number: entry.orderNumber || "",
+        payout_id: entry.payoutId,
+        entry_type: entry.entryType,
+        gross_food_pesewas: Math.round(entry.grossFoodPesewas || 0),
+        commission_bps: Math.round(entry.commissionBps || 0),
+        commission_pesewas: Math.round(entry.commissionPesewas || 0),
+        net_amount_pesewas: Math.round(entry.netAmountPesewas),
+        platform_fee_pesewas: Math.round(entry.platformFeePesewas || 0),
+        settles_at: entry.settlesAt,
+        reference: entry.reference || "",
+        note: entry.note || "",
+        created_at: entry.createdAt,
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      console.error(`[Chopify] vendor_wallet_entries insert failed (${res.status}): ${text}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[Chopify] vendor_wallet_entries insert error:", err);
+    return false;
+  }
+}
+
+async function reconcileVendorPayoutsAndOrphans(
+  db: OpsDatabase,
+  vendorId: string,
+  vendorAccount?: AccountProfile,
+): Promise<void> {
+  const knownRefs = new Set<string>();
+  for (const p of db.vendorPayouts) {
+    if (p.vendorId !== vendorId) continue;
+    if (p.reference) knownRefs.add(p.reference.trim());
+    if (p.providerReference) knownRefs.add(p.providerReference.trim());
+  }
+
+  let mutated = false;
+  const vendorRateBps = db.vendorRatesBps[vendorId] ?? 800;
+
+  // 1) Recover orphaned orders stuck in vendorPayoutStatus="processing" with no vendor_payouts row
+  const orphanedGroups = findOrphanedVendorWithdrawalGroups(
+    db.orders,
+    knownRefs,
+    vendorId,
+    Date.now(),
+    60_000,
+  ).slice(0, 3);
+
+  for (const group of orphanedGroups) {
+    let moolreStatus: "success" | "failed" | "pending" | "not_found" | "unverified" = "unverified";
+    let providerRef = group.reference;
+    if (isMoolreConfigured()) {
+      try {
+        const verified = await verifyMoolreTransaction(group.reference);
+        moolreStatus = verified.status;
+        if (verified.providerReference) providerRef = verified.providerReference;
+      } catch {
+        moolreStatus = "unverified";
+      }
+    } else {
+      moolreStatus = "not_found";
+    }
+
+    if (moolreStatus === "unverified") {
+      continue;
+    }
+
+    if (moolreStatus === "not_found" || moolreStatus === "failed") {
+      // No transfer exists on Moolre (or Moolre confirmed failure): unlock orders immediately.
+      for (const order of group.orders) {
+        const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+        const revertIso = new Date().toISOString();
+        order.vendorPayoutStatus = "failed";
+        order.updatedAt = revertIso;
+        mutated = true;
+        if (hasSupabaseAdminConfig()) {
+          await updateLiveOrder(order, prevUpdatedAt).catch(() => {});
+        }
+      }
+      continue;
+    }
+
+    // Transfer actually succeeded or is pending on Moolre: restore its visible vendor_payouts record.
+    let netTotal = 0;
+    for (const order of group.orders) {
+      const rate = order.commissionBpsSnapshot ?? vendorRateBps;
+      netTotal += computeKorapayVendorSplit(order.foodTotalPesewas, rate).vendorNetPesewas;
+    }
+    const nowIso = new Date().toISOString();
+    const mappedStatus: "paid" | "processing" = moolreStatus === "success" ? "paid" : "processing";
+    const destPhone =
+      group.orders[0]?.vendorPayoutDestination ||
+      normalizeGhanaPhone(vendorAccount?.vendorProfile?.momoNumber || vendorAccount?.phone || "") ||
+      "";
+    const recoveredPayout: VendorPayoutRecord = {
+      id: `vpay-${randomUUID()}`,
+      vendorId,
+      vendorName: vendorAccount?.vendorProfile?.shopName || vendorAccount?.fullName || "Vendor",
+      reference: group.reference,
+      providerReference: providerRef,
+      amountPesewas: Math.max(100, netTotal),
+      platformTransferFeePesewas: 0,
+      feeBorneBy: "platform",
+      destinationMomoNumber: destPhone,
+      destinationMomoName:
+        vendorAccount?.vendorProfile?.momoAccountName || vendorAccount?.fullName || "Vendor",
+      destinationNetwork: normalizeMomoNetwork(vendorAccount?.vendorProfile?.momoNetwork),
+      status: mappedStatus,
+      failureReason: mappedStatus === "processing" ? "Waiting for Moolre final confirmation." : "",
+      requestedAt: group.orders[0]?.updatedAt || nowIso,
+      processedAt: mappedStatus === "paid" ? nowIso : null,
+      updatedAt: nowIso,
+    };
+    db.vendorPayouts.unshift(recoveredPayout);
+    knownRefs.add(group.reference);
+    mutated = true;
+    if (hasSupabaseAdminConfig()) {
+      await persistVendorPayoutRowSupabase(recoveredPayout);
+    }
+    for (const order of group.orders) {
+      const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+      order.vendorPayoutStatus = mappedStatus;
+      order.vendorPayoutReference = providerRef || group.reference;
+      order.updatedAt = nowIso;
+      if (hasSupabaseAdminConfig()) {
+        await updateLiveOrder(order, prevUpdatedAt).catch(() => {});
+      }
+    }
+  }
+
+  // 2) Refresh up to 3 processing vendor_payouts rows against Moolre status
+  if (isMoolreConfigured()) {
+    const pendingPayouts = db.vendorPayouts
+      .filter((p) => p.vendorId === vendorId && p.status === "processing" && p.reference)
+      .slice(0, 3);
+    for (const p of pendingPayouts) {
+      try {
+        const verified = await verifyMoolreTransaction(p.reference);
+        if (verified.status === "success" || verified.status === "failed") {
+          const nextStatus: "paid" | "failed" = verified.status === "success" ? "paid" : "failed";
+          const failureReason =
+            nextStatus === "failed" ? "Transfer was declined or failed on Moolre." : "";
+          applyVendorPayoutResolutionLocal(db, p, nextStatus, {
+            providerReference: verified.providerReference || p.providerReference,
+            reason: failureReason,
+          });
+          mutated = true;
+          if (hasSupabaseAdminConfig()) {
+            const rpcOk = await resolveVendorPayoutRpc({
+              payoutId: p.id,
+              nextStatus,
+              providerReference: p.providerReference,
+              reason: failureReason,
+            })
+              .then(() => true)
+              .catch(() => false);
+            if (!rpcOk) {
+              await updateVendorPayoutRowSupabase(p);
+            }
+          }
+          for (const order of db.orders) {
+            if (
+              order.vendorId === vendorId &&
+              (order.vendorPayoutReference === p.reference ||
+                (p.providerReference && order.vendorPayoutReference === p.providerReference))
+            ) {
+              const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+              order.vendorPayoutStatus = nextStatus;
+              order.updatedAt = new Date().toISOString();
+              if (hasSupabaseAdminConfig()) {
+                await updateLiveOrder(order, prevUpdatedAt).catch(() => {});
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore transient status-check errors during dashboard load
+      }
+    }
+  }
+
+  if (mutated) {
+    writeOpsDb(db);
   }
 }
 
@@ -3095,6 +3389,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
         }
 
         if (payoutClaimed) {
+          let rpcCreated = false;
           if (hasSupabaseAdminConfig()) {
             try {
               await requestVendorPayoutRpc({
@@ -3106,12 +3401,13 @@ export async function notifyVendorAfterKorapayOrderPaid(
                 momoName: destinationName,
                 network: settlementPlan.destinationNetwork,
               });
+              rpcCreated = true;
             } catch {
-              // Continue with local ledger + Moolre disbursement even if DB RPC holds next-day timestamp
+              await persistVendorPayoutRowSupabase(instantPayout);
             }
           }
           db.vendorPayouts.unshift(instantPayout);
-          db.vendorWalletEntries.unshift({
+          const instantDebitEntry: VendorWalletEntry = {
             id: `vw-${randomUUID().replace(/-/g, "")}`,
             vendorId: order.vendorId,
             orderId: order.id,
@@ -3127,7 +3423,11 @@ export async function notifyVendorAfterKorapayOrderPaid(
             reference: instantRef,
             note: `Instant Moolre payout to ${settlementPlan.destinationLocalNumber} (${settlementPlan.destinationNetwork.toUpperCase()}) for ${order.orderNumber} — fees borne by Chopify`,
             createdAt: nowIso,
-          });
+          };
+          db.vendorWalletEntries.unshift(instantDebitEntry);
+          if (hasSupabaseAdminConfig() && !rpcCreated) {
+            await persistVendorWalletEntrySupabase(instantDebitEntry);
+          }
 
           const disburseRes = await disburseMoolreMobileMoney({
             reference: instantRef,
@@ -3151,7 +3451,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
                   providerReference: disburseRes.providerReference,
                 });
               } catch {
-                // Local ledger already updated
+                await updateVendorPayoutRowSupabase(instantPayout);
               }
             }
             order.vendorPayoutStatus = nextStatus;
@@ -3172,7 +3472,7 @@ export async function notifyVendorAfterKorapayOrderPaid(
                   reason: disburseRes.message,
                 });
               } catch {
-                // Local ledger already refunded
+                await updateVendorPayoutRowSupabase(instantPayout);
               }
             }
             order.vendorPayoutStatus = "failed";
@@ -5111,6 +5411,10 @@ export async function getVendorPortalData(
     loadVendorAndDishRatings(db),
     claims?.role === "vendor" ? loadVendorWalletAndPayouts(db, claims.sub) : Promise.resolve(),
   ]);
+  if (claims?.role === "vendor") {
+    const vendorAcct = accounts.find((a) => a.id === claims.sub);
+    await reconcileVendorPayoutsAndOrphans(db, claims.sub, vendorAcct).catch(() => {});
+  }
   // Quietly verify up to 3 recent unpaid Moolre orders for this vendor so any customer payment
   // already confirmed by Moolre immediately flips to paid & appears on the kitchen board.
   if (claims?.role === "vendor" && isMoolreConfigured()) {
@@ -5630,6 +5934,7 @@ export async function requestVendorPayout(
 
   const db = readOpsDb();
   await Promise.all([loadLiveOrders(db), loadVendorWalletAndPayouts(db, caller.account.id)]);
+  await reconcileVendorPayoutsAndOrphans(db, caller.account.id, caller.account).catch(() => {});
   const vendorEntries = db.vendorWalletEntries.filter(
     (entry) => entry.vendorId === caller.account!.id,
   );
@@ -5777,26 +6082,6 @@ export async function requestVendorPayout(
     }
   }
 
-  if (hasSupabaseAdminConfig()) {
-    try {
-      await requestVendorPayoutRpc({
-        payoutId,
-        vendorId: caller.account.id,
-        reference,
-        amountPesewas: requestedAmount,
-        momoNumber: normalizedMomo,
-        momoName: destinationName,
-        network,
-      });
-    } catch (err) {
-      if (!usePeriodFlow) {
-        throw err;
-      }
-      // For instant period withdrawals, older SQL RPC enforces next-day timestamp on order_credit rows.
-      // We already hold optimistic per-order locks on live Supabase rows to prevent double withdrawal.
-    }
-  }
-
   const periodNote = usePeriodFlow
     ? ` (${resolvedPeriod} · ${claimedOrders.length} verified Moolre order(s), ${((10000 - vendorRateBps) / 100).toFixed(0)}% net)`
     : "";
@@ -5819,8 +6104,32 @@ export async function requestVendorPayout(
     processedAt: null,
     updatedAt: nowIso,
   };
+
+  let rpcPayoutCreated = false;
+  if (hasSupabaseAdminConfig()) {
+    try {
+      await requestVendorPayoutRpc({
+        payoutId,
+        vendorId: caller.account.id,
+        reference,
+        amountPesewas: requestedAmount,
+        momoNumber: normalizedMomo,
+        momoName: destinationName,
+        network,
+      });
+      rpcPayoutCreated = true;
+    } catch (err) {
+      if (!usePeriodFlow) {
+        throw err;
+      }
+      // Older SQL RPC rejects order_credit rows whose settles_at is still in the future.
+      // Persist the payout & debit directly via Supabase REST so it ALWAYS appears in Withdrawal history.
+      await persistVendorPayoutRowSupabase(payout);
+    }
+  }
+
   db.vendorPayouts.unshift(payout);
-  db.vendorWalletEntries.unshift({
+  const debitEntry: VendorWalletEntry = {
     id: `vw-${randomUUID().replace(/-/g, "")}`,
     vendorId: caller.account.id,
     orderId: null,
@@ -5836,7 +6145,11 @@ export async function requestVendorPayout(
     reference,
     note: `Withdrawal requested to ${normalizedMomo} (${network.toUpperCase()})${periodNote} — transfer fees borne by Chopify`,
     createdAt: nowIso,
-  });
+  };
+  db.vendorWalletEntries.unshift(debitEntry);
+  if (hasSupabaseAdminConfig() && !rpcPayoutCreated) {
+    await persistVendorWalletEntrySupabase(debitEntry);
+  }
 
   // Persist chosen network to vendor profile for convenience next time
   if (caller.account.vendorProfile?.momoNetwork !== network) {
@@ -5864,7 +6177,7 @@ export async function requestVendorPayout(
         for (const item of claimedOrders) {
           const updateIso = new Date().toISOString();
           item.order.vendorPayoutStatus = nextStatus;
-          item.order.vendorPayoutReference = disburseRes.providerReference || reference;
+          item.order.vendorPayoutReference = reference;
           item.order.updatedAt = updateIso;
           if (hasSupabaseAdminConfig()) {
             await updateLiveOrder(item.order, item.prevUpdatedAt).catch(() => {});
@@ -5872,11 +6185,16 @@ export async function requestVendorPayout(
         }
       }
       if (hasSupabaseAdminConfig()) {
-        await resolveVendorPayoutRpc({
+        const rpcOk = await resolveVendorPayoutRpc({
           payoutId,
           nextStatus,
           providerReference: disburseRes.providerReference,
-        }).catch(() => {});
+        })
+          .then(() => true)
+          .catch(() => false);
+        if (!rpcOk) {
+          await updateVendorPayoutRowSupabase(payout);
+        }
       }
     } else if (disburseRes.permanentFailure) {
       applyVendorPayoutResolutionLocal(db, payout, "failed", {
@@ -5893,23 +6211,61 @@ export async function requestVendorPayout(
         }
       }
       if (hasSupabaseAdminConfig()) {
-        await resolveVendorPayoutRpc({
+        const rpcOk = await resolveVendorPayoutRpc({
           payoutId,
           nextStatus: "failed",
           reason: disburseRes.message,
-        }).catch(() => {});
+        })
+          .then(() => true)
+          .catch(() => false);
+        if (!rpcOk) {
+          await updateVendorPayoutRowSupabase(payout);
+        }
       }
       appendAudit(
         db,
         "Moolre Disbursement",
         reference,
-        "Vendor payout rejected by Moolre — refunded to wallet",
+        "Vendor payout rejected by Moolre — unlocked in wallet",
         disburseRes.message,
       );
       writeOpsDb(db);
       throw new Error(
-        `Moolre rejected the transfer (${disburseRes.message}). Your GH¢${(requestedAmount / 100).toFixed(2)} remains available to withdraw.`,
+        `Moolre could not send GH¢${(requestedAmount / 100).toFixed(2)} to ${normalizedMomo} (${disburseRes.message}). Your funds remain unlocked and available to withdraw.`,
       );
+    } else {
+      // Transient / ambiguous outcome: keep visible as "processing" in Withdrawal history with reason.
+      applyVendorPayoutResolutionLocal(db, payout, "processing", {
+        reason: disburseRes.message,
+      });
+      if (hasSupabaseAdminConfig()) {
+        const rpcOk = await resolveVendorPayoutRpc({
+          payoutId,
+          nextStatus: "processing",
+          reason: disburseRes.message,
+        })
+          .then(() => true)
+          .catch(() => false);
+        if (!rpcOk) {
+          await updateVendorPayoutRowSupabase(payout);
+        }
+      }
+      appendAudit(
+        db,
+        "Moolre Disbursement",
+        reference,
+        "Vendor payout pending verification with Moolre",
+        disburseRes.message,
+      );
+    }
+  } else {
+    // Auto-payouts are disabled on the server (missing MOOLRE_API_KEY or MOOLRE_PAYOUTS_ENABLED=false).
+    // Keep the payout visibly recorded as "requested" with a clear reason so it never vanishes.
+    payout.failureReason =
+      "Automatic Moolre transfers are not enabled on the server yet — queued for manual release.";
+    payout.updatedAt = new Date().toISOString();
+    if (hasSupabaseAdminConfig()) {
+      await updateVendorPayoutRowSupabase(payout);
     }
   }
 

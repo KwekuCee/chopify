@@ -118,6 +118,7 @@ import type {
   MomoNetwork,
   OrderPaymentProvider,
   VendorPayoutMode,
+  VendorPortalData,
 } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
@@ -385,6 +386,13 @@ function VendorPortal() {
     const timer = setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const savedNetwork = account?.vendorProfile?.momoNetwork;
+    if (savedNetwork === "mtn" || savedNetwork === "telecel" || savedNetwork === "airteltigo") {
+      setWithdrawNetwork(savedNetwork);
+    }
+  }, [account?.vendorProfile?.momoNetwork]);
 
   useEffect(() => {
     if (!showTicket || !pendingPrintRef.current) return;
@@ -3287,20 +3295,46 @@ function VendorPortal() {
                                   withdrawAll: true,
                                 },
                               });
+                              queryClient.setQueriesData<VendorPortalData>(
+                                { queryKey: ["vendor-portal-data"] },
+                                (prev) => {
+                                  if (!prev) return prev;
+                                  const existing = prev.payouts ?? [];
+                                  if (existing.some((item) => item.id === payout.id)) return prev;
+                                  return { ...prev, payouts: [payout, ...existing] };
+                                },
+                              );
                               await Promise.all([
                                 queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
                                 queryClient.invalidateQueries({
                                   queryKey: ["admin-dashboard-data"],
                                 }),
                               ]);
-                              toast.success(
-                                payout.status === "paid"
-                                  ? `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`
-                                  : payout.status === "processing"
-                                    ? `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} via Moolre (ref ${payout.reference}).`
+                              if (payout.status === "paid") {
+                                toast.success(
+                                  `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`,
+                                );
+                              } else if (payout.status === "processing") {
+                                if (payout.failureReason) {
+                                  toast.warning(
+                                    `${money(payout.amountPesewas)} pending check (${payout.reference}): ${payout.failureReason}`,
+                                  );
+                                } else {
+                                  toast.success(
+                                    `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} via Moolre (ref ${payout.reference}).`,
+                                  );
+                                }
+                              } else {
+                                toast.warning(
+                                  payout.failureReason
+                                    ? `Withdrawal ${payout.reference} queued: ${payout.failureReason}`
                                     : `Withdrawal for ${money(payout.amountPesewas)} queued for release (ref ${payout.reference}).`,
-                              );
+                                );
+                              }
                             } catch (err) {
+                              await queryClient.invalidateQueries({
+                                queryKey: ["vendor-portal-data"],
+                              });
                               toast.error(
                                 err instanceof Error
                                   ? err.message
@@ -3326,9 +3360,26 @@ function VendorPortal() {
                 );
               })()}
 
-              {vendorPayouts.length > 0 && (
-                <div className="mt-5">
-                  <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
+              <div className="mt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h3 className="text-sm font-bold">Withdrawal history</h3>
+                  <button
+                    type="button"
+                    className="outline-button !py-1 !px-2.5 !text-xs"
+                    onClick={async () => {
+                      await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                      toast.success("Refreshed withdrawal status.");
+                    }}
+                  >
+                    <RefreshCw size={12} /> Refresh status
+                  </button>
+                </div>
+                {vendorPayouts.length === 0 ? (
+                  <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                    No withdrawals recorded yet. Once you tap withdraw, every transfer (paid,
+                    processing, queued, or rejected) appears here with its Moolre reference.
+                  </p>
+                ) : (
                   <div className="overflow-x-auto">
                     <table className="ops-table">
                       <thead>
@@ -3341,38 +3392,50 @@ function VendorPortal() {
                         </tr>
                       </thead>
                       <tbody>
-                        {vendorPayouts.map((p) => (
-                          <tr key={p.id}>
-                            <td className="font-mono text-xs">{p.reference}</td>
-                            <td className="text-xs">
-                              {p.destinationMomoNumber}
-                              {p.destinationNetwork
-                                ? ` · ${p.destinationNetwork.toUpperCase()}`
-                                : ""}
-                            </td>
-                            <td className="tabular-nums font-semibold">{money(p.amountPesewas)}</td>
-                            <td>
-                              <span className="status-pill">{p.status.toUpperCase()}</span>
-                              {p.failureReason && (
-                                <span className="block text-[11px] text-muted-foreground mt-0.5">
-                                  {p.failureReason}
-                                </span>
-                              )}
-                            </td>
-                            <td className="text-xs muted">
-                              {new Date(p.requestedAt).toLocaleDateString("en-GB", {
-                                day: "numeric",
-                                month: "short",
-                                timeZone: "UTC",
-                              })}
-                            </td>
-                          </tr>
-                        ))}
+                        {vendorPayouts.map((p) => {
+                          const badgeClass =
+                            p.status === "paid"
+                              ? "status-pill !bg-emerald-100 !text-emerald-800 dark:!bg-emerald-950/60 dark:!text-emerald-300"
+                              : p.status === "failed" || p.status === "cancelled"
+                                ? "status-pill !bg-red-100 !text-red-800 dark:!bg-red-950/60 dark:!text-red-300"
+                                : p.status === "processing"
+                                  ? "status-pill !bg-amber-100 !text-amber-800 dark:!bg-amber-950/60 dark:!text-amber-300"
+                                  : "status-pill";
+                          return (
+                            <tr key={p.id}>
+                              <td className="font-mono text-xs">{p.reference}</td>
+                              <td className="text-xs">
+                                {p.destinationMomoNumber}
+                                {p.destinationNetwork
+                                  ? ` · ${p.destinationNetwork.toUpperCase()}`
+                                  : ""}
+                              </td>
+                              <td className="tabular-nums font-semibold">
+                                {money(p.amountPesewas)}
+                              </td>
+                              <td>
+                                <span className={badgeClass}>{p.status.toUpperCase()}</span>
+                                {p.failureReason && (
+                                  <span className="block text-[11px] text-amber-800 dark:text-amber-300 mt-0.5 max-w-xs">
+                                    {p.failureReason}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="text-xs muted">
+                                {new Date(p.requestedAt).toLocaleDateString("en-GB", {
+                                  day: "numeric",
+                                  month: "short",
+                                  timeZone: "UTC",
+                                })}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               {walletEntries.length > 0 && (
                 <div className="mt-5">
