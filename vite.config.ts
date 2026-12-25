@@ -20,6 +20,10 @@ export default defineConfig({
     },
     server: {
       allowedHosts: true,
+      hmr: false,
+      watch: {
+        ignored: ["**/.data/**", "**/.output/**", "**/.tanstack/**", "**/.playwright-cli/**"],
+      },
       warmup: {
         clientFiles: ["./src/client.tsx", "./src/router.tsx", "./src/routes/__root.tsx"],
       },

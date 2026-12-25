@@ -77,6 +77,14 @@ import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
+import {
+  CourierGateArrivalTimer,
+  CourierRouteSheetPanel,
+  CourierShiftCockpitBar,
+  SlideToConfirmControl,
+  type CourierShiftMode,
+} from "@/components/chopgate/courier-modern-panels";
+import { buildGoogleMapsNavUrl, deriveKitchenPickupPin } from "@/lib/portal-modernization";
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
 
@@ -128,6 +136,9 @@ export function CourierPortal() {
   const courierAlert = useCourierLiveAlert();
   const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
+  const [shiftMode, setShiftMode] = useState<CourierShiftMode>("offline");
+  const [bagCapacity, setBagCapacity] = useState<number>(6);
+  const [highContrastCourier, setHighContrastCourier] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
   const [runFilter, setRunFilter] = useState<"all" | "alerts" | "mine" | "delivered">("all");
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
@@ -405,25 +416,61 @@ export function CourierPortal() {
     }
   }, [bondOutstandingPesewas]);
 
-  const handleToggleOnline = async () => {
-    const next = !online;
+  const handleSelectShiftMode = async (mode: CourierShiftMode) => {
+    setShiftMode(mode);
+    const shouldBeOnline = mode === "online";
+    if (shouldBeOnline === online) {
+      toast.info(
+        mode === "on_break"
+          ? "Shift set to On Break — SMS alerts stay paused."
+          : mode === "offline"
+            ? "Shift set to Offline."
+            : "You are Online and receiving dispatch alerts.",
+      );
+      return;
+    }
     setTogglingOnline(true);
     try {
-      const res = await setCourierOnlineStatusFn({ data: { isOnline: next } });
-      const resolved = typeof res?.isOnline === "boolean" ? res.isOnline : next;
+      const res = await setCourierOnlineStatusFn({ data: { isOnline: shouldBeOnline } });
+      const resolved = typeof res?.isOnline === "boolean" ? res.isOnline : shouldBeOnline;
       setOnline(resolved);
+      if (resolved) setShiftMode("online");
       await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
       toast.success(
         resolved
           ? "You are Online — you will now receive SMS delivery alerts."
-          : "You are Offline — your phone will not receive SMS alerts until you go online.",
+          : mode === "on_break"
+            ? "On Break — SMS alerts paused until you resume."
+            : "You are Offline — SMS alerts paused until you go online.",
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not update online status.");
+      toast.error(err instanceof Error ? err.message : "Could not update shift status.");
     } finally {
       setTogglingOnline(false);
     }
   };
+
+  const handleToggleOnline = async () => {
+    await handleSelectShiftMode(online ? "offline" : "online");
+  };
+
+  const rawCourierOrders = courierData?.orders ?? [];
+  const myRawActiveOrders = rawCourierOrders.filter(
+    (o) =>
+      o.assignedCourierId === account?.id &&
+      o.status !== "delivered" &&
+      o.status !== "cancelled" &&
+      o.status !== "locked",
+  );
+  const vendorAddressById: Record<
+    string,
+    { address?: string; lat?: number | null; lng?: number | null }
+  > = Object.fromEntries(
+    (courierData?.vendors ?? []).map((v) => [
+      v.id,
+      { address: v.shopAddress, lat: v.shopLat ?? null, lng: v.shopLng ?? null },
+    ]),
+  );
 
   const vendorFoodCashCollected = cashSettledWithVendors
     ? 0
@@ -1656,7 +1703,36 @@ export function CourierPortal() {
       )}
 
       {courierTab === "runs" && (
-        <>
+        <div className={highContrastCourier ? "cg-cockpit-dark" : ""}>
+          <CourierShiftCockpitBar
+            rawOrders={rawCourierOrders}
+            online={online}
+            shiftMode={shiftMode}
+            onSelectShiftMode={handleSelectShiftMode}
+            togglingOnline={togglingOnline}
+            canToggleOnline={
+              canGoOnline &&
+              runsUnlocked &&
+              !isPendingApproval &&
+              !isSuspendedCourier &&
+              bondSatisfied
+            }
+            bagCapacity={bagCapacity}
+            onBagCapacityChange={setBagCapacity}
+            highContrast={highContrastCourier}
+            onToggleHighContrast={() => setHighContrastCourier((prev) => !prev)}
+            bondPostedPesewas={bondPostedPesewas}
+            serviceChargePerDrop={serviceChargePerDrop}
+            availableCreditPesewas={availablePesewas}
+          />
+
+          {runsUnlocked && myRawActiveOrders.length > 0 && (
+            <CourierRouteSheetPanel
+              activeOrders={myRawActiveOrders}
+              vendorAddressById={vendorAddressById}
+            />
+          )}
+
           <div className="metric-grid">
             <DashboardMetric
               icon={BellRing}
@@ -2123,40 +2199,75 @@ export function CourierPortal() {
                         <div className="space-y-3 mt-3">
                           {order.liveStatus !== "picked_up" && order.liveStatus !== "at_gate" ? (
                             <>
-                              <div className="ops-actions flex-wrap">
-                                <button
-                                  type="button"
-                                  className="primary-button"
-                                  disabled={busyOrderId === order.id}
-                                  onClick={() => handleStageTransition(order, "picked_up")}
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                                  <KeyRound size={14} className="text-primary" />
+                                  Kitchen Pickup PIN:{" "}
+                                  <strong className="cg-mono-num text-sm tracking-widest">
+                                    {deriveKitchenPickupPin(order.orderNumber)}
+                                  </strong>
+                                </span>
+                                <a
+                                  href={buildGoogleMapsNavUrl(
+                                    order.vendorAddress || order.vendorName,
+                                    order.vendorLat,
+                                    order.vendorLng,
+                                  )}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="outline-button min-h-[34px] px-2.5 text-xs whitespace-nowrap"
                                 >
-                                  <PackageCheck size={16} />
-                                  {busyOrderId === order.id ? "Updating..." : "Package picked up"}
-                                </button>
+                                  <MapPin size={13} />
+                                  Navigate to kitchen
+                                </a>
                               </div>
+                              <SlideToConfirmControl
+                                label="Slide to confirm package picked up →"
+                                busyLabel="Marking picked up..."
+                                disabled={busyOrderId === order.id}
+                                onConfirm={() => handleStageTransition(order, "picked_up")}
+                              />
                               <p className="small muted">
-                                Click Package picked up once you have collected the food from the
-                                kitchen.
+                                Confirm the 4-digit Kitchen Pickup PIN with {order.vendorName}, then
+                                slide above once the bag is secured.
                               </p>
                             </>
                           ) : (
                             <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-3">
+                              {order.liveStatus === "at_gate" && (
+                                <CourierGateArrivalTimer
+                                  orderNumber={order.orderNumber}
+                                  customerPhone={order.customerPhone}
+                                  onMarkNoShow={() => handleNoShow(order)}
+                                />
+                              )}
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                                   <ShieldCheck size={14} className="text-primary" />
                                   Proof of delivery required
                                 </span>
-                                {order.liveStatus !== "at_gate" && (
-                                  <button
-                                    type="button"
-                                    className="outline-button text-xs py-1 px-2.5"
-                                    disabled={busyOrderId === order.id}
-                                    onClick={() => handleStageTransition(order, "at_gate")}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <a
+                                    href={buildGoogleMapsNavUrl(order.dropPoint)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="outline-button text-xs py-1 px-2.5 whitespace-nowrap"
                                   >
-                                    <BellRing size={14} />
-                                    Arrived at drop (SMS customer)
-                                  </button>
-                                )}
+                                    <MapPin size={13} />
+                                    Maps
+                                  </a>
+                                  {order.liveStatus !== "at_gate" && (
+                                    <button
+                                      type="button"
+                                      className="outline-button text-xs py-1 px-2.5"
+                                      disabled={busyOrderId === order.id}
+                                      onClick={() => handleStageTransition(order, "at_gate")}
+                                    >
+                                      <BellRing size={14} />
+                                      Arrived at drop (SMS customer)
+                                    </button>
+                                  )}
+                                </div>
                               </div>
 
                               <div
@@ -2376,7 +2487,7 @@ export function CourierPortal() {
               </div>
             )}
           </section>
-        </>
+        </div>
       )}
     </div>
   );

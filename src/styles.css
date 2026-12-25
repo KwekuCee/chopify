@@ -3,7 +3,8 @@
 @import "tw-animate-css";
 @custom-variant dark (&:is(.dark *));
 @theme inline {
-  --font-sans: "Inter", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -125,13 +126,15 @@
   h1 {
     font-size: 32px;
     font-weight: 700;
-    letter-spacing: -1.15px;
-    line-height: 1.25;
+    letter-spacing: -0.03em;
+    line-height: 1.2;
+    text-wrap: balance;
   }
   h2 {
     font-size: 19px;
     font-weight: 700;
-    letter-spacing: -0.5px;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
   }
   h3 {
     font-size: 15px;
@@ -5754,5 +5757,352 @@ a.role-pill:hover {
   .cg-status-glow--online .cg-status-glow-dot::after {
     animation: none;
     opacity: 0;
+  }
+}
+
+/* ============================================================================
+   Modern Multi-Portal Design System (Customer, Vendor, Courier & Admin)
+   ============================================================================ */
+
+.cg-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.cg-cutoff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.cg-cutoff-bar--closing {
+  border-color: color-mix(in oklch, #d97706 45%, var(--border));
+  background: color-mix(in oklch, #fef3c7 55%, var(--card));
+}
+
+.cg-cutoff-bar--closed {
+  border-color: var(--border);
+  background: var(--muted);
+}
+
+.cg-floating-tracker {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: oklch(0.18 0.015 26);
+  color: #ffffff;
+  border: 1px solid oklch(0.3 0.02 26);
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.45);
+  max-width: min(360px, calc(100vw - 24px));
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cg-floating-tracker:hover {
+  transform: translateY(-2px);
+}
+
+@media (max-width: 900px) {
+  .cg-floating-tracker {
+    left: 12px;
+    right: 12px;
+    bottom: 74px;
+    max-width: none;
+    padding: 9px 12px;
+  }
+}
+
+/* Operational Cockpit High-Contrast / Sun-Readable Mode (Vendor & Courier) */
+.cg-cockpit-dark {
+  background: #0f172a;
+  color: #f8fafc;
+  border-radius: 16px;
+  padding: 18px;
+}
+
+.cg-cockpit-dark .ops-card,
+.cg-cockpit-dark .cg-surface-panel {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #334155;
+}
+
+.cg-cockpit-dark .muted {
+  color: #cbd5e1;
+}
+
+.cg-cockpit-dark input,
+.cg-cockpit-dark select,
+.cg-cockpit-dark textarea {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #475569;
+}
+
+.cg-surface-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 20px;
+}
+
+/* Vendor Quick-Control Bar & KDS Board */
+.cg-vendor-quickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  margin-bottom: 16px;
+}
+
+.cg-kds-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.cg-kds-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+.cg-kds-card--done {
+  opacity: 0.62;
+}
+
+/* Admin Grouped Sidebar Workspace */
+.cg-admin-workspace {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.cg-admin-sidebar {
+  position: sticky;
+  top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+.cg-admin-nav-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
+  padding: 0 10px 6px;
+}
+
+.cg-admin-nav-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-align: left;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.cg-admin-nav-btn:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.cg-admin-nav-btn--active {
+  background: color-mix(in oklch, var(--primary) 10%, var(--card));
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.cg-admin-nav-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in oklch, #dc2626 12%, var(--card));
+  color: #b91c1c;
+}
+
+@media (max-width: 1024px) {
+  .cg-admin-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .cg-admin-sidebar {
+    position: static;
+    padding: 12px;
+  }
+  .cg-admin-sidebar-groups {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 4px;
+  }
+  .cg-admin-nav-group-title {
+    display: none;
+  }
+  .cg-admin-nav-btn {
+    width: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+/* Admin SLA Traffic-Light Feed */
+.cg-sla-strip {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklch, #dc2626 30%, var(--border));
+  background: color-mix(in oklch, #fef2f2 65%, var(--card));
+  margin-bottom: 16px;
+}
+
+.cg-sla-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+/* Courier Slide-to-Confirm Track */
+.cg-slide-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  user-select: none;
+}
+
+.cg-slide-range {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cg-slide-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in oklch, var(--primary) 18%, transparent);
+  pointer-events: none;
+}
+
+.cg-slide-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--foreground);
+  pointer-events: none;
+  padding: 0 48px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Command Palette Overlay (Admin Cmd+K) */
+.cg-cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 23, 42, 0.52);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 96px) 16px 24px;
+}
+
+.cg-cmdk-dialog {
+  width: 100%;
+  max-width: 620px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 64px -16px rgba(15, 23, 42, 0.35);
+  overflow: hidden;
+}
+
+.cg-skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--muted) 25%,
+    color-mix(in oklch, var(--border) 60%, var(--muted)) 50%,
+    var(--muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: cg-shimmer 1.4s ease infinite;
+}
+
+@keyframes cg-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cg-skeleton-line {
+    animation: none;
   }
 }

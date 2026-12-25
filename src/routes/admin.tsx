@@ -58,6 +58,11 @@ import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 import { AdminGrowthControls } from "@/components/chopgate/admin-growth-controls";
 import { AdminMarketingPanel } from "@/components/chopgate/admin-marketing-panel";
 import {
+  AdminCommandPalette,
+  AdminSlaExceptionsFeed,
+  AdminUnitEconomicsCard,
+} from "@/components/chopgate/admin-modern-panels";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -463,6 +468,7 @@ function AdminDashboard() {
     "all" | "ongoing" | "unclaimed" | "momo" | "at_gate" | "delivered" | "issues"
   >("all");
   const [orderSearch, setOrderSearch] = useState("");
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [broadcastMessage, setBroadcastMessage] = useState("");
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
 
@@ -907,6 +913,18 @@ function AdminDashboard() {
         description="Live oversight of orders, partner finances, dispatch alerts, handover points and platform health."
       >
         <div className="ops-controls">
+          <button
+            type="button"
+            className="outline-button min-h-[40px] whitespace-nowrap text-xs"
+            onClick={() => setCmdOpen(true)}
+            aria-label="Open global command search (Ctrl or Cmd plus K)"
+          >
+            <Search size={14} />
+            Quick search
+            <kbd className="cg-mono-num ml-1 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+              ⌘K
+            </kbd>
+          </button>
           <span className="status-pill">
             <LayoutDashboard size={14} />
             {settings.maintenanceMode
@@ -920,6 +938,28 @@ function AdminDashboard() {
           </span>
         </div>
       </DashboardHero>
+
+      <AdminCommandPalette
+        open={cmdOpen}
+        onOpenChange={setCmdOpen}
+        orders={orders}
+        vendors={vendors}
+        couriers={couriers}
+        payouts={vendorPayouts}
+        onNavigateTab={(tab) => setAdminTab(tab)}
+        onFocusOrderSearch={(q) => setOrderSearch(q)}
+      />
+
+      <AdminSlaExceptionsFeed
+        orders={orders}
+        payouts={vendorPayouts}
+        onInspect={(targetTab, ref) => {
+          setAdminTab(targetTab);
+          if (targetTab === "dispatch" || targetTab === "board") {
+            setOrderSearch(ref);
+          }
+        }}
+      />
 
       <div className="preview-alert dashboard-pulse">
         <strong>
@@ -2514,6 +2554,7 @@ function AdminDashboard() {
 
       {adminTab === "ledger" && (
         <>
+          <AdminUnitEconomicsCard orders={orders} payouts={vendorPayouts} />
           <section className="checkout-section">
             <div className="section-heading">
               <h2>

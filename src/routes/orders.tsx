@@ -17,6 +17,8 @@ import {
   Utensils,
   RefreshCw,
   ShieldCheck,
+  AlertTriangle,
+  Heart,
 } from "lucide-react";
 import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
@@ -31,6 +33,11 @@ import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsap
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
+import {
+  LunchCutoffStrip,
+  OrderIssueReportModal,
+} from "@/components/chopgate/customer-modern-widgets";
+import { loadFavouriteDishes, toggleFavouriteDish } from "@/lib/customer-favourites";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { clearOrderTrackingNotifications } from "@/hooks/use-web-push";
 import {
@@ -103,6 +110,10 @@ function Orders() {
   const [momoReferenceDrafts, setMomoReferenceDrafts] = useState<Record<string, string>>({});
   const [tipDraftGhs, setTipDraftGhs] = useState<Record<string, string>>({});
   const [tippingOrderId, setTippingOrderId] = useState<string | null>(null);
+  const [issueOrderOpen, setIssueOrderOpen] = useState(false);
+  const [favDishIds, setFavDishIds] = useState<string[]>(() =>
+    loadFavouriteDishes(account?.id ?? user?.id).map((d) => d.dishId),
+  );
   const [openTipStkOrderId, setOpenTipStkOrderId] = useState<string | null>(null);
   const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
   const [korapayEmailDrafts, setKorapayEmailDrafts] = useState<Record<string, string>>({});
@@ -584,6 +595,8 @@ function Orders() {
           </div>
         )}
       </div>
+
+      <LunchCutoffStrip />
 
       {isCustomerSession && (
         <div className="mb-4">
@@ -1958,21 +1971,64 @@ function Orders() {
                         >
                           <RotateCcw size={14} /> Reorder full order
                         </button>
-                        {focusedOrder.items.map((item) => (
-                          <button
-                            type="button"
-                            className="outline-button flex-1"
-                            key={item.id}
-                            onClick={() => {
-                              const catalogItem = catalog?.items.find(
-                                (entry) => entry.id === item.id,
-                              );
-                              if (catalogItem) add(catalogItem);
-                            }}
-                          >
-                            <RotateCcw size={14} /> Reorder {item.name}
-                          </button>
-                        ))}
+                        {focusedOrder.items.map((item) => {
+                          const isFav = favDishIds.includes(item.id);
+                          return (
+                            <div key={item.id} className="flex flex-1 min-w-[200px] gap-1.5">
+                              <button
+                                type="button"
+                                className="outline-button flex-1"
+                                onClick={() => {
+                                  const catalogItem = catalog?.items.find(
+                                    (entry) => entry.id === item.id,
+                                  );
+                                  if (catalogItem) add(catalogItem);
+                                }}
+                              >
+                                <RotateCcw size={14} /> Reorder {item.name}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={
+                                  isFav
+                                    ? `Remove ${item.name} from favourites`
+                                    : `Save ${item.name} to favourites`
+                                }
+                                title={isFav ? "Saved in favourites" : "Save for 1-tap reorder"}
+                                className={`outline-button min-h-[40px] px-2.5 shrink-0 ${
+                                  isFav ? "border-primary/40 text-primary bg-primary/5" : ""
+                                }`}
+                                onClick={() => {
+                                  const res = toggleFavouriteDish(account?.id ?? user?.id, {
+                                    dishId: item.id,
+                                    vendorId: focusedOrder.vendorId,
+                                    vendorName: focusedOrder.vendorName,
+                                    dishName: item.name,
+                                    pricePesewas: item.price_pesewas,
+                                    imageKey:
+                                      catalog?.items.find((entry) => entry.id === item.id)
+                                        ?.image_key ?? "jollof",
+                                  });
+                                  setFavDishIds(res.list.map((d) => d.dishId));
+                                  toast.success(
+                                    res.saved
+                                      ? `${item.name} saved to your Account favourites.`
+                                      : `${item.name} removed from favourites.`,
+                                  );
+                                }}
+                              >
+                                <Heart size={14} className={isFav ? "fill-current" : ""} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          className="outline-button flex-1 min-h-[44px]"
+                          onClick={() => setIssueOrderOpen(true)}
+                        >
+                          <AlertTriangle size={14} /> Report an issue
+                        </button>
                         <a
                           className="outline-button flex-1"
                           href={buildSupportWhatsappUrl(
@@ -1985,6 +2041,18 @@ function Orders() {
                           <MessageCircle size={14} /> WhatsApp support
                         </a>
                       </div>
+                      <OrderIssueReportModal
+                        open={issueOrderOpen}
+                        onClose={() => setIssueOrderOpen(false)}
+                        orderNumber={focusedOrder.orderNumber}
+                        orderId={focusedConnected?.id}
+                        vendorName={focusedOrder.vendorName}
+                        customerName={
+                          account?.fullName || focusedOrder.customerName || "Chopify customer"
+                        }
+                        customerPhone={account?.phone || focusedConnected?.customerPhone || ""}
+                        customerEmail={account?.email || user?.email || ""}
+                      />
                     </>
                   }
                 />

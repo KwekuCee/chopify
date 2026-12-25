@@ -47,6 +47,13 @@ import {
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
 import {
+  VendorKdsBoard,
+  VendorKitchenInsightsCard,
+  VendorPayoutReceiptModal,
+  VendorQuickControlBar,
+} from "@/components/chopgate/vendor-modern-panels";
+import type { VendorPayoutRecord } from "@/lib/ops-types";
+import {
   ALL_WEEKDAYS,
   BRAND_NAME,
   catalogOptions,
@@ -393,6 +400,15 @@ function VendorPortal() {
       setWithdrawNetwork(savedNetwork);
     }
   }, [account?.vendorProfile?.momoNetwork]);
+
+  const [kdsMode, setKdsMode] = useState(false);
+  const [highContrastKitchen, setHighContrastKitchen] = useState(false);
+  const [togglingKitchenQuick, setTogglingKitchenQuick] = useState(false);
+  const [togglingQuickItemId, setTogglingQuickItemId] = useState<string | null>(null);
+  const [kdsBusyOrderId, setKdsBusyOrderId] = useState<string | null>(null);
+  const [selectedReceiptPayout, setSelectedReceiptPayout] = useState<VendorPayoutRecord | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!showTicket || !pendingPrintRef.current) return;
@@ -1809,7 +1825,78 @@ function VendorPortal() {
           )}
         </section>
       ) : tab === "orders" ? (
-        <>
+        <div className={highContrastKitchen ? "cg-cockpit-dark" : ""}>
+          <VendorQuickControlBar
+            isKitchenOpen={vendorIsActive}
+            togglingKitchen={togglingKitchenQuick}
+            onToggleKitchenOpen={async () => {
+              if (vendorIsPending) {
+                toast.info("Your kitchen is awaiting Admin approval before going live.");
+                return;
+              }
+              setTogglingKitchenQuick(true);
+              try {
+                const res = await toggleVendorOwnOpenStatusFn({
+                  data: { vendorId, active: !vendorIsActive },
+                });
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                  queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                  queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                ]);
+                toast.success(
+                  res.status === "active"
+                    ? "Kitchen resumed and open to customers."
+                    : "Kitchen paused for incoming orders.",
+                );
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
+              } finally {
+                setTogglingKitchenQuick(false);
+              }
+            }}
+            kdsMode={kdsMode}
+            onToggleKdsMode={() => setKdsMode((prev) => !prev)}
+            highContrast={highContrastKitchen}
+            onToggleHighContrast={() => setHighContrastKitchen((prev) => !prev)}
+            menuItems={vendorItems}
+            togglingItemId={togglingQuickItemId}
+            onToggleDishAvailability={async (item) => {
+              setTogglingQuickItemId(item.id);
+              try {
+                await toggleItemAvailability(item.id, !item.available, item.name);
+                await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+              } finally {
+                setTogglingQuickItemId(null);
+              }
+            }}
+          />
+
+          {kdsMode && (
+            <VendorKdsBoard
+              orders={vendorPortalData?.orders ?? []}
+              busyOrderId={kdsBusyOrderId}
+              onAdvanceStatus={async (orderId, nextStatus) => {
+                setKdsBusyOrderId(orderId);
+                try {
+                  await updateVendorConnectedOrderFn({
+                    data: { orderId, status: nextStatus },
+                  });
+                  await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                  toast.success(
+                    nextStatus === "ready"
+                      ? "Order marked Ready for courier pickup!"
+                      : "Order moved to Preparing.",
+                  );
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not update order.");
+                } finally {
+                  setKdsBusyOrderId(null);
+                }
+              }}
+            />
+          )}
+
           <div className="metric-grid">
             <DashboardMetric
               icon={ReceiptText}
@@ -2474,7 +2561,7 @@ function VendorPortal() {
               );
             })
           )}
-        </>
+        </div>
       ) : tab === "menu" ? (
         <section className="checkout-section">
           <div className="section-heading">
@@ -3389,6 +3476,7 @@ function VendorPortal() {
                           <th>Amount (full share)</th>
                           <th>Status</th>
                           <th>Requested</th>
+                          <th className="text-right">Receipt</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -3428,6 +3516,15 @@ function VendorPortal() {
                                   timeZone: "UTC",
                                 })}
                               </td>
+                              <td className="text-right">
+                                <button
+                                  type="button"
+                                  className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
+                                  onClick={() => setSelectedReceiptPayout(p)}
+                                >
+                                  View receipt
+                                </button>
+                              </td>
                             </tr>
                           );
                         })}
@@ -3436,6 +3533,18 @@ function VendorPortal() {
                   </div>
                 )}
               </div>
+
+              <VendorKitchenInsightsCard
+                orders={vendorPortalData?.orders ?? []}
+                commissionBps={rateBps}
+              />
+
+              <VendorPayoutReceiptModal
+                payout={selectedReceiptPayout}
+                walletEntries={walletEntries}
+                vendorName={kitchenTitle}
+                onClose={() => setSelectedReceiptPayout(null)}
+              />
 
               {walletEntries.length > 0 && (
                 <div className="mt-5">

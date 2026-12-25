@@ -30,6 +30,10 @@ import {
   ReferralsSection,
   SavedOfficesSection,
 } from "@/components/chopgate/saved-offices-and-referrals";
+import {
+  CustomerFavouritesPanel,
+  LunchCutoffStrip,
+} from "@/components/chopgate/customer-modern-widgets";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
@@ -517,6 +521,8 @@ function Account() {
 
       {isSignedIn && account && (
         <>
+          <LunchCutoffStrip />
+          <CustomerFavouritesPanel accountId={account.id} />
           <SavedOfficesSection accountId={account.id} />
           <BlueGateBookingSection
             accountId={account.id}

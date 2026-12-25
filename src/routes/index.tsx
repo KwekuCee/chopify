@@ -37,6 +37,7 @@ import {
   ActiveDeliveryCard,
   connectedToTrackingOrder,
 } from "@/components/chopgate/delivery-tracker";
+import { LunchCutoffStrip } from "@/components/chopgate/customer-modern-widgets";
 import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
@@ -198,6 +199,8 @@ function Home() {
             </button>
           )}
         </motion.form>
+
+        <LunchCutoffStrip />
 
         <motion.section
           className="cg-home-hero"

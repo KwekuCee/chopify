@@ -39,6 +39,7 @@ import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./p
 import { AuthDialog } from "./auth-dialog";
 import { BrandLogo } from "./brand-logo";
 import { ContactSupportModal } from "./contact-support-modal";
+import { FloatingActiveOrderBar } from "./customer-modern-widgets";
 import { MotionPageTransition } from "./motion";
 import {
   DropdownMenu,
@@ -72,7 +73,7 @@ const ADMIN_NAV_GROUPS: Array<{
   items: Array<{ key: AdminTab; label: string; icon: typeof LayoutDashboard }>;
 }> = [
   {
-    title: "Live Operations",
+    title: "Operations",
     items: [
       { key: "board", label: "Run board & slots", icon: LayoutDashboard },
       { key: "dispatch", label: "Orders & SMS alerts", icon: BellRing },
@@ -80,21 +81,29 @@ const ADMIN_NAV_GROUPS: Array<{
     ],
   },
   {
-    title: "Partners & Fleet",
+    title: "Partners",
     items: [
       { key: "vendors", label: "Vendors & kitchens", icon: Store },
       { key: "couriers", label: "Couriers & fleet", icon: Bike },
-      { key: "marketing", label: "Marketing & Ads", icon: Megaphone },
+      { key: "approvals", label: "Approvals & incidents", icon: ClipboardCheck },
     ],
   },
   {
-    title: "Finance & Governance",
+    title: "Finance",
+    items: [{ key: "ledger", label: "Finances & ledger", icon: ReceiptText }],
+  },
+  {
+    title: "Support & Safety",
     items: [
-      { key: "ledger", label: "Finances & ledger", icon: ReceiptText },
-      { key: "approvals", label: "Approvals & incidents", icon: ClipboardCheck },
       { key: "tickets", label: "Support Tickets", icon: MessageSquareText },
       { key: "deletions", label: "Account Deletions", icon: UserX },
       { key: "audit", label: "Audit trail & KPI", icon: FileSpreadsheet },
+    ],
+  },
+  {
+    title: "Growth & System",
+    items: [
+      { key: "marketing", label: "Marketing & Ads", icon: Megaphone },
       { key: "settings", label: "Maintenance & SMS", icon: SlidersHorizontal },
     ],
   },
@@ -216,10 +225,30 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const adminOverdueAlertsCount = adminNavData
     ? findOverdueUnacceptedOrders(adminNavData.orders).length
     : 0;
-  const adminPendingCount = adminNavData
-    ? adminNavData.couriers.filter((c) => c.status === "pending").length +
-      adminNavData.accountDeletionRequests.filter((r) => r.status === "pending").length
+  const adminPendingCouriersCount = adminNavData
+    ? adminNavData.couriers.filter((c) => c.status === "pending").length
     : 0;
+  const adminOpenIncidentsCount = adminNavData
+    ? adminNavData.incidents.filter((i) => i.status === "open").length
+    : 0;
+  const adminOpenTicketsCount = adminNavData
+    ? adminNavData.supportTickets.filter((t) => t.status === "open" || t.status === "in_progress")
+        .length
+    : 0;
+  const adminPendingDeletionsCount = adminNavData
+    ? adminNavData.accountDeletionRequests.filter((r) => r.status === "pending").length
+    : 0;
+  const adminPendingPayoutsCount = adminNavData?.vendorPayouts
+    ? adminNavData.vendorPayouts.filter((p) => p.status === "processing").length
+    : 0;
+  const adminPendingCount = adminPendingCouriersCount + adminPendingDeletionsCount;
+  const adminTabActionCounts: Partial<Record<AdminTab, number>> = {
+    dispatch: adminOverdueAlertsCount,
+    approvals: adminPendingCouriersCount + adminOpenIncidentsCount,
+    tickets: adminOpenTicketsCount,
+    deletions: adminPendingDeletionsCount,
+    ledger: adminPendingPayoutsCount,
+  };
 
   const activeHandoverPoints = publicOps?.handoverPoints ?? [];
   const primaryHandoverLabel = activeHandoverPoints[0]?.name ?? PILOT_SITE;
@@ -409,6 +438,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <div className="sidebar-group-title">{group.title}</div>
                     {group.items.map((item) => {
                       const Icon = item.icon;
+                      const actionCount = adminTabActionCounts[item.key] ?? 0;
                       return (
                         <button
                           key={item.key}
@@ -417,7 +447,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
                           onClick={() => setAdminTab(item.key)}
                         >
                           <Icon size={18} />
-                          <span>{item.label}</span>
+                          <span className="flex-1 text-left">{item.label}</span>
+                          {actionCount > 0 && (
+                            <span className="cg-admin-nav-count">{actionCount}</span>
+                          )}
                         </button>
                       );
                     })}
@@ -1285,6 +1318,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
         )}
+        <FloatingActiveOrderBar />
         <AuthDialog />
         <ContactSupportModal />
       </div>
