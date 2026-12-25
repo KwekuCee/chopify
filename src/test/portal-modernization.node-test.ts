@@ -9,10 +9,13 @@ import {
   computeLunchCutoffCountdown,
   computeVendorKitchenInsights,
   deriveKitchenPickupPin,
+  filterVendorAuditTrail,
+  paginateItems,
   sequenceCourierRouteStops,
 } from "../lib/portal-modernization.ts";
 import type {
   ConnectedOrder,
+  OpsAuditEntry,
   RegisteredDispatchCourier,
   RegisteredVendorSummary,
   VendorPayoutRecord,
@@ -277,4 +280,66 @@ test("computeAdminDailyUnitEconomics & buildAdminGlobalSearchResults return accu
   assert.equal(foundOrder.length, 1);
   assert.equal(foundOrder[0]?.kind, "order");
   assert.equal(foundOrder[0]?.targetTab, "dispatch");
+});
+
+test("paginateItems caps audit pages at 8 per page and clamps out-of-range pages", () => {
+  const rows = Array.from({ length: 19 }, (_, idx) => ({ id: `aud-${idx + 1}` }));
+  const p1 = paginateItems(rows, 1, 8);
+  assert.equal(p1.items.length, 8);
+  assert.equal(p1.totalPages, 3);
+  assert.equal(p1.startIndex, 1);
+  assert.equal(p1.endIndex, 8);
+
+  const p3 = paginateItems(rows, 99, 8);
+  assert.equal(p3.page, 3);
+  assert.equal(p3.items.length, 3);
+  assert.equal(p3.startIndex, 17);
+  assert.equal(p3.endIndex, 19);
+
+  const empty = paginateItems([], 1, 8);
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.totalPages, 1);
+  assert.equal(empty.startIndex, 0);
+});
+
+test("filterVendorAuditTrail returns only events matching that vendor's orders, payouts, or kitchen", () => {
+  const entries: OpsAuditEntry[] = [
+    {
+      id: "1",
+      timestamp: "10:05 GMT",
+      actor: "Ama",
+      orderNumber: "CH-1001-AA",
+      event: "Order placed",
+      reason: "Order submitted to Mike Den.",
+    },
+    {
+      id: "2",
+      timestamp: "10:12 GMT",
+      actor: "Mike Den",
+      orderNumber: "CHOPPAY-99",
+      event: "Withdrawal paid",
+      reason: "Moolre transfer completed.",
+    },
+    {
+      id: "3",
+      timestamp: "10:20 GMT",
+      actor: "Other Kitchen",
+      orderNumber: "CH-9999-ZZ",
+      event: "Order placed",
+      reason: "Order submitted to Honey Rod.",
+    },
+  ];
+
+  const scoped = filterVendorAuditTrail(entries, {
+    vendorId: "v-1",
+    vendorName: "Mike Den",
+    ownerName: "Mike",
+    orderNumbers: ["CH-1001-AA"],
+    payoutReferences: ["CHOPPAY-99"],
+  });
+  assert.equal(scoped.length, 2);
+  assert.deepEqual(
+    scoped.map((e) => e.id),
+    ["1", "2"],
+  );
 });

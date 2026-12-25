@@ -3,7 +3,7 @@ import { ArrowRight, Bike, Headphones, MessageCircle, Scale, Store, Utensils } f
 import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { useChopGate } from "@/components/chopgate/provider";
 import { buildBreadcrumbJsonLd } from "@/lib/seo";
-import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
+import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import {
   BLUE_GATE_PICKUP_FEE_PESEWAS,
   COURIER_PROBATION_COD_CAP_PESEWAS,
@@ -278,7 +278,7 @@ function TermsOfServicePage() {
             className="outline-button"
           >
             <MessageCircle size={16} />
-            WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+            WhatsApp Support
           </a>
           <Link to="/privacy" className="outline-button">
             Read Privacy Policy

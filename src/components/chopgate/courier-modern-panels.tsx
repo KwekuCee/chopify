@@ -8,12 +8,10 @@ import {
   ExternalLink,
   KeyRound,
   MapPin,
-  Moon,
   Navigation,
   Phone,
   Power,
   Radio,
-  Sun,
 } from "lucide-react";
 import { money } from "@/lib/money";
 import type { ConnectedOrder } from "@/lib/ops-types";
@@ -34,8 +32,6 @@ export function CourierShiftCockpitBar({
   canToggleOnline,
   bagCapacity,
   onBagCapacityChange,
-  highContrast,
-  onToggleHighContrast,
   bondPostedPesewas,
   serviceChargePerDrop,
   availableCreditPesewas,
@@ -48,8 +44,6 @@ export function CourierShiftCockpitBar({
   canToggleOnline: boolean;
   bagCapacity: number;
   onBagCapacityChange: (next: number) => void;
-  highContrast: boolean;
-  onToggleHighContrast: () => void;
   bondPostedPesewas: number;
   serviceChargePerDrop: number;
   availableCreditPesewas: number;
@@ -128,16 +122,6 @@ export function CourierShiftCockpitBar({
               Offline
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={onToggleHighContrast}
-            className="outline-button min-h-[42px] whitespace-nowrap text-xs"
-            aria-pressed={highContrast}
-          >
-            {highContrast ? <Sun size={14} /> : <Moon size={14} />}
-            {highContrast ? "Light view" : "Sunlight mode"}
-          </button>
         </div>
       </div>
 
@@ -413,7 +397,7 @@ export function CourierGateArrivalTimer({
   const secs = secondsLeft % 60;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-50/70 px-3.5 py-2.5 text-xs dark:bg-amber-950/30">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-50/70 px-3.5 py-2.5 text-xs">
       <div className="flex items-center gap-2 font-semibold text-foreground">
         <Clock size={14} className="shrink-0 text-amber-700" />
         <span>

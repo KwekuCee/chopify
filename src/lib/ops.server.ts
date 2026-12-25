@@ -58,6 +58,7 @@ import {
   findOrphanedVendorWithdrawalGroups,
   type VendorWithdrawalPeriod,
 } from "./vendor-withdrawal";
+import { filterVendorAuditTrail } from "./portal-modernization";
 import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
@@ -257,6 +258,19 @@ type OpsDatabase = {
   referralCreditsPesewas: Record<string, number>;
   redeemedReferrals: Record<string, string>;
   pendingSignUpReferrals: Record<string, { referrerId: string; code: string; boundAt: string }>;
+  pendingCourierBondPayments: Record<
+    string,
+    {
+      courierId: string;
+      amountPesewas: number;
+      provider: "moolre";
+      createdAt: string;
+    }
+  >;
+  vendorTechSurveys: Record<
+    string,
+    { score: number; dashboardMode: "simple" | "full"; completedAt: string }
+  >;
   deletedVendorIds: string[];
   deletedMenuItemIds: string[];
 };
@@ -366,6 +380,8 @@ function defaultOpsDatabase(): OpsDatabase {
     referralCreditsPesewas: {},
     redeemedReferrals: {},
     pendingSignUpReferrals: {},
+    pendingCourierBondPayments: {},
+    vendorTechSurveys: {},
     deletedVendorIds: [],
     deletedMenuItemIds: [],
   };
@@ -462,6 +478,14 @@ function readOpsDb(): OpsDatabase {
         pendingSignUpReferrals:
           parsed.pendingSignUpReferrals && typeof parsed.pendingSignUpReferrals === "object"
             ? parsed.pendingSignUpReferrals
+            : {},
+        pendingCourierBondPayments:
+          parsed.pendingCourierBondPayments && typeof parsed.pendingCourierBondPayments === "object"
+            ? parsed.pendingCourierBondPayments
+            : {},
+        vendorTechSurveys:
+          parsed.vendorTechSurveys && typeof parsed.vendorTechSurveys === "object"
+            ? parsed.vendorTechSurveys
             : {},
         deletedVendorIds: Array.isArray(parsed.deletedVendorIds) ? parsed.deletedVendorIds : [],
         deletedMenuItemIds: Array.isArray(parsed.deletedMenuItemIds)
@@ -1685,8 +1709,8 @@ function appendAudit(
     event,
     reason,
   });
-  if (db.auditLog.length > 300) {
-    db.auditLog = db.auditLog.slice(0, 300);
+  if (db.auditLog.length > 1000) {
+    db.auditLog = db.auditLog.slice(0, 1000);
   }
 }
 
@@ -4141,6 +4165,13 @@ export async function getCourierPortalData(
       livenessStatus: courierSecurity?.livenessStatus,
     });
 
+  const pendingBondReference =
+    claims.role === "courier"
+      ? (Object.entries(db.pendingCourierBondPayments)
+          .filter(([, entry]) => entry.courierId === claims.sub)
+          .sort((a, b) => b[1].createdAt.localeCompare(a[1].createdAt))[0]?.[0] ?? null)
+      : null;
+
   if (!courierFullyVerified || !bondSatisfied) {
     return {
       authenticated: true,
@@ -4156,6 +4187,7 @@ export async function getCourierPortalData(
       orders: [],
       smsAlerts: [],
       blueGatePickups: [],
+      pendingBondReference,
     };
   }
 
@@ -4234,6 +4266,7 @@ export async function getCourierPortalData(
     orders: attachCourierPhotos(courierOrders, accounts, db.courierRatings),
     smsAlerts: courierSmsAlerts,
     blueGatePickups: courierBlueGatePickups,
+    pendingBondReference,
     courierTips: myTips,
     courierTipsTotalPesewas: tipsTotalPesewas,
     momoNetwork: normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork),
@@ -5523,11 +5556,29 @@ export async function getVendorPortalData(
       : undefined;
   const myVendorAccount =
     claims?.role === "vendor" ? accounts.find((a) => a.id === claims.sub) : undefined;
-  const techExperienceScore = myVendorAccount?.vendorProfile?.techExperienceScore ?? null;
-  const techSurveyCompletedAt = myVendorAccount?.vendorProfile?.techSurveyCompletedAt ?? null;
+  const savedSurveyFallback =
+    claims?.role === "vendor" ? db.vendorTechSurveys[claims.sub] : undefined;
+  const techExperienceScore =
+    myVendorAccount?.vendorProfile?.techExperienceScore ?? savedSurveyFallback?.score ?? null;
+  const techSurveyCompletedAt =
+    myVendorAccount?.vendorProfile?.techSurveyCompletedAt ??
+    savedSurveyFallback?.completedAt ??
+    null;
   const dashboardMode: "simple" | "full" =
     myVendorAccount?.vendorProfile?.dashboardMode ??
+    savedSurveyFallback?.dashboardMode ??
     resolveVendorDashboardMode(techExperienceScore);
+
+  const vendorAuditTrail =
+    claims?.role === "vendor"
+      ? filterVendorAuditTrail(db.auditLog, {
+          vendorId: claims.sub,
+          vendorName: myVendor?.name || myVendorAccount?.vendorProfile?.shopName || "",
+          ownerName: myVendorAccount?.fullName || "",
+          orderNumbers: orders.map((o) => o.orderNumber),
+          payoutReferences: myPayouts.map((p) => p.reference),
+        })
+      : [];
 
   let myMenuItems: MenuItemRow[] | undefined;
   if (claims?.role === "vendor") {
@@ -5561,6 +5612,7 @@ export async function getVendorPortalData(
 
   return {
     authenticated: isVendorOrAdmin,
+    viewerRole: claims?.role === "vendor" || claims?.role === "admin" ? claims.role : null,
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((h) => h.active),
     vendors: mergedVendors,
@@ -5572,6 +5624,7 @@ export async function getVendorPortalData(
           techExperienceScore,
           dashboardMode,
           techSurveyCompletedAt,
+          auditTrail: vendorAuditTrail,
           ...(myMenuItems ? { myMenuItems } : {}),
         }
       : {}),
@@ -8611,6 +8664,115 @@ export async function submitCourierIdentityVerification(
   return { ok: true, livenessStatus: "submitted" };
 }
 
+async function creditVerifiedCourierBondDeposit(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  input: {
+    courierId: string;
+    amountPesewas: number;
+    reference: string;
+    providerLabel: string;
+  },
+): Promise<{
+  credited: boolean;
+  duplicate: boolean;
+  securityBondPesewas: number;
+  securityBondStatus: CourierSecurityBondStatus;
+}> {
+  const cleanRef = input.reference.trim();
+  const amountPesewas = Math.round(input.amountPesewas);
+  const courierAccount = accounts.find((a) => a.id === input.courierId);
+  await syncCourierStateFromSupabase(db, courierAccount ? [courierAccount] : accounts, [
+    input.courierId,
+  ]);
+  const sec = getCourierSecurityRecord(db, input.courierId);
+
+  const alreadyCredited = db.courierBondLedger.some(
+    (entry) =>
+      entry.courierId === input.courierId &&
+      entry.reference === cleanRef &&
+      entry.kind === "bond_confirmed",
+  );
+  if (alreadyCredited) {
+    delete db.pendingCourierBondPayments[cleanRef];
+    writeOpsDb(db);
+    return {
+      credited: false,
+      duplicate: true,
+      securityBondPesewas: sec.securityBondPesewas,
+      securityBondStatus: sec.securityBondStatus,
+    };
+  }
+
+  const nextBalance = Math.max(0, sec.securityBondPesewas + amountPesewas);
+  const serviceChargePerDrop = db.settings.serviceChargePesewas || 150;
+  const nextStatus: CourierSecurityBondStatus =
+    nextBalance >= serviceChargePerDrop ? "posted" : sec.securityBondStatus;
+
+  db.courierSecurity[input.courierId] = {
+    ...sec,
+    securityBondPesewas: nextBalance,
+    securityBondStatus: nextStatus,
+    securityBondReference: cleanRef,
+  };
+
+  const ledgerEntry: CourierBondEntry = {
+    id: `bond-${randomUUID().slice(0, 8)}`,
+    courierId: input.courierId,
+    kind: "bond_confirmed",
+    amountPesewas,
+    balanceAfterPesewas: nextBalance,
+    reference: cleanRef,
+    note: `${input.providerLabel} bond deposit verified (+GH¢${(amountPesewas / 100).toFixed(2)}).`,
+    createdAt: new Date().toISOString(),
+  };
+  db.courierBondLedger.unshift(ledgerEntry);
+  if (!hasSupabaseAdminConfig()) {
+    const existingCredits = db.courierCreditLedgers[input.courierId] ?? [];
+    const currentCredit = Math.max(
+      0,
+      existingCredits.reduce((sum, entry) => sum + entry.amountPesewas, 0),
+    );
+    const nextCredit = Math.min(30000, Math.max(currentCredit + amountPesewas, nextBalance));
+    const creditDelta = Math.max(0, nextCredit - currentCredit);
+    if (creditDelta > 0) {
+      db.courierCreditLedgers[input.courierId] = [
+        {
+          id: `ccr-${randomUUID().slice(0, 8)}`,
+          entryType: "topup",
+          amountPesewas: creditDelta,
+          balanceAfterPesewas: nextCredit,
+          referenceId: cleanRef,
+          reason: `${input.providerLabel}-verified refundable security bond deposit`,
+          createdAt: new Date().toISOString(),
+        },
+        ...existingCredits,
+      ];
+    }
+  }
+  delete db.pendingCourierBondPayments[cleanRef];
+
+  if (courierAccount) {
+    await persistCourierState(db, input.courierId, courierAccount);
+  }
+
+  appendAudit(
+    db,
+    courierAccount?.fullName || "Courier",
+    cleanRef,
+    `Courier Security Bond deposited (${input.providerLabel})`,
+    `+GH¢${(amountPesewas / 100).toFixed(2)} verified via ${input.providerLabel}. New bond balance: GH¢${(nextBalance / 100).toFixed(2)}.`,
+  );
+  writeOpsDb(db);
+
+  return {
+    credited: true,
+    duplicate: false,
+    securityBondPesewas: nextBalance,
+    securityBondStatus: nextStatus,
+  };
+}
+
 export async function beginCourierBondPayment(
   token: string | null | undefined,
   input: { amountPesewas: number },
@@ -8620,10 +8782,11 @@ export async function beginCourierBondPayment(
     throw new Error("Sign in as a Courier to pay the refundable security bond.");
   }
   const amountPesewas = Math.round(input.amountPesewas);
-  if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
-    throw new Error("Enter a valid bond amount.");
+  if (!Number.isSafeInteger(amountPesewas) || amountPesewas < 100) {
+    throw new Error("Enter a valid bond amount of at least GH¢1.00.");
   }
-  return createMoolreCheckout({
+
+  const checkout = await createMoolreCheckout({
     accountId: caller.account.id,
     amountPesewas,
     customerEmail: caller.account.email ?? "",
@@ -8631,6 +8794,185 @@ export async function beginCourierBondPayment(
     purpose: "courier_bond",
     returnPath: "/courier",
   });
+  const db = readOpsDb();
+  db.pendingCourierBondPayments[checkout.reference] = {
+    courierId: caller.account.id,
+    amountPesewas,
+    provider: "moolre",
+    createdAt: new Date().toISOString(),
+  };
+  writeOpsDb(db);
+  return checkout;
+}
+
+export async function verifyCourierBondPayment(
+  token: string | null | undefined,
+  input: { reference: string },
+): Promise<{
+  ok: boolean;
+  status: "success" | "pending" | "failed";
+  credited: boolean;
+  amountPesewas: number;
+  securityBondPesewas: number;
+  securityBondStatus: CourierSecurityBondStatus;
+  reference: string;
+  message: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Courier to verify your security bond deposit.");
+  }
+
+  const txRef = input.reference.trim();
+  if (!txRef) {
+    throw new Error("Missing Moolre security bond payment reference.");
+  }
+
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  const pending = db.pendingCourierBondPayments[txRef];
+  const targetCourierId =
+    pending?.courierId || (caller.role === "courier" ? caller.account?.id : undefined);
+  if (!targetCourierId) {
+    throw new Error("Could not match this bond deposit to a courier account.");
+  }
+  if (caller.role === "courier" && caller.account?.id !== targetCourierId) {
+    throw new Error("This security bond reference belongs to a different courier account.");
+  }
+
+  const moolreVerified = await verifyMoolreTransaction(txRef);
+  if (moolreVerified.status !== "success" || moolreVerified.amountPesewas <= 0) {
+    const sec = getCourierSecurityRecord(db, targetCourierId);
+    const mappedStatus: "pending" | "failed" =
+      moolreVerified.status === "pending" ? "pending" : "failed";
+    return {
+      ok: false,
+      status: mappedStatus,
+      credited: false,
+      amountPesewas: moolreVerified.amountPesewas,
+      securityBondPesewas: sec.securityBondPesewas,
+      securityBondStatus: sec.securityBondStatus,
+      reference: txRef,
+      message:
+        mappedStatus === "pending"
+          ? "Your Moolre bond deposit is still confirming. Tap check again in a moment."
+          : "Moolre did not confirm this security bond payment.",
+    };
+  }
+
+  if (moolreVerified.currency !== "GHS") {
+    throw new Error("Verified Moolre bond transaction must be in GHS.");
+  }
+
+  const courierAccount = accounts.find((a) => a.id === targetCourierId);
+
+  if (hasSupabaseAdminConfig()) {
+    try {
+      const rpcRaw = await applyMoolrePaymentEvent({
+        kind: "payment",
+        status: "success",
+        reference: txRef,
+        providerReference: moolreVerified.providerReference,
+        amountPesewas: moolreVerified.amountPesewas,
+        feePesewas: 0,
+        currency: moolreVerified.currency,
+        eventName: "payment.succeeded",
+        message: "Verified via Moolre courier bond status check",
+      });
+      const rec = isRecord(rpcRaw) ? rpcRaw : null;
+      if (rec && rec["ok"] === true && rec["status"] === "succeeded") {
+        const duplicate = rec["duplicate"] === true;
+        await syncCourierStateFromSupabase(db, courierAccount ? [courierAccount] : accounts, [
+          targetCourierId,
+        ]);
+        delete db.pendingCourierBondPayments[txRef];
+        const refreshedSec = getCourierSecurityRecord(db, targetCourierId);
+        if (!duplicate) {
+          appendAudit(
+            db,
+            courierAccount?.fullName || "Courier",
+            txRef,
+            "Courier Security Bond deposited (Moolre)",
+            `+GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} verified via Moolre. New bond balance: GH¢${(refreshedSec.securityBondPesewas / 100).toFixed(2)}.`,
+          );
+        }
+        writeOpsDb(db);
+        return {
+          ok: true,
+          status: "success",
+          credited: !duplicate,
+          amountPesewas: moolreVerified.amountPesewas,
+          securityBondPesewas: refreshedSec.securityBondPesewas,
+          securityBondStatus: refreshedSec.securityBondStatus,
+          reference: txRef,
+          message: duplicate
+            ? `Security Bond deposit of GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} is already reflected on your account.`
+            : `Security Bond topped up by GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} via Moolre.`,
+        };
+      }
+    } catch (rpcError) {
+      console.error("[Moolre] Courier bond RPC verification fallback triggered:", rpcError);
+    }
+  }
+
+  const creditRes = await creditVerifiedCourierBondDeposit(db, accounts, {
+    courierId: targetCourierId,
+    amountPesewas: moolreVerified.amountPesewas,
+    reference: txRef,
+    providerLabel: "Moolre",
+  });
+  return {
+    ok: true,
+    status: "success",
+    credited: creditRes.credited,
+    amountPesewas: moolreVerified.amountPesewas,
+    securityBondPesewas: creditRes.securityBondPesewas,
+    securityBondStatus: creditRes.securityBondStatus,
+    reference: txRef,
+    message: creditRes.duplicate
+      ? `Security Bond deposit of GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} is already reflected on your account.`
+      : `Security Bond topped up by GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} via Moolre.`,
+  };
+}
+
+export async function syncCourierBondAfterMoolreWebhook(input: {
+  reference: string;
+  amountPesewas: number;
+  courierId?: string;
+}): Promise<void> {
+  const cleanRef = input.reference.trim();
+  if (!cleanRef) return;
+  const db = readOpsDb();
+  const pending = db.pendingCourierBondPayments[cleanRef];
+  const targetCourierId = input.courierId?.trim() || pending?.courierId;
+  const accounts = await listRegisteredAccountsInternal();
+
+  if (targetCourierId && hasSupabaseAdminConfig()) {
+    const courierAccount = accounts.find((a) => a.id === targetCourierId);
+    await syncCourierStateFromSupabase(db, courierAccount ? [courierAccount] : accounts, [
+      targetCourierId,
+    ]);
+    delete db.pendingCourierBondPayments[cleanRef];
+    const refreshedSec = getCourierSecurityRecord(db, targetCourierId);
+    appendAudit(
+      db,
+      courierAccount?.fullName || "Courier",
+      cleanRef,
+      "Courier Security Bond deposited (Moolre)",
+      `+GH¢${(Math.round(input.amountPesewas) / 100).toFixed(2)} confirmed via Moolre webhook. New bond balance: GH¢${(refreshedSec.securityBondPesewas / 100).toFixed(2)}.`,
+    );
+    writeOpsDb(db);
+    return;
+  }
+
+  if (targetCourierId && input.amountPesewas > 0) {
+    await creditVerifiedCourierBondDeposit(db, accounts, {
+      courierId: targetCourierId,
+      amountPesewas: input.amountPesewas,
+      reference: cleanRef,
+      providerLabel: "Moolre",
+    });
+  }
 }
 
 export async function beginCourierCreditTopup(
@@ -9994,42 +10336,85 @@ export async function cancelBlueGatePickup(
 
 export async function saveVendorTechSurvey(
   token: string | null | undefined,
-  input: { score: number },
+  input: { score: number; vendorId?: string },
 ): Promise<{
   techExperienceScore: number;
   dashboardMode: "simple" | "full";
   techSurveyCompletedAt: string;
+  account?: AccountProfile | null;
 }> {
   const caller = await getAccountFromToken(token);
-  if (!caller || caller.role !== "vendor" || !caller.account) {
+  const claims = verifySessionToken(token);
+  const targetVendorId =
+    caller?.role === "vendor" && caller.account
+      ? caller.account.id
+      : claims?.role === "vendor" && claims.sub
+        ? claims.sub
+        : caller?.role === "admin" && input.vendorId?.trim()
+          ? input.vendorId.trim()
+          : null;
+
+  if (!targetVendorId) {
     throw new Error("Sign in as a Vendor to complete the dashboard setup survey.");
   }
+
   const rawScore = Number(input.score);
   if (!Number.isFinite(rawScore) || rawScore < 1 || rawScore > 10) {
     throw new Error("Choose a score between 1 and 10.");
   }
   const score = Math.round(rawScore);
   const dashboardMode = resolveVendorDashboardMode(score);
-  const updated = await setVendorAccountTechSurvey(caller.account.id, score, dashboardMode);
+  const updated = await setVendorAccountTechSurvey(targetVendorId, score, dashboardMode);
   const completedAt = updated?.vendorProfile?.techSurveyCompletedAt ?? new Date().toISOString();
+
+  const db = readOpsDb();
+  db.vendorTechSurveys[targetVendorId] = {
+    score,
+    dashboardMode,
+    completedAt,
+  };
+  writeOpsDb(db);
+
   return {
     techExperienceScore: score,
     dashboardMode,
     techSurveyCompletedAt: completedAt,
+    account: updated,
   };
 }
 
 export async function setVendorDashboardMode(
   token: string | null | undefined,
-  input: { mode: "simple" | "full" },
-): Promise<{ dashboardMode: "simple" | "full" }> {
+  input: { mode: "simple" | "full"; vendorId?: string },
+): Promise<{ dashboardMode: "simple" | "full"; account?: AccountProfile | null }> {
   const caller = await getAccountFromToken(token);
-  if (!caller || caller.role !== "vendor" || !caller.account) {
+  const claims = verifySessionToken(token);
+  const targetVendorId =
+    caller?.role === "vendor" && caller.account
+      ? caller.account.id
+      : claims?.role === "vendor" && claims.sub
+        ? claims.sub
+        : caller?.role === "admin" && input.vendorId?.trim()
+          ? input.vendorId.trim()
+          : null;
+
+  if (!targetVendorId) {
     throw new Error("Sign in as a Vendor to change dashboard view.");
   }
   const mode: "simple" | "full" = input.mode === "simple" ? "simple" : "full";
-  await setVendorAccountDashboardMode(caller.account.id, mode);
-  return { dashboardMode: mode };
+  const updated = await setVendorAccountDashboardMode(targetVendorId, mode);
+  const db = readOpsDb();
+  const prev = db.vendorTechSurveys[targetVendorId];
+  db.vendorTechSurveys[targetVendorId] = {
+    score: prev?.score ?? (mode === "simple" ? 3 : 8),
+    dashboardMode: mode,
+    completedAt:
+      prev?.completedAt ??
+      updated?.vendorProfile?.techSurveyCompletedAt ??
+      new Date().toISOString(),
+  };
+  writeOpsDb(db);
+  return { dashboardMode: mode, account: updated };
 }
 
 // ============================================================================

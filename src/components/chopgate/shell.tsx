@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
@@ -50,7 +51,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BRAND_NAME, PILOT_SITE } from "@/lib/catalog";
-import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
+import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import {
   getAdminDashboardDataFn,
   getCourierPortalDataFn,
@@ -130,6 +131,7 @@ const VENDOR_NAV_ITEMS: Array<{
   { key: "orders", label: "Batch orders", shortLabel: "Orders", icon: ClipboardList },
   { key: "menu", label: "Menu & parity", shortLabel: "Menu", icon: UtensilsCrossed },
   { key: "statements", label: "Payouts & billing", shortLabel: "Payouts", icon: ReceiptText },
+  { key: "audit", label: "Audit trail", shortLabel: "Audit", icon: FileSpreadsheet },
   { key: "profile", label: "Shop profile & location", shortLabel: "Shop", icon: Store },
 ];
 
@@ -148,8 +150,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
     setCourierTab,
     vendorTab,
     setVendorTab,
+    vendorStatementsSection,
+    setVendorStatementsSection,
     openSupportModal,
   } = useChopGate();
+  const [vendorPayoutMenuOpen, setVendorPayoutMenuOpen] = useState(false);
   const navigate = useNavigate();
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
 
@@ -565,6 +570,71 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <nav className="main-nav" aria-label="Vendor navigation">
                 {VENDOR_NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
+                  if (item.key === "statements") {
+                    const isOpen = vendorPayoutMenuOpen || vendorTab === "statements";
+                    return (
+                      <div key={item.key} className="space-y-1">
+                        <button
+                          type="button"
+                          className={`${vendorTab === "statements" ? "active" : ""} justify-between w-full`}
+                          aria-expanded={isOpen}
+                          onClick={() => {
+                            if (vendorTab === "statements") {
+                              setVendorPayoutMenuOpen((prev) => !prev);
+                            } else {
+                              setVendorTab("statements");
+                              setVendorPayoutMenuOpen(true);
+                            }
+                          }}
+                        >
+                          <span className="flex items-center gap-3 min-w-0">
+                            <Icon size={19} />
+                            <span>{item.label}</span>
+                          </span>
+                          <ChevronDown
+                            size={15}
+                            className={`shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+                          />
+                        </button>
+                        {isOpen && (
+                          <div className="pl-7 space-y-1">
+                            <button
+                              type="button"
+                              className={`w-full text-left rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                                vendorTab === "statements" &&
+                                vendorStatementsSection === "withdrawals"
+                                  ? "bg-primary/10 text-primary"
+                                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                              }`}
+                              onClick={() => {
+                                setVendorTab("statements");
+                                setVendorStatementsSection("withdrawals");
+                                setVendorPayoutMenuOpen(true);
+                              }}
+                            >
+                              Withdrawal history
+                            </button>
+                            <button
+                              type="button"
+                              className={`w-full text-left rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                                vendorTab === "statements" &&
+                                vendorStatementsSection === "settlements"
+                                  ? "bg-primary/10 text-primary"
+                                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                              }`}
+                              onClick={() => {
+                                setVendorTab("statements");
+                                setVendorStatementsSection("settlements");
+                                setVendorPayoutMenuOpen(true);
+                              }}
+                            >
+                              Recent settlement entries
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
                   return (
                     <button
                       key={item.key}
@@ -614,7 +684,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         queryClient.setQueryData(key, { ...prev, dashboardMode: nextMode });
                       }
                       try {
-                        await setVendorDashboardModeFn({ data: { mode: nextMode } });
+                        await setVendorDashboardModeFn({
+                          data: { mode: nextMode, vendorId: account.id },
+                        });
                         await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
                         await queryClient.refetchQueries({ queryKey: ["vendor-portal-data"] });
                         toast.success(
@@ -1043,9 +1115,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 href={buildSupportWhatsappUrl("Hi Chopify Support, I need help.")}
                 target="_blank"
                 rel="noreferrer"
-                title={`WhatsApp Support (${SUPPORT_WHATSAPP_DISPLAY})`}
+                title="WhatsApp Support"
               >
-                WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+                WhatsApp Support
               </a>
               <span aria-hidden="true">·</span>
               <Link to="/privacy">Privacy Policy</Link>

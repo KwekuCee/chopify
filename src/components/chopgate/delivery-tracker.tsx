@@ -23,7 +23,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { PILOT_SITE, resolveDishImage, vendorImage, type MenuItem } from "@/lib/catalog";
 import { customerFoodPayablePesewas, isSafeDeliveryProofUrl, money } from "@/lib/money";
-import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
+import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import type {
   ConnectedOrder,
   CustomQuoteBreakdownItem,
@@ -560,169 +560,65 @@ export function LiveRouteMapView({
       ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")
       : order.vendorName;
 
-  // Interpolate courier pin position smoothly along the Accra route curve
-  const progressT = Math.max(0.06, Math.min(1, (meta.percent || 14) / 100));
-  const pinX = 56 + progressT * 248;
-  const pinY =
-    progressT < 0.4
-      ? 112 + (progressT / 0.4) * 46
-      : progressT < 0.72
-        ? 158 - ((progressT - 0.4) / 0.32) * 18
-        : 140 + ((progressT - 0.72) / 0.28) * 32;
-
   const courierPhoneClean = (order.assignedCourierPhone || "").replace(/\s+/g, "");
   const whatsappPhone = formatWhatsappDigits(order.assignedCourierPhone);
 
   return (
-    <div className="cg-live-map-shell">
-      <div className="cg-map-canvas">
-        <div className="cg-map-topbar">
-          <span className="cg-map-chip tabular-nums">
-            <Navigation size={13} />
-            {order.orderNumber} · {meta.statusTitle}
-          </span>
-          <span className="cg-map-eta tabular-nums">
-            <Clock3 size={13} />
-            {order.requestedDeliveryTime || "12:30 PM"}
-          </span>
-        </div>
-
-        {/* Clean Accra Parliament Zone route vector canvas */}
-        <svg
-          viewBox="0 0 360 250"
-          className="cg-map-svg"
-          role="img"
-          aria-label={`Live route from ${order.vendorName} to ${order.dropPoint}`}
-        >
-          <rect width="360" height="250" fill="var(--map-canvas)" />
-          {/* Urban street blocks */}
-          <g fill="var(--map-block)" stroke="var(--map-road)" strokeWidth="1.5">
-            <rect x="14" y="24" width="76" height="54" rx="8" />
-            <rect x="104" y="18" width="112" height="46" rx="8" />
-            <rect x="230" y="22" width="114" height="56" rx="8" />
-            <rect x="18" y="92" width="66" height="72" rx="8" />
-            <rect x="98" y="78" width="118" height="62" rx="8" />
-            <rect x="230" y="92" width="110" height="58" rx="8" />
-            <rect x="16" y="176" width="84" height="56" rx="8" />
-            <rect x="114" y="154" width="102" height="76" rx="8" />
-            <rect x="230" y="164" width="114" height="68" rx="8" />
-          </g>
-          {/* Main avenues */}
-          <g stroke="var(--map-road-major)" strokeWidth="7" strokeLinecap="round" fill="none">
-            <path d="M 0 82 L 360 76" />
-            <path d="M 92 0 L 92 250" />
-            <path d="M 224 0 L 222 250" />
-            <path d="M 0 154 L 360 162" />
-          </g>
-          <text x="118" y="71" className="cg-map-label">
-            INDEPENDENCE AVE
-          </text>
-          <text x="238" y="128" className="cg-map-label-lg">
-            PARLIAMENT
-          </text>
-          <text x="242" y="141" className="cg-map-label-lg">
-            PRECINCT
-          </text>
-          <text x="28" y="198" className="cg-map-label">
-            OSU ZONE
-          </text>
-
-          {/* Route dashed backdrop + live solid progress */}
-          <path
-            d="M 56 112 L 154 158 L 244 140 L 304 172"
-            fill="none"
-            stroke="color-mix(in oklch, var(--primary) 35%, transparent)"
-            strokeWidth="4"
-            strokeDasharray="6 6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {order.status !== "cancelled" && (
-            <path
-              d={`M 56 112 ${
-                progressT > 0.4 ? "L 154 158" : ""
-              } ${progressT > 0.72 ? "L 244 140" : ""} L ${pinX.toFixed(1)} ${pinY.toFixed(1)}`}
-              fill="none"
-              stroke="var(--primary)"
-              strokeWidth="4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+    <div className="space-y-3">
+      {/* Order Summary: Kitchen + Receiver */}
+      <div className="rounded-xl border border-border bg-background p-4 space-y-3.5">
+        <div className="flex items-center gap-3">
+          {thumb ? (
+            <img
+              src={thumb}
+              alt={order.vendorName}
+              className="cg-track-thumb"
+              referrerPolicy="no-referrer"
             />
+          ) : (
+            <span className="cg-track-thumb cg-track-thumb-fallback">
+              <Utensils size={18} />
+            </span>
           )}
-
-          {/* Origin pin (Kitchen) */}
-          <g transform="translate(56, 112)">
-            <circle r="13" fill="var(--card)" stroke="var(--foreground)" strokeWidth="2.5" />
-            <circle r="4.5" fill="var(--foreground)" />
-          </g>
-
-          {/* Destination pin (Parliament Gate / Office) */}
-          <g transform="translate(304, 172)">
-            <circle r="14" fill="var(--card)" stroke="var(--primary)" strokeWidth="2.5" />
-            <circle r="5" fill="var(--primary)" />
-          </g>
-
-          {/* Live courier progress pin */}
-          {order.status !== "cancelled" && (
-            <g transform={`translate(${pinX.toFixed(1)}, ${pinY.toFixed(1)})`}>
-              <circle r="16" fill="var(--primary)" opacity="0.18" />
-              <circle r="10" fill="var(--primary)" stroke="var(--card)" strokeWidth="2.5" />
-              <circle r="3" fill="var(--primary-foreground)" />
-            </g>
-          )}
-        </svg>
-
-        {/* Floating Sender -> Receiver Summary Card */}
-        <div className="cg-map-overlay-card">
-          <div className="flex items-center gap-3">
-            {thumb ? (
-              <img
-                src={thumb}
-                alt={order.vendorName}
-                className="cg-track-thumb"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <span className="cg-track-thumb cg-track-thumb-fallback">
-                <Utensils size={18} />
-              </span>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="cg-track-id tabular-nums">#{order.orderNumber}</span>
-                <span className={`cg-track-badge tone-${meta.badgeTone}`}>{meta.shortLabel}</span>
-              </div>
-              <strong className="cg-track-title">{itemSummary}</strong>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="cg-track-id tabular-nums">#{order.orderNumber}</span>
+              <span className={`cg-track-badge tone-${meta.badgeTone}`}>{meta.shortLabel}</span>
+            </div>
+            <strong className="cg-track-title">{itemSummary}</strong>
+            <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+              <Clock3 size={12} />
+              <span>{order.requestedDeliveryTime || "12:30 PM"}</span>
             </div>
           </div>
+        </div>
 
-          <div className="cg-sender-receiver">
-            <div>
-              <span className="cg-sr-icon">
-                <Store size={13} />
-              </span>
-              <div className="min-w-0">
-                <small>Kitchen</small>
-                <strong className="truncate">{order.vendorName}</strong>
-              </div>
+        <div className="cg-sender-receiver">
+          <div>
+            <span className="cg-sr-icon">
+              <Store size={13} />
+            </span>
+            <div className="min-w-0">
+              <small>Kitchen</small>
+              <strong className="truncate">{order.vendorName}</strong>
             </div>
-            <div>
-              <span className="cg-sr-icon end">
-                {order.deliveryType === "office" ? <Building2 size={13} /> : <MapPin size={13} />}
-              </span>
-              <div className="min-w-0">
-                <small>Receiver · {order.customerName || "You"}</small>
-                <strong className="truncate">{order.dropPoint}</strong>
-              </div>
+          </div>
+          <div>
+            <span className="cg-sr-icon end">
+              {order.deliveryType === "office" ? <Building2 size={13} /> : <MapPin size={13} />}
+            </span>
+            <div className="min-w-0">
+              <small>Receiver · {order.customerName || "You"}</small>
+              <strong className="truncate">{order.dropPoint}</strong>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Dark Courier Strip */}
-      <div className="cg-courier-bar">
+      {/* Assigned Dispatch Courier Strip (Light surface, Phone call + WhatsApp chat) */}
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3.5">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="cg-avatar-ring-wrap cg-avatar-ring-wrap--dark">
+          <div className="cg-avatar-ring-wrap">
             {order.assignedCourierPhotoUrl ? (
               <img
                 src={order.assignedCourierPhotoUrl}
@@ -746,20 +642,23 @@ export function LiveRouteMapView({
             )}
           </div>
           <div className="min-w-0">
+            <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Assigned dispatch
+            </span>
             <div className="flex items-center gap-2 min-w-0">
-              <strong className="block truncate text-sm text-white">
+              <strong className="block truncate text-sm text-foreground">
                 {order.assignedCourierName || "Assigning dispatch courier"}
               </strong>
               {order.assignedCourierName &&
                 (order.assignedCourierRatingCount ?? 0) > 0 &&
                 order.assignedCourierRating != null && (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-300 tabular-nums">
+                  <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-600 tabular-nums">
                     <Star size={12} fill="currentColor" />
                     {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
                   </span>
                 )}
             </div>
-            <span className="block truncate text-xs text-white/75">
+            <span className="block truncate text-xs text-muted-foreground">
               {order.assignedCourierName
                 ? order.status === "delivered"
                   ? `Handover verified${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
@@ -774,14 +673,18 @@ export function LiveRouteMapView({
           {courierPhoneClean ? (
             <a
               href={`tel:${courierPhoneClean}`}
-              className="cg-courier-action call"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-primary/30 bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
               aria-label={`Call ${order.assignedCourierName || "courier"}`}
               title={`Call ${order.assignedCourierPhone}`}
             >
               <Phone size={16} />
             </a>
           ) : (
-            <span className="cg-courier-action disabled" aria-hidden="true">
+            <span
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground opacity-50"
+              aria-hidden="true"
+              title="Courier phone number appears once assigned"
+            >
               <Phone size={16} />
             </span>
           )}
@@ -795,17 +698,11 @@ export function LiveRouteMapView({
             }
             target="_blank"
             rel="noreferrer"
-            className="cg-courier-action message"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
             aria-label={
-              whatsappPhone
-                ? "Message courier on WhatsApp"
-                : `Message Chopify WhatsApp support (${SUPPORT_WHATSAPP_DISPLAY})`
+              whatsappPhone ? "Message courier on WhatsApp" : "Message Chopify WhatsApp Support"
             }
-            title={
-              whatsappPhone
-                ? "Message courier on WhatsApp"
-                : `WhatsApp Support (${SUPPORT_WHATSAPP_DISPLAY})`
-            }
+            title={whatsappPhone ? "Message courier on WhatsApp" : "WhatsApp Support"}
           >
             <MessageCircle size={16} />
           </a>
@@ -847,9 +744,7 @@ export function DeliveryDetailsPanel({
           <div className="flex items-center gap-3">
             <span
               className={`cg-details-icon ${
-                isDelivered
-                  ? "!bg-emerald-100 !text-emerald-700 dark:!bg-emerald-950/60 dark:!text-emerald-300"
-                  : ""
+                isDelivered ? "!bg-emerald-100 !text-emerald-700" : ""
               }`}
             >
               <PackageCheck size={18} />

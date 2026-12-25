@@ -28,7 +28,6 @@ import { useChopGate } from "./provider";
  * Answers: "Will my food actually reach Parliament before my 1:00 PM meeting?"
  */
 export function LunchCutoffStrip({ handoverLabel = "12:30 PM" }: { handoverLabel?: string }) {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -60,21 +59,12 @@ export function LunchCutoffStrip({ handoverLabel = "12:30 PM" }: { handoverLabel
       </div>
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
         <span>Accra (GMT)</span>
-        {pathname === "/orders" ? (
-          <Link
-            to="/"
-            className="font-semibold text-primary hover:underline whitespace-nowrap shrink-0"
-          >
-            Browse kitchens
-          </Link>
-        ) : (
-          <Link
-            to="/orders"
-            className="font-semibold text-primary hover:underline whitespace-nowrap shrink-0"
-          >
-            Track live drop
-          </Link>
-        )}
+        <Link
+          to="/orders"
+          className="font-semibold text-primary hover:underline whitespace-nowrap shrink-0"
+        >
+          Track live drop
+        </Link>
       </div>
     </div>
   );

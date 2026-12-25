@@ -140,6 +140,27 @@ export const Route = createFileRoute("/api/moolre/webhook")({
                 console.error("[Moolre] Blue Gate fee settlement failed:", bgError);
               }
             }
+            if (
+              isRecord(result) &&
+              result["ok"] === true &&
+              result["duplicate"] !== true &&
+              result["status"] === "succeeded" &&
+              result["purpose"] === "courier_bond" &&
+              typeof result["reference"] === "string"
+            ) {
+              try {
+                const { syncCourierBondAfterMoolreWebhook } = await import("@/lib/ops.server");
+                await syncCourierBondAfterMoolreWebhook({
+                  reference: result["reference"],
+                  amountPesewas: evt.amountPesewas,
+                  ...(typeof result["accountId"] === "string"
+                    ? { courierId: result["accountId"] }
+                    : {}),
+                });
+              } catch (bondError) {
+                console.error("[Moolre] Courier bond webhook sync failed:", bondError);
+              }
+            }
             const settledByRpc =
               isRecord(result) && result["ok"] === true && result["status"] === "succeeded";
             if (!settledByRpc && evt.status === "success" && evt.amountPesewas > 0) {

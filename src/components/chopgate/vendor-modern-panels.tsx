@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChefHat,
   Copy,
-  Eye,
   FileText,
   KeyRound,
   PauseCircle,
@@ -22,7 +21,7 @@ import { computeVendorKitchenInsights, deriveKitchenPickupPin } from "@/lib/port
 /**
  * Sticky quick-control bar at the top of Vendor Orders:
  * - One-tap Kitchen Pause / Resume
- * - High-Contrast Kitchen Display Mode (KDS) toggle
+ * - Kitchen Display Board (KDS) toggle
  * - One-tap "86 / Sold Out" dish availability strip
  */
 export function VendorQuickControlBar({
@@ -31,8 +30,6 @@ export function VendorQuickControlBar({
   onToggleKitchenOpen,
   kdsMode,
   onToggleKdsMode,
-  highContrast,
-  onToggleHighContrast,
   menuItems,
   togglingItemId,
   onToggleDishAvailability,
@@ -42,8 +39,6 @@ export function VendorQuickControlBar({
   onToggleKitchenOpen: () => void;
   kdsMode: boolean;
   onToggleKdsMode: () => void;
-  highContrast: boolean;
-  onToggleHighContrast: () => void;
   menuItems: MenuItem[];
   togglingItemId: string | null;
   onToggleDishAvailability: (item: MenuItem) => void;
@@ -107,19 +102,6 @@ export function VendorQuickControlBar({
           >
             <ChefHat size={15} />
             {kdsMode ? "Exit KDS Board" : "Kitchen Display (KDS)"}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleHighContrast}
-            className={`min-h-[42px] inline-flex items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-              highContrast
-                ? "border-slate-700 bg-slate-900 text-white"
-                : "border-border bg-card text-foreground hover:bg-muted/60"
-            }`}
-          >
-            <Eye size={14} />
-            {highContrast ? "Standard View" : "High-Contrast"}
           </button>
         </div>
       </div>

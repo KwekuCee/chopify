@@ -651,10 +651,12 @@ export type CourierPortalData = {
   courierTips?: CourierTipRecord[];
   courierTipsTotalPesewas?: number;
   momoNetwork?: MomoNetwork | "";
+  pendingBondReference?: string | null;
 };
 
 export type VendorPortalData = {
   authenticated: boolean;
+  viewerRole?: "vendor" | "admin" | null;
   settings: OpsSettings;
   handoverPoints: HandoverPoint[];
   vendors: RegisteredVendorSummary[];
@@ -673,6 +675,7 @@ export type VendorPortalData = {
   ratingCount?: number;
   recentReviews?: PublicVendorReview[];
   myMenuItems?: Database["public"]["Tables"]["menu_items"]["Row"][];
+  auditTrail?: OpsAuditEntry[];
   orders: ConnectedOrder[];
 };
 

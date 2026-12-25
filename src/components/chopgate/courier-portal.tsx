@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bike,
   Wallet,
@@ -69,6 +69,7 @@ import {
   updateBlueGatePickupStatusFn,
   uploadCourierProfilePhotoFn,
   uploadDeliveryProofPhotoFn,
+  verifyCourierBondPaymentFn,
   verifyCourierHandoverFn,
 } from "@/lib/ops.functions";
 import type { DeliveryProofMethod, OrderPaymentProvider } from "@/lib/ops-types";
@@ -138,7 +139,6 @@ export function CourierPortal() {
   const [online, setOnline] = useState(false);
   const [shiftMode, setShiftMode] = useState<CourierShiftMode>("offline");
   const [bagCapacity, setBagCapacity] = useState<number>(6);
-  const [highContrastCourier, setHighContrastCourier] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
   const [runFilter, setRunFilter] = useState<"all" | "alerts" | "mine" | "delivered">("all");
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
@@ -186,8 +186,18 @@ export function CourierPortal() {
     String(COURIER_REQUIRED_BOND_PESEWAS / 100),
   );
   const [submittingBond, setSubmittingBond] = useState(false);
+  const [verifyingBondReturn, setVerifyingBondReturn] = useState(false);
+  const [pendingBondRef, setPendingBondRef] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.sessionStorage.getItem("chopify_pending_moolre_bond_ref");
+    } catch {
+      return null;
+    }
+  });
   const [submittingTopup, setSubmittingTopup] = useState(false);
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
+  const verifiedBondRef = useRef<string | null>(null);
 
   useQuery(catalogOptions);
 
@@ -203,6 +213,79 @@ export function CourierPortal() {
       setOnline(courierData.isOnline);
     }
   }, [courierData?.isOnline]);
+
+  const verifyMoolreBondRef = useCallback(
+    async (reference: string) => {
+      const cleanRef = reference.trim();
+      if (!cleanRef) return;
+      setVerifyingBondReturn(true);
+      try {
+        const res = await verifyCourierBondPaymentFn({
+          data: { reference: cleanRef },
+        });
+        await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
+        if (res.ok && res.status === "success") {
+          try {
+            window.sessionStorage.removeItem("chopify_pending_moolre_bond_ref");
+          } catch {
+            // ignore storage errors
+          }
+          setPendingBondRef(null);
+          toast.success(`${res.message} Bond held is now ${money(res.securityBondPesewas)}.`, {
+            duration: 7000,
+          });
+        } else if (res.status === "failed") {
+          try {
+            window.sessionStorage.removeItem("chopify_pending_moolre_bond_ref");
+          } catch {
+            // ignore storage errors
+          }
+          setPendingBondRef(null);
+          toast.error(res.message || "Moolre did not confirm this security bond deposit.");
+        } else {
+          setPendingBondRef(cleanRef);
+          toast.info(res.message || "Your Moolre bond deposit is still confirming…");
+        }
+      } catch (err) {
+        setPendingBondRef(cleanRef);
+        toast.error(
+          err instanceof Error ? err.message : "Could not verify your Moolre bond deposit yet.",
+        );
+      } finally {
+        setVerifyingBondReturn(false);
+      }
+    },
+    [queryClient],
+  );
+
+  useEffect(() => {
+    if (!isCourierAccount || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const urlRef = (
+      params.get("bond_ref") ||
+      params.get("reference") ||
+      params.get("externalref") ||
+      ""
+    ).trim();
+    let storedRef = "";
+    try {
+      storedRef = (window.sessionStorage.getItem("chopify_pending_moolre_bond_ref") || "").trim();
+    } catch {
+      storedRef = "";
+    }
+    const serverRef = (courierData?.pendingBondReference || "").trim();
+    const refToVerify = urlRef || storedRef || serverRef;
+    if (!refToVerify) return;
+    if (verifiedBondRef.current === refToVerify) return;
+    verifiedBondRef.current = refToVerify;
+
+    if (urlRef) {
+      const cleanUrl = `${window.location.pathname}${window.location.hash || ""}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+    setCourierTab("wallet");
+    void verifyMoolreBondRef(refToVerify);
+  }, [courierData?.pendingBondReference, isCourierAccount, setCourierTab, verifyMoolreBondRef]);
 
   useEffect(() => {
     if (!isCourierAccount || !account?.id) return;
@@ -1471,32 +1554,53 @@ export function CourierPortal() {
               </div>
             </div>
 
-            {isCourierAccount && (!bondSatisfied || bondPostedPesewas < requiredBondPesewas) && (
+            {verifyingBondReturn && (
+              <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs font-semibold text-foreground">
+                Verifying your Moolre Security Bond deposit and updating your balance…
+              </div>
+            )}
+
+            {pendingBondRef && !verifyingBondReturn && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 p-3.5 text-xs">
+                <span>
+                  Pending Moolre bond deposit <strong>{pendingBondRef}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => void verifyMoolreBondRef(pendingBondRef)}
+                >
+                  Check Moolre deposit
+                </button>
+              </div>
+            )}
+
+            {isCourierAccount && (
               <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
                 <strong className="text-xs block">
                   {bondSatisfied
-                    ? "Top up Security Bond through Moolre"
-                    : "Pay the refundable Security Bond through Moolre"}
+                    ? "Top up Security Bond via Moolre"
+                    : "Pay Refundable Security Bond via Moolre"}
                 </strong>
                 <p className="small muted">
                   {bondSatisfied
-                    ? `Your bond is active (${money(bondPostedPesewas)} left). Top up ${money(bondOutstandingPesewas)} or more to restore the full ${money(requiredBondPesewas)} balance.`
-                    : `Pay at least the outstanding ${money(bondOutstandingPesewas)} by MoMo checkout. The balance is credited automatically after Moolre verifies the payment.`}
+                    ? `Your bond currently holds ${money(bondPostedPesewas)}. Top up any amount via Moolre (MoMo or Card) and the deposited amount will reflect here immediately.`
+                    : `Pay at least the outstanding ${money(bondOutstandingPesewas)} via Moolre (Ghana MoMo or Card). Once paid, the deposited amount is credited and shown on your platform immediately.`}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
                     type="number"
-                    min={bondSatisfied ? 1 : bondOutstandingPesewas / 100}
+                    min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
                     step="0.01"
                     aria-label="Security Bond amount in Ghana cedis"
-                    placeholder={`Amount GH¢ (min ${money(bondOutstandingPesewas)})`}
+                    placeholder={`Amount GH¢ (min ${money(bondSatisfied ? 100 : bondOutstandingPesewas)})`}
                     value={bondAmountCedis}
                     onChange={(e) => setBondAmountCedis(e.target.value)}
                   />
                   <button
                     type="button"
                     className="primary-button"
-                    disabled={submittingBond}
+                    disabled={submittingBond || verifyingBondReturn}
                     onClick={async () => {
                       setSubmittingBond(true);
                       try {
@@ -1504,10 +1608,21 @@ export function CourierPortal() {
                         const checkout = await beginCourierBondPaymentFn({
                           data: { amountPesewas: pesewas },
                         });
+                        try {
+                          window.sessionStorage.setItem(
+                            "chopify_pending_moolre_bond_ref",
+                            checkout.reference,
+                          );
+                        } catch {
+                          // ignore storage errors
+                        }
+                        setPendingBondRef(checkout.reference);
                         window.location.assign(checkout.checkoutUrl);
                       } catch (err) {
                         toast.error(
-                          err instanceof Error ? err.message : "Could not start bond payment.",
+                          err instanceof Error
+                            ? err.message
+                            : "Could not start Moolre bond payment.",
                         );
                         setSubmittingBond(false);
                       }
@@ -1516,8 +1631,8 @@ export function CourierPortal() {
                     {submittingBond
                       ? "Opening Moolre…"
                       : bondSatisfied
-                        ? "Top up Security Bond"
-                        : "Pay Security Bond"}
+                        ? "Top up Security Bond (Moolre)"
+                        : "Pay Security Bond (Moolre)"}
                   </button>
                 </div>
               </div>
@@ -1703,7 +1818,7 @@ export function CourierPortal() {
       )}
 
       {courierTab === "runs" && (
-        <div className={highContrastCourier ? "cg-cockpit-dark" : ""}>
+        <div>
           <CourierShiftCockpitBar
             rawOrders={rawCourierOrders}
             online={online}
@@ -1719,8 +1834,6 @@ export function CourierPortal() {
             }
             bagCapacity={bagCapacity}
             onBagCapacityChange={setBagCapacity}
-            highContrast={highContrastCourier}
-            onToggleHighContrast={() => setHighContrastCourier((prev) => !prev)}
             bondPostedPesewas={bondPostedPesewas}
             serviceChargePerDrop={serviceChargePerDrop}
             availableCreditPesewas={availablePesewas}

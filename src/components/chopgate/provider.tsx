@@ -42,7 +42,8 @@ export type AdminTab =
   | "settings";
 
 export type CourierTab = "runs" | "alerts" | "wallet" | "profile";
-export type VendorTab = "orders" | "menu" | "statements" | "profile";
+export type VendorTab = "orders" | "menu" | "statements" | "audit" | "profile";
+export type VendorStatementsSection = "withdrawals" | "settlements";
 
 export type CartLine = MenuItem & {
   quantity: number;
@@ -103,6 +104,8 @@ type Store = {
   setCourierTab: (tab: CourierTab) => void;
   vendorTab: VendorTab;
   setVendorTab: (tab: VendorTab) => void;
+  vendorStatementsSection: VendorStatementsSection;
+  setVendorStatementsSection: (section: VendorStatementsSection) => void;
   supportOpen: boolean;
   setSupportOpen: (open: boolean) => void;
   supportDefaultCategory: SupportTicketCategory | undefined;
@@ -126,6 +129,8 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [adminTab, setAdminTab] = useState<AdminTab>("board");
   const [courierTab, setCourierTab] = useState<CourierTab>("runs");
   const [vendorTab, setVendorTab] = useState<VendorTab>("orders");
+  const [vendorStatementsSection, setVendorStatementsSection] =
+    useState<VendorStatementsSection>("withdrawals");
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportDefaultCategory, setSupportDefaultCategory] = useState<
     SupportTicketCategory | undefined
@@ -433,6 +438,8 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         setCourierTab,
         vendorTab,
         setVendorTab,
+        vendorStatementsSection,
+        setVendorStatementsSection,
         supportOpen,
         setSupportOpen,
         supportDefaultCategory,

@@ -691,3 +691,89 @@ export function buildAdminGlobalSearchResults(
 
   return results.slice(0, limit);
 }
+
+export interface PaginatedSlice<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+/**
+ * Slices any list into stable 1-indexed pages (default 8 items per page).
+ */
+export function paginateItems<T>(
+  items: T[],
+  requestedPage: number,
+  pageSize = 8,
+): PaginatedSlice<T> {
+  const safePageSize = Math.max(1, Math.floor(pageSize));
+  const totalItems = items.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize));
+  const page = Math.min(totalPages, Math.max(1, Math.floor(requestedPage || 1)));
+  const start = (page - 1) * safePageSize;
+  const sliced = items.slice(start, start + safePageSize);
+  return {
+    items: sliced,
+    page,
+    pageSize: safePageSize,
+    totalItems,
+    totalPages,
+    startIndex: totalItems === 0 ? 0 : start + 1,
+    endIndex: start + sliced.length,
+  };
+}
+
+/**
+ * Filters platform audit entries down to events belonging to a specific vendor
+ * (matching any of their order numbers, vendor ID, or kitchen/owner name).
+ */
+export function filterVendorAuditTrail<
+  T extends { actor: string; orderNumber: string; event: string; reason: string },
+>(
+  entries: T[],
+  params: {
+    vendorId: string;
+    vendorName?: string;
+    ownerName?: string;
+    orderNumbers: string[];
+    payoutReferences?: string[];
+  },
+): T[] {
+  const orderSet = new Set(
+    params.orderNumbers.map((num) => num.trim().toUpperCase()).filter(Boolean),
+  );
+  const payoutSet = new Set(
+    (params.payoutReferences ?? []).map((ref) => ref.trim().toUpperCase()).filter(Boolean),
+  );
+  const vendorIdLower = params.vendorId.trim().toLowerCase();
+  const nameTokens = [params.vendorName, params.ownerName]
+    .map((v) => (v ?? "").trim().toLowerCase())
+    .filter((v) => v.length >= 3);
+
+  return entries.filter((entry) => {
+    const refUpper = entry.orderNumber.trim().toUpperCase();
+    if (refUpper && (orderSet.has(refUpper) || payoutSet.has(refUpper))) {
+      return true;
+    }
+    const haystack =
+      `${entry.actor} ${entry.orderNumber} ${entry.event} ${entry.reason}`.toLowerCase();
+    if (vendorIdLower && haystack.includes(vendorIdLower)) {
+      return true;
+    }
+    for (const orderNum of orderSet) {
+      if (haystack.includes(orderNum.toLowerCase())) {
+        return true;
+      }
+    }
+    for (const token of nameTokens) {
+      if (haystack.includes(token)) {
+        return true;
+      }
+    }
+    return false;
+  });
+}

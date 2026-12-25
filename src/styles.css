@@ -5825,33 +5825,6 @@ a.role-pill:hover {
   }
 }
 
-/* Operational Cockpit High-Contrast / Sun-Readable Mode (Vendor & Courier) */
-.cg-cockpit-dark {
-  background: #0f172a;
-  color: #f8fafc;
-  border-radius: 16px;
-  padding: 18px;
-}
-
-.cg-cockpit-dark .ops-card,
-.cg-cockpit-dark .cg-surface-panel {
-  background: #1e293b;
-  color: #f8fafc;
-  border-color: #334155;
-}
-
-.cg-cockpit-dark .muted {
-  color: #cbd5e1;
-}
-
-.cg-cockpit-dark input,
-.cg-cockpit-dark select,
-.cg-cockpit-dark textarea {
-  background: #0f172a;
-  color: #f8fafc;
-  border-color: #475569;
-}
-
 .cg-surface-panel {
   background: var(--card);
   border: 1px solid var(--border);

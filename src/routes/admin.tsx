@@ -62,6 +62,7 @@ import {
   AdminSlaExceptionsFeed,
   AdminUnitEconomicsCard,
 } from "@/components/chopgate/admin-modern-panels";
+import { paginateItems } from "@/lib/portal-modernization";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -549,6 +550,7 @@ function AdminDashboard() {
   const [statementsGenerated, setStatementsGenerated] = useState(false);
   const [reconciledOk, setReconciledOk] = useState(false);
   const [auditFilter, setAuditFilter] = useState("");
+  const [auditPage, setAuditPage] = useState(1);
   const [cutoffDraft, setCutoffDraft] = useState("");
   const [handoverDraft, setHandoverDraft] = useState("");
   const [deliveryFeeDraft, setDeliveryFeeDraft] = useState("");
@@ -836,6 +838,9 @@ function AdminDashboard() {
         .toLowerCase()
         .includes(auditFilter.toLowerCase()),
   );
+  const paginatedAudit = paginateItems(filteredAudit, auditPage, 8);
+  const showAdminSummaryMetrics =
+    adminTab === "board" || adminTab === "dispatch" || adminTab === "couriers";
 
   const startEditPoint = (hp: HandoverPoint) => {
     setEditingPointId(hp.id);
@@ -1019,32 +1024,34 @@ function AdminDashboard() {
         </div>
       )}
 
-      <div className="metric-grid">
-        <DashboardMetric
-          icon={ReceiptText}
-          label="Orders · total / live / delivered"
-          value={`${finances.totalOrders} · ${finances.ongoingOrders} live · ${finances.deliveredOrders} done`}
-          detail={`Cut-off ${settings.cutoffLabel} · Handover ${settings.handoverLabel} · Cap ${settings.maxOrdersPerSlot}`}
-        />
-        <DashboardMetric
-          icon={Wallet}
-          tone="gold"
-          label="Live GMV & commission"
-          value={money(finances.totalGmvPesewas)}
-          detail={`Commission ${money(finances.totalCommissionPesewas)} · Service fees ${money(finances.serviceChargeRevenuePesewas)} · Ledger ${money(totalCommissionReceivable)}`}
-        />
-        <DashboardMetric
-          icon={Bike}
-          tone="neutral"
-          label="Courier roster & SMS dispatch"
-          value={`${couriers.filter((c) => c.status === "active").length} active · ${smsAlerts.length} SMS`}
-          detail={
-            notifyConfigured
-              ? "mNotify BMS API key connected"
-              : "Add MNOTIFY_BMS_API_KEY in Secrets to push carrier SMS"
-          }
-        />
-      </div>
+      {showAdminSummaryMetrics && (
+        <div className="metric-grid">
+          <DashboardMetric
+            icon={ReceiptText}
+            label="Orders · total / live / delivered"
+            value={`${finances.totalOrders} · ${finances.ongoingOrders} live · ${finances.deliveredOrders} done`}
+            detail={`Cut-off ${settings.cutoffLabel} · Handover ${settings.handoverLabel} · Cap ${settings.maxOrdersPerSlot}`}
+          />
+          <DashboardMetric
+            icon={Wallet}
+            tone="gold"
+            label="Live GMV & commission"
+            value={money(finances.totalGmvPesewas)}
+            detail={`Commission ${money(finances.totalCommissionPesewas)} · Service fees ${money(finances.serviceChargeRevenuePesewas)} · Ledger ${money(totalCommissionReceivable)}`}
+          />
+          <DashboardMetric
+            icon={Bike}
+            tone="neutral"
+            label="Courier roster & SMS dispatch"
+            value={`${couriers.filter((c) => c.status === "active").length} active · ${smsAlerts.length} SMS`}
+            detail={
+              notifyConfigured
+                ? "mNotify BMS API key connected"
+                : "Add MNOTIFY_BMS_API_KEY in Secrets to push carrier SMS"
+            }
+          />
+        </div>
+      )}
 
       {adminTab === "board" && (
         <>
@@ -3751,33 +3758,71 @@ function AdminDashboard() {
               type="text"
               placeholder="Filter audit events by order number, actor, or detail..."
               value={auditFilter}
-              onChange={(e) => setAuditFilter(e.target.value)}
+              onChange={(e) => {
+                setAuditFilter(e.target.value);
+                setAuditPage(1);
+              }}
             />
           </div>
-          <table className="ops-table mt-4">
-            <thead>
-              <tr>
-                <th>Time (Africa/Accra)</th>
-                <th>Actor</th>
-                <th>Order / Ref</th>
-                <th>Event</th>
-                <th>Reason / Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAudit.map((entry) => (
-                <tr key={entry.id}>
-                  <td>{entry.timestamp}</td>
-                  <td>{entry.actor}</td>
-                  <td>
-                    <strong>{entry.orderNumber}</strong>
-                  </td>
-                  <td>{entry.event}</td>
-                  <td>{entry.reason}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {paginatedAudit.totalItems === 0 ? (
+            <p className="small muted mt-4">No audit trail entries match your filter.</p>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="ops-table mt-4">
+                  <thead>
+                    <tr>
+                      <th>Time (Africa/Accra)</th>
+                      <th>Actor</th>
+                      <th>Order / Ref</th>
+                      <th>Event</th>
+                      <th>Reason / Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedAudit.items.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="tabular-nums whitespace-nowrap">{entry.timestamp}</td>
+                        <td>{entry.actor}</td>
+                        <td>
+                          <strong className="cg-mono-num">{entry.orderNumber}</strong>
+                        </td>
+                        <td>{entry.event}</td>
+                        <td>{entry.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs">
+                <span className="text-muted-foreground tabular-nums">
+                  Showing {paginatedAudit.startIndex}–{paginatedAudit.endIndex} of{" "}
+                  {paginatedAudit.totalItems} audit entries (8 per page)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="outline-button min-h-[38px] px-3 text-xs"
+                    disabled={paginatedAudit.page <= 1}
+                    onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </button>
+                  <span className="cg-mono-num font-bold text-foreground">
+                    Page {paginatedAudit.page} / {paginatedAudit.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="outline-button min-h-[38px] px-3 text-xs"
+                    disabled={paginatedAudit.page >= paginatedAudit.totalPages}
+                    onClick={() => setAuditPage((p) => Math.min(paginatedAudit.totalPages, p + 1))}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </section>
       )}
 

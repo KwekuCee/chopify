@@ -13,7 +13,7 @@ import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { RIDER_CASH_CAP_PESEWAS, money } from "@/lib/money";
 import { useChopGate } from "@/components/chopgate/provider";
 import { buildBreadcrumbJsonLd } from "@/lib/seo";
-import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
+import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/privacy")({
   head: () =>
@@ -160,7 +160,7 @@ function PrivacyPolicyPage() {
             className="outline-button"
           >
             <MessageCircle size={16} />
-            WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+            WhatsApp Support
           </a>
           <Link to="/account" className="outline-button">
             My Account &amp; Data Export

@@ -31,6 +31,7 @@ import {
   CreditCard,
   ArrowUpRight,
   Download,
+  FileSpreadsheet,
   Trash2,
   RefreshCw,
 } from "lucide-react";
@@ -117,6 +118,7 @@ import {
   computeVendorSimpleSummary,
   mergeVendorOrdersForSimpleView,
 } from "@/lib/vendor-simple-summary";
+import { paginateItems } from "@/lib/portal-modernization";
 import type {
   ConnectedOrder,
   ConnectedOrderStatus,
@@ -213,6 +215,8 @@ function VendorPortal() {
     signOutSession,
     vendorTab: tab,
     setVendorTab: setTab,
+    vendorStatementsSection,
+    setVendorStatementsSection,
   } = useChopGate();
 
   const isSignedInVendor = account?.role === "vendor";
@@ -402,13 +406,29 @@ function VendorPortal() {
   }, [account?.vendorProfile?.momoNetwork]);
 
   const [kdsMode, setKdsMode] = useState(false);
-  const [highContrastKitchen, setHighContrastKitchen] = useState(false);
   const [togglingKitchenQuick, setTogglingKitchenQuick] = useState(false);
   const [togglingQuickItemId, setTogglingQuickItemId] = useState<string | null>(null);
   const [kdsBusyOrderId, setKdsBusyOrderId] = useState<string | null>(null);
   const [selectedReceiptPayout, setSelectedReceiptPayout] = useState<VendorPayoutRecord | null>(
     null,
   );
+  const [vendorAuditSearch, setVendorAuditSearch] = useState("");
+  const [vendorAuditPage, setVendorAuditPage] = useState(1);
+  const [localSurveyDone, setLocalSurveyDone] = useState(false);
+
+  useEffect(() => {
+    if (!vendorId || typeof window === "undefined") {
+      setLocalSurveyDone(false);
+      return;
+    }
+    try {
+      const done =
+        window.localStorage.getItem(`chopify_vendor_tech_survey_done:${vendorId}`) === "1";
+      setLocalSurveyDone(done);
+    } catch {
+      setLocalSurveyDone(false);
+    }
+  }, [vendorId]);
 
   useEffect(() => {
     if (!showTicket || !pendingPrintRef.current) return;
@@ -1176,10 +1196,18 @@ function VendorPortal() {
     }
   };
 
+  const serverConfirmedSurveyIncomplete =
+    vendorPortalData?.authenticated === true &&
+    vendorPortalData?.viewerRole === "vendor" &&
+    vendorPortalData.techSurveyCompletedAt === null;
   const needsTechSurvey = Boolean(
-    isSignedInVendor && vendorPortalData?.authenticated && !vendorPortalData.techSurveyCompletedAt,
+    isSignedInVendor &&
+    serverConfirmedSurveyIncomplete &&
+    !account.vendorProfile?.techSurveyCompletedAt &&
+    !localSurveyDone,
   );
-  const currentDashboardMode: "simple" | "full" = vendorPortalData?.dashboardMode ?? "full";
+  const currentDashboardMode: "simple" | "full" =
+    vendorPortalData?.dashboardMode ?? account.vendorProfile?.dashboardMode ?? "full";
   const previewOrdersAsConnected: ConnectedOrder[] = liveOrders.map((o) => ({
     id: o.id,
     orderNumber: o.orderNumber,
@@ -1225,8 +1253,39 @@ function VendorPortal() {
 
   const handleSaveTechSurvey = async (score: number) => {
     setSavingSurvey(true);
+    const queryKey = ["vendor-portal-data", vendorId || "guest"] as const;
     try {
-      const res = await saveVendorTechSurveyFn({ data: { score } });
+      const res = await saveVendorTechSurveyFn({ data: { score, vendorId } });
+      setLocalSurveyDone(true);
+      try {
+        if (vendorId && typeof window !== "undefined") {
+          window.localStorage.setItem(`chopify_vendor_tech_survey_done:${vendorId}`, "1");
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      const prev = queryClient.getQueryData<typeof vendorPortalData>(queryKey);
+      if (prev) {
+        queryClient.setQueryData(queryKey, {
+          ...prev,
+          techExperienceScore: res.techExperienceScore,
+          dashboardMode: res.dashboardMode,
+          techSurveyCompletedAt: res.techSurveyCompletedAt,
+        });
+      }
+      if (res.account) {
+        updateAccountProfile(res.account);
+      } else if (account.vendorProfile) {
+        updateAccountProfile({
+          ...account,
+          vendorProfile: {
+            ...account.vendorProfile,
+            techExperienceScore: res.techExperienceScore,
+            dashboardMode: res.dashboardMode,
+            techSurveyCompletedAt: res.techSurveyCompletedAt,
+          },
+        });
+      }
       await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       toast.success(
         res.dashboardMode === "simple"
@@ -1252,7 +1311,18 @@ function VendorPortal() {
       queryClient.setQueryData(queryKey, { ...prev, dashboardMode: mode });
     }
     try {
-      await setVendorDashboardModeFn({ data: { mode } });
+      const res = await setVendorDashboardModeFn({ data: { mode, vendorId } });
+      setLocalSurveyDone(true);
+      try {
+        if (vendorId && typeof window !== "undefined") {
+          window.localStorage.setItem(`chopify_vendor_tech_survey_done:${vendorId}`, "1");
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      if (res.account) {
+        updateAccountProfile(res.account);
+      }
       await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       await refetchVendorPortal();
       toast.success(mode === "simple" ? "Switched to Simple View." : "Switched to Full View.");
@@ -1825,7 +1895,7 @@ function VendorPortal() {
           )}
         </section>
       ) : tab === "orders" ? (
-        <div className={highContrastKitchen ? "cg-cockpit-dark" : ""}>
+        <div>
           <VendorQuickControlBar
             isKitchenOpen={vendorIsActive}
             togglingKitchen={togglingKitchenQuick}
@@ -1857,8 +1927,6 @@ function VendorPortal() {
             }}
             kdsMode={kdsMode}
             onToggleKdsMode={() => setKdsMode((prev) => !prev)}
-            highContrast={highContrastKitchen}
-            onToggleHighContrast={() => setHighContrastKitchen((prev) => !prev)}
             menuItems={vendorItems}
             togglingItemId={togglingQuickItemId}
             onToggleDishAvailability={async (item) => {
@@ -3046,7 +3114,7 @@ function VendorPortal() {
             );
           })}
         </section>
-      ) : (
+      ) : tab === "statements" ? (
         <>
           <section className="checkout-section">
             <div className="section-heading">
@@ -3447,89 +3515,184 @@ function VendorPortal() {
                 );
               })()}
 
-              <div className="mt-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <h3 className="text-sm font-bold">Withdrawal history</h3>
+              <div className="mt-5 rounded-xl border border-border bg-muted/25 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      htmlFor="vendor-payout-ledger-select"
+                      className="text-xs font-bold uppercase tracking-wide text-muted-foreground"
+                    >
+                      Payouts &amp; Billing records
+                    </label>
+                    <select
+                      id="vendor-payout-ledger-select"
+                      aria-label="Choose payout and billing record view"
+                      className="min-h-[40px] rounded-xl border border-border bg-background px-3 py-1.5 text-sm font-semibold text-foreground"
+                      value={vendorStatementsSection}
+                      onChange={(e) =>
+                        setVendorStatementsSection(
+                          e.target.value === "settlements" ? "settlements" : "withdrawals",
+                        )
+                      }
+                    >
+                      <option value="withdrawals">
+                        Withdrawal history ({vendorPayouts.length})
+                      </option>
+                      <option value="settlements">
+                        Recent settlement entries ({walletEntries.length})
+                      </option>
+                    </select>
+                  </div>
                   <button
                     type="button"
-                    className="outline-button !py-1 !px-2.5 !text-xs"
+                    className="outline-button !py-1.5 !px-3 !text-xs"
                     onClick={async () => {
                       await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-                      toast.success("Refreshed withdrawal status.");
+                      toast.success("Refreshed payout and settlement records.");
                     }}
                   >
                     <RefreshCw size={12} /> Refresh status
                   </button>
                 </div>
-                {vendorPayouts.length === 0 ? (
-                  <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                    No withdrawals recorded yet. Once you tap withdraw, every transfer (paid,
-                    processing, queued, or rejected) appears here with its Moolre reference.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>Reference</th>
-                          <th>Destination</th>
-                          <th>Amount (full share)</th>
-                          <th>Status</th>
-                          <th>Requested</th>
-                          <th className="text-right">Receipt</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {vendorPayouts.map((p) => {
-                          const badgeClass =
-                            p.status === "paid"
-                              ? "status-pill !bg-emerald-100 !text-emerald-800 dark:!bg-emerald-950/60 dark:!text-emerald-300"
-                              : p.status === "failed" || p.status === "cancelled"
-                                ? "status-pill !bg-red-100 !text-red-800 dark:!bg-red-950/60 dark:!text-red-300"
-                                : p.status === "processing"
-                                  ? "status-pill !bg-amber-100 !text-amber-800 dark:!bg-amber-950/60 dark:!text-amber-300"
-                                  : "status-pill";
-                          return (
-                            <tr key={p.id}>
-                              <td className="font-mono text-xs">{p.reference}</td>
-                              <td className="text-xs">
-                                {p.destinationMomoNumber}
-                                {p.destinationNetwork
-                                  ? ` · ${p.destinationNetwork.toUpperCase()}`
-                                  : ""}
-                              </td>
-                              <td className="tabular-nums font-semibold">
-                                {money(p.amountPesewas)}
-                              </td>
-                              <td>
-                                <span className={badgeClass}>{p.status.toUpperCase()}</span>
-                                {p.failureReason && (
-                                  <span className="block text-[11px] text-amber-800 dark:text-amber-300 mt-0.5 max-w-xs">
-                                    {p.failureReason}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="text-xs muted">
-                                {new Date(p.requestedAt).toLocaleDateString("en-GB", {
-                                  day: "numeric",
-                                  month: "short",
-                                  timeZone: "UTC",
-                                })}
-                              </td>
-                              <td className="text-right">
-                                <button
-                                  type="button"
-                                  className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
-                                  onClick={() => setSelectedReceiptPayout(p)}
-                                >
-                                  View receipt
-                                </button>
-                              </td>
+
+                {vendorStatementsSection === "withdrawals" ? (
+                  <div className="mt-4">
+                    <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
+                    {vendorPayouts.length === 0 ? (
+                      <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                        No withdrawals recorded yet. Once you tap withdraw, every transfer (paid,
+                        processing, queued, or rejected) appears here with its Moolre reference.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="ops-table">
+                          <thead>
+                            <tr>
+                              <th>Reference</th>
+                              <th>Destination</th>
+                              <th>Amount (full share)</th>
+                              <th>Status</th>
+                              <th>Requested</th>
+                              <th className="text-right">Receipt</th>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                          </thead>
+                          <tbody>
+                            {vendorPayouts.map((p) => {
+                              const badgeClass =
+                                p.status === "paid"
+                                  ? "status-pill !bg-emerald-100 !text-emerald-800"
+                                  : p.status === "failed" || p.status === "cancelled"
+                                    ? "status-pill !bg-red-100 !text-red-800"
+                                    : p.status === "processing"
+                                      ? "status-pill !bg-amber-100 !text-amber-800"
+                                      : "status-pill";
+                              return (
+                                <tr key={p.id}>
+                                  <td className="font-mono text-xs">{p.reference}</td>
+                                  <td className="text-xs">
+                                    {p.destinationMomoNumber}
+                                    {p.destinationNetwork
+                                      ? ` · ${p.destinationNetwork.toUpperCase()}`
+                                      : ""}
+                                  </td>
+                                  <td className="tabular-nums font-semibold">
+                                    {money(p.amountPesewas)}
+                                  </td>
+                                  <td>
+                                    <span className={badgeClass}>{p.status.toUpperCase()}</span>
+                                    {p.failureReason && (
+                                      <span className="block text-[11px] text-amber-800 mt-0.5 max-w-xs">
+                                        {p.failureReason}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="text-xs muted">
+                                    {new Date(p.requestedAt).toLocaleDateString("en-GB", {
+                                      day: "numeric",
+                                      month: "short",
+                                      timeZone: "UTC",
+                                    })}
+                                  </td>
+                                  <td className="text-right">
+                                    <button
+                                      type="button"
+                                      className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
+                                      onClick={() => setSelectedReceiptPayout(p)}
+                                    >
+                                      View receipt
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-4">
+                    <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
+                    {walletEntries.length === 0 ? (
+                      <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                        No settlement entries recorded yet. Every verified Moolre order credit and
+                        payout debit appears here automatically.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="ops-table">
+                          <thead>
+                            <tr>
+                              <th>Entry</th>
+                              <th>Gross food</th>
+                              <th>Commission</th>
+                              <th>Net wallet</th>
+                              <th>Availability</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {walletEntries.slice(0, 20).map((entry) => {
+                              const isSettled = Date.parse(entry.settlesAt) <= Date.now();
+                              return (
+                                <tr key={entry.id}>
+                                  <td className="text-xs">
+                                    <strong>
+                                      {entry.entryType === "order_credit"
+                                        ? `Order ${entry.orderNumber || entry.reference}`
+                                        : entry.entryType === "payout_debit"
+                                          ? `Withdrawal ${entry.reference}`
+                                          : `Refund ${entry.reference}`}
+                                    </strong>
+                                    <span className="block text-[11px] muted">{entry.note}</span>
+                                  </td>
+                                  <td className="tabular-nums text-xs">
+                                    {entry.entryType === "order_credit"
+                                      ? money(entry.grossFoodPesewas)
+                                      : "—"}
+                                  </td>
+                                  <td className="tabular-nums text-xs">
+                                    {entry.entryType === "order_credit"
+                                      ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
+                                      : "—"}
+                                  </td>
+                                  <td className="tabular-nums font-semibold text-xs">
+                                    {entry.netAmountPesewas >= 0 ? "+" : "-"}
+                                    {money(Math.abs(entry.netAmountPesewas))}
+                                  </td>
+                                  <td className="text-xs">
+                                    {entry.entryType !== "order_credit"
+                                      ? "Posted"
+                                      : isSettled
+                                        ? "Available"
+                                        : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -3545,65 +3708,6 @@ function VendorPortal() {
                 vendorName={kitchenTitle}
                 onClose={() => setSelectedReceiptPayout(null)}
               />
-
-              {walletEntries.length > 0 && (
-                <div className="mt-5">
-                  <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
-                  <div className="overflow-x-auto">
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>Entry</th>
-                          <th>Gross food</th>
-                          <th>Commission</th>
-                          <th>Net wallet</th>
-                          <th>Availability</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {walletEntries.slice(0, 12).map((entry) => {
-                          const isSettled = Date.parse(entry.settlesAt) <= Date.now();
-                          return (
-                            <tr key={entry.id}>
-                              <td className="text-xs">
-                                <strong>
-                                  {entry.entryType === "order_credit"
-                                    ? `Order ${entry.orderNumber || entry.reference}`
-                                    : entry.entryType === "payout_debit"
-                                      ? `Withdrawal ${entry.reference}`
-                                      : `Refund ${entry.reference}`}
-                                </strong>
-                                <span className="block text-[11px] muted">{entry.note}</span>
-                              </td>
-                              <td className="tabular-nums text-xs">
-                                {entry.entryType === "order_credit"
-                                  ? money(entry.grossFoodPesewas)
-                                  : "—"}
-                              </td>
-                              <td className="tabular-nums text-xs">
-                                {entry.entryType === "order_credit"
-                                  ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
-                                  : "—"}
-                              </td>
-                              <td className="tabular-nums font-semibold text-xs">
-                                {entry.netAmountPesewas >= 0 ? "+" : "-"}
-                                {money(Math.abs(entry.netAmountPesewas))}
-                              </td>
-                              <td className="text-xs">
-                                {entry.entryType !== "order_credit"
-                                  ? "Posted"
-                                  : isSettled
-                                    ? "Available"
-                                    : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
             </section>
           )}
 
@@ -3747,7 +3851,142 @@ function VendorPortal() {
             </div>
           </section>
         </>
-      )}
+      ) : tab === "audit" ? (
+        (() => {
+          const allVendorAudit = vendorPortalData?.auditTrail ?? [];
+          const q = vendorAuditSearch.trim().toLowerCase();
+          const filteredVendorAudit = q
+            ? allVendorAudit.filter((entry) =>
+                `${entry.orderNumber} ${entry.event} ${entry.actor} ${entry.reason} ${entry.timestamp}`
+                  .toLowerCase()
+                  .includes(q),
+              )
+            : allVendorAudit;
+          const pagedVendorAudit = paginateItems(filteredVendorAudit, vendorAuditPage, 8);
+          return (
+            <section className="checkout-section space-y-4">
+              <div className="section-heading">
+                <div>
+                  <h2>
+                    <FileSpreadsheet size={18} className="inline mr-2 text-primary" />
+                    Kitchen audit trail
+                  </h2>
+                  <p className="small muted mt-1">
+                    Every order placed, confirmed, prepared, ready, picked up, delivered, cancelled,
+                    or payout event recorded for {kitchenTitle}.
+                  </p>
+                </div>
+                <span className="status-pill">{filteredVendorAudit.length} events</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <input
+                    type="search"
+                    value={vendorAuditSearch}
+                    onChange={(e) => {
+                      setVendorAuditSearch(e.target.value);
+                      setVendorAuditPage(1);
+                    }}
+                    placeholder="Filter by order number, status, actor, or note…"
+                    aria-label="Filter kitchen audit trail"
+                    className="w-full pl-9"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="outline-button !py-2 !px-3 !text-xs whitespace-nowrap"
+                  onClick={async () => {
+                    await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                    toast.success("Kitchen audit trail refreshed.");
+                  }}
+                >
+                  <RefreshCw size={13} /> Refresh
+                </button>
+              </div>
+
+              {pagedVendorAudit.items.length === 0 ? (
+                <div className="rounded-xl border border-border bg-muted/30 p-6 text-center">
+                  <p className="text-sm font-semibold text-foreground">
+                    {q ? "No matching audit events" : "No kitchen audit events recorded yet"}
+                  </p>
+                  <p className="small muted mt-1">
+                    Order placements, confirmations, cancellations, and payout actions for your
+                    kitchen will appear here automatically.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="ops-table">
+                      <thead>
+                        <tr>
+                          <th>Time</th>
+                          <th>Actor</th>
+                          <th>Order / Ref</th>
+                          <th>Event</th>
+                          <th>Details</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pagedVendorAudit.items.map((entry) => (
+                          <tr key={entry.id}>
+                            <td className="whitespace-nowrap tabular-nums text-xs">
+                              {entry.timestamp}
+                            </td>
+                            <td className="text-xs font-medium">{entry.actor}</td>
+                            <td className="font-mono text-xs font-semibold">{entry.orderNumber}</td>
+                            <td className="text-xs font-semibold">{entry.event}</td>
+                            <td className="text-xs muted">{entry.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {pagedVendorAudit.totalPages > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
+                      <span className="small muted tabular-nums">
+                        Showing {pagedVendorAudit.startIndex}–{pagedVendorAudit.endIndex} of{" "}
+                        {pagedVendorAudit.totalItems} events (8 per page)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="outline-button !py-1.5 !px-3 !text-xs"
+                          disabled={pagedVendorAudit.page <= 1}
+                          onClick={() => setVendorAuditPage(Math.max(1, pagedVendorAudit.page - 1))}
+                        >
+                          Previous
+                        </button>
+                        <span className="text-xs font-semibold tabular-nums">
+                          Page {pagedVendorAudit.page} of {pagedVendorAudit.totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          className="outline-button !py-1.5 !px-3 !text-xs"
+                          disabled={pagedVendorAudit.page >= pagedVendorAudit.totalPages}
+                          onClick={() =>
+                            setVendorAuditPage(
+                              Math.min(pagedVendorAudit.totalPages, pagedVendorAudit.page + 1),
+                            )
+                          }
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          );
+        })()
+      ) : null}
       {receiptPreviewUrl && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"

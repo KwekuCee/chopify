@@ -6,7 +6,7 @@ import { useChopGate } from "@/components/chopgate/provider";
 import { BRAND_NAME, foodImages, pageHead } from "@/lib/catalog";
 import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, CHOPIFY_FAQ_ITEMS } from "@/lib/seo";
 import { submitSupportTicketFn } from "@/lib/ops.functions";
-import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
+import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 
 export const Route = createFileRoute("/help")({
   head: () =>
@@ -62,7 +62,7 @@ function Help() {
           ],
           [
             "How can I contact support?",
-            `Message Chopify WhatsApp Support directly on ${SUPPORT_WHATSAPP_DISPLAY}, submit a support ticket below, or click Contact Support from any portal — tickets route to support@chopify.shop, vendor@chopify.shop, or courier@chopify.shop.`,
+            "Tap WhatsApp Support below to start a direct chat, submit a support ticket, or click Contact Support from any portal — tickets route to support@chopify.shop, vendor@chopify.shop, or courier@chopify.shop.",
           ],
         ].map(([q, a]) => (
           <details key={q}>
@@ -82,7 +82,7 @@ function Help() {
               className="outline-button"
             >
               <MessageCircle size={15} />
-              WhatsApp {SUPPORT_WHATSAPP_DISPLAY}
+              WhatsApp Support
             </a>
             <button
               type="button"

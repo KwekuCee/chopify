@@ -214,6 +214,13 @@ export const beginCourierBondPaymentFn = createServerFn({ method: "POST" })
     return beginCourierBondPayment(extractBearerToken(), data);
   });
 
+export const verifyCourierBondPaymentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { reference: string }) => data)
+  .handler(async ({ data }) => {
+    const { verifyCourierBondPayment } = await import("./ops.server");
+    return verifyCourierBondPayment(extractBearerToken(), data);
+  });
+
 export const beginCourierCreditTopupFn = createServerFn({ method: "POST" })
   .inputValidator((data: { amountPesewas: number }) => data)
   .handler(async ({ data }) => {
@@ -693,14 +700,14 @@ export const cancelBlueGatePickupFn = createServerFn({ method: "POST" })
   });
 
 export const saveVendorTechSurveyFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { score: number }) => data)
+  .inputValidator((data: { score: number; vendorId?: string }) => data)
   .handler(async ({ data }) => {
     const { saveVendorTechSurvey } = await import("./ops.server");
     return saveVendorTechSurvey(extractBearerToken(), data);
   });
 
 export const setVendorDashboardModeFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { mode: "simple" | "full" }) => data)
+  .inputValidator((data: { mode: "simple" | "full"; vendorId?: string }) => data)
   .handler(async ({ data }) => {
     const { setVendorDashboardMode } = await import("./ops.server");
     return setVendorDashboardMode(extractBearerToken(), data);

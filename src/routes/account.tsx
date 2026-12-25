@@ -18,9 +18,12 @@ import {
   MessageCircle,
   Trash2,
   AlertTriangle,
+  Heart,
+  Gift,
+  Package,
 } from "lucide-react";
 import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
-import { buildSupportWhatsappUrl, SUPPORT_WHATSAPP_DISPLAY } from "@/lib/whatsapp";
+import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
@@ -30,10 +33,7 @@ import {
   ReferralsSection,
   SavedOfficesSection,
 } from "@/components/chopgate/saved-offices-and-referrals";
-import {
-  CustomerFavouritesPanel,
-  LunchCutoffStrip,
-} from "@/components/chopgate/customer-modern-widgets";
+import { CustomerFavouritesPanel } from "@/components/chopgate/customer-modern-widgets";
 import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
 import type { WelcomeEmailResult } from "@/lib/auth-types";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
@@ -61,6 +61,9 @@ export const Route = createFileRoute("/account")({
 });
 
 function Account() {
+  const [accountSection, setAccountSection] = useState<
+    "setup" | "reorder" | "checkout" | "pickup" | "referrals"
+  >("setup");
   const {
     user,
     account,
@@ -362,7 +365,43 @@ function Account() {
         )}
       </div>
 
-      {account && account.role === "customer" && (
+      {isSignedIn && account && (
+        <nav
+          aria-label="Account sections"
+          className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center rounded-2xl border border-border bg-card p-2"
+        >
+          {(
+            [
+              { key: "setup", label: "Account & Delivery", icon: UserRound },
+              { key: "reorder", label: "1-Tap Reorder", icon: Heart },
+              { key: "checkout", label: "Faster Checkout", icon: Building2 },
+              { key: "pickup", label: "Outside Pickup", icon: Package },
+              { key: "referrals", label: "Referrals", icon: Gift },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = accountSection === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => setAccountSection(item.key)}
+                className={`inline-flex min-h-[42px] items-center justify-center sm:justify-start gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                  active
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                }`}
+              >
+                <Icon size={15} className="shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {account && account.role === "customer" && accountSection === "setup" && (
         <section className="checkout-section">
           <div className="section-heading">
             <h2>Account setup, password &amp; delivery preferences</h2>
@@ -519,245 +558,240 @@ function Account() {
         </section>
       )}
 
-      {isSignedIn && account && (
+      {isSignedIn && account && accountSection === "reorder" && (
+        <CustomerFavouritesPanel accountId={account.id} />
+      )}
+
+      {isSignedIn && account && accountSection === "checkout" && (
+        <SavedOfficesSection accountId={account.id} />
+      )}
+
+      {isSignedIn && account && accountSection === "pickup" && (
+        <BlueGateBookingSection
+          accountId={account.id}
+          defaultPhone={account.phone}
+          defaultDestination={account.customerPreferences?.savedOfficeAddress ?? ""}
+        />
+      )}
+
+      {isSignedIn && account && accountSection === "referrals" && (
+        <ReferralsSection accountId={account.id} />
+      )}
+
+      {(!isSignedIn || accountSection === "setup") && (
         <>
-          <LunchCutoffStrip />
-          <CustomerFavouritesPanel accountId={account.id} />
-          <SavedOfficesSection accountId={account.id} />
-          <BlueGateBookingSection
-            accountId={account.id}
-            defaultPhone={account.phone}
-            defaultDestination={account.customerPreferences?.savedOfficeAddress ?? ""}
-          />
-        </>
-      )}
-
-      <section className="checkout-section account-partner-panel">
-        <div className="section-heading">
-          <h2>Partner workspaces</h2>
-          <span className="subtle-tag">VENDOR · COURIER</span>
-        </div>
-        <p className="small muted">
-          Are you a kitchen partner or dispatch courier? Vendor and courier sign-in each happen on
-          their dedicated portal below.
-        </p>
-        <div className="ops-actions flex-wrap">
-          <Link to="/vendor" className="outline-button">
-            <Store size={16} />
-            Open Vendor portal
-          </Link>
-          <Link to="/courier" className="outline-button">
-            <Bike size={16} />
-            Open Courier portal
-          </Link>
-        </div>
-      </section>
-
-      {isSignedIn && account && <ReferralsSection accountId={account.id} />}
-
-      <div className="account-quick-grid">
-        <Link
-          to="/orders"
-          className="account-row hover:bg-muted/40 transition-colors px-2 rounded-xl"
-        >
-          <Navigation />
-          <div>
-            <strong>Orders &amp; live delivery tracking</strong>
-            <p>Follow active routes, courier portraits, and 4-digit handover codes.</p>
-          </div>
-          <ArrowRight size={17} />
-        </Link>
-        <div className="account-row">
-          {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
-          <div>
-            <strong>Your default delivery destination</strong>
-            <p>
-              {defaultDeliveryType === "office" && savedOfficeAddress
-                ? `Office · ${savedOfficeAddress}`
-                : selectedHandoverName}
-            </p>
-          </div>
-          <span className="subtle-tag">
-            {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
-          </span>
-        </div>
-        <div className="account-row">
-          <ShieldCheck />
-          <div>
-            <strong>Your privacy</strong>
-            <p>Your basket and orders are private to your signed-in account.</p>
-          </div>
-        </div>
-      </div>
-
-      {isSignedIn && (
-        <section className="checkout-section">
-          <h2>Privacy &amp; data export</h2>
-          <label className="consent-line">
-            <input
-              type="checkbox"
-              checked={consent}
-              onChange={(event) => setConsent(event.target.checked)}
-            />
-            <span>
-              I consent to the{" "}
-              <Link
-                to="/privacy"
-                className="underline underline-offset-2 text-foreground font-medium"
-              >
-                Privacy Policy
-              </Link>
-              , order processing, and the{" "}
-              <Link
-                to="/terms"
-                className="underline underline-offset-2 text-foreground font-medium"
-              >
-                Terms of Service
-              </Link>
-              .
-            </span>
-          </label>
-          <div className="ops-actions flex-wrap">
-            <button
-              type="button"
-              className="outline-button"
-              onClick={async () => {
-                const connected = await getMyConnectedOrdersFn().catch(() => []);
-                const supaRes = user
-                  ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
-                  : { data: [] };
-                const blob = new Blob(
-                  [
-                    JSON.stringify(
-                      { account, connectedOrders: connected, previewOrders: supaRes.data ?? [] },
-                      null,
-                      2,
-                    ),
-                  ],
-                  { type: "application/json" },
-                );
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "chopify-my-data.json";
-                link.click();
-                URL.revokeObjectURL(url);
-                toast.success("Account and order history exported.");
-              }}
+          <div className="account-quick-grid">
+            <Link
+              to="/orders"
+              className="account-row hover:bg-muted/40 transition-colors px-2 rounded-xl"
             >
-              Export my data
-            </button>
-            <button
-              type="button"
-              className="outline-button"
-              onClick={async () => {
-                await signOutSession();
-                toast.success("Signed out and session cleared.");
-              }}
-            >
-              Sign out &amp; revoke session
-            </button>
-          </div>
-        </section>
-      )}
-
-      {account && (
-        <section className="checkout-section">
-          <WebPushCard isAuthenticated roleLabel="order status alerts" compact />
-        </section>
-      )}
-
-      {canRequestDeletion && (
-        <section className="checkout-section border-destructive/25">
-          <div className="section-heading">
-            <h2>
-              <AlertTriangle size={18} className="inline mr-2 text-destructive" />
-              Account deletion request
-            </h2>
-            <span className="subtle-tag">
-              {deletionRequest ? deletionRequest.status.toUpperCase() : "PERMANENT REMOVAL"}
-            </span>
-          </div>
-          {deletionRequest && deletionRequest.status === "pending" ? (
-            <div className="preview-alert my-2">
-              <strong>Deletion request pending Coordinator review</strong>
-              <p>
-                Submitted on {new Date(deletionRequest.createdAt).toLocaleString()} — Reason:{" "}
-                <em>{deletionRequest.reason}</em>. Our operations team has been alerted and will
-                complete your review shortly.
-              </p>
+              <Navigation />
+              <div>
+                <strong>Orders &amp; live delivery tracking</strong>
+                <p>Follow active checkpoints, courier contact, and 4-digit handover codes.</p>
+              </div>
+              <ArrowRight size={17} />
+            </Link>
+            <div className="account-row">
+              {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
+              <div>
+                <strong>Your default delivery destination</strong>
+                <p>
+                  {defaultDeliveryType === "office" && savedOfficeAddress
+                    ? `Office · ${savedOfficeAddress}`
+                    : selectedHandoverName}
+                </p>
+              </div>
+              <span className="subtle-tag">
+                {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
+              </span>
             </div>
-          ) : (
-            <>
-              {deletionRequest && deletionRequest.status === "rejected" && (
-                <div className="checkout-info my-2">
-                  <span>
-                    Previous request was rejected
-                    {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : "."} You may
-                    submit a new request below or contact support.
-                  </span>
-                </div>
-              )}
-              <p className="small muted mb-3">
-                Submit a formal request to permanently de-identify and delete your Chopify account.
-                Coordinator Operations receives an immediate alert and clears your personal
-                credentials upon approval.
-              </p>
-              <textarea
-                rows={3}
-                maxLength={1000}
-                className="w-full rounded-xl border border-border bg-background p-3 text-sm"
-                placeholder="Tell us why you would like your account deleted..."
-                value={deletionReason}
-                onChange={(e) => setDeletionReason(e.target.value)}
-              />
-              <label className="consent-line mt-3">
+            <div className="account-row">
+              <ShieldCheck />
+              <div>
+                <strong>Your privacy</strong>
+                <p>Your basket and orders are private to your signed-in account.</p>
+              </div>
+            </div>
+          </div>
+
+          {account && (
+            <section className="checkout-section">
+              <WebPushCard isAuthenticated roleLabel="order status alerts" compact />
+            </section>
+          )}
+
+          {isSignedIn && (
+            <section className="checkout-section">
+              <h2>Privacy &amp; data export</h2>
+              <label className="consent-line">
                 <input
                   type="checkbox"
-                  checked={deletionConfirmChecked}
-                  onChange={(e) => setDeletionConfirmChecked(e.target.checked)}
+                  checked={consent}
+                  onChange={(event) => setConsent(event.target.checked)}
                 />
                 <span>
-                  I understand this permanently removes my sign-in access once approved by Admin.
+                  I consent to the{" "}
+                  <Link
+                    to="/privacy"
+                    className="underline underline-offset-2 text-foreground font-medium"
+                  >
+                    Privacy Policy
+                  </Link>
+                  , order processing, and the{" "}
+                  <Link
+                    to="/terms"
+                    className="underline underline-offset-2 text-foreground font-medium"
+                  >
+                    Terms of Service
+                  </Link>
+                  .
                 </span>
               </label>
-              <div className="ops-actions mt-3 flex-wrap">
+              <div className="ops-actions flex-wrap">
                 <button
                   type="button"
-                  className="danger-button"
-                  disabled={
-                    submittingDeletion ||
-                    !deletionConfirmChecked ||
-                    deletionReason.trim().length < 5
-                  }
+                  className="outline-button"
                   onClick={async () => {
-                    setSubmittingDeletion(true);
-                    try {
-                      await requestAccountDeletionFn({
-                        data: { reason: deletionReason.trim() },
-                      });
-                      setDeletionReason("");
-                      setDeletionConfirmChecked(false);
-                      await refetchDeletion();
-                      toast.success(
-                        "Account deletion request submitted. Operations has been notified.",
-                      );
-                    } catch (err) {
-                      toast.error(
-                        err instanceof Error ? err.message : "Could not submit deletion request.",
-                      );
-                    } finally {
-                      setSubmittingDeletion(false);
-                    }
+                    const connected = await getMyConnectedOrdersFn().catch(() => []);
+                    const supaRes = user
+                      ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
+                      : { data: [] };
+                    const blob = new Blob(
+                      [
+                        JSON.stringify(
+                          {
+                            account,
+                            connectedOrders: connected,
+                            previewOrders: supaRes.data ?? [],
+                          },
+                          null,
+                          2,
+                        ),
+                      ],
+                      { type: "application/json" },
+                    );
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = "chopify-my-data.json";
+                    link.click();
+                    URL.revokeObjectURL(url);
+                    toast.success("Account and order history exported.");
                   }}
                 >
-                  <Trash2 size={15} />
-                  {submittingDeletion ? "Submitting request..." : "Request Account Deletion"}
+                  Export my data
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={async () => {
+                    await signOutSession();
+                    toast.success("Signed out and session cleared.");
+                  }}
+                >
+                  Sign out &amp; revoke session
                 </button>
               </div>
-            </>
+            </section>
           )}
-        </section>
+
+          {canRequestDeletion && (
+            <section className="checkout-section border-destructive/25">
+              <div className="section-heading">
+                <h2>
+                  <AlertTriangle size={18} className="inline mr-2 text-destructive" />
+                  Account deletion request
+                </h2>
+                <span className="subtle-tag">
+                  {deletionRequest ? deletionRequest.status.toUpperCase() : "PERMANENT REMOVAL"}
+                </span>
+              </div>
+              {deletionRequest && deletionRequest.status === "pending" ? (
+                <div className="preview-alert my-2">
+                  <strong>Deletion request pending Coordinator review</strong>
+                  <p>
+                    Submitted on {new Date(deletionRequest.createdAt).toLocaleString()} — Reason:{" "}
+                    <em>{deletionRequest.reason}</em>. Our operations team has been alerted and will
+                    complete your review shortly.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {deletionRequest && deletionRequest.status === "rejected" && (
+                    <div className="checkout-info my-2">
+                      <span>
+                        Previous request was rejected
+                        {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : "."} You
+                        may submit a new request below or contact support.
+                      </span>
+                    </div>
+                  )}
+                  <p className="small muted mb-3">
+                    Submit a formal request to permanently de-identify and delete your Chopify
+                    account. Coordinator Operations receives an immediate alert and clears your
+                    personal credentials upon approval.
+                  </p>
+                  <textarea
+                    rows={3}
+                    maxLength={1000}
+                    className="w-full rounded-xl border border-border bg-background p-3 text-sm"
+                    placeholder="Tell us why you would like your account deleted..."
+                    value={deletionReason}
+                    onChange={(e) => setDeletionReason(e.target.value)}
+                  />
+                  <label className="consent-line mt-3">
+                    <input
+                      type="checkbox"
+                      checked={deletionConfirmChecked}
+                      onChange={(e) => setDeletionConfirmChecked(e.target.checked)}
+                    />
+                    <span>
+                      I understand this permanently removes my sign-in access once approved by
+                      Admin.
+                    </span>
+                  </label>
+                  <div className="ops-actions mt-3 flex-wrap">
+                    <button
+                      type="button"
+                      className="danger-button"
+                      disabled={
+                        submittingDeletion ||
+                        !deletionConfirmChecked ||
+                        deletionReason.trim().length < 5
+                      }
+                      onClick={async () => {
+                        setSubmittingDeletion(true);
+                        try {
+                          await requestAccountDeletionFn({
+                            data: { reason: deletionReason.trim() },
+                          });
+                          setDeletionReason("");
+                          setDeletionConfirmChecked(false);
+                          await refetchDeletion();
+                          toast.success(
+                            "Account deletion request submitted. Operations has been notified.",
+                          );
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error
+                              ? err.message
+                              : "Could not submit deletion request.",
+                          );
+                        } finally {
+                          setSubmittingDeletion(false);
+                        }
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      {submittingDeletion ? "Submitting request..." : "Request Account Deletion"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </>
       )}
 
       <div className="ops-actions flex-wrap">
@@ -776,7 +810,7 @@ function Account() {
           className="outline-button"
         >
           <MessageCircle size={16} />
-          WhatsApp Support ({SUPPORT_WHATSAPP_DISPLAY})
+          WhatsApp Support
         </a>
         <Link to="/help" className="back-link">
           Have a question? Get help
