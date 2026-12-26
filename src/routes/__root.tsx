@@ -10,6 +10,7 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
+import { SpeedInsights } from "@vercel/speed-insights/react";
 
 import appCss from "../styles.css?url";
 import { ChopGateProvider } from "@/components/chopgate/provider";
@@ -219,6 +220,7 @@ function RootComponent() {
               <Toaster />
               <MobileSplashScreen />
               <AppUpdateModal />
+              <SpeedInsights />
             </CourierLiveAlertProvider>
           </VendorLiveAlertProvider>
         </ChopGateProvider>
