@@ -50,7 +50,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { BRAND_NAME, PILOT_SITE } from "@/lib/catalog";
+import { BRAND_NAME } from "@/lib/catalog";
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import {
   getAdminDashboardDataFn,
@@ -256,7 +256,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   };
 
   const activeHandoverPoints = publicOps?.handoverPoints ?? [];
-  const primaryHandoverLabel = activeHandoverPoints[0]?.name ?? PILOT_SITE;
   const allowOfficeDelivery = publicOps?.settings.allowOfficeDelivery ?? true;
   const slotOpen = publicOps?.settings.slotOpen ?? true;
 
@@ -418,8 +417,25 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <span aria-hidden="true">·</span>
                 <Link to="/terms">Terms of Service</Link>
                 <span aria-hidden="true">·</span>
-                <span>Google / Microsoft Authenticator required</span>
+                <a
+                  href="https://primehaven.tech"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="footer-credit-link"
+                >
+                  Developed by Prime Haven
+                </a>
               </nav>
+            </footer>
+            <footer className="page-footer-mobile page-footer-mobile-plain">
+              <a
+                href="https://primehaven.tech"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="footer-credit-link"
+              >
+                Developed by Prime Haven
+              </a>
             </footer>
           </div>
         </div>
@@ -1111,10 +1127,25 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <span aria-hidden="true">·</span>
               <Link to="/terms">Terms of Service</Link>
               <span aria-hidden="true">·</span>
-              <span>
-                {BRAND_NAME} · {primaryHandoverLabel}
-              </span>
+              <a
+                href="https://primehaven.tech"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="footer-credit-link"
+              >
+                Developed by Prime Haven
+              </a>
             </nav>
+          </footer>
+          <footer className="page-footer-mobile">
+            <a
+              href="https://primehaven.tech"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="footer-credit-link"
+            >
+              Developed by Prime Haven
+            </a>
           </footer>
         </div>
 
