@@ -181,10 +181,7 @@ export function CourierBondReceiptModal({
           )}
 
           <p className="rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-            <strong className="text-foreground">Refundable bond terms:</strong>{" "}
-            {money(receipt.serviceChargePerDropPesewas)} is deducted automatically per completed
-            delivery. Remaining balance is refundable to your registered Mobile Money wallet upon
-            account exit · Official electronic receipt by <strong>chopify.shop</strong>.
+            Official electronic receipt · <strong>chopify.shop</strong>
           </p>
 
           <div className="no-print flex flex-wrap items-center justify-end gap-2 pt-1">

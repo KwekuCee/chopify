@@ -1085,11 +1085,6 @@ export function CourierPortal() {
           <strong>
             Temporary courier access — finish registration &amp; request identity review
           </strong>
-          <p>
-            Set your password, email, Ghana Card ID, and guarantor details in Courier profile. Admin
-            will verify your physical card during an in-person or live-video check; do not upload
-            identity photos.
-          </p>
         </div>
       )}
 
@@ -1099,10 +1094,6 @@ export function CourierPortal() {
             <ShieldAlert size={15} className="inline mr-1 text-amber-700" />
             Account pending Admin verification (Approval required)
           </strong>
-          <p>
-            Your registration is with the Admin team. Request an identity review and present your
-            physical Ghana Card during an in-person or live-video check; do not upload ID photos.
-          </p>
         </div>
       )}
 
@@ -1112,14 +1103,9 @@ export function CourierPortal() {
             <strong>
               <Lock size={15} className="inline mr-1.5 text-amber-700" />
               {bondStatus === "pending_review"
-                ? "Security Bond deposit awaiting Admin confirmation"
-                : `Post your refundable ${money(requiredBondPesewas)} Security Bond to unlock runs`}
+                ? `Security Bond pending review${sec?.securityBondReference ? ` · Ref ${sec.securityBondReference}` : ""}`
+                : `Post refundable ${money(requiredBondPesewas)} Security Bond to unlock runs`}
             </strong>
-            <p>
-              {bondStatus === "pending_review"
-                ? `MoMo Ref ${sec?.securityBondReference || "—"} is under Admin review. Ready-for-delivery SMS alerts unlock as soon as confirmed.`
-                : `For food & cash safety, approved couriers must hold a refundable ${money(requiredBondPesewas)} Security Bond before receiving SMS job alerts or claiming orders.`}
-            </p>
           </div>
           <button
             type="button"
@@ -1134,17 +1120,10 @@ export function CourierPortal() {
       {isCourierAccount && courierStatus === "active" && bondSatisfied && !probationGraduated && (
         <div className="checkout-info my-3" role="status">
           <Award size={18} className="text-primary shrink-0" />
-          <div className="flex-1">
-            <strong>
-              Probation Cap Active ({probationCompletedDrops}/{probationLimitDrops} verified drops)
-            </strong>
-            <p className="small muted">
-              Gate handovers only (no office drops); limited to{" "}
-              <strong>{effectiveMaxActiveRuns} active run(s)</strong> per batch and{" "}
-              <strong>{money(effectiveCodCapPesewas)}</strong> COD food cash until you complete{" "}
-              {probationLimitDrops} verified 4-digit handover deliveries.
-            </p>
-          </div>
+          <strong>
+            Probation Cap Active ({probationCompletedDrops}/{probationLimitDrops} drops) ·{" "}
+            {effectiveMaxActiveRuns} run(s) · {money(effectiveCodCapPesewas)} COD cap
+          </strong>
         </div>
       )}
 
@@ -1154,10 +1133,6 @@ export function CourierPortal() {
             <ShieldAlert size={15} className="inline mr-1 text-destructive" />
             Courier account suspended
           </strong>
-          <p>
-            Your courier access is currently paused. Contact the coordinator to reactivate your
-            account.
-          </p>
         </div>
       )}
 
@@ -1422,10 +1397,6 @@ export function CourierPortal() {
                         : "Persistent standby & loud courier alarm"}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-emerald-800/80 dark:text-emerald-300/80">
-                    Keeps Chopify Courier active on your phone and rings loudly until you claim or
-                    mute ready runs.
-                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1473,12 +1444,7 @@ export function CourierPortal() {
               className="preview-alert mb-4 flex flex-wrap items-center justify-between gap-3"
               role="status"
             >
-              <div>
-                <strong>You are currently Offline</strong>
-                <p>
-                  Your phone will not receive SMS delivery alerts until you mark yourself Online.
-                </p>
-              </div>
+              <strong>You are currently Offline</strong>
               <button
                 type="button"
                 className="primary-button shrink-0"
@@ -1491,13 +1457,7 @@ export function CourierPortal() {
             </div>
           )}
           {smsAlerts.length === 0 ? (
-            <p className="small muted">
-              {isPendingApproval
-                ? "Your courier account is pending in-person Admin approval. Dispatch SMS alerts unlock once approved."
-                : isCourierAccount
-                  ? "No ready-for-delivery SMS alerts yet. When a kitchen finishes an order and marks it Ready for delivery, it pushes to your phone and appears here."
-                  : "Sign in as an approved Courier to inspect live SMS order alerts."}
-            </p>
+            <p className="small muted">No alerts yet.</p>
           ) : (
             <div className="space-y-3">
               {smsAlerts.map((alert) => (
@@ -1552,20 +1512,11 @@ export function CourierPortal() {
               <div className="metric-card">
                 <span>Required Security Bond</span>
                 <b className="tabular-nums">{money(requiredBondPesewas)}</b>
-                <p>
-                  {money(serviceChargePerDrop)} per completed delivery is deducted from your
-                  Security Bond; remaining balance is refundable on exit.
-                </p>
               </div>
               <div className="metric-card">
                 <span>Your Bond Held</span>
                 <b className="tabular-nums">{money(bondPostedPesewas)}</b>
-                <p>
-                  {sec?.securityBondReference
-                    ? `Ref: ${sec.securityBondReference}`
-                    : "Pay or top up via Moolre below"}
-                  {` · ${money(serviceChargePerDrop)}/drop deducted automatically`}
-                </p>
+                {sec?.securityBondReference && <p>Ref: {sec.securityBondReference}</p>}
                 {(() => {
                   const latestDeposit = (sec?.bondLedger ?? []).find(
                     isDownloadableBondDepositEntry,
@@ -1793,35 +1744,24 @@ export function CourierPortal() {
 
           {lowBond && (
             <div className="preview-alert">
-              <strong>Low Security Bond balance.</strong>
-              <p>
-                You have {money(bondPostedPesewas)} left in your Security Bond (
-                {money(serviceChargePerDrop)} is deducted per delivered order). Top up above to stay
-                eligible for runs.
-              </p>
+              <strong>Low Security Bond balance ({money(bondPostedPesewas)})</strong>
             </div>
           )}
 
           {!bondSatisfied && isCourierAccount && (
             <div className="preview-alert">
-              <strong>Go Online disabled.</strong>
-              <p>
-                Your Security Bond must be active with at least {money(serviceChargePerDrop)} to go
-                online and receive SMS alerts.
+              <strong>
+                Go Online disabled
                 {!canGoOnline && shortfallPesewas > 0
-                  ? ` Add ${money(bondOutstandingPesewas || requiredBondPesewas)} to restore it.`
+                  ? ` · Due ${money(bondOutstandingPesewas || requiredBondPesewas)}`
                   : ""}
-              </p>
+              </strong>
             </div>
           )}
 
           {canGoOnline && lowBalance && (
             <div className="preview-alert">
-              <strong>Low Courier Credit warning.</strong>
-              <p>
-                Available credit ({money(availablePesewas)}) is below{" "}
-                {money(RIDER_MIN_ONLINE_PESEWAS * 2)}. Top up before the next slot.
-              </p>
+              <strong>Low Courier Credit ({money(availablePesewas)})</strong>
             </div>
           )}
 
@@ -1829,12 +1769,8 @@ export function CourierPortal() {
             <div className="preview-alert">
               <strong>
                 <AlertTriangle size={15} className="inline mr-1" />
-                Cash carrying cap exceeded!
+                Cash cap exceeded ({money(RIDER_CASH_CAP_PESEWAS)})
               </strong>
-              <p>
-                No courier may hold more than {money(RIDER_CASH_CAP_PESEWAS)} of vendor cash. Settle
-                with vendors immediately before accepting more COD orders.
-              </p>
             </div>
           )}
 
@@ -1997,11 +1933,6 @@ export function CourierPortal() {
                 <Lock size={15} className="inline mr-1.5 text-amber-700" />
                 Delivery runs &amp; Blue Gate pickups are locked
               </strong>
-              <p>
-                {!isCourierVerifiedBadge
-                  ? "Admin must confirm your Ghana Card / live identity verification AND approve your courier account before delivery runs unlock."
-                  : `Post your refundable ${money(requiredBondPesewas)} Security Bond in Courier Credit & Bond before claiming orders.`}
-              </p>
             </div>
           )}
 
@@ -2011,10 +1942,7 @@ export function CourierPortal() {
               aria-label="Blue Gate outside pickups"
             >
               <div className="section-heading mb-0">
-                <div>
-                  <h2>Blue Gate outside pickups</h2>
-                  <p>Flat GH¢7.00 fee per pickup from Parliament&apos;s Blue Gate.</p>
-                </div>
+                <h2>Blue Gate outside pickups</h2>
                 <span className="status-pill tabular-nums">
                   {courierData?.blueGatePickups?.filter(
                     (p) => p.status !== "delivered" && p.status !== "cancelled",
@@ -2064,7 +1992,7 @@ export function CourierPortal() {
                               alt={`Pickup proof for ${pickup.bookingNumber}`}
                               className="h-10 w-10 rounded object-cover"
                             />
-                            <span>Pickup proof photo saved.</span>
+                            <span>Pickup proof</span>
                           </div>
                         )}
                         {pickup.status === "open" && !pickup.assignedCourierId && (
@@ -2208,10 +2136,7 @@ export function CourierPortal() {
               className="preview-alert mb-4 flex flex-wrap items-center justify-between gap-3"
               role="status"
             >
-              <div>
-                <strong>You are Offline — SMS delivery alerts are paused.</strong>
-                <p>Tap Go Online to receive instant SMS alerts when kitchens mark orders ready.</p>
-              </div>
+              <strong>You are Offline</strong>
               <button
                 type="button"
                 className="primary-button shrink-0"
@@ -2232,7 +2157,6 @@ export function CourierPortal() {
                   {String(offerSeconds % 60).padStart(2, "0")}
                 </span>
                 <h2>Parliament House &amp; Office Drop Batch · 12:30 PM</h2>
-                <p>20 orders maximum · 3-minute acceptance window</p>
               </div>
               <div className="ops-actions">
                 <button
@@ -2285,13 +2209,7 @@ export function CourierPortal() {
 
           {!profilePhotoUrl && (
             <div className="portal-auth-banner mb-4">
-              <div>
-                <strong>Upload your courier profile photo</strong>
-                <p>
-                  Add a clear portrait photo of your face so customers can recognize you before
-                  handover.
-                </p>
-              </div>
+              <strong>Upload your courier profile photo</strong>
               <button
                 type="button"
                 className="outline-button shrink-0"
@@ -2671,10 +2589,6 @@ export function CourierPortal() {
                           <ShieldAlert size={15} className="inline mr-1" />
                           Handover locked after 3 wrong code attempts.
                         </strong>
-                        <p>
-                          The coordinator has been notified. Do not release the meal until the
-                          coordinator verifies the customer.
-                        </p>
                       </div>
                     )}
                   </article>

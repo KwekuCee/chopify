@@ -1120,17 +1120,15 @@ function Orders() {
                                   : ""}
                               </strong>
                               <p className="small m-0">
-                                Your food payment of{" "}
                                 <strong className="tabular-nums">
                                   {money(customerFoodPayablePesewas(focusedConnected))}
-                                </strong>{" "}
-                                is verified — no further payment is needed for this order.
+                                </strong>
                                 {focusedConnected.vendorPayoutStatus === "paid" ||
                                 focusedConnected.vendorPayoutStatus === "processing"
-                                  ? ` Sent straight to ${focusedConnected.vendorName}'s MoMo${focusedConnected.vendorPayoutDestination ? ` (${focusedConnected.vendorPayoutDestination})` : ""}.`
+                                  ? ` · Sent to ${focusedConnected.vendorName}${focusedConnected.vendorPayoutDestination ? ` (${focusedConnected.vendorPayoutDestination})` : ""}`
                                   : ""}
                                 {focusedConnected.korapayReference
-                                  ? ` (Ref: ${focusedConnected.korapayReference})`
+                                  ? ` · Ref ${focusedConnected.korapayReference}`
                                   : ""}
                               </p>
                             </div>
@@ -1174,18 +1172,14 @@ function Orders() {
                                       : `Instant MoMo · Send directly to ${focusedConnected.vendorName}`}
                                   </strong>
                                   <p className="small m-0">
-                                    Send{" "}
                                     <strong className="tabular-nums">
                                       {money(payablePesewas)}
                                     </strong>{" "}
-                                    straight to <strong>{vendorMomo || "vendor MoMo"}</strong>
+                                    · <strong>{vendorMomo || "Vendor MoMo"}</strong>
                                     {vendorInfo?.momoAccountName
                                       ? ` (${vendorInfo.momoAccountName})`
                                       : ""}{" "}
-                                    with reference <strong>{focusedConnected.orderNumber}</strong>
-                                    {alreadyMarked
-                                      ? ". The vendor can see your order and will confirm payment received once it arrives on their phone."
-                                      : ", then tap Mark as paid below so the vendor confirms receipt."}
+                                    · Ref <strong>{focusedConnected.orderNumber}</strong>
                                   </p>
                                   {vendorMomo && (
                                     <button
@@ -1325,13 +1319,6 @@ function Orders() {
                                   <Smartphone size={14} />
                                   {`Pay ${focusedConnected.vendorName} via Moolre MoMo`}
                                 </strong>
-                                <p className="small">
-                                  Enter your MoMo number below and tap{" "}
-                                  <strong>Pay to vendor</strong>. Moolre sends a USSD PIN prompt for{" "}
-                                  <span className="tabular-nums">{money(payablePesewas)}</span> (or
-                                  pay via Moolre checkout page). Once verified, your order goes
-                                  straight to the kitchen. Delivery stays cash to your courier.
-                                </p>
                                 <DirectMomoStkBox
                                   purpose="customer_order"
                                   targetId={focusedConnected.id}
@@ -1548,10 +1535,6 @@ function Orders() {
                                     </span>
                                   )}
                               </div>
-                              <p className="text-[11px] text-muted-foreground">
-                                100% of your tip is sent to the courier&apos;s Mobile Money number
-                                after Moolre confirms payment.
-                              </p>
                               <div className="flex flex-wrap gap-1.5">
                                 {COURIER_TIP_PRESETS_PESEWAS.map((preset) => {
                                   const presetGhs = String(preset / 100);

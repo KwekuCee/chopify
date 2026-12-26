@@ -307,7 +307,7 @@ export function BlueGateBookingSection({
                     alt={`Blue Gate pickup proof for ${booking.bookingNumber}`}
                     className="h-12 w-12 rounded object-cover"
                   />
-                  <span>Courier uploaded pickup proof photo from Blue Gate.</span>
+                  <span>Pickup proof</span>
                 </div>
               )}
               {booking.assignedCourierName && (

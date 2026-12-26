@@ -612,7 +612,6 @@ export function VendorSimpleDashboard({
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
                   {money(availableBalancePesewas)}
                 </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">Moolre settled balance</p>
               </div>
               <div className="rounded-2xl border border-border bg-card p-4">
                 <div className="text-xs font-semibold text-muted-foreground">
@@ -621,7 +620,6 @@ export function VendorSimpleDashboard({
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
                   {money(pendingBalancePesewas)}
                 </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">Unlocks tomorrow GMT</p>
               </div>
               <div className="rounded-2xl border border-border bg-card p-4">
                 <div className="text-xs font-semibold text-muted-foreground">
@@ -630,16 +628,12 @@ export function VendorSimpleDashboard({
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
                   {money(directConfirmedPesewas)}
                 </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">Confirmed / delivered</p>
               </div>
               <div className="rounded-2xl border border-border bg-card p-4">
                 <div className="text-xs font-semibold text-muted-foreground">Moolre net earned</div>
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
                   {money(walletEarnedNetPesewas + summary.korapayFallbackPesewas)}
                 </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  After {Number((rateBps / 100).toFixed(2))}% commission
-                </p>
               </div>
             </div>
 

@@ -525,7 +525,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <Smartphone size={21} />
                   </span>
                   <h3>Instant SMS alerts</h3>
-                  <p>Orders marked ready for pickup alert eligible registered couriers.</p>
                   <button
                     type="button"
                     className="text-button p-0 text-xs"
@@ -655,10 +654,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <Store size={21} />
                   </span>
                   <h3>Kitchen &amp; Pickup</h3>
-                  <p>
-                    Keep your menu current before {publicOps?.settings.cutoffLabel ?? "11:30 AM"}{" "}
-                    and keep your pickup street address up to date.
-                  </p>
                   <button
                     type="button"
                     className="text-button p-0 text-xs"
@@ -768,11 +763,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     A little less walking.
                     <br />A lot more lunch.
                   </h3>
-                  <p>
-                    Local favourites.
-                    <br />
-                    Right at your gate or office.
-                  </p>
                   <Link to="/how-it-works">
                     How {BRAND_NAME} works <ArrowUpRight size={15} />
                   </Link>
@@ -970,9 +960,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         <div className="px-3 py-4 text-center">
                           <p className="text-xs font-semibold text-foreground">
                             No order updates yet
-                          </p>
-                          <p className="mt-1 text-[11px] text-muted-foreground">
-                            When you place an order or a courier heads out, alerts appear here.
                           </p>
                         </div>
                       )}

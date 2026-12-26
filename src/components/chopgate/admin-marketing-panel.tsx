@@ -100,7 +100,6 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
             Registered Customers
           </span>
           <b className="tabular-nums">{data.customers.length}</b>
-          <p>Active customer accounts on Chopify</p>
         </div>
         <div className="metric-card">
           <span>
@@ -108,7 +107,6 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
             Email Reach (Resend)
           </span>
           <b className="tabular-nums">{customerEmails.size}</b>
-          <p>Verified customer email addresses</p>
         </div>
         <div className="metric-card">
           <span>
@@ -116,7 +114,6 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
             SMS Reach (mNotify BMS)
           </span>
           <b className="tabular-nums">{customerPhones.size}</b>
-          <p>Active Ghana mobile numbers</p>
         </div>
       </div>
 

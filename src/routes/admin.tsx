@@ -230,7 +230,6 @@ function AdminLoginGate() {
         icon={Lock}
         eyebrow="RESTRICTED OPERATIONS ACCESS"
         title="Admin sign in"
-        description="Use your username and a 6-digit code from Google Authenticator or Microsoft Authenticator to open the secure coordinator console."
       />
       <div className="checkout-section admin-auth-card">
         {loadingStatus ? (
@@ -253,11 +252,6 @@ function AdminLoginGate() {
                   <strong className="text-xs">First-time Authenticator Setup</strong>
                   <span className="subtle-tag">SCAN ONCE</span>
                 </div>
-                <p className="small muted">
-                  Scan this QR code with <strong>Google Authenticator</strong> or{" "}
-                  <strong>Microsoft Authenticator</strong>, then enter the 6-digit code below to
-                  complete registration.
-                </p>
                 <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-card p-4">
                   <div className="rounded-lg bg-white p-2.5 shadow-sm">
                     <img
@@ -293,8 +287,7 @@ function AdminLoginGate() {
                 <div className="checkout-info my-0">
                   <ShieldCheck size={18} />
                   <span>
-                    Authenticator 2FA is active for <strong>admin</strong>. Open Google
-                    Authenticator or Microsoft Authenticator to get your current 6-digit code.
+                    2FA active · <strong>admin</strong>
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -314,10 +307,6 @@ function AdminLoginGate() {
                     <strong className="text-xs block">Re-pair Admin Authenticator QR</strong>
                     {totpStatus.hasRecoveryPasscode ? (
                       <>
-                        <p className="small muted">
-                          Enter your Admin Recovery Passcode (or configured{" "}
-                          <code>ADMIN_PASSCODE</code>) to display the QR setup again.
-                        </p>
                         <div className="flex gap-2">
                           <input
                             type="password"
@@ -915,7 +904,6 @@ function AdminDashboard() {
                                 ? "Audit trail & KPI reports"
                                 : "Maintenance & mNotify BMS settings"
         }
-        description="Live oversight of orders, partner finances, dispatch alerts, handover points and platform health."
       >
         <div className="ops-controls">
           <button
@@ -1008,11 +996,7 @@ function AdminDashboard() {
               <Bike size={15} className="inline mr-1.5 text-amber-700" />
               {pendingCouriers.length} new courier application(s) waiting for in-person verification
             </strong>
-            <p>
-              {pendingCouriers.map((c) => `${c.fullName} (${c.phone})`).join(", ")} — Verify their
-              Ghana Card and identity in person before approving them for live delivery runs &amp;
-              SMS alerts.
-            </p>
+            <p>{pendingCouriers.map((c) => `${c.fullName} (${c.phone})`).join(", ")}</p>
           </div>
           <button
             type="button"
@@ -2590,21 +2574,18 @@ function AdminDashboard() {
                 <b className="tabular-nums">
                   {money(vendorWalletOverview?.totalRetainedCommissionPesewas ?? 0)}
                 </b>
-                <p>Deducted at source across Moolre food orders</p>
               </div>
               <div className="metric-card">
                 <span>Platform-borne transfer fees</span>
                 <b className="tabular-nums">
                   {money(vendorWalletOverview?.totalPlatformTransferFeesPesewas ?? 0)}
                 </b>
-                <p>Absorbed by Chopify from retained commission</p>
               </div>
               <div className="metric-card">
                 <span>Net commission after transfer fees</span>
                 <b className="tabular-nums">
                   {money(vendorWalletOverview?.netPlatformCommissionAfterFeesPesewas ?? 0)}
                 </b>
-                <p>Retained commission minus recorded payout fees</p>
               </div>
               <div className="metric-card">
                 <span>Pending vendor payouts</span>
@@ -3934,11 +3915,7 @@ function AdminDashboard() {
               <ShieldCheck size={18} />
               <span>
                 Endpoint: <code>{whatsappEndpoint}</code> · Status:{" "}
-                <strong>
-                  {whatsappConfigured
-                    ? "WASSENDER_API_KEY detected — OTPs and order updates (1–5 recipients) are sent via both SMS and WhatsApp simultaneously (numbers not on WhatsApp still receive SMS)"
-                    : "Preview mode (add WASSENDER_API_KEY in Environment Secrets to send live WhatsApp OTPs & order updates alongside SMS)"}
-                </strong>
+                <strong>{whatsappConfigured ? "Active" : "Preview mode"}</strong>
               </span>
             </div>
             <div className="rounded-xl border border-border bg-background p-3 my-3 space-y-2 text-xs">
@@ -4180,9 +4157,7 @@ function AdminDashboard() {
               <MailCheck size={18} />
               <span>
                 <strong>Resend Welcome Email:</strong>{" "}
-                {resendStatus?.configured
-                  ? `Active (From: ${resendStatus.fromEmail}) — sends branded Chopify confirmation emails when accounts complete permanent setup.`
-                  : "Preview mode (add RESEND_API_KEY and optional RESEND_FROM_EMAIL in Environment Secrets to send live confirmation emails)."}
+                {resendStatus?.configured ? `Active (${resendStatus.fromEmail})` : "Preview mode"}
               </span>
             </div>
           </section>

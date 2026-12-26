@@ -43,12 +43,6 @@ export function CourierLivenessCheck({
                 : "ACTION REQUIRED"}
         </span>
       </div>
-      <p className="small muted">
-        An admin will meet you or arrange a brief live video call. Be ready to show your physical
-        Ghana Card beside your face and complete a live prompt such as blinking, turning your head,
-        or holding a handwritten code. Do not upload your card or a selfie here; the app stores only
-        the verification outcome.
-      </p>
       {livenessStatus === "verified" ? (
         <p className="inline-flex items-center gap-1.5 text-sm text-emerald-700">
           <CheckCircle2 size={16} /> Your identity check is complete.

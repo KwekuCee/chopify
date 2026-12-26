@@ -196,7 +196,6 @@ function VendorLocationAutocompleteInner({ value, onChange }: Props) {
       <div className="space-y-2">
         <div className="preview-alert">
           <strong>Google location suggestions unavailable</strong>
-          <p>Type your full shop street address or landmark below.</p>
         </div>
         <input
           className="auth-text-input"
@@ -302,9 +301,7 @@ function VendorLocationAutocompleteInner({ value, onChange }: Props) {
             </span>
           )}
         </div>
-        <p className="mt-1 text-foreground">
-          {value.address || "Type your kitchen street or landmark above and pick a result."}
-        </p>
+        {value.address && <p className="mt-1 text-foreground">{value.address}</p>}
       </div>
     </div>
   );
@@ -316,9 +313,6 @@ export function VendorLocationPicker({ value, onChange }: Props) {
   if (!apiKey) {
     return (
       <div className="space-y-2">
-        <p className="small muted">
-          Enter your shop street address and nearby landmark for courier pickups.
-        </p>
         <input
           className="auth-text-input"
           aria-label="Shop street address"

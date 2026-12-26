@@ -174,7 +174,6 @@ function Menu() {
         <div className="section-heading">
           <div>
             <h2>{menuSchedule.heading}</h2>
-            <p>{menuSchedule.subtitle}</p>
           </div>
           <span className="subtle-tag">{menuSchedule.badge}</span>
         </div>

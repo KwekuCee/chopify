@@ -58,11 +58,6 @@ export function IdentityFields({
             if (!fullNameLocked) onFullNameChange(e.target.value);
           }}
         />
-        {fullNameLocked && (
-          <p className="small muted mt-1">
-            Your registered name is permanent and verified from sign-in.
-          </p>
-        )}
       </div>
 
       <div>
@@ -101,11 +96,6 @@ export function IdentityFields({
             if (editingPhone) onPhoneChange(e.target.value);
           }}
         />
-        <p className="small muted mt-1">
-          {editingPhone
-            ? "Enter a valid Ghana mobile number (+233 or 0XX...)."
-            : "Locked contact number. Click Edit if you need to update it."}
-        </p>
       </div>
 
       <div>
@@ -113,7 +103,6 @@ export function IdentityFields({
           <label className="auth-phone-label" htmlFor="onboarding-email">
             Email address
           </label>
-          <span className="subtle-tag">REQUIRED FOR SIGN-IN &amp; EMAIL</span>
         </div>
         <input
           id="onboarding-email"
@@ -125,10 +114,6 @@ export function IdentityFields({
           value={email}
           onChange={(e) => onEmailChange(e.target.value)}
         />
-        <p className="small muted mt-1">
-          Receives your Chopify welcome &amp; confirmation email and lets you sign in with email +
-          password.
-        </p>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">

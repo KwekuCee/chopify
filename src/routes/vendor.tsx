@@ -1470,23 +1470,12 @@ function VendorPortal() {
             <ShieldCheck size={15} className="inline mr-1.5 text-amber-700" />
             Pending Admin approval — your kitchen is not public yet
           </strong>
-          <p>
-            Coordinator Operations has been notified and will approve your shop once verified. You
-            can finish your menu and shop profile below right now; customers will see your kitchen
-            as soon as Admin activates it.
-          </p>
         </div>
       )}
 
       {audioBlockedNotice && soundEnabled && (
         <div className="preview-alert flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <strong>Enable loud looping kitchen order alarm</strong>
-            <p className="small">
-              Tap “Enable sound” once so this device keeps chiming loudly whenever a new order
-              arrives until you accept it.
-            </p>
-          </div>
+          <strong>Enable loud looping kitchen order alarm</strong>
           <button
             type="button"
             className="primary-button shrink-0"
@@ -1500,10 +1489,6 @@ function VendorPortal() {
       {isIncompleteVendor && (
         <div className="preview-alert">
           <strong>Temporary vendor access — finish your shop &amp; location setup</strong>
-          <p>
-            Complete your password, kitchen details, and pick your shop location in the Shop profile
-            &amp; location tab.
-          </p>
         </div>
       )}
 
@@ -1708,12 +1693,6 @@ function VendorPortal() {
                     <CreditCard size={20} />
                     <span>
                       <strong>Moolre payment · Auto-verified</strong>
-                      <small>
-                        Customers pay via Moolre USSD PIN prompt or checkout link. Orders only
-                        appear on your dashboard once paid and verified. {ratePct}% commission is
-                        deducted automatically; your full {keepPct}% goes straight to your MoMo /
-                        wallet.
-                      </small>
                     </span>
                     <span className="radio-dot" />
                   </button>
@@ -1725,11 +1704,6 @@ function VendorPortal() {
                     <Smartphone size={20} />
                     <span>
                       <strong>Instant MoMo · Direct to you (you approve)</strong>
-                      <small>
-                        Customers send MoMo straight to your number and mark as paid. Orders appear
-                        right away on your dashboard — you tap Confirm MoMo received once you see
-                        the money on your phone. Commission is billed weekly.
-                      </small>
                     </span>
                     <span className="radio-dot" />
                   </button>
@@ -2649,10 +2623,6 @@ function VendorPortal() {
                 <UtensilsCrossed size={18} />
                 <span>
                   <strong>One-time / Daily menu</strong>
-                  <small>
-                    Every available dish appears on “Today's menu” until you pause or mark it sold
-                    out.
-                  </small>
                 </span>
                 <span className="radio-dot" />
               </button>
@@ -2665,9 +2635,6 @@ function VendorPortal() {
                 <CalendarDays size={18} />
                 <span>
                   <strong>Weekly menu (Day-by-day)</strong>
-                  <small>
-                    Assign dishes to Mon–Sun. Customers automatically see only today’s dishes.
-                  </small>
                 </span>
                 <span className="radio-dot" />
               </button>
@@ -3133,11 +3100,6 @@ function VendorPortal() {
                 <CreditCard size={20} />
                 <span>
                   <strong>Moolre payment · Auto-verified</strong>
-                  <small>
-                    Customers pay via Moolre USSD PIN prompt or checkout link. Orders stay hidden
-                    until verified, {ratePct}% commission is deducted automatically, and your{" "}
-                    {keepPct}% settles to your MoMo / wallet.
-                  </small>
                 </span>
                 <span className="radio-dot" />
               </button>
@@ -3173,11 +3135,6 @@ function VendorPortal() {
                 <Smartphone size={20} />
                 <span>
                   <strong>Instant MoMo · Direct to you (you approve)</strong>
-                  <small>
-                    Customers send MoMo straight to {vendorMomo || "your MoMo number"} and mark as
-                    paid. Orders appear immediately so you confirm receipt before cooking.
-                    Commission is billed weekly.
-                  </small>
                 </span>
                 <span className="radio-dot" />
               </button>
@@ -3235,43 +3192,32 @@ function VendorPortal() {
                 <div className="metric-card">
                   <span>Available to withdraw</span>
                   <b className="tabular-nums">{money(walletSummary.availablePesewas)}</b>
-                  <p>Settled Moolre earnings ready for MoMo payout</p>
                 </div>
                 <div className="metric-card">
                   <span>Pending (settles tomorrow)</span>
                   <b className="tabular-nums">{money(walletSummary.pendingPesewas)}</b>
-                  <p>
-                    {walletSummary.nextSettlementAt
-                      ? `Unlocks ${new Date(walletSummary.nextSettlementAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} at 00:00 GMT`
-                      : "Today’s Moolre orders unlock the next day"}
-                  </p>
+                  {walletSummary.nextSettlementAt && (
+                    <p>
+                      Unlocks{" "}
+                      {new Date(walletSummary.nextSettlementAt).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        timeZone: "UTC",
+                      })}{" "}
+                      00:00 GMT
+                    </p>
+                  )}
                 </div>
                 <div className="metric-card">
                   <span>Commission retained ({ratePct}%)</span>
                   <b className="tabular-nums">
                     {money(walletSummary.totalCommissionRetainedPesewas)}
                   </b>
-                  <p>Deducted automatically on Moolre; covers gateway &amp; transfer fees</p>
                 </div>
                 <div className="metric-card">
                   <span>Total withdrawn / requested</span>
                   <b className="tabular-nums">{money(walletSummary.totalWithdrawnPesewas)}</b>
-                  <p>Full vendor share — zero transfer fees deducted from you</p>
                 </div>
-              </div>
-
-              <div className="checkout-info mt-4">
-                <ShieldCheck size={19} />
-                <span>
-                  <strong>How Moolre settlement works:</strong> Your {ratePct}% platform charge is
-                  retained automatically as each payment enters Moolre. On a GH¢100.00 meal,{" "}
-                  <strong>{money(Math.round((10000 * ratePct) / 100))}</strong> is kept by Chopify
-                  and <strong>{money(10000 - Math.round((10000 * ratePct) / 100))}</strong> (
-                  {keepPct}
-                  %) is available for instant withdrawal straight to your MoMo wallet. All
-                  transaction and transfer charges are paid out of Chopify’s {ratePct}% share —
-                  never from your {keepPct}%.
-                </span>
               </div>
 
               {(() => {
@@ -3685,12 +3631,10 @@ function VendorPortal() {
             <div className="metric-card">
               <span>This week’s orders (Cash &amp; Instant MoMo)</span>
               <b>{weeklyOrdersCount}</b>
-              <p>Monday 00:00 to Friday 17:00 billing window</p>
             </div>
             <div className="metric-card">
               <span>Food value subtotal</span>
               <b>{money(weeklyFoodPesewas)}</b>
-              <p>Excludes Moolre orders (already deducted at source)</p>
             </div>
             <div className="metric-card">
               <span>

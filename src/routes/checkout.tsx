@@ -769,10 +769,6 @@ function Checkout() {
         {!slotOpen && (
           <div className="preview-alert">
             <strong>Lunch slots are closed for Recess / Holiday.</strong>
-            <p>
-              Orders are paused by the coordinator. Re-open the sitting day slot in /admin to place
-              an order.
-            </p>
           </div>
         )}
         <section className="checkout-section">

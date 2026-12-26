@@ -16,6 +16,7 @@ import { ChopGateProvider } from "@/components/chopgate/provider";
 import { Shell } from "@/components/chopgate/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { MobileSplashScreen } from "@/components/chopgate/mobile-splash";
+import { BrandedPullToRefresh } from "@/components/chopgate/pull-to-refresh";
 import { AppUpdateModal } from "@/components/chopgate/app-update-modal";
 import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
 import { CourierLiveAlertProvider } from "@/components/chopgate/courier-live-alert-monitor";
@@ -217,6 +218,7 @@ function RootComponent() {
                 <Outlet />
               </Shell>
               <Toaster />
+              <BrandedPullToRefresh />
               <MobileSplashScreen />
               <AppUpdateModal />
             </CourierLiveAlertProvider>

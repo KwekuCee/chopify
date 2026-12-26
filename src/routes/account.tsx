@@ -5,7 +5,6 @@ import {
   UserRound,
   LogOut,
   ArrowRight,
-  ShieldCheck,
   Store,
   Bike,
   CheckCircle2,
@@ -397,7 +396,7 @@ function Account() {
       {account && account.role === "customer" && accountSection === "setup" && (
         <section className="checkout-section">
           <div className="section-heading">
-            <h2>Account setup, password &amp; delivery preferences</h2>
+            <h2>Account &amp; delivery</h2>
             <span className="subtle-tag">
               {account.passwordSet ? "PASSWORD SET" : "FINISH SETUP"}
             </span>
@@ -593,12 +592,6 @@ function Account() {
                 {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
               </span>
             </div>
-            <div className="account-row">
-              <ShieldCheck />
-              <div>
-                <strong>Your privacy</strong>
-              </div>
-            </div>
           </div>
 
           {account && (
@@ -617,14 +610,14 @@ function Account() {
                   onChange={(event) => setConsent(event.target.checked)}
                 />
                 <span>
-                  I consent to the{" "}
+                  I accept the{" "}
                   <Link
                     to="/privacy"
                     className="underline underline-offset-2 text-foreground font-medium"
                   >
                     Privacy Policy
-                  </Link>
-                  , order processing, and the{" "}
+                  </Link>{" "}
+                  and{" "}
                   <Link
                     to="/terms"
                     className="underline underline-offset-2 text-foreground font-medium"
@@ -695,11 +688,10 @@ function Account() {
               </div>
               {deletionRequest && deletionRequest.status === "pending" ? (
                 <div className="preview-alert my-2">
-                  <strong>Deletion request pending Coordinator review</strong>
+                  <strong>Deletion request pending review</strong>
                   <p>
-                    Submitted on {new Date(deletionRequest.createdAt).toLocaleString()} — Reason:{" "}
-                    <em>{deletionRequest.reason}</em>. Our operations team has been alerted and will
-                    complete your review shortly.
+                    {new Date(deletionRequest.createdAt).toLocaleDateString()} ·{" "}
+                    <em>{deletionRequest.reason}</em>
                   </p>
                 </div>
               ) : (
@@ -707,9 +699,8 @@ function Account() {
                   {deletionRequest && deletionRequest.status === "rejected" && (
                     <div className="checkout-info my-2">
                       <span>
-                        Previous request was rejected
-                        {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : "."} You
-                        may submit a new request below or contact support.
+                        Previous request rejected
+                        {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : ""}
                       </span>
                     </div>
                   )}
@@ -717,7 +708,7 @@ function Account() {
                     rows={3}
                     maxLength={1000}
                     className="w-full rounded-xl border border-border bg-background p-3 text-sm"
-                    placeholder="Tell us why you would like your account deleted..."
+                    placeholder="Reason for deletion"
                     value={deletionReason}
                     onChange={(e) => setDeletionReason(e.target.value)}
                   />
@@ -727,10 +718,7 @@ function Account() {
                       checked={deletionConfirmChecked}
                       onChange={(e) => setDeletionConfirmChecked(e.target.checked)}
                     />
-                    <span>
-                      I understand this permanently removes my sign-in access once approved by
-                      Admin.
-                    </span>
+                    <span>I confirm permanent account removal.</span>
                   </label>
                   <div className="ops-actions mt-3 flex-wrap">
                     <button
