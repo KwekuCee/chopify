@@ -609,7 +609,6 @@ function VendorPortal() {
           icon={Store}
           eyebrow="VENDOR PORTAL · SIGN IN REQUIRED"
           title="Vendor Kitchen Portal"
-          description="Sign in with your vendor account to manage your kitchen menu, daily or weekly schedule, incoming orders, A6 bag tickets, and shop location."
         />
 
         <section className="checkout-section mt-6">
@@ -620,11 +619,6 @@ function VendorPortal() {
             </h2>
             <span className="subtle-tag">PRIVATE KITCHEN WORKSPACE</span>
           </div>
-          <p className="small muted mb-4">
-            {account
-              ? `You are currently signed in as a ${account.role}. Sign out or switch to a Vendor account to access kitchen controls.`
-              : "Vendor menus, orders, and payouts are only accessible after signing in to your kitchen account."}
-          </p>
           <div className="ops-actions">
             {account ? (
               <button
@@ -1408,7 +1402,6 @@ function VendorPortal() {
         icon={Store}
         eyebrow="VENDOR WORKSPACE · TODAY'S LUNCH BATCH"
         title={kitchenTitle}
-        description="Your prep counts, drop-bag labels, kitchen status and weekly commission in one clear workspace."
       >
         <div className="ops-controls">
           {(vendorPortalData?.ratingCount ?? 0) > 0 && vendorPortalData?.ratingAverage != null && (
@@ -1578,10 +1571,6 @@ function VendorPortal() {
             <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
-                <p className="small muted m-0">
-                  Test incoming order audio, keep your kitchen screen awake during lunch service, or
-                  message Chopify support.
-                </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="outline-button" onClick={() => void testChime()}>
@@ -1832,10 +1821,6 @@ function VendorPortal() {
               <span className="auth-phone-label block">
                 Shop pickup location (Google location autocomplete)
               </span>
-              <p className="small muted">
-                Type your kitchen street, landmark, or area and select your exact address from the
-                Google dropdown so couriers know where to pick up lunch batches.
-              </p>
               <VendorLocationPicker value={shopLocation} onChange={setShopLocation} />
             </div>
 
@@ -2082,9 +2067,6 @@ function VendorPortal() {
           <div className="batch-orders-bar mt-7 mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2>Incoming lunch batch orders ({filteredBatchOrders.length})</h2>
-              <p className="small muted">
-                Expand any order to inspect items and update status, or tap Print ticket directly.
-              </p>
             </div>
             <div className="flex w-full sm:w-72 items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5">
               <Search size={14} className="muted shrink-0" />
@@ -2652,11 +2634,6 @@ function VendorPortal() {
                   <CalendarDays size={16} className="text-primary" />
                   Menu schedule mode
                 </h3>
-                <p className="small muted mt-1">
-                  Choose whether your kitchen runs a one-time daily menu or a day-by-day weekly
-                  menu. On weekly mode, customers only see dishes scheduled for today (
-                  <strong>{getWeekdayLabel(todayKey)}</strong>).
-                </p>
               </div>
               <span className="subtle-tag">
                 {savingMenuMode ? "SAVING..." : menuMode === "weekly" ? "WEEKLY" : "DAILY"}
@@ -2696,11 +2673,6 @@ function VendorPortal() {
               </button>
             </div>
           </div>
-
-          <p className="small muted mb-4">
-            Toggle items sold out to remove them from customer ordering right away. Price increases
-            above 10% in a week raise a coordinator parity warning.
-          </p>
 
           <div className="checkout-section">
             <h3>Add a dish</h3>
@@ -3560,8 +3532,7 @@ function VendorPortal() {
                     <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
                     {vendorPayouts.length === 0 ? (
                       <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                        No withdrawals recorded yet. Once you tap withdraw, every transfer (paid,
-                        processing, queued, or rejected) appears here with its Moolre reference.
+                        No withdrawals yet.
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
@@ -3635,8 +3606,7 @@ function VendorPortal() {
                     <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
                     {walletEntries.length === 0 ? (
                       <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                        No settlement entries recorded yet. Every verified Moolre order credit and
-                        payout debit appears here automatically.
+                        No settlements yet.
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
@@ -3753,12 +3723,6 @@ function VendorPortal() {
                 {isPaidStatement ? "PAID · ACTIVE" : statementStatus.toUpperCase()}
               </span>
             </div>
-            <p className="small muted mb-3">
-              Covers <strong>Cash</strong> and <strong>Instant MoMo</strong> delivered orders only.
-              Whenever Chopify gives a customer a promo or referral discount on Cash/Instant MoMo,
-              that full amount is deducted from your weekly commission here—so your kitchen always
-              receives 100% of every dish price.
-            </p>
             <table className="ops-table">
               <thead>
                 <tr>
@@ -3871,10 +3835,6 @@ function VendorPortal() {
                     <FileSpreadsheet size={18} className="inline mr-2 text-primary" />
                     Kitchen audit trail
                   </h2>
-                  <p className="small muted mt-1">
-                    Every order placed, confirmed, prepared, ready, picked up, delivered, cancelled,
-                    or payout event recorded for {kitchenTitle}.
-                  </p>
                 </div>
                 <span className="status-pill">{filteredVendorAudit.length} events</span>
               </div>
@@ -3913,10 +3873,6 @@ function VendorPortal() {
                 <div className="rounded-xl border border-border bg-muted/30 p-6 text-center">
                   <p className="text-sm font-semibold text-foreground">
                     {q ? "No matching audit events" : "No kitchen audit events recorded yet"}
-                  </p>
-                  <p className="small muted mt-1">
-                    Order placements, confirmations, cancellations, and payout actions for your
-                    kitchen will appear here automatically.
                   </p>
                 </div>
               ) : (

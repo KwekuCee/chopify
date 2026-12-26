@@ -221,10 +221,6 @@ function Home() {
               </div>
             </div>
 
-            <p className="cg-hero-description">
-              Fresh Ghanaian favourites, straight from nearby kitchens. Make your lunch break the
-              best part of your day.
-            </p>
             <div className="cg-hero-actions">
               <motion.a
                 href="#kitchens"
@@ -343,7 +339,6 @@ function Home() {
           <div className="section-heading">
             <div>
               <h2>Good kitchens, close by</h2>
-              <p>Local favourites worth looking forward to.</p>
             </div>
             <span className="open-count">
               <span />
@@ -421,12 +416,7 @@ function Home() {
                   ? "No kitchens are open yet."
                   : "No kitchens match that craving."}
               </h3>
-              {openVendors.length === 0 ? (
-                <p className="small muted">
-                  Approved kitchens and their live daily or weekly menus appear here as soon as
-                  vendors register and add dishes.
-                </p>
-              ) : (
+              {openVendors.length === 0 ? null : (
                 <button className="text-button" onClick={() => navigate({ to: ".", search: {} })}>
                   Show all kitchens
                 </button>

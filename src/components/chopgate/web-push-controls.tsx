@@ -83,26 +83,6 @@ export function WebPushCard({
     else toast.error(res.message);
   };
 
-  const statusText = (() => {
-    if (push.loading) return "Checking notification status…";
-    if (push.isIOS && !push.isStandalone) {
-      return "On iPhone/iPad, install Chopify to your Home Screen first to enable Web Push alerts.";
-    }
-    if (!push.supported) {
-      return "This browser doesn't support Web Push — SMS and email alerts still protect your orders.";
-    }
-    if (!push.configured) {
-      return "Push alerts are ready to go once VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are added on the server.";
-    }
-    if (push.permission === "denied") {
-      return "Notifications are blocked in browser settings. Re-enable them for Chopify to receive instant alerts.";
-    }
-    if (push.subscribed) {
-      return `Active on this device${push.deviceCount > 1 ? ` (${push.deviceCount} devices linked)` : ""}. Your ${roleLabel} stay linked even when signed out or closed — updating in one pinned notification until delivered.`;
-    }
-    return `Get free ${roleLabel} in one live notification that updates from placed to delivery and clears when delivered — even when signed out or closed.`;
-  })();
-
   return (
     <div
       className={
@@ -126,7 +106,6 @@ export function WebPushCard({
             <h3 className="text-sm font-semibold text-[#1f1714]">
               {push.subscribed ? "Web Push alerts enabled" : "Enable instant Web Push alerts"}
             </h3>
-            <p className="mt-0.5 text-xs leading-relaxed text-[#6b5a52]">{statusText}</p>
             {push.error && <p className="mt-1 text-xs font-medium text-[#9e2a2b]">{push.error}</p>}
           </div>
         </div>

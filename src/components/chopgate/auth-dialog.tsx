@@ -25,11 +25,9 @@ const ROLE_OPTIONS: Array<{
     label: "Customer",
     route: "/account",
     title: "Good lunch starts here.",
-    signInDescription:
-      "Sign in with your phone number or email and the password you set on your account.",
-    registerDescription:
-      "Enter your full name and phone number to get an SMS code. You will add your email and password next.",
-    note: "After SMS registration, add your email and password in My account to unlock permanent sign-in.",
+    signInDescription: "Phone, email, password.",
+    registerDescription: "Verify with SMS.",
+    note: "Add email & password next.",
     icon: UserRound,
   },
   {
@@ -37,11 +35,9 @@ const ROLE_OPTIONS: Array<{
     label: "Vendor",
     route: "/vendor",
     title: "Vendor kitchen portal.",
-    signInDescription:
-      "Sign in with your registered phone number or email and password to manage orders and menu parity.",
-    registerDescription:
-      "Enter your full name and phone number to verify via SMS, then add your email, password, and kitchen location.",
-    note: "You will receive temporary access to complete your shop profile, email, and password.",
+    signInDescription: "Phone, email, password.",
+    registerDescription: "Verify via SMS.",
+    note: "Complete shop setup next.",
     icon: Store,
   },
   {
@@ -49,11 +45,9 @@ const ROLE_OPTIONS: Array<{
     label: "Courier",
     route: "/courier",
     title: "Courier dispatch portal.",
-    signInDescription:
-      "Sign in with your registered phone number or email and password to view live dispatch runs.",
-    registerDescription:
-      "Enter your full name and phone number to verify via SMS and submit your courier verification details.",
-    note: "New courier accounts require in-person verification and Admin approval before receiving orders.",
+    signInDescription: "Phone, email, password.",
+    registerDescription: "Verify via SMS.",
+    note: "Admin approval required.",
     icon: Bike,
   },
 ];
@@ -405,7 +399,7 @@ export function AuthDialog() {
             );
           })}
         </div>
-        <DialogDescription>
+        <DialogDescription className="sr-only">
           {authMode === "signin" ? currentRole.signInDescription : currentRole.registerDescription}
         </DialogDescription>
 
@@ -591,10 +585,6 @@ export function AuthDialog() {
                         setReferralCode(event.target.value.toUpperCase().slice(0, 24))
                       }
                     />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Entered a friend&apos;s code? Your first lunch order gets GH¢5.00 off
-                      automatically.
-                    </p>
                   </div>
                 )}
                 <button
@@ -609,9 +599,6 @@ export function AuthDialog() {
 
             {!otpSent ? (
               <>
-                <p className="small muted">
-                  We&apos;ll send your 6-digit verification code via <strong>SMS</strong>.
-                </p>
                 <button
                   type="button"
                   className="primary-button"
@@ -683,7 +670,6 @@ export function AuthDialog() {
           </svg>
           Continue with Google
         </button>
-        <p className="small muted leading-snug">{currentRole.note}</p>
       </DialogContent>
     </Dialog>
   );

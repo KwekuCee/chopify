@@ -972,7 +972,6 @@ export function CourierPortal() {
           icon={Bike}
           eyebrow="COURIER PORTAL · SIGN IN REQUIRED"
           title="Courier Dispatch Portal"
-          description="Sign in with your courier account to view live order alerts, claim gate or office delivery runs, verify 4-digit handover codes, and manage your Courier Credit."
         />
 
         <section className="checkout-section mt-6">
@@ -983,11 +982,6 @@ export function CourierPortal() {
             </h2>
             <span className="subtle-tag">PRIVATE COURIER WORKSPACE</span>
           </div>
-          <p className="small muted mb-4">
-            {account
-              ? `You are currently signed in as a ${account.role}. Sign out and switch to a Courier account to access dispatch runs and alerts.`
-              : "Live delivery runs, customer phone numbers, and courier payouts are only accessible after signing in to your courier account."}
-          </p>
           <div className="ops-actions">
             {account ? (
               <button
@@ -1042,7 +1036,7 @@ export function CourierPortal() {
                 ? "Courier Credit & ledger"
                 : "Courier profile & vehicle"
         }
-        description={`${SLOT_HANDOVER_LABEL} gate and office deliveries. Earn ${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)} per drop · ${money(serviceChargePerDrop)} service charge deducted from your Security Bond.`}
+        description={`${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)}/drop · ${money(serviceChargePerDrop)} fee`}
       >
         <div className="ops-controls">
           {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
@@ -1192,12 +1186,6 @@ export function CourierPortal() {
               </span>
             </div>
           </div>
-          <p className="small muted mb-4">
-            Once an admin verifies your Ghana Card and details in person and activates your account,
-            your phone receives mNotify BMS SMS alerts whenever an order is marked Ready for
-            delivery.
-          </p>
-
           <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-background p-4">
             <div className="cg-avatar-ring-wrap">
               <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-primary/20 bg-muted flex items-center justify-center">
@@ -1223,10 +1211,6 @@ export function CourierPortal() {
             </div>
             <div className="min-w-[200px] flex-1 space-y-1">
               <strong className="block text-sm">Delivery profile photo (shown to customers)</strong>
-              <p className="small muted">
-                Upload a clear photo of your face so customers know who is bringing their lunch at
-                handover. Photos are automatically converted to compact WebP for low-data viewing.
-              </p>
               <div className="pt-1 flex flex-wrap items-center gap-2">
                 <label className="outline-button cursor-pointer inline-flex items-center gap-1.5">
                   <Upload size={15} />
@@ -1426,10 +1410,6 @@ export function CourierPortal() {
             </h2>
             <span className="subtle-tag">MNOTIFY BMS SMS FEED</span>
           </div>
-          <p className="small muted mb-4">
-            Approved couriers marked Online receive instant WhatsApp, SMS, and loud Chopify Courier
-            alerts as soon as a kitchen marks an order Ready for delivery.
-          </p>
           {courierAlert.eligible && (
             <div className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-50/70 p-4 dark:bg-emerald-950/25">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1678,8 +1658,8 @@ export function CourierPortal() {
                 </strong>
                 <p className="small muted">
                   {bondSatisfied
-                    ? `Your bond currently holds ${money(bondPostedPesewas)}. Top up any amount via Moolre (MoMo or Card) and the deposited amount will reflect here immediately.`
-                    : `Pay at least the outstanding ${money(bondOutstandingPesewas)} via Moolre (Ghana MoMo or Card). Once paid, the deposited amount is credited and shown on your platform immediately.`}
+                    ? `Held: ${money(bondPostedPesewas)} · Moolre`
+                    : `Due: ${money(bondOutstandingPesewas)} · Moolre`}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
@@ -1863,10 +1843,6 @@ export function CourierPortal() {
               <h2>Courier Credit top-up &amp; refund</h2>
               <span className="subtle-tag">CAP {money(RIDER_CREDIT_CAP_PESEWAS)}</span>
             </div>
-            <p className="small muted">
-              Min top-up {money(RIDER_MIN_TOPUP_PESEWAS)} · Non-transferable · Unspent available
-              credit is refundable (5% admin fee, min GH¢2.00, max GH¢15.00) when no run is active.
-            </p>
             <div className="ops-actions flex-wrap">
               {[1000, 1500, 5000, 10000].map((amt) => (
                 <button
@@ -2338,19 +2314,13 @@ export function CourierPortal() {
               </span>
             </div>
 
-            {!runsUnlocked && isCourierAccount ? (
-              <p className="small muted mt-3">
-                Delivery runs are locked until Admin verifies your live identity &amp; Ghana Card,
-                activates your account, and your refundable {money(requiredBondPesewas)} Security
-                Bond is active.
-              </p>
-            ) : visibleRunOrders.length === 0 ? (
+            {!runsUnlocked && isCourierAccount ? null : visibleRunOrders.length === 0 ? (
               <p className="small muted mt-3">
                 {isPendingApproval
-                  ? "Delivery runs are locked until Admin verifies your physical Ghana Card and live identity check, then approves your registration."
+                  ? "Pending Admin approval."
                   : needsBondGate
-                    ? `Delivery runs are locked until your refundable ${money(requiredBondPesewas)} Security Bond is posted and confirmed by Admin in Courier Credit & Bond.`
-                    : "No active delivery runs yet. Approved bonded couriers receive an SMS alert whenever a vendor marks an order Ready for delivery."}
+                    ? `Bond due: ${money(requiredBondPesewas)}.`
+                    : "No active runs."}
               </p>
             ) : (
               visibleRunOrders.map((order) => {
@@ -2480,10 +2450,6 @@ export function CourierPortal() {
                                 disabled={busyOrderId === order.id}
                                 onConfirm={() => handleStageTransition(order, "picked_up")}
                               />
-                              <p className="small muted">
-                                Confirm the 4-digit Kitchen Pickup PIN with {order.vendorName}, then
-                                slide above once the bag is secured.
-                              </p>
                             </>
                           ) : (
                             <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-3">
@@ -2594,10 +2560,6 @@ export function CourierPortal() {
                                 </div>
                               ) : (
                                 <div className="space-y-2.5">
-                                  <p className="small muted">
-                                    Use only if the customer is away or cannot read their PIN.
-                                    Capture a clear photo of the handover or drop-off desk.
-                                  </p>
                                   <div className="flex flex-wrap items-center gap-3">
                                     <label className="outline-button cursor-pointer text-xs">
                                       <Camera size={14} />
@@ -2660,10 +2622,7 @@ export function CourierPortal() {
                                 </div>
                               )}
 
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/70">
-                                <span className="text-[11px] text-muted-foreground">
-                                  3 wrong PIN attempts lock handover for coordinator review.
-                                </span>
+                              <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-border/70">
                                 <button
                                   type="button"
                                   className="outline-button text-xs py-1 px-2.5 shrink-0"

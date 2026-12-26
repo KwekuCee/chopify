@@ -119,10 +119,6 @@ export function BlueGateBookingSection({
           <h2 id="blue-gate-heading" className="mt-0.5 flex items-center gap-2">
             <Bike size={20} /> Book a Courier from Blue Gate
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Ordered from an outside vendor delivering to Parliament&apos;s Blue Gate? A Chopify
-            courier will collect it from the gate and bring it straight to your office.
-          </p>
         </div>
         <div className="rounded-xl bg-muted px-3 py-2 text-right">
           <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -246,13 +242,7 @@ export function BlueGateBookingSection({
             <option value="korapay">Prepay GH¢7.00 online via Moolre (MoMo / Card)</option>
           </select>
         </label>
-        <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span className="text-xs text-muted-foreground">
-            Delivery fee is <strong className="tabular-nums text-foreground">GH¢7.00 flat</strong>{" "}
-            {feePaymentMode === "korapay"
-              ? "— prepay safely via Moolre after booking."
-              : "— paid cash to your Chopify courier at handover."}
-          </span>
+        <div className="sm:col-span-2 flex flex-wrap items-center justify-end gap-3 pt-1">
           <button
             type="submit"
             className="primary-button min-h-[44px]"

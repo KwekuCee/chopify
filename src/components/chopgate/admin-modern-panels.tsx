@@ -124,10 +124,6 @@ export function AdminCommandPalette({
               <p className="text-sm font-semibold text-foreground">
                 Jump directly to any order, kitchen, courier, or Moolre payout
               </p>
-              <p className="text-xs text-muted-foreground">
-                Try typing an order code (e.g. CH-), a MoMo number, a kitchen name, or a payout
-                reference.
-              </p>
               <div className="flex flex-wrap justify-center gap-2 pt-2">
                 {[
                   { label: "Dispatch board", tab: "dispatch" as AdminTab },
@@ -361,10 +357,6 @@ export function AdminUnitEconomicsCard({
             <TrendingUp size={18} className="text-primary" />
             Unit economics &amp; net platform contribution
           </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Real-time integer-pesewa breakdown of GMV, retained commission, vendor net share, promo
-            burn, and Moolre settlements.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

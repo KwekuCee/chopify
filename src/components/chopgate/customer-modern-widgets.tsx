@@ -116,9 +116,6 @@ export function CustomerFavouritesPanel({ accountId }: { accountId: string }) {
           <h2 id="fav-dishes-heading" className="mt-0.5 flex items-center gap-2">
             <Heart size={17} className="text-primary" /> Saved lunch favourites
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Reorder your go-to dishes in one tap straight into checkout.
-          </p>
         </div>
         {favourites.length > 0 && (
           <span className="cg-mono-num text-xs text-muted-foreground">
@@ -131,9 +128,6 @@ export function CustomerFavouritesPanel({ accountId }: { accountId: string }) {
         <div className="rounded-xl border border-border bg-muted/40 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <p className="text-sm font-semibold text-foreground">No saved dishes yet</p>
-            <p className="text-xs text-muted-foreground">
-              Save any dish from your recent orders on the Orders page to reorder it in one tap.
-            </p>
           </div>
           <Link to="/" className="outline-button min-h-[40px] whitespace-nowrap shrink-0">
             <ShoppingBag size={15} />
@@ -271,9 +265,6 @@ export function OrderIssueReportModal({
               <AlertTriangle size={18} className="text-primary" />
               Report an issue · <span className="cg-mono-num">{orderNumber}</span>
             </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {vendorName} · Creates a priority support ticket for our coordinator desk.
-            </p>
           </div>
           <button
             type="button"

@@ -6,7 +6,7 @@ import { CHOPIFY_EASE, CHOPIFY_SPRING } from "./motion";
 type DashboardHeroProps = {
   eyebrow: string;
   title: string;
-  description: string;
+  description?: string;
   icon: LucideIcon;
   tone?: "account" | "vendor" | "courier" | "admin";
   children?: ReactNode;
@@ -43,7 +43,7 @@ export function DashboardHero({
           {title}
           <span>.</span>
         </h1>
-        <p>{description}</p>
+        {description ? <p>{description}</p> : null}
       </div>
       {children ? (
         <motion.div

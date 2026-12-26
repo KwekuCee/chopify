@@ -1391,10 +1391,6 @@ function AdminDashboard() {
                 {settings.allowOfficeDelivery ? "Office delivery: ENABLED" : "Office delivery: OFF"}
               </button>
             </div>
-            <p className="small muted mb-3">
-              When enabled, customers at checkout can choose between your handover points or enter
-              their own office address (e.g. Job 600, 4th Floor) and contact phone number.
-            </p>
             <div className="ops-form">
               <input
                 value={officeNoteDraft}
@@ -1659,11 +1655,6 @@ function AdminDashboard() {
                 {couriers.filter((c) => c.status === "active" && c.phone).length} ACTIVE RECIPIENTS
               </span>
             </div>
-            <p className="small muted mb-3">
-              Approved active couriers automatically receive an mNotify BMS SMS alert whenever a
-              vendor marks an order Ready for delivery. You can also send a manual coordinator
-              broadcast below.
-            </p>
             <div className="ops-form">
               <input
                 value={broadcastMessage}
@@ -1891,12 +1882,7 @@ function AdminDashboard() {
               <h2>mNotify BMS SMS dispatch log ({smsAlerts.length})</h2>
               <span className="subtle-tag">COURIER &amp; CUSTOMER ALERTS</span>
             </div>
-            {smsAlerts.length === 0 ? (
-              <p className="small muted">
-                No SMS dispatch alerts logged yet. Place an order at checkout, test mNotify BMS in
-                Maintenance &amp; SMS, or send a broadcast above to see live alerts.
-              </p>
-            ) : (
+            {smsAlerts.length === 0 ? null : (
               <table className="ops-table">
                 <thead>
                   <tr>
@@ -1951,12 +1937,7 @@ function AdminDashboard() {
             </h2>
             <span className="subtle-tag">SHOP LOCATIONS &amp; HYGIENE</span>
           </div>
-          {vendors.length === 0 ? (
-            <p className="small muted mt-3">
-              No registered vendors yet. New kitchens appear here as soon as a vendor registers and
-              completes onboarding.
-            </p>
-          ) : (
+          {vendors.length === 0 ? null : (
             <div className="space-y-3">
               {vendors.map((v) => {
                 const isPendingVendor = v.status === "pending";
@@ -2179,14 +2160,7 @@ function AdminDashboard() {
                 {pendingCouriers.length} PENDING
               </span>
             </div>
-            {couriers.length === 0 ? (
-              <p className="small muted mt-2">
-                No registered couriers yet. When riders register, their accounts enter Pending
-                approval and alert you via Email &amp; SMS so you can inspect their physical Ghana
-                Card during an in-person or live-video check and confirm their refundable Courier
-                Credit.
-              </p>
-            ) : (
+            {couriers.length === 0 ? null : (
               <div className="space-y-3">
                 {couriers.map((c) => {
                   const courierDrops = orders.filter(
@@ -2610,12 +2584,6 @@ function AdminDashboard() {
                 {vendorWalletOverview?.pendingPayoutsCount ?? 0} PENDING
               </span>
             </div>
-            <p className="small muted mb-4">
-              Moolre automatically deducts each vendor’s commission percentage (8%–15%) at source
-              and unlocks their full net share the next day. All gateway &amp; transfer fees are
-              charged strictly against Chopify’s retained commission — never subtracted from a
-              vendor’s payout.
-            </p>
             <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <div className="metric-card">
                 <span>Commission retained (Moolre)</span>
@@ -2896,10 +2864,6 @@ function AdminDashboard() {
                   : "Generate Friday 17:30 statements"}
               </button>
             </div>
-            <p className="small muted mb-4">
-              Weekly invoices cover Cash and Instant MoMo orders only (Moolre commission is already
-              retained at source above).
-            </p>
             <table className="ops-table">
               <thead>
                 <tr>
@@ -3133,11 +3097,6 @@ function AdminDashboard() {
                 {vendors.filter((v) => v.status === "pending").length} VENDOR
               </span>
             </div>
-            <p className="small muted mt-1">
-              Call and verify each applicant in person (match Ghana Card, face, vehicle plate, and
-              guarantor) before clicking Approve. Approved couriers receive an SMS &amp; email
-              immediately and start getting Ready-for-delivery job alerts.
-            </p>
             <div className="space-y-3 mt-3">
               {couriers
                 .filter((c) => c.status === "pending")
@@ -3462,12 +3421,6 @@ function AdminDashboard() {
             </h2>
             <span className="subtle-tag">RESEND + CHOPIFYGH@GMAIL.COM BCC</span>
           </div>
-          <p className="small muted mb-3">
-            Tickets route to <code>support@chopify.shop</code> (Customer/General/Payment),{" "}
-            <code>vendor@chopify.shop</code> (Vendors), and <code>courier@chopify.shop</code>{" "}
-            (Couriers), with automatic BCC forwarding to <code>chopifygh@gmail.com</code>.
-          </p>
-
           <div className="category-chips mb-4">
             {(
               [
@@ -3607,14 +3560,7 @@ function AdminDashboard() {
             </h2>
             <span className="subtle-tag">{pendingDeletionRequests.length} PENDING REVIEW</span>
           </div>
-          <p className="small muted mb-3">
-            Approving a request immediately scrubs the user’s personal credentials, blocks sign-in,
-            and pauses/suspends any linked vendor kitchen or courier dispatch access.
-          </p>
-
-          {accountDeletionRequests.length === 0 ? (
-            <p className="small muted">No account deletion requests have been submitted yet.</p>
-          ) : (
+          {accountDeletionRequests.length === 0 ? null : (
             <div className="space-y-3">
               {accountDeletionRequests.map((req) => {
                 const draftNotes = deletionNotesDraft[req.id] ?? req.adminNotes;
@@ -3838,11 +3784,6 @@ function AdminDashboard() {
                 {webPush?.configured ? "WEB PUSH ACTIVE" : "WAITING FOR VAPID KEYS"}
               </span>
             </div>
-            <p className="small muted mb-3">
-              Free, browser-native push alerts for customers, vendors, couriers, and admins—no
-              third-party WhatsApp fees or templates required. Set <code>VAPID_PUBLIC_KEY</code>,{" "}
-              <code>VAPID_PRIVATE_KEY</code>, and <code>VAPID_SUBJECT</code> on your server.
-            </p>
             <div className="mb-3">
               <WebPushCard isAuthenticated roleLabel="admin ops alerts" compact />
             </div>
@@ -4095,10 +4036,6 @@ function AdminDashboard() {
                 {lastWhatsappTestResult.providerMessage}
               </div>
             )}
-            <p className="small muted mt-3">
-              Keep <strong>mNotify BMS SMS</strong> active below as your automatic fallback in case
-              your linked WhatsApp session temporarily disconnects or hits rate limits.
-            </p>
           </section>
 
           <section className="checkout-section">
@@ -4377,11 +4314,6 @@ function AdminDashboard() {
                 />
               </label>
             </div>
-            <p className="small muted mt-2">
-              Whenever a new courier submits their registration, Chopify sends an immediate Email
-              and mNotify SMS alert to the registered admin email &amp; phone above so you can reach
-              out and verify them in person.
-            </p>
             <div className="ops-actions mt-4 flex-wrap">
               <button
                 type="button"
@@ -4444,10 +4376,6 @@ function AdminDashboard() {
               </h2>
               <span className="subtle-tag">2FA SECURITY</span>
             </div>
-            <p className="small muted mt-2">
-              View the current Admin Authenticator QR code to pair another device, or set an 8+
-              character backup recovery passcode in case you ever lose access to your phone.
-            </p>
             <div className="ops-actions mt-3 flex-wrap">
               <button
                 type="button"

@@ -9,7 +9,6 @@ import {
   PauseCircle,
   PlayCircle,
   Power,
-  TrendingUp,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -113,9 +112,6 @@ export function VendorQuickControlBar({
               <p className="text-xs font-bold text-foreground">
                 One-Tap Dish Availability (86 Control)
               </p>
-              <p className="text-[11px] text-muted-foreground">
-                Tap any dish to mark Sold Out immediately or put it back on the live menu.
-              </p>
             </div>
             <button
               type="button"
@@ -183,9 +179,6 @@ export function VendorKdsBoard({
       <div className="cg-surface-panel text-center py-8 space-y-1.5 mb-5">
         <ChefHat size={24} className="mx-auto text-muted-foreground" />
         <p className="text-sm font-bold text-foreground">All caught up on KDS</p>
-        <p className="text-xs text-muted-foreground">
-          New incoming orders will appear here as large tap-to-check kitchen tickets.
-        </p>
       </div>
     );
   }
@@ -198,10 +191,6 @@ export function VendorKdsBoard({
             <ChefHat size={18} className="text-primary" />
             Live Kitchen Display Board ({activeOrders.length})
           </h2>
-          <p className="text-xs text-muted-foreground">
-            Tap individual dish lines as you pack each bag, then confirm the 4-digit pickup PIN with
-            your courier.
-          </p>
         </div>
       </div>
 
@@ -393,12 +382,7 @@ export function VendorKitchenInsightsCard({
             </tbody>
           </table>
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-          <TrendingUp size={14} /> Top dishes and repeat-customer trends appear automatically as
-          orders come in.
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }

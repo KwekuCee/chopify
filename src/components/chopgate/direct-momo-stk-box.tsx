@@ -269,11 +269,6 @@ export function DirectMomoStkBox({
               </span>
             </div>
           </div>
-          <p className="mb-0 mt-2 text-[11px] leading-relaxed text-muted-foreground">
-            Enter your own MoMo number below and tap <strong>Pay to vendor</strong>. A USSD prompt
-            for <strong className="tabular-nums">{money(amountPesewas)}</strong> will pop up on your
-            phone — enter your MoMo PIN to confirm payment straight to the vendor.
-          </p>
         </div>
       )}
 
@@ -426,10 +421,7 @@ export function DirectMomoStkBox({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
-        <span className="text-[11px] text-muted-foreground">
-          Prefer card or Moolre hosted page?
-        </span>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5">
         <button
           type="button"
           className="outline-button min-h-[38px] text-xs"

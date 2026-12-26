@@ -124,10 +124,6 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
               <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
                 <AlertTriangle size={17} className="text-primary" /> Kitchen 3-min SLA Monitor
               </h3>
-              <p className="text-xs text-muted-foreground">
-                Alerts Admin (SMS, Email &amp; Web Push) if a kitchen leaves an order unaccepted
-                past 3 minutes.
-              </p>
             </div>
             <span className="status-pill tabular-nums">{overdueOrders.length} overdue</span>
           </div>
@@ -232,12 +228,6 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
               <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
                 <BellRing size={17} className="text-primary" /> Daily Morning Lunch Reminder
               </h3>
-              <p className="text-xs text-muted-foreground">
-                Weekday Web Push reminder (08:30–11:05 GMT) ahead of the 11:30 AM cut-off.
-                {data.settings.lastMorningReminderDate
-                  ? ` Last sent: ${data.settings.lastMorningReminderDate}.`
-                  : ""}
-              </p>
             </div>
             <span className="status-pill">{morningEnabled ? "Active" : "Paused"}</span>
           </div>

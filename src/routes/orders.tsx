@@ -569,10 +569,6 @@ function Orders() {
           <h1>
             Track your lunch<span className="heading-dot">.</span>
           </h1>
-          <p className="page-intro">
-            Follow live route progress, contact your dispatch courier, and view your 4-digit
-            handover code.
-          </p>
         </div>
         {isCustomerSession && mergedOrders.length > 0 && (
           <div className="cg-orders-stats">
@@ -607,11 +603,6 @@ function Orders() {
               ? `Signed in as ${account.role}`
               : "Track every lunch drop live."}
           </h2>
-          <p>
-            {isWrongRole && account
-              ? `Order tracking is for Customer accounts. Switch to a Customer account or return to your ${account.role} portal.`
-              : "Sign in as a customer to see live route tracking, courier photos, and your 4-digit handover code."}
-          </p>
           {isWrongRole && account ? (
             <div className="ops-actions justify-center">
               <button
@@ -914,11 +905,6 @@ function Orders() {
                               <strong className="block text-xs text-foreground">
                                 Waiting for {focusedConnected.vendorName} to set item prices
                               </strong>
-                              <p className="small">
-                                Your custom order request is with the kitchen. Once they price each
-                                item/material, the itemized total will appear right here so you can
-                                pay and start kitchen preparation.
-                              </p>
                             </div>
                           )}
 
@@ -2001,11 +1987,6 @@ function Orders() {
               <section className="space-y-4">
                 <div className="section-heading mb-1">
                   <h2>Active &amp; recent deliveries</h2>
-                  <span className="small muted">
-                    {focusedOrder
-                      ? `Expanded #${focusedOrder.orderNumber} · tap again to collapse`
-                      : "Tap any order to view tracking & courier details"}
-                  </span>
                 </div>
                 {visibleOrders.length > 0 ? (
                   <div className="space-y-4">
@@ -2081,7 +2062,6 @@ function Orders() {
         <div className="empty-state">
           <ReceiptText size={40} />
           <h2>Your first favourite is waiting.</h2>
-          <p>Explore a kitchen and place your lunch order to start live tracking.</p>
           <Link to="/" className="primary-button">
             Find my lunch
             <ArrowRight size={18} />

@@ -127,10 +127,6 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
               <Megaphone size={18} className="inline mr-2 text-primary" />
               Promote a New or Featured Kitchen
             </h2>
-            <p className="small muted">
-              Send an email and SMS together to all customers introducing a kitchen, sharing what
-              they serve, and linking directly to their menu.
-            </p>
           </div>
           <span className="subtle-tag">EMAIL + SMS TOGETHER</span>
         </div>
@@ -259,12 +255,7 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
           <h2>Sent Marketing Spotlights ({campaigns.length})</h2>
           <span className="subtle-tag">CAMPAIGN LOG</span>
         </div>
-        {campaigns.length === 0 ? (
-          <p className="small muted">
-            No vendor spotlight campaigns sent yet. Pick a newly added kitchen above to announce
-            them to customers.
-          </p>
-        ) : (
+        {campaigns.length === 0 ? null : (
           <div className="space-y-2.5">
             {campaigns.map((camp) => (
               <article key={camp.id} className="ops-order space-y-1.5">

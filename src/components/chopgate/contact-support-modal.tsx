@@ -1,13 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Headphones, Mail, MessageCircle, Send } from "lucide-react";
 import { toast } from "sonner";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { submitSupportTicketFn } from "@/lib/ops.functions";
 import type { SupportTicketCategory } from "@/lib/ops-types";
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
@@ -130,17 +124,11 @@ export function ContactSupportModal() {
             <Headphones size={19} className="text-primary" />
             Contact Chopify Support
           </DialogTitle>
-          <DialogDescription>
-            Tickets route straight to our department desk ({targetInbox}) and operations team.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-emerald-900">Need faster help on WhatsApp?</p>
-            <p className="text-xs text-muted-foreground">
-              Chat directly with Chopify Support on WhatsApp for rapid assistance.
-            </p>
+            <p className="text-xs font-semibold text-emerald-900">Need faster help?</p>
           </div>
           <a
             href={whatsappSupportUrl}
@@ -160,11 +148,6 @@ export function ContactSupportModal() {
                 <CheckCircle2 size={18} />
                 Ticket {submittedTicket.ticketNumber} received
               </div>
-              <p className="text-sm text-muted-foreground">
-                Your message was dispatched to <strong>{submittedTicket.targetInbox}</strong> with a
-                copy to coordinator operations. We’ll reply to your email address shortly, or you
-                can tap WhatsApp Support below to chat with us directly.
-              </p>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <a

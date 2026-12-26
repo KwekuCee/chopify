@@ -8,7 +8,6 @@ import {
   Banknote,
   Smartphone,
   Copy,
-  ShieldCheck,
   CheckCircle2,
   MapPin,
   Building2,
@@ -523,15 +522,6 @@ function Checkout() {
                   ? "Payment marked — waiting on vendor approval."
                   : "Your lunch order is placed."}
         </h1>
-        <p>
-          {isAwaitingCustomQuote
-            ? `${confirmedVendor} has received your custom order request and will set the price for each item right now. Once the kitchen sends your price, you can review the itemized quote and pay in Orders before cooking begins.`
-            : isAwaitingKorapay
-              ? `Complete payment via Moolre USSD PIN prompt or hosted checkout below. Your order goes straight to ${confirmedVendor}'s dashboard once payment is verified. Delivery stays cash to your courier.`
-              : isAwaitingDirectMomo
-                ? `Send ${money(payableFoodPesewas)} straight to ${confirmedVendor}'s MoMo number below and tap Mark as paid. ${confirmedVendor} already sees your order and will confirm payment received on their dashboard.`
-                : "The kitchen has received your order. Online couriers are alerted once the kitchen marks it ready for pickup."}
-        </p>
 
         {smsDispatchInfo && !isAwaitingKorapay && !isAwaitingDirectMomo && (
           <div className="checkout-info w-full max-w-xl text-left">
@@ -549,22 +539,11 @@ function Checkout() {
           <div className="pay-vendor-card">
             <span className="eyebrow">CUSTOM ORDER · ITEMIZED QUOTE COMING SOON</span>
             <h2 className="tabular-nums">Estimate: {money(order.food_total_pesewas)}</h2>
-            <p>
-              No payment is taken yet. As soon as <strong>{confirmedVendor}</strong> prices the
-              ingredients for order <strong>{order.order_number}</strong>, we&apos;ll notify you by
-              push, SMS, and email so you can pay in <strong>Track live delivery</strong>.
-            </p>
           </div>
         ) : isAwaitingKorapay ? (
           <div className="pay-vendor-card">
             <span className="eyebrow">VERIFIED MOOLRE CHECKOUT · FOOD ONLY</span>
             <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
-            <p>
-              Pay food for order <strong>{order.order_number}</strong> via Moolre USSD PIN prompt or
-              hosted page. Delivery fee{" "}
-              <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
-              cash to the courier at handover.
-            </p>
             <DirectMomoStkBox
               purpose="customer_order"
               targetId={order.id}
@@ -601,12 +580,8 @@ function Checkout() {
           <div className="pay-vendor-card">
             <span className="eyebrow">INSTANT MOMO · DIRECT TO VENDOR (VENDOR APPROVES)</span>
             <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
-            <p>
-              Send <strong className="tabular-nums">{money(payableFoodPesewas)}</strong> directly to{" "}
-              <strong>{confirmedVendor}</strong> using the MoMo details below with reference{" "}
-              <strong>{order.order_number}</strong>. Delivery fee{" "}
-              <strong className="tabular-nums">{money(order.delivery_fee_pesewas)}</strong> stays
-              cash to your courier at handover.
+            <p className="small muted">
+              Ref: <strong>{order.order_number}</strong>
             </p>
             <div className="mt-3 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 p-3">
@@ -643,8 +618,7 @@ function Checkout() {
                 <div className="checkout-info my-0 text-left">
                   <CheckCircle2 size={18} />
                   <span>
-                    <strong>Marked as paid.</strong> {confirmedVendor} can see your order and will
-                    tap Confirm payment received once the MoMo arrives on their phone.
+                    <strong>Marked paid.</strong> Vendor will confirm.
                   </span>
                 </div>
               ) : (
@@ -775,7 +749,6 @@ function Checkout() {
     return (
       <div className="simple-page">
         <h1>Your lunch basket is empty.</h1>
-        <p>Find something delicious before checking out.</p>
         <Link to="/" className="primary-button">
           Explore kitchens
           <ArrowRight size={18} />
@@ -793,10 +766,6 @@ function Checkout() {
         </Link>
         <span className="eyebrow">ONE LAST THING BEFORE LUNCH</span>
         <h1>Your lunch, your way.</h1>
-        <p className="page-intro">
-          Ordering from <strong>{vendorName}</strong>. Choose an active handover point or direct
-          office delivery.
-        </p>
         {!slotOpen && (
           <div className="preview-alert">
             <strong>Lunch slots are closed for Recess / Holiday.</strong>
@@ -821,8 +790,8 @@ function Checkout() {
                 <strong>Break time (12:00 PM – 1:00 PM) · {money(standardBreakFeePesewas)}</strong>
                 <small>
                   {slotOpen
-                    ? `Standard ${publicOps?.settings.handoverLabel ?? "12:30 PM"} lunch run (order by ${publicOps?.settings.cutoffLabel ?? "11:30 AM"}).`
-                    : "Closed · Recess / Holiday"}
+                    ? `${publicOps?.settings.handoverLabel ?? "12:30 PM"} lunch run`
+                    : "Closed"}
                 </small>
               </span>
               <span className="radio-dot" />
@@ -837,11 +806,7 @@ function Checkout() {
               <Clock3 size={22} />
               <span>
                 <strong>Outside break time · {money(outsideBreakFeePesewas)} each right now</strong>
-                <small>
-                  Pooled rate for deliveries outside 12:00 PM – 1:00 PM ({outsideBreakOrdersToday}{" "}
-                  active today): 1–3 orders GH¢8.00 each · 4–6 orders GH¢7.00 each · 7+ orders
-                  GH¢6.00 each.
-                </small>
+                <small>{outsideBreakOrdersToday} active · GH¢8 / GH¢7 / GH¢6 pooled</small>
               </span>
               <span className="radio-dot" />
             </button>
@@ -866,14 +831,8 @@ function Checkout() {
                   <option value="4:00 PM">4:00 PM (After break)</option>
                 </select>
               </label>
-              <p className="small muted">
-                As more outside-break orders come in today, everyone in today&apos;s outside-break
-                pool drops to the lower per-person tier automatically.
-              </p>
               {outsideBreakTimeInvalid && (
-                <p className="small text-destructive">
-                  Please choose a time before 12:00 PM or after 1:00 PM.
-                </p>
+                <p className="small text-destructive">Pick outside 12–1 PM.</p>
               )}
             </div>
           )}
@@ -888,10 +847,7 @@ function Checkout() {
               <MapPin size={22} />
               <span>
                 <strong>Admin Handover Point</strong>
-                <small>
-                  Pick up from one of the official coordinator handover gates (
-                  {activeHandoverPoints.length} active).
-                </small>
+                <small>{activeHandoverPoints.length} active gates</small>
               </span>
               <span className="radio-dot" />
             </button>
@@ -905,10 +861,7 @@ function Checkout() {
                 <Building2 size={22} />
                 <span>
                   <strong>Deliver directly to my office / desk</strong>
-                  <small>
-                    {publicOps?.settings.officeDeliveryNote ||
-                      "Enter your building, floor, room, and mobile number for courier drop-off."}
-                  </small>
+                  <small>Floor &amp; room drop.</small>
                 </span>
                 <span className="radio-dot" />
               </button>
@@ -1050,28 +1003,9 @@ function Checkout() {
                 </span>
               </strong>
               <small>
-                {isInstantMomoVendor ? (
-                  <>
-                    Send food subtotal{" "}
-                    <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span>{" "}
-                    straight to {vendorName}
-                    {selectedVendorSummary?.momoNumber
-                      ? ` (${selectedVendorSummary.momoNumber})`
-                      : ""}{" "}
-                    and tap Mark as paid — the vendor confirms payment received on their dashboard.
-                    Delivery <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays
-                    cash to your courier at handover.
-                  </>
-                ) : (
-                  <>
-                    Pay food subtotal{" "}
-                    <span className="tabular-nums">{money(effectiveFoodTotalPesewas)}</span> right
-                    on your phone via Moolre USSD PIN prompt or checkout link. Once verified, your
-                    order goes straight to {vendorName}. Delivery{" "}
-                    <span className="tabular-nums">{money(deliveryFeePesewas)}</span> stays cash to
-                    your courier at handover.
-                  </>
-                )}
+                {isInstantMomoVendor
+                  ? `Direct MoMo · Delivery ${money(deliveryFeePesewas)} cash`
+                  : `Moolre prompt · Delivery ${money(deliveryFeePesewas)} cash`}
               </small>
             </span>
             <span className="radio-dot" />
@@ -1087,20 +1021,12 @@ function Checkout() {
               <strong>Cash at delivery</strong>
               <small>
                 {canPayCash(effectiveFoodTotalPesewas)
-                  ? `Pay ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)} to your courier, including food and delivery.`
-                  : "Food orders above GH¢300.00 cannot be paid in cash."}
+                  ? `Total ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)} cash`
+                  : "Max GH¢300 cash."}
               </small>
             </span>
             <span className="radio-dot" />
           </button>
-          <div className="checkout-info">
-            <ShieldCheck size={19} />
-            <span>
-              {isInstantMomoVendor
-                ? `Your order goes straight to ${vendorName}'s dashboard. Send ${money(effectiveFoodTotalPesewas)} to their MoMo number, mark as paid, and they will confirm receipt and begin cooking.`
-                : `${BRAND_NAME} verifies your Moolre payment automatically before sending the order to ${vendorName}. Online couriers are alerted once the kitchen marks your meal ready, and your delivery fee is paid in cash to the courier.`}
-            </span>
-          </div>
 
           {isSignedIn && (
             <div className="mt-4 space-y-3 rounded-xl border border-border bg-muted/40 p-3.5">
@@ -1109,9 +1035,6 @@ function Checkout() {
                   <Tag size={15} className="text-primary" />
                   <strong className="text-sm text-foreground">Promo code</strong>
                 </div>
-                <span className="text-xs text-muted-foreground">
-                  One use per customer · One discount per order
-                </span>
               </div>
 
               {chosenDiscount.kind === "welcome_referral" && welcomeReferral && (
@@ -1214,10 +1137,6 @@ function Checkout() {
                   </span>
                 </div>
               )}
-              <p className="text-[11px] text-muted-foreground">
-                Colleague referral codes are entered during SMS sign-up. Vendors always receive 100%
-                of the full dish price.
-              </p>
             </div>
           )}
         </section>
@@ -1236,23 +1155,6 @@ function Checkout() {
           />
           <span className="notes-count">{notes.length}/140</span>
         </section>
-
-        <div className="preview-alert">
-          <strong>
-            {mode === "momo"
-              ? isInstantMomoVendor
-                ? "Instant MoMo · Vendor approves payment."
-                : "Verified Moolre checkout & smart dispatch."
-              : "Direct kitchen confirmation."}
-          </strong>
-          <p>
-            {mode === "momo"
-              ? isInstantMomoVendor
-                ? `Right after you place your order, we show ${vendorName}'s MoMo number for ${money(effectiveFoodTotalPesewas)}. Send the MoMo, tap Mark as paid, and ${vendorName} will confirm payment received on their dashboard.`
-                : `We prepare a Moolre USSD PIN prompt or hosted checkout for the ${money(effectiveFoodTotalPesewas)} food payable. Once verified, ${vendorName} receives your order and online couriers are alerted as soon as it is ready.`
-              : `Your order goes straight to ${vendorName}. Online couriers are alerted when the kitchen marks it ready, and you share your 4-digit PIN (or photo fallback) at ${deliveryType === "office" ? "your office" : "the handover point"}.`}
-          </p>
-        </div>
 
         <label className="consent-line">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />

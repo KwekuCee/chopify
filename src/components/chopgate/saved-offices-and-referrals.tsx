@@ -65,9 +65,6 @@ export function SavedOfficesSection({ accountId }: { accountId: string }) {
         <h2 id="saved-offices-heading" className="mt-0.5 flex items-center gap-2">
           <MapPin size={18} /> Saved delivery offices
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Save your frequent office floors or Parliament gates for 1-tap selection at checkout.
-        </p>
       </div>
 
       <form
@@ -171,11 +168,7 @@ export function SavedOfficesSection({ accountId }: { accountId: string }) {
             </div>
           ))}
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          No saved offices yet. Add your first office above.
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -194,11 +187,6 @@ export function ReferralsSection({ accountId }: { accountId: string }) {
           <Gift size={18} /> Invite colleagues &amp; earn{" "}
           {money(referral?.rewardPerReferralPesewas ?? 500)}
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Ask colleagues to enter your code during <strong>SMS sign-up</strong>. Their very first
-          lunch order automatically gets GH¢5.00 off, and you earn GH¢5.00 credit once they order.
-          Chopify covers every discount so kitchens always receive 100% of their full dish price.
-        </p>
       </div>
 
       {(referral?.pendingWelcomeDiscountPesewas ?? 0) > 0 && (
@@ -207,10 +195,6 @@ export function ReferralsSection({ accountId }: { accountId: string }) {
             {money(referral?.pendingWelcomeDiscountPesewas ?? 500)} first-order colleague discount
             active
           </strong>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Linked via {referral?.pendingReferralCode}. This discount applies automatically at
-            checkout on your first order (one discount per order).
-          </p>
         </div>
       )}
 
@@ -255,10 +239,6 @@ export function ReferralsSection({ accountId }: { accountId: string }) {
           </div>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Redeem earned credit on any order at checkout. Only one discount or credit applies per
-        order.
-      </p>
     </section>
   );
 }

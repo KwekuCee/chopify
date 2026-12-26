@@ -233,10 +233,6 @@ export function CourierRouteSheetPanel({
             <Navigation size={17} className="text-primary" />
             Sequenced multi-stop route sheet
           </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Pickups first, then Accra drop zones in order — Blue Gate → Parliament → Ministries →
-            Osu → Ridge.
-          </p>
         </div>
         <span className="cg-mono-num text-xs font-bold text-foreground">
           {stops.length} stop{stops.length === 1 ? "" : "s"}

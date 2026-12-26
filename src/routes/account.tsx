@@ -261,7 +261,6 @@ function Account() {
         icon={UserRound}
         eyebrow="MY CHOPIFY · LUNCH, YOUR WAY"
         title={account?.fullName ? `Hello, ${account.fullName.split(" ")[0]}` : "My account"}
-        description="Your delivery preferences, order history and account details, all in one calm little corner."
       >
         <div className="dashboard-hero-actions">
           <span className="status-pill">
@@ -304,13 +303,7 @@ function Account() {
             </span>
           )}
         </div>
-        <p>
-          {isWrongRole && account
-            ? `You are currently signed in as a ${account.role}. This page is for Customer accounts.`
-            : isSignedIn
-              ? `Your customer account is connected (${activeRole} mode${account?.phone ? ` · ${account.phone}` : ""}).`
-              : "Sign in or register as a customer using your Ghana phone number, email, or Google."}
-        </p>
+        {isSignedIn && account?.phone && <p className="small muted">{account.phone}</p>}
         {!ready && !isSignedIn && !isWrongRole ? (
           <p className="small muted">Restoring your account…</p>
         ) : isWrongRole && account ? (
@@ -412,10 +405,6 @@ function Account() {
           {isTemporary && (
             <div className="preview-alert mt-0 mb-4">
               <strong>Temporary access active</strong>
-              <p>
-                Verify your name and contact details, add your email, and set a password to activate
-                your permanent account.
-              </p>
             </div>
           )}
           {account && (
@@ -434,7 +423,6 @@ function Account() {
               </div>
               <div className="min-w-0 flex-1">
                 <strong className="block text-sm font-semibold">Profile photo</strong>
-                <p className="small muted m-0">Shown in your top bar alongside your short name.</p>
               </div>
               <label className="outline-button cursor-pointer shrink-0">
                 <Camera size={15} />
@@ -588,7 +576,6 @@ function Account() {
               <Navigation />
               <div>
                 <strong>Orders &amp; live delivery tracking</strong>
-                <p>Follow active checkpoints, courier contact, and 4-digit handover codes.</p>
               </div>
               <ArrowRight size={17} />
             </Link>
@@ -610,7 +597,6 @@ function Account() {
               <ShieldCheck />
               <div>
                 <strong>Your privacy</strong>
-                <p>Your basket and orders are private to your signed-in account.</p>
               </div>
             </div>
           </div>
@@ -727,11 +713,6 @@ function Account() {
                       </span>
                     </div>
                   )}
-                  <p className="small muted mb-3">
-                    Submit a formal request to permanently de-identify and delete your Chopify
-                    account. Coordinator Operations receives an immediate alert and clears your
-                    personal credentials upon approval.
-                  </p>
                   <textarea
                     rows={3}
                     maxLength={1000}

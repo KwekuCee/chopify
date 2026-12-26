@@ -184,10 +184,6 @@ function Menu() {
             <p className="text-sm font-semibold text-foreground">
               Want something not on {vendor.name}&apos;s menu?
             </p>
-            <p className="text-xs text-muted-foreground">
-              Place a custom off-menu order with your dish description and budget. The kitchen
-              reviews it before preparing.
-            </p>
           </div>
           <button
             type="button"
@@ -209,7 +205,6 @@ function Menu() {
                   ? `No dishes scheduled for ${getWeekdayLabel(todayKey)}.`
                   : "No dishes listed on today's menu yet."}
               </h3>
-              <p className="small muted">Check back shortly or browse another open kitchen.</p>
             </div>
           ) : (
             visibleItems.map((item) => (
@@ -325,9 +320,6 @@ function Menu() {
             </section>
           );
         })()}
-        <div className="home-preview-note">
-          Shop-price guarantee. Orders go directly to this kitchen for today&apos;s lunch run.
-        </div>
       </section>
       <Basket />
       <Dialog open={!!selectedItem} onOpenChange={(open) => !open && setSelectedItem(null)}>
@@ -384,9 +376,6 @@ function Menu() {
       <Dialog open={customOpen} onOpenChange={(open) => !open && setCustomOpen(false)}>
         <DialogContent className="item-option-dialog">
           <DialogTitle>Custom order · {vendor.name}</DialogTitle>
-          <DialogDescription>
-            Tell this kitchen exactly what you want prepared and your estimated budget per pack.
-          </DialogDescription>
           <label>
             What would you like?
             <textarea

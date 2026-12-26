@@ -52,7 +52,6 @@ function Help() {
     <div className="simple-page">
       <span className="eyebrow">WE’RE HERE TO MAKE LUNCH EASY</span>
       <h1>Need a hand?</h1>
-      <p className="page-intro">A few things worth knowing before your first lunch.</p>
       <div className="faq-list">
         {[
           ...CHOPIFY_FAQ_ITEMS.map((item) => [item.question, item.answer] as const),
