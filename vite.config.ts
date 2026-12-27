@@ -25,7 +25,14 @@ export default defineConfig({
         ignored: ["**/.data/**", "**/.output/**", "**/.tanstack/**", "**/.playwright-cli/**"],
       },
       warmup: {
-        clientFiles: ["./src/client.tsx", "./src/router.tsx", "./src/routes/__root.tsx"],
+        clientFiles: [
+          "./src/client.tsx",
+          "./src/router.tsx",
+          "./src/routes/__root.tsx",
+          "./src/routes/courier.tsx",
+          "./src/routes/vendor.tsx",
+          "./src/routes/admin.tsx",
+        ],
       },
     },
     optimizeDeps: {

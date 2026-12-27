@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
 import {
   LayoutDashboard,
   Clock3,
@@ -62,6 +62,19 @@ import {
   AdminSlaExceptionsFeed,
   AdminUnitEconomicsCard,
 } from "@/components/chopgate/admin-modern-panels";
+
+import { lazyWithRetry } from "@/lib/lazy-with-retry";
+
+const AdminBlueGatePanel = lazyWithRetry(() =>
+  import("@/components/chopgate/admin-blue-gate-panel").then((m) => ({
+    default: m.AdminBlueGatePanel,
+  })),
+);
+const AdminPartnerApprovalsPanel = lazyWithRetry(() =>
+  import("@/components/chopgate/admin-approvals-panel").then((m) => ({
+    default: m.AdminPartnerApprovalsPanel,
+  })),
+);
 import { paginateItems } from "@/lib/portal-modernization";
 import {
   AlertDialog,
@@ -98,7 +111,6 @@ import {
   resolveAdminIncidentFn,
   resolveAdminVendorPayoutFn,
   reviewAccountDeletionFn,
-  runBlueGateEscalationSweepAdminFn,
   testMnotifySmsFn,
   testWasenderWhatsappFn,
   testWebPushFn,
@@ -1552,182 +1564,22 @@ function AdminDashboard() {
             (adminData?.courierTips?.length ?? 0) > 0 ||
             (adminData?.couriers?.length ?? 0) > 0) && (
             <section className="checkout-section space-y-4">
-              <div className="space-y-3">
-                <div className="section-heading mb-1">
-                  <h2>Blue Gate outside pickups (GH¢7.00 flat)</h2>
-                  <span className="subtle-tag tabular-nums">
-                    {adminData?.blueGatePickups?.length ?? 0} BOOKINGS
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-muted/30 p-3">
-                  <label className="text-xs font-semibold text-foreground min-w-[220px] flex-1">
-                    Named backup courier (7-min escalation)
-                    <select
-                      className="auth-text-input mt-1"
-                      value={backupCourierDraft}
-                      onChange={(e) => setBackupCourierDraft(e.target.value)}
-                    >
-                      <option value="">None selected</option>
-                      {(adminData?.couriers ?? []).map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.fullName} ({c.phone || "no phone"})
-                          {c.isOnSiteToday ? " · ON SITE" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="outline-button min-h-[40px] text-xs"
-                    disabled={savingBackupCourier}
-                    onClick={async () => {
-                      const picked = (adminData?.couriers ?? []).find(
-                        (c) => c.id === backupCourierDraft,
-                      );
-                      setSavingBackupCourier(true);
-                      try {
-                        await updateAdminSettingsFn({
-                          data: {
-                            backupCourierId: picked?.id ?? "",
-                            backupCourierName: picked?.fullName ?? "",
-                            backupCourierPhone: picked?.phone ?? "",
-                          },
-                        });
-                        await refreshAll();
-                        toast.success(
-                          picked
-                            ? `Backup courier set to ${picked.fullName}.`
-                            : "Named backup courier cleared.",
-                        );
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not save backup courier.",
-                        );
-                      } finally {
-                        setSavingBackupCourier(false);
-                      }
-                    }}
-                  >
-                    {savingBackupCourier ? "Saving..." : "Save backup"}
-                  </button>
-                  <button
-                    type="button"
-                    className="primary-button min-h-[40px] text-xs"
-                    disabled={runningEscalationSweep}
-                    onClick={async () => {
-                      setRunningEscalationSweep(true);
-                      try {
-                        const res = await runBlueGateEscalationSweepAdminFn();
-                        await refreshAll();
-                        toast.success(
-                          `Checked deadlines: ${res.initialSent} alert(s), ${res.realertsSent} re-alert(s), ${res.backupsCalled} backup call(s).`,
-                        );
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not run deadline check.",
-                        );
-                      } finally {
-                        setRunningEscalationSweep(false);
-                      }
-                    }}
-                  >
-                    <BellRing size={14} />
-                    {runningEscalationSweep ? "Checking..." : "Check deadlines"}
-                  </button>
-                </div>
-                {(adminData?.blueGatePickups?.length ?? 0) > 0 && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-border text-muted-foreground">
-                          <th className="py-2 pr-3">Booking</th>
-                          <th className="py-2 pr-3">Item</th>
-                          <th className="py-2 pr-3">Outside rider</th>
-                          <th className="py-2 pr-3">ETA / Alert</th>
-                          <th className="py-2 pr-3">Assigned</th>
-                          <th className="py-2 pr-3">Fee</th>
-                          <th className="py-2">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(adminData?.blueGatePickups ?? []).slice(0, 15).map((pickup) => {
-                          const backupPhone =
-                            adminData?.settings.backupCourierPhone ||
-                            (adminData?.couriers ?? []).find(
-                              (c) => c.id === pickup.backupEscalatedToCourierId,
-                            )?.phone ||
-                            "";
-                          return (
-                            <tr key={pickup.id} className="border-b border-border/50">
-                              <td className="py-2 pr-3 font-bold tabular-nums">
-                                {pickup.bookingNumber}
-                              </td>
-                              <td className="py-2 pr-3">
-                                {pickup.itemDescription}
-                                <span className="block text-[11px] text-muted-foreground">
-                                  → {pickup.deliveryDestination}
-                                </span>
-                              </td>
-                              <td className="py-2 pr-3">
-                                {pickup.outsideRiderName} ({pickup.outsideRiderPhone})
-                              </td>
-                              <td className="py-2 pr-3 space-y-0.5">
-                                <span className="block tabular-nums font-medium">
-                                  ETA ~{pickup.outsideRiderEtaMinutes ?? 15}m
-                                </span>
-                                {pickup.backupAlertSentAt ? (
-                                  <span className="inline-flex flex-wrap items-center gap-1 text-[11px] font-semibold text-destructive">
-                                    7m backup called
-                                    {pickup.backupEscalatedToCourierName
-                                      ? `: ${pickup.backupEscalatedToCourierName}`
-                                      : ""}
-                                    {backupPhone && (
-                                      <a
-                                        href={`tel:${backupPhone}`}
-                                        className="text-primary font-bold ml-1"
-                                      >
-                                        Call
-                                      </a>
-                                    )}
-                                  </span>
-                                ) : pickup.realertSentAt ? (
-                                  <span className="block text-[11px] font-semibold text-amber-700">
-                                    3m re-alert sent
-                                  </span>
-                                ) : pickup.initialAlertSentAt ? (
-                                  <span className="block text-[11px] text-emerald-700">
-                                    Alerted
-                                  </span>
-                                ) : pickup.alertScheduledAt ? (
-                                  <span className="block text-[11px] text-muted-foreground tabular-nums">
-                                    Scheduled{" "}
-                                    {new Date(pickup.alertScheduledAt).toLocaleTimeString([], {
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                    })}
-                                  </span>
-                                ) : null}
-                                {(pickup.releaseCount ?? 0) > 0 && (
-                                  <span className="block text-[11px] text-muted-foreground tabular-nums">
-                                    Released ×{pickup.releaseCount}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2 pr-3">
-                                {pickup.assignedCourierName || "Unclaimed"}
-                              </td>
-                              <td className="py-2 pr-3 font-semibold tabular-nums">
-                                {money(pickup.deliveryFeePesewas)}
-                              </td>
-                              <td className="py-2 capitalize">{pickup.status.replace("_", " ")}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              <Suspense
+                fallback={<div className="small muted py-2">Loading Blue Gate dispatch…</div>}
+              >
+                <AdminBlueGatePanel
+                  blueGatePickups={adminData?.blueGatePickups ?? []}
+                  couriers={adminData?.couriers ?? []}
+                  backupCourierDraft={backupCourierDraft}
+                  onBackupCourierDraftChange={setBackupCourierDraft}
+                  backupCourierPhone={adminData?.settings.backupCourierPhone ?? ""}
+                  savingBackupCourier={savingBackupCourier}
+                  onSavingBackupCourierChange={setSavingBackupCourier}
+                  runningEscalationSweep={runningEscalationSweep}
+                  onRunningEscalationSweepChange={setRunningEscalationSweep}
+                  onRefresh={refreshAll}
+                />
+              </Suspense>
 
               {(adminData?.courierTips?.length ?? 0) > 0 && (
                 <div className="space-y-2 pt-2 border-t border-border">
@@ -3213,181 +3065,20 @@ function AdminDashboard() {
 
       {adminTab === "approvals" && (
         <>
-          <section className="checkout-section">
-            <div className="section-heading">
-              <h2>Pending partner onboarding approvals</h2>
-              <span className="subtle-tag">
-                {pendingCouriers.length} COURIER ·{" "}
-                {vendors.filter((v) => v.status === "pending").length} VENDOR
-              </span>
-            </div>
-            <div className="space-y-3 mt-3">
-              {couriers
-                .filter((c) => c.status === "pending")
-                .map((c) => {
-                  const isBusy = securityBusyCourierId === c.id;
-                  const bondOk = isCourierBondEligible(
-                    c.securityBondStatus,
-                    c.securityBondPesewas,
-                    settings.courierRequiredBondPesewas,
-                    settings.serviceChargePesewas,
-                  );
-                  return (
-                    <div className="ops-order space-y-3" key={c.id}>
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <strong>
-                            Courier verification required: {c.fullName} ({c.phone || "No phone"})
-                          </strong>
-                          <p className="small muted">
-                            Vehicle: {c.vehicleType} ({c.plateNumber || "No plate"}) · Ghana Card:{" "}
-                            <strong>{c.ghanaCardId || "Not provided"}</strong> · Zone:{" "}
-                            {c.preferredZone}
-                          </p>
-                          <p className="small muted">
-                            Email: {c.email || "—"} · Guarantor: {c.guarantorName || "—"} (
-                            {c.guarantorPhone || "—"})
-                          </p>
-                          <p className="small muted">
-                            Identity check:{" "}
-                            <strong>{c.livenessStatus.replace("_", " ").toUpperCase()}</strong> ·
-                            Bond:{" "}
-                            <strong>
-                              {money(c.securityBondPesewas)} (
-                              {c.securityBondStatus.replace("_", " ").toUpperCase()})
-                            </strong>
-                            {c.securityBondReference ? ` · Ref: ${c.securityBondReference}` : ""}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {c.livenessStatus !== "verified" && (
-                            <button
-                              type="button"
-                              className="outline-button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void runCourierSecurityAction(
-                                  { courierId: c.id, action: "verify_liveness" },
-                                  `${c.fullName} physical Ghana Card and live liveness verified.`,
-                                )
-                              }
-                            >
-                              <Camera size={14} /> Confirm live identity check
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="outline-button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              void runCourierSecurityAction(
-                                { courierId: c.id, action: "reject_liveness" },
-                                `${c.fullName} asked to repeat the in-person or live-video identity check.`,
-                              )
-                            }
-                          >
-                            Request identity recheck
-                          </button>
-                          {!bondOk && (
-                            <button
-                              type="button"
-                              className="outline-button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void runCourierSecurityAction(
-                                  {
-                                    courierId: c.id,
-                                    action: "confirm_bond",
-                                    amountPesewas: settings.courierRequiredBondPesewas,
-                                    ...(c.securityBondReference
-                                      ? { reference: c.securityBondReference }
-                                      : {}),
-                                  },
-                                  `${c.fullName} Security Bond confirmed.`,
-                                )
-                              }
-                            >
-                              <CreditCard size={14} /> Confirm{" "}
-                              {money(settings.courierRequiredBondPesewas)} Bond
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="primary-button"
-                            disabled={c.livenessStatus !== "verified" || !bondOk}
-                            onClick={async () => {
-                              await updatePartnerManagementFn({
-                                data: { partnerId: c.id, partnerKind: "courier", status: "active" },
-                              });
-                              await refreshAll();
-                              toast.success(
-                                `${c.fullName} verified & approved — courier notified via SMS & email.`,
-                              );
-                            }}
-                          >
-                            <CheckCircle2 size={14} /> Approve verified courier
-                          </button>
-                          <button
-                            type="button"
-                            className="outline-button text-destructive"
-                            onClick={async () => {
-                              await updatePartnerManagementFn({
-                                data: {
-                                  partnerId: c.id,
-                                  partnerKind: "courier",
-                                  status: "suspended",
-                                },
-                              });
-                              await refreshAll();
-                              toast.warning(`${c.fullName} rejected / suspended.`);
-                            }}
-                          >
-                            Reject / Suspend
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              {vendors
-                .filter((v) => v.status === "pending")
-                .map((v) => (
-                  <div
-                    className="ops-order flex flex-wrap items-center justify-between gap-3"
-                    key={v.id}
-                  >
-                    <div>
-                      <strong>
-                        Vendor: {v.name} ({v.phone || "No phone"})
-                      </strong>
-                      <p className="small muted">
-                        {v.shopAddress || "No shop address"} · Ghana Card:{" "}
-                        {v.hygieneCertNumber || "—"}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className="primary-button"
-                      onClick={async () => {
-                        await updatePartnerManagementFn({
-                          data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
-                        });
-                        await refreshAll();
-                        toast.success(`${v.name} approved.`);
-                      }}
-                    >
-                      Approve vendor
-                    </button>
-                  </div>
-                ))}
-              {vendors.every((v) => v.status !== "pending") &&
-                couriers.every((c) => c.status !== "pending") && (
-                  <p className="small muted">
-                    No pending vendor or courier applications right now.
-                  </p>
-                )}
-            </div>
-          </section>
+          <Suspense
+            fallback={
+              <section className="checkout-section small muted">Loading approvals…</section>
+            }
+          >
+            <AdminPartnerApprovalsPanel
+              couriers={couriers}
+              vendors={vendors}
+              settings={settings}
+              securityBusyCourierId={securityBusyCourierId}
+              onRunCourierSecurityAction={runCourierSecurityAction}
+              onRefresh={refreshAll}
+            />
+          </Suspense>
 
           <section className="checkout-section">
             <div className="section-heading">

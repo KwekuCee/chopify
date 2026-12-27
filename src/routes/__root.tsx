@@ -46,7 +46,6 @@ function NotFoundComponent() {
 }
 
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
-  console.error(error);
   const router = useRouter();
   const [recovering, setRecovering] = useState(true);
 
@@ -55,15 +54,26 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
       setRecovering(false);
       return undefined;
     }
+    const msg = error instanceof Error ? error.message : String(error ?? "");
+    const isChunkErr = isChunkLoadErrorMessage(msg);
     const key = `chopify_route_recover:${window.location.pathname}`;
-    const alreadyTried = window.sessionStorage.getItem(key) === "1";
-    if (!alreadyTried) {
-      window.sessionStorage.setItem(key, "1");
-      const msg = error instanceof Error ? error.message : String(error ?? "");
-      if (isChunkLoadErrorMessage(msg)) {
+    const lastAttempt = Number(window.sessionStorage.getItem(key) || "0");
+    const now = Date.now();
+    const canAutoRecover = !Number.isFinite(lastAttempt) || now - lastAttempt > 15_000;
+
+    if (canAutoRecover) {
+      window.sessionStorage.setItem(key, String(now));
+      if (isChunkErr) {
+        if (import.meta.env.DEV) {
+          const timer = window.setTimeout(() => {
+            window.location.reload();
+          }, 250);
+          return () => window.clearTimeout(timer);
+        }
         void performHardAppRefresh("chunk-error");
         return undefined;
       }
+      console.error(error);
       const timer = window.setTimeout(() => {
         void router.invalidate();
         reset();
@@ -76,6 +86,8 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         window.clearTimeout(fallbackTimer);
       };
     }
+
+    console.error(error);
     setRecovering(false);
     return undefined;
   }, [error, reset, router]);

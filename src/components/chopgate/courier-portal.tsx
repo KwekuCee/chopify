@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   Bike,
   Wallet,
@@ -8,7 +8,6 @@ import {
   ShieldAlert,
   CheckCircle2,
   Banknote,
-  AlertTriangle,
   MapPin,
   Headphones,
   UserCheck,
@@ -21,12 +20,9 @@ import {
   Lock,
   Award,
   Camera,
-  Upload,
   Star,
-  Check,
   Volume2,
   VolumeX,
-  FileText,
   RotateCcw,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
@@ -43,7 +39,6 @@ import {
   isCourierBondEligible,
   isCourierFullyVerified,
   money,
-  refundFee,
   RIDER_CASH_CAP_PESEWAS,
   RIDER_CREDIT_CAP_PESEWAS,
   RIDER_MIN_ONLINE_PESEWAS,
@@ -55,12 +50,10 @@ import {
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { useCourierLiveAlert } from "@/components/chopgate/courier-live-alert-monitor";
-import { IdentityFields } from "@/components/chopgate/identity-fields";
-import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
+import { CourierOnboardingWizard } from "@/components/chopgate/courier-onboarding-wizard";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   advanceCourierOrderStatusFn,
-  beginCourierBondPaymentFn,
   beginCourierCreditTopupFn,
   claimBlueGatePickupFn,
   claimCourierOrderFn,
@@ -91,7 +84,15 @@ import {
 } from "@/components/chopgate/courier-modern-panels";
 import { buildGoogleMapsNavUrl, deriveKitchenPickupPin } from "@/lib/portal-modernization";
 import { CourierBondReceiptModal } from "@/components/chopgate/courier-bond-receipt-modal";
-import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
+import type { CourierBondReceiptData } from "@/lib/bond-receipt";
+
+import { lazyWithRetry } from "@/lib/lazy-with-retry";
+
+const CourierWalletPanel = lazyWithRetry(() =>
+  import("@/components/chopgate/courier-wallet-panel").then((m) => ({
+    default: m.CourierWalletPanel,
+  })),
+);
 
 type CourierOrderState = "pending" | "delivered" | "locked" | "noshow";
 
@@ -790,7 +791,7 @@ export function CourierPortal() {
       } else {
         toast.success(
           res.customerSmsSent
-            ? `${order.orderNumber} marked At Drop. Arrival SMS + PIN sent to customer!`
+            ? `${order.orderNumber} marked At Drop. Arrival alert sent to customer.`
             : `${order.orderNumber} marked At Drop. Verify the 4-digit PIN or upload a delivery photo to complete.`,
         );
       }
@@ -1098,11 +1099,11 @@ export function CourierPortal() {
       )}
 
       {courierTab === "profile" && account && (
-        <section className="checkout-section">
+        <section className="checkout-section space-y-4">
           <div className="section-heading">
             <h2>
               <UserCheck size={18} className="inline mr-2 text-primary" />
-              Courier onboarding, SMS alert phone &amp; vehicle
+              Courier onboarding &amp; vehicle
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
@@ -1122,218 +1123,47 @@ export function CourierPortal() {
               </span>
             </div>
           </div>
-          <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-background p-4">
-            <div className="cg-avatar-ring-wrap">
-              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-primary/20 bg-muted flex items-center justify-center">
-                {profilePhotoUrl ? (
-                  <img
-                    src={profilePhotoUrl}
-                    alt={account.fullName || "Courier profile"}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <Camera size={26} className="text-muted-foreground" />
-                )}
-              </div>
-              {isCourierVerifiedBadge && (
-                <span
-                  className="cg-avatar-verified-badge"
-                  title="Verified Chopify courier"
-                  aria-label="Verified courier"
-                >
-                  <Check size={11} strokeWidth={3} />
-                </span>
-              )}
-            </div>
-            <div className="min-w-[200px] flex-1 space-y-1">
-              <strong className="block text-sm">Delivery profile photo (shown to customers)</strong>
-              <div className="pt-1 flex flex-wrap items-center gap-2">
-                <label className="outline-button cursor-pointer inline-flex items-center gap-1.5">
-                  <Upload size={15} />
-                  {uploadingPhoto
-                    ? "Converting & uploading..."
-                    : profilePhotoUrl
-                      ? "Change profile photo"
-                      : "Upload profile photo"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="sr-only"
-                    disabled={uploadingPhoto}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void handleUploadProfilePhoto(file);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-                {profilePhotoUrl && (
-                  <span className="status-pill">
-                    <CheckCircle2 size={13} /> Photo visible to customers
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="mb-5">
-            <WebPushCard
-              isAuthenticated={Boolean(account)}
-              roleLabel="ready-for-delivery dispatch alerts"
-            />
-          </div>
-
-          <IdentityFields
+          <CourierOnboardingWizard
+            account={account}
             fullName={fullName}
-            onFullNameChange={setFullName}
-            fullNameLocked={account.fullNameLocked}
+            setFullName={setFullName}
             phone={phone}
-            onPhoneChange={setPhone}
+            setPhone={setPhone}
             email={email}
-            onEmailChange={setEmail}
+            setEmail={setEmail}
             password={password}
-            onPasswordChange={setPassword}
+            setPassword={setPassword}
             confirmPassword={confirmPassword}
-            onConfirmPasswordChange={setConfirmPassword}
-            passwordAlreadySet={account.passwordSet}
-          />
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <div>
-              <label className="auth-phone-label" htmlFor="courier-vehicle">
-                Vehicle type
-              </label>
-              <select
-                id="courier-vehicle"
-                value={vehicleType}
-                onChange={(e) =>
-                  setVehicleType(
-                    e.target.value === "bicycle"
-                      ? "bicycle"
-                      : e.target.value === "foot"
-                        ? "foot"
-                        : "motorbike",
-                  )
-                }
-              >
-                <option value="motorbike">Motorbike / Dispatch Okada</option>
-                <option value="bicycle">Bicycle / E-bike</option>
-                <option value="foot">On foot (Nearby zone)</option>
-              </select>
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="courier-plate">
-                Registration / Plate number
-              </label>
-              <input
-                id="courier-plate"
-                className="auth-text-input mt-1.5"
-                placeholder="e.g. M-24-GR 4812"
-                value={plateNumber}
-                onChange={(e) => setPlateNumber(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="courier-ghana-card">
-                Ghana Card / National ID
-              </label>
-              <input
-                id="courier-ghana-card"
-                className="auth-text-input mt-1.5"
-                placeholder="GHA-XXXXXXXXX-X"
-                value={ghanaCardId}
-                onChange={(e) => setGhanaCardId(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="courier-momo">
-                Courier MoMo number
-              </label>
-              <input
-                id="courier-momo"
-                className="auth-text-input mt-1.5"
-                placeholder="024 000 0000"
-                value={momoNumber}
-                onChange={(e) => setMomoNumber(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="courier-guarantor-name">
-                Guarantor full name
-              </label>
-              <input
-                id="courier-guarantor-name"
-                className="auth-text-input mt-1.5"
-                placeholder="Next-of-kin or guarantor"
-                value={guarantorName}
-                onChange={(e) => setGuarantorName(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="courier-guarantor-phone">
-                Guarantor phone number
-              </label>
-              <input
-                id="courier-guarantor-phone"
-                className="auth-text-input mt-1.5"
-                placeholder="020 000 0000"
-                value={guarantorPhone}
-                onChange={(e) => setGuarantorPhone(e.target.value)}
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="auth-phone-label" htmlFor="courier-zone">
-                Preferred pickup &amp; handover zone
-              </label>
-              <input
-                id="courier-zone"
-                className="auth-text-input mt-1.5"
-                placeholder="Parliament House · Osu / Ridge"
-                value={preferredZone}
-                onChange={(e) => setPreferredZone(e.target.value)}
-              />
-            </div>
-          </div>
-          <CourierLivenessCheck
+            setConfirmPassword={setConfirmPassword}
+            vehicleType={vehicleType}
+            setVehicleType={setVehicleType}
+            plateNumber={plateNumber}
+            setPlateNumber={setPlateNumber}
+            ghanaCardId={ghanaCardId}
+            setGhanaCardId={setGhanaCardId}
+            momoNumber={momoNumber}
+            setMomoNumber={setMomoNumber}
+            guarantorName={guarantorName}
+            setGuarantorName={setGuarantorName}
+            guarantorPhone={guarantorPhone}
+            setGuarantorPhone={setGuarantorPhone}
+            preferredZone={preferredZone}
+            setPreferredZone={setPreferredZone}
+            orientationAccepted={orientationAccepted}
+            setOrientationAccepted={setOrientationAccepted}
+            profilePhotoUrl={profilePhotoUrl}
+            uploadingPhoto={uploadingPhoto}
+            onUploadPhoto={(file) => {
+              void handleUploadProfilePhoto(file);
+            }}
             livenessStatus={sec?.livenessStatus ?? "not_submitted"}
-            onSubmitted={() => {
+            onLivenessSubmitted={() => {
               void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
             }}
+            isCourierVerifiedBadge={isCourierVerifiedBadge}
+            savingProfile={savingProfile}
+            onSave={handleSaveCourierProfile}
           />
-
-          <label className="consent-line mt-4">
-            <input
-              type="checkbox"
-              checked={orientationAccepted}
-              onChange={(e) => setOrientationAccepted(e.target.checked)}
-            />
-            <span>
-              I accept courier orientation, Security Bond terms, probation drop limits, the{" "}
-              <Link
-                to="/terms"
-                className="underline underline-offset-2 text-foreground font-medium"
-              >
-                Terms of Service
-              </Link>{" "}
-              and{" "}
-              <Link
-                to="/privacy"
-                className="underline underline-offset-2 text-foreground font-medium"
-              >
-                Privacy Policy
-              </Link>
-              .
-            </span>
-          </label>
-          <div className="ops-actions">
-            <button
-              type="button"
-              className="primary-button"
-              disabled={savingProfile}
-              onClick={handleSaveCourierProfile}
-            >
-              {savingProfile ? "Saving..." : "Save courier profile"}
-            </button>
-          </div>
         </section>
       )}
 
@@ -1460,374 +1290,52 @@ export function CourierPortal() {
       )}
 
       {courierTab === "wallet" && (
-        <>
-          <section className="checkout-section">
-            <div className="section-heading">
-              <h2>
-                <ShieldCheck size={18} className="inline mr-2 text-primary" />
-                Refundable Security Bond &amp; Probation Cap
-              </h2>
-              <span className="status-pill">{bondStatus.replaceAll("_", " ").toUpperCase()}</span>
-            </div>
-            <div className="metric-grid mt-3">
-              <div className="metric-card">
-                <span>Required Security Bond</span>
-                <b className="tabular-nums">{money(requiredBondPesewas)}</b>
-              </div>
-              <div className="metric-card">
-                <span>Your Bond Held</span>
-                <b className="tabular-nums">{money(bondPostedPesewas)}</b>
-                {sec?.securityBondReference && <p>Ref: {sec.securityBondReference}</p>}
-                {(() => {
-                  const latestDeposit = (sec?.bondLedger ?? []).find(
-                    isDownloadableBondDepositEntry,
-                  );
-                  if (!latestDeposit && !(bondPostedPesewas > 0 && sec?.securityBondReference)) {
-                    return null;
-                  }
-                  const vehicleSummary = [
-                    account?.courierProfile?.vehicleType || vehicleType,
-                    account?.courierProfile?.plateNumber || plateNumber,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return (
-                    <button
-                      type="button"
-                      className="outline-button mt-2 min-h-[34px] px-2.5 text-xs"
-                      onClick={() =>
-                        setActiveBondReceipt({
-                          id: latestDeposit?.id ?? `BOND-${sec!.securityBondReference!.slice(-8)}`,
-                          reference: latestDeposit?.reference ?? sec!.securityBondReference!,
-                          amountPesewas: latestDeposit?.amountPesewas ?? bondPostedPesewas,
-                          balanceAfterPesewas:
-                            latestDeposit?.balanceAfterPesewas ?? bondPostedPesewas,
-                          requiredBondPesewas,
-                          serviceChargePerDropPesewas: serviceChargePerDrop,
-                          note:
-                            latestDeposit?.note ||
-                            "Moolre-verified refundable courier security bond deposit.",
-                          createdAt: latestDeposit?.createdAt ?? new Date().toISOString(),
-                          courierName: account?.fullName || fullName || "Registered Courier",
-                          courierPhone: account?.phone || phone || "",
-                          ...(account?.email || email
-                            ? { courierEmail: account?.email || email }
-                            : {}),
-                          ...(sec?.ghanaCardId || ghanaCardId
-                            ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
-                            : {}),
-                          ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                          paymentProvider: "Moolre",
-                        })
-                      }
-                    >
-                      <FileText size={13} /> Receipt / PDF
-                    </button>
-                  );
-                })()}
-              </div>
-              <div className="metric-card">
-                <span>Probation Progress</span>
-                <b>
-                  {probationGraduated
-                    ? "GRADUATED"
-                    : `${probationCompletedDrops} / ${probationLimitDrops} drops`}
-                </b>
-                <p>
-                  Active batch cap: {activeClaimedCount}/{effectiveMaxActiveRuns} runs · COD cap{" "}
-                  {money(effectiveCodCapPesewas)}
-                </p>
-              </div>
-            </div>
-
-            {verifyingBondReturn && (
-              <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs font-semibold text-foreground">
-                Verifying your Moolre Security Bond deposit and updating your balance…
-              </div>
-            )}
-
-            {pendingBondRef && !verifyingBondReturn && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 p-3.5 text-xs">
-                <span>
-                  Pending Moolre bond deposit <strong>{pendingBondRef}</strong>
-                </span>
-                <button
-                  type="button"
-                  className="ghost-button"
-                  onClick={() => void verifyMoolreBondRef(pendingBondRef)}
-                >
-                  Check Moolre deposit
-                </button>
-              </div>
-            )}
-
-            {isCourierAccount && (
-              <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
-                <strong className="text-xs block">
-                  {bondSatisfied
-                    ? "Top up Security Bond via Moolre"
-                    : "Pay Refundable Security Bond via Moolre"}
-                </strong>
-                <p className="small muted">
-                  {bondSatisfied
-                    ? `Held: ${money(bondPostedPesewas)} · Moolre`
-                    : `Due: ${money(bondOutstandingPesewas)} · Moolre`}
-                </p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <input
-                    type="number"
-                    min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
-                    step="0.01"
-                    aria-label="Security Bond amount in Ghana cedis"
-                    placeholder={`Amount GH¢ (min ${money(bondSatisfied ? 100 : bondOutstandingPesewas)})`}
-                    value={bondAmountCedis}
-                    onChange={(e) => setBondAmountCedis(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={submittingBond || verifyingBondReturn}
-                    onClick={async () => {
-                      setSubmittingBond(true);
-                      try {
-                        const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
-                        const checkout = await beginCourierBondPaymentFn({
-                          data: { amountPesewas: pesewas },
-                        });
-                        try {
-                          window.sessionStorage.setItem(
-                            "chopify_pending_moolre_bond_ref",
-                            checkout.reference,
-                          );
-                        } catch {
-                          // ignore storage errors
-                        }
-                        setPendingBondRef(checkout.reference);
-                        window.location.assign(checkout.checkoutUrl);
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error
-                            ? err.message
-                            : "Could not start Moolre bond payment.",
-                        );
-                        setSubmittingBond(false);
-                      }
-                    }}
-                  >
-                    {submittingBond
-                      ? "Opening Moolre…"
-                      : bondSatisfied
-                        ? "Top up Security Bond (Moolre)"
-                        : "Pay Security Bond (Moolre)"}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {(sec?.bondLedger?.length ?? 0) > 0 && (
-              <table className="ops-table mt-4">
-                <thead>
-                  <tr>
-                    <th>Type</th>
-                    <th>Reference</th>
-                    <th>Amount</th>
-                    <th>Bond Held After</th>
-                    <th>Note</th>
-                    <th>Receipt</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sec!.bondLedger.map((entry) => {
-                    const canDownloadReceipt = isDownloadableBondDepositEntry(entry);
-                    const vehicleSummary = [
-                      account?.courierProfile?.vehicleType || vehicleType,
-                      account?.courierProfile?.plateNumber || plateNumber,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <tr key={entry.id}>
-                        <td className="uppercase text-xs">{entry.kind.replaceAll("_", " ")}</td>
-                        <td>
-                          <strong>{entry.reference}</strong>
-                        </td>
-                        <td className="tabular-nums">
-                          {entry.amountPesewas >= 0 ? "+" : "-"}
-                          {money(Math.abs(entry.amountPesewas))}
-                        </td>
-                        <td className="tabular-nums">
-                          <strong>{money(entry.balanceAfterPesewas)}</strong>
-                        </td>
-                        <td className="text-xs muted">{entry.note}</td>
-                        <td>
-                          {canDownloadReceipt ? (
-                            <button
-                              type="button"
-                              className="outline-button min-h-[32px] px-2.5 text-xs whitespace-nowrap"
-                              aria-label={`Open receipt for ${entry.reference}`}
-                              onClick={() =>
-                                setActiveBondReceipt({
-                                  id: entry.id,
-                                  reference: entry.reference,
-                                  amountPesewas: entry.amountPesewas,
-                                  balanceAfterPesewas: entry.balanceAfterPesewas,
-                                  requiredBondPesewas,
-                                  serviceChargePerDropPesewas: serviceChargePerDrop,
-                                  note: entry.note,
-                                  createdAt: entry.createdAt,
-                                  courierName:
-                                    account?.fullName || fullName || "Registered Courier",
-                                  courierPhone: account?.phone || phone || "",
-                                  ...(account?.email || email
-                                    ? { courierEmail: account?.email || email }
-                                    : {}),
-                                  ...(sec?.ghanaCardId || ghanaCardId
-                                    ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
-                                    : {}),
-                                  ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                                  paymentProvider: "Moolre",
-                                })
-                              }
-                            >
-                              <FileText size={13} /> Receipt / PDF
-                            </button>
-                          ) : (
-                            <span className="text-xs muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </section>
-
-          {lowBond && (
-            <div className="preview-alert">
-              <strong>Low Security Bond balance ({money(bondPostedPesewas)})</strong>
-            </div>
-          )}
-
-          {!bondSatisfied && isCourierAccount && (
-            <div className="preview-alert">
-              <strong>
-                Go Online disabled
-                {!canGoOnline && shortfallPesewas > 0
-                  ? ` · Due ${money(bondOutstandingPesewas || requiredBondPesewas)}`
-                  : ""}
-              </strong>
-            </div>
-          )}
-
-          {canGoOnline && lowBalance && (
-            <div className="preview-alert">
-              <strong>Low Courier Credit ({money(availablePesewas)})</strong>
-            </div>
-          )}
-
-          {overCashCap && (
-            <div className="preview-alert">
-              <strong>
-                <AlertTriangle size={15} className="inline mr-1" />
-                Cash cap exceeded ({money(RIDER_CASH_CAP_PESEWAS)})
-              </strong>
-            </div>
-          )}
-
-          <section className="checkout-section">
-            <div className="section-heading">
-              <h2>Courier Credit top-up &amp; refund</h2>
-              <span className="subtle-tag">CAP {money(RIDER_CREDIT_CAP_PESEWAS)}</span>
-            </div>
-            <div className="ops-actions flex-wrap">
-              {[1000, 1500, 5000, 10000].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  className="outline-button"
-                  disabled={submittingTopup}
-                  onClick={() => void handleTopUp(amt)}
-                >
-                  {submittingTopup ? "Opening Moolre…" : `+ Top up ${money(amt)}`}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="outline-button"
-                disabled={activeClaimedOrders.length > 0 || availablePesewas < 200}
-                onClick={async () => {
-                  const fee = refundFee(availablePesewas);
-                  const net = Math.max(0, availablePesewas - fee);
-                  const courierRow = user
-                    ? await supabase
-                        .from("riders")
-                        .select("id")
-                        .eq("user_id", user.id)
-                        .maybeSingle()
-                    : { data: null, error: null };
-                  if (courierRow.error || !courierRow.data) {
-                    toast.info(
-                      `Refund calculated: ${money(net)} net; live courier record required.`,
-                    );
-                    return;
-                  }
-                  const { error } = await supabase.from("rider_credit_refunds").insert({
-                    rider_id: courierRow.data.id,
-                    requested_pesewas: availablePesewas,
-                    admin_fee_pesewas: fee,
-                    net_pesewas: net,
-                    status: "requested",
-                  });
-                  if (error) toast.error(error.message);
-                  else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
-                }}
-              >
-                {activeClaimedOrders.length > 0
-                  ? "Refund blocked (run in progress)"
-                  : `Preview refund (fee ${money(refundFee(availablePesewas))})`}
-              </button>
-            </div>
-          </section>
-
-          <section className="checkout-section">
-            <div className="section-heading">
-              <h2>Immutable Courier Credit ledger</h2>
-              <span className="subtle-tag">APPEND-ONLY · BALANCE {money(balancePesewas)}</span>
-            </div>
-            <table className="ops-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Type</th>
-                  <th>Reference</th>
-                  <th>Reason</th>
-                  <th>Delta</th>
-                  <th>Balance after</th>
-                </tr>
-              </thead>
-              <tbody>
-                {walletLedger.map((entry) => (
-                  <tr key={entry.id}>
-                    <td>{entry.createdAt}</td>
-                    <td>{entry.type}</td>
-                    <td>
-                      <strong>{entry.referenceId}</strong>
-                    </td>
-                    <td>{entry.reason}</td>
-                    <td>
-                      {entry.amountPesewas >= 0 ? "+" : "-"}
-                      {money(Math.abs(entry.amountPesewas))}
-                    </td>
-                    <td>
-                      <strong>{money(entry.balanceAfterPesewas)}</strong>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        </>
+        <Suspense fallback={<div className="checkout-section small muted">Loading wallet…</div>}>
+          <CourierWalletPanel
+            account={account}
+            user={user}
+            sec={sec}
+            isCourierAccount={isCourierAccount}
+            fullName={fullName}
+            phone={phone}
+            email={email}
+            ghanaCardId={ghanaCardId}
+            vehicleType={vehicleType}
+            plateNumber={plateNumber}
+            requiredBondPesewas={requiredBondPesewas}
+            bondPostedPesewas={bondPostedPesewas}
+            bondOutstandingPesewas={bondOutstandingPesewas}
+            bondStatus={bondStatus}
+            bondSatisfied={bondSatisfied}
+            serviceChargePerDrop={serviceChargePerDrop}
+            probationGraduated={probationGraduated}
+            probationCompletedDrops={probationCompletedDrops}
+            probationLimitDrops={probationLimitDrops}
+            activeClaimedCount={activeClaimedCount}
+            activeClaimedOrdersCount={activeClaimedOrders.length}
+            effectiveMaxActiveRuns={effectiveMaxActiveRuns}
+            effectiveCodCapPesewas={effectiveCodCapPesewas}
+            verifyingBondReturn={verifyingBondReturn}
+            pendingBondRef={pendingBondRef}
+            onVerifyBondRef={verifyMoolreBondRef}
+            bondAmountCedis={bondAmountCedis}
+            onBondAmountCedisChange={setBondAmountCedis}
+            submittingBond={submittingBond}
+            onSubmittingBondChange={setSubmittingBond}
+            onPendingBondRefChange={setPendingBondRef}
+            onOpenBondReceipt={setActiveBondReceipt}
+            lowBond={lowBond}
+            canGoOnline={canGoOnline}
+            shortfallPesewas={shortfallPesewas}
+            lowBalance={lowBalance}
+            overCashCap={overCashCap}
+            availablePesewas={availablePesewas}
+            balancePesewas={balancePesewas}
+            submittingTopup={submittingTopup}
+            onTopUp={handleTopUp}
+            walletLedger={walletLedger}
+          />
+        </Suspense>
       )}
 
       {courierTab === "runs" && (

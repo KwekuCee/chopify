@@ -45,7 +45,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
 import {
   VendorKdsBoard,
@@ -79,11 +78,8 @@ import {
 import { customerFoodPayablePesewas, isPriceParityWarning, money } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
-import { IdentityFields } from "@/components/chopgate/identity-fields";
-import {
-  VendorLocationPicker,
-  type VendorLocationValue,
-} from "@/components/chopgate/vendor-location-picker";
+import { VendorOnboardingWizard } from "@/components/chopgate/vendor-onboarding-wizard";
+import type { VendorLocationValue } from "@/components/chopgate/vendor-location-picker";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   checkKorapayOrderPaymentStatusFn,
@@ -1537,11 +1533,11 @@ function VendorPortal() {
       )}
 
       {tab === "profile" ? (
-        <section className="checkout-section">
+        <section className="checkout-section space-y-5">
           <div className="section-heading">
             <h2>
               <Store size={18} className="inline mr-2 text-primary" />
-              Vendor onboarding, shop details &amp; pickup location
+              Vendor onboarding &amp; shop details
             </h2>
             <span className="subtle-tag">
               {vendorIsPending
@@ -1551,270 +1547,82 @@ function VendorPortal() {
                   : "ONBOARDING SETUP"}
             </span>
           </div>
-          <div className="mb-4 space-y-3">
-            <WebPushCard isAuthenticated roleLabel="new kitchen order alerts" compact />
-            <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="outline-button" onClick={() => void testChime()}>
-                  <BellRing size={15} />
-                  Test alert chime
+
+          <VendorOnboardingWizard
+            account={account}
+            fullName={fullName}
+            setFullName={setFullName}
+            phone={phone}
+            setPhone={setPhone}
+            email={email}
+            setEmail={setEmail}
+            password={password}
+            setPassword={setPassword}
+            confirmPassword={confirmPassword}
+            setConfirmPassword={setConfirmPassword}
+            shopName={shopName}
+            setShopName={setShopName}
+            cuisine={cuisine}
+            setCuisine={setCuisine}
+            shopDescription={shopDescription}
+            setShopDescription={setShopDescription}
+            shopMenuMode={shopMenuMode}
+            setShopMenuMode={setShopMenuMode}
+            dailyCapacity={dailyCapacity}
+            setDailyCapacity={setDailyCapacity}
+            openingHours={openingHours}
+            setOpeningHours={setOpeningHours}
+            momoNumber={momoNumber}
+            setMomoNumber={setMomoNumber}
+            momoAccountName={momoAccountName}
+            setMomoAccountName={setMomoAccountName}
+            momoNetwork={momoNetwork}
+            onMomoNetworkChange={(next) => {
+              setMomoNetwork(next);
+              if (next) setWithdrawNetwork(next);
+            }}
+            shopPayoutMode={shopPayoutMode}
+            setShopPayoutMode={setShopPayoutMode}
+            ghanaCardId={ghanaCardId}
+            setGhanaCardId={setGhanaCardId}
+            hygieneCertNumber={hygieneCertNumber}
+            setHygieneCertNumber={setHygieneCertNumber}
+            hygieneCertExpiry={hygieneCertExpiry}
+            setHygieneCertExpiry={setHygieneCertExpiry}
+            shopLocation={shopLocation}
+            setShopLocation={setShopLocation}
+            priceParityDeclared={priceParityDeclared}
+            setPriceParityDeclared={setPriceParityDeclared}
+            savingShop={savingShop}
+            onSave={handleSaveVendorShop}
+          />
+
+          <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="outline-button" onClick={() => void testChime()}>
+                <BellRing size={15} />
+                Test alert chime
+              </button>
+              {wakeLockSupported && (
+                <button type="button" className="outline-button" onClick={toggleKeepAwake}>
+                  <Smartphone size={15} />
+                  {keepAwake
+                    ? wakeLockActive
+                      ? "Screen awake: Active"
+                      : "Keep awake: ON"
+                    : "Keep awake: OFF"}
                 </button>
-                {wakeLockSupported && (
-                  <button type="button" className="outline-button" onClick={toggleKeepAwake}>
-                    <Smartphone size={15} />
-                    {keepAwake
-                      ? wakeLockActive
-                        ? "Screen awake: Active"
-                        : "Keep awake: ON"
-                      : "Keep awake: OFF"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="outline-button"
-                  onClick={() => openSupportModal("vendor")}
-                >
-                  <Headphones size={15} />
-                  Contact Support
-                </button>
-              </div>
-            </div>
-          </div>
-          <div className="space-y-6">
-            <IdentityFields
-              fullName={fullName}
-              onFullNameChange={setFullName}
-              fullNameLocked={account.fullNameLocked}
-              phone={phone}
-              onPhoneChange={setPhone}
-              email={email}
-              onEmailChange={setEmail}
-              password={password}
-              onPasswordChange={setPassword}
-              confirmPassword={confirmPassword}
-              onConfirmPasswordChange={setConfirmPassword}
-              passwordAlreadySet={account.passwordSet}
-            />
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-shop-name">
-                  Shop / Kitchen name
-                </label>
-                <input
-                  id="vendor-shop-name"
-                  className="auth-text-input mt-1.5"
-                  placeholder="e.g. Auntie Efua’s Kitchen"
-                  value={shopName}
-                  onChange={(e) => setShopName(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-cuisine">
-                  Cuisine &amp; specialty
-                </label>
-                <input
-                  id="vendor-cuisine"
-                  className="auth-text-input mt-1.5"
-                  placeholder="e.g. Jollof, Waakye, Banku & Tilapia"
-                  value={cuisine}
-                  onChange={(e) => setCuisine(e.target.value)}
-                />
-              </div>
-              <div className="md:col-span-2">
-                <label className="auth-phone-label" htmlFor="vendor-description">
-                  Kitchen description
-                </label>
-                <textarea
-                  id="vendor-description"
-                  className="mt-1.5"
-                  placeholder="Short description shown to customers before lunch..."
-                  value={shopDescription}
-                  onChange={(e) => setShopDescription(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-momo">
-                  Vendor MoMo number
-                </label>
-                <input
-                  id="vendor-momo"
-                  className="auth-text-input mt-1.5"
-                  placeholder="024 000 0000"
-                  value={momoNumber}
-                  onChange={(e) => setMomoNumber(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-momo-name">
-                  MoMo registered account name
-                </label>
-                <input
-                  id="vendor-momo-name"
-                  className="auth-text-input mt-1.5"
-                  placeholder="Exact name shown on MoMo prompt"
-                  value={momoAccountName}
-                  onChange={(e) => setMomoAccountName(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-momo-network">
-                  MoMo network (for withdrawals)
-                </label>
-                <select
-                  id="vendor-momo-network"
-                  className="mt-1.5"
-                  value={momoNetwork}
-                  onChange={(e) => {
-                    const next = e.target.value as MomoNetwork | "";
-                    setMomoNetwork(next);
-                    if (next) setWithdrawNetwork(next);
-                  }}
-                >
-                  <option value="">Select network…</option>
-                  <option value="mtn">MTN MoMo</option>
-                  <option value="telecel">Telecel Cash</option>
-                  <option value="airteltigo">AT Money (AirtelTigo)</option>
-                </select>
-              </div>
-              <div className="md:col-span-2 space-y-2">
-                <span className="auth-phone-label block">
-                  How you receive food payments (online orders)
-                </span>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <button
-                    type="button"
-                    className={`payment-choice ${shopPayoutMode === "korapay_next_day" ? "selected" : ""}`}
-                    onClick={() => setShopPayoutMode("korapay_next_day")}
-                  >
-                    <CreditCard size={20} />
-                    <span>
-                      <strong>Moolre payment · Auto-verified</strong>
-                    </span>
-                    <span className="radio-dot" />
-                  </button>
-                  <button
-                    type="button"
-                    className={`payment-choice ${shopPayoutMode === "instant_momo" ? "selected" : ""}`}
-                    onClick={() => setShopPayoutMode("instant_momo")}
-                  >
-                    <Smartphone size={20} />
-                    <span>
-                      <strong>Instant MoMo · Direct to you (you approve)</strong>
-                    </span>
-                    <span className="radio-dot" />
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-menu-mode">
-                  Menu mode
-                </label>
-                <select
-                  id="vendor-menu-mode"
-                  value={shopMenuMode}
-                  onChange={(e) =>
-                    setShopMenuMode(e.target.value === "weekly" ? "weekly" : "daily")
-                  }
-                >
-                  <option value="daily">One-time / Daily menu (“Today's menu”)</option>
-                  <option value="weekly">Weekly menu (“On the menu”)</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-capacity">
-                    Daily plate capacity
-                  </label>
-                  <input
-                    id="vendor-capacity"
-                    className="auth-text-input mt-1.5"
-                    type="number"
-                    min={5}
-                    value={dailyCapacity}
-                    onChange={(e) => setDailyCapacity(Number(e.target.value))}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-hours">
-                    Kitchen hours
-                  </label>
-                  <input
-                    id="vendor-hours"
-                    className="auth-text-input mt-1.5"
-                    placeholder="08:00 – 15:00"
-                    value={openingHours}
-                    onChange={(e) => setOpeningHours(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="auth-phone-label" htmlFor="vendor-ghana-card">
-                  Owner Ghana Card / National ID
-                </label>
-                <input
-                  id="vendor-ghana-card"
-                  className="auth-text-input mt-1.5"
-                  placeholder="GHA-XXXXXXXXX-X"
-                  value={ghanaCardId}
-                  onChange={(e) => setGhanaCardId(e.target.value)}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-hygiene-no">
-                    Hygiene / FDA cert #
-                  </label>
-                  <input
-                    id="vendor-hygiene-no"
-                    className="auth-text-input mt-1.5"
-                    placeholder="Certificate number"
-                    value={hygieneCertNumber}
-                    onChange={(e) => setHygieneCertNumber(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="vendor-hygiene-exp">
-                    Hygiene cert expiry
-                  </label>
-                  <input
-                    id="vendor-hygiene-exp"
-                    className="auth-text-input mt-1.5"
-                    type="date"
-                    value={hygieneCertExpiry}
-                    onChange={(e) => setHygieneCertExpiry(e.target.value)}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <span className="auth-phone-label block">
-                Shop pickup location (Google location autocomplete)
-              </span>
-              <VendorLocationPicker value={shopLocation} onChange={setShopLocation} />
-            </div>
-
-            <label className="consent-line">
-              <input
-                type="checkbox"
-                checked={priceParityDeclared}
-                onChange={(e) => setPriceParityDeclared(e.target.checked)}
-              />
-              I declare Chopify prices match my walk-in shop and public menu.
-            </label>
-
-            <div className="ops-actions">
+              )}
               <button
                 type="button"
-                className="primary-button"
-                disabled={savingShop}
-                onClick={handleSaveVendorShop}
+                className="outline-button"
+                onClick={() => openSupportModal("vendor")}
               >
-                {savingShop ? "Saving shop profile..." : "Save shop profile & location"}
+                <Headphones size={15} />
+                Contact Support
               </button>
             </div>
           </div>

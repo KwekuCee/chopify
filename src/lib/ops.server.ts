@@ -71,6 +71,11 @@ import {
   withClaimLock,
 } from "./blue-gate-dispatch";
 import {
+  isPushNotificationDelivered,
+  shouldSendSmsFallback,
+  shouldUsePushFirstWithSmsFallback,
+} from "./notification-routing";
+import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
   getWeekdayLabel,
@@ -4865,8 +4870,58 @@ async function notifyCustomerOrderStatus(
                 actionUrl: trackUrl,
               });
 
+  const smsEventMap: Record<typeof status, NotificationEventType> = {
+    preparing: "order_cooking",
+    ready: "order_ready",
+    picked_up: "order_picked_up",
+    at_gate: "order_at_gate",
+    delivered: "order_delivered",
+  };
+  const pushFirst = shouldUsePushFirstWithSmsFallback(status);
+  let pushDelivered = false;
   let notified = false;
-  if (targetPhone) {
+
+  const trySendWebPush = async () => {
+    if (!order.customerAccountId) return;
+    const pushRes = await sendWebPushToAccount(
+      order.customerAccountId,
+      buildOrderTrackingPushPayload({
+        orderNumber: order.orderNumber,
+        stage: status,
+        vendorName: order.vendorName,
+        dropPoint: order.dropPoint,
+        handoverCode: order.handoverCode,
+        courierName: order.assignedCourierName,
+      }),
+    );
+    if (isPushNotificationDelivered(pushRes)) {
+      pushDelivered = true;
+      notified = true;
+    }
+    void recordNotificationDeliveryLog({
+      accountId: order.customerAccountId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      eventType: smsEventMap[status],
+      channel: "web_push",
+      recipient: targetPhone || order.customerName,
+      status:
+        pushRes.channel === "web_push" ? "sent" : pushRes.failedCount > 0 ? "failed" : "preview",
+      providerMessage: pushRes.message,
+    });
+  };
+
+  if (pushFirst) {
+    await trySendWebPush();
+  }
+
+  if (
+    shouldSendSmsFallback({
+      pushFirst,
+      pushDelivered,
+      hasTargetPhone: Boolean(targetPhone),
+    })
+  ) {
     const res = await sendNotifySmsBatch({
       recipients: [targetPhone],
       message: msg,
@@ -4875,12 +4930,14 @@ async function notifyCustomerOrderStatus(
       senderId: db.settings.notifySenderId,
       contactNames: { [targetPhone]: order.customerName },
     });
-    notified = res.recipientCount > 0;
+    if (res.recipientCount > 0) {
+      notified = true;
+    }
     db.smsAlerts.unshift(
       buildSmsDispatchAlert({
         orderId: order.id,
         orderNumber: order.orderNumber,
-        title: stageTitle,
+        title: pushFirst ? `${stageTitle} (SMS fallback)` : stageTitle,
         message: msg,
         res,
       }),
@@ -4888,13 +4945,6 @@ async function notifyCustomerOrderStatus(
     if (db.smsAlerts.length > 150) {
       db.smsAlerts = db.smsAlerts.slice(0, 150);
     }
-    const smsEventMap: Record<typeof status, NotificationEventType> = {
-      preparing: "order_cooking",
-      ready: "order_ready",
-      picked_up: "order_picked_up",
-      at_gate: "order_at_gate",
-      delivered: "order_delivered",
-    };
     if (res.deliveryChannel === "both") {
       void recordNotificationDeliveryLog({
         accountId: order.customerAccountId,
@@ -4930,39 +4980,8 @@ async function notifyCustomerOrderStatus(
     }
   }
 
-  if (order.customerAccountId) {
-    const pushRes = await sendWebPushToAccount(
-      order.customerAccountId,
-      buildOrderTrackingPushPayload({
-        orderNumber: order.orderNumber,
-        stage: status,
-        vendorName: order.vendorName,
-        dropPoint: order.dropPoint,
-        handoverCode: order.handoverCode,
-        courierName: order.assignedCourierName,
-      }),
-    );
-    if (pushRes.channel === "web_push" && pushRes.sentCount > 0) {
-      notified = true;
-    }
-    const pushEventMap: Record<typeof status, NotificationEventType> = {
-      preparing: "order_cooking",
-      ready: "order_ready",
-      picked_up: "order_picked_up",
-      at_gate: "order_at_gate",
-      delivered: "order_delivered",
-    };
-    void recordNotificationDeliveryLog({
-      accountId: order.customerAccountId,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      eventType: pushEventMap[status],
-      channel: "web_push",
-      recipient: targetPhone || order.customerName,
-      status:
-        pushRes.channel === "web_push" ? "sent" : pushRes.failedCount > 0 ? "failed" : "preview",
-      providerMessage: pushRes.message,
-    });
+  if (!pushFirst) {
+    await trySendWebPush();
   }
 
   // Send the "You have been Chopified!" congratulatory delivery email & receipt via Resend
