@@ -20,17 +20,12 @@ export function MobileSplashScreen() {
 
     const params = new URLSearchParams(window.location.search);
     const forceSplash = params.get("splash") === "1";
+    // Never cover already-rendered SSR content after hydration during normal visits;
+    // keep the splash available only when explicitly requested for preview (?splash=1).
+    if (!forceSplash) return;
+
     const isMobile = window.innerWidth <= MOBILE_MAX_WIDTH;
     if (!isMobile && !forceSplash) return;
-
-    let alreadySeen = false;
-    try {
-      alreadySeen = window.sessionStorage.getItem(SPLASH_SESSION_KEY) === "1";
-    } catch {
-      alreadySeen = false;
-    }
-
-    if (alreadySeen && !forceSplash) return;
 
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setReducedMotion(prefersReduced);

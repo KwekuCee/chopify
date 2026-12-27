@@ -89,78 +89,28 @@ export function MotionPageTransition({
   );
 }
 
-function canUseIntersectionObserver(): boolean {
-  return typeof window !== "undefined" && "IntersectionObserver" in window;
-}
-
 export function MotionFadeUp({
   children,
-  delay = 0,
   className,
-  inView = false,
 }: {
   children: ReactNode;
   delay?: number;
   className?: string;
   inView?: boolean;
 }) {
-  if (inView && canUseIntersectionObserver()) {
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: "some" }}
-        transition={{ duration: 0.24, delay: Math.min(delay, 0.06), ease: CHOPIFY_EASE }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    );
-  }
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, delay: Math.min(delay, 0.05), ease: CHOPIFY_EASE }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export function MotionStagger({
   children,
   className,
-  stagger = 0.03,
-  inView = false,
 }: {
   children: ReactNode;
   className?: string;
   stagger?: number;
   inView?: boolean;
 }) {
-  const variants = {
-    hidden: {},
-    visible: {
-      transition: {
-        staggerChildren: Math.min(stagger, 0.035),
-      },
-    },
-  };
-  const useInView = inView && canUseIntersectionObserver();
-  return (
-    <motion.div
-      variants={variants}
-      initial="hidden"
-      {...(useInView
-        ? { whileInView: "visible", viewport: { once: true, amount: "some" } }
-        : { animate: "visible" })}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export function MotionStaggerItem({
@@ -170,21 +120,7 @@ export function MotionStaggerItem({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <motion.div
-      variants={{
-        hidden: { opacity: 0, y: 10 },
-        visible: {
-          opacity: 1,
-          y: 0,
-          transition: { duration: 0.22, ease: CHOPIFY_EASE },
-        },
-      }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export function MotionCard({

@@ -400,7 +400,7 @@ export function VendorSimpleDashboard({
                 No new orders right now. They will pop up here automatically.
               </div>
             ) : (
-              incomingOrders.map((order, idx) => {
+              incomingOrders.map((order) => {
                 const awaitingKorapay = order.paymentProvider === "korapay" && !order.momoConfirmed;
                 const awaitingCustomQuote = Boolean(
                   order.isCustomOrder && order.customQuoteStatus !== "approved",
@@ -409,11 +409,10 @@ export function VendorSimpleDashboard({
                   <motion.article
                     key={order.id}
                     layout
-                    initial={{ opacity: 0, y: 12 }}
+                    initial={false}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{
-                      duration: 0.28,
-                      delay: Math.min(idx * 0.04, 0.2),
+                      duration: 0.22,
                       ease: CHOPIFY_EASE,
                     }}
                     className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-xs"
@@ -509,15 +508,14 @@ export function VendorSimpleDashboard({
                 Accept a new order first and it will show up here when you finish cooking.
               </div>
             ) : (
-              acceptedOrders.map((order, idx) => (
+              acceptedOrders.map((order) => (
                 <motion.article
                   key={order.id}
                   layout
-                  initial={{ opacity: 0, y: 12 }}
+                  initial={false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
-                    duration: 0.28,
-                    delay: Math.min(idx * 0.04, 0.2),
+                    duration: 0.22,
                     ease: CHOPIFY_EASE,
                   }}
                   className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-xs"

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { motion } from "framer-motion";
-import { CHOPIFY_EASE, CHOPIFY_SPRING } from "./motion";
+import { CHOPIFY_SPRING } from "./motion";
 
 type DashboardHeroProps = {
   eyebrow: string;
@@ -21,22 +21,12 @@ export function DashboardHero({
   children,
 }: DashboardHeroProps) {
   return (
-    <motion.section
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.36, ease: CHOPIFY_EASE }}
-      className={`dashboard-hero dashboard-hero-${tone}`}
-    >
+    <section className={`dashboard-hero dashboard-hero-${tone}`}>
       <div className="dashboard-hero-main">
         <div className="dashboard-hero-kicker">
-          <motion.span
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ ...CHOPIFY_SPRING, delay: 0.08 }}
-            className="dashboard-hero-icon"
-          >
+          <span className="dashboard-hero-icon">
             <Icon size={21} strokeWidth={1.8} />
-          </motion.span>
+          </span>
           <span>{eyebrow}</span>
         </div>
         <h1>
@@ -45,17 +35,8 @@ export function DashboardHero({
         </h1>
         {description ? <p>{description}</p> : null}
       </div>
-      {children ? (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.32, delay: 0.1, ease: CHOPIFY_EASE }}
-          className="dashboard-hero-side"
-        >
-          {children}
-        </motion.div>
-      ) : null}
-    </motion.section>
+      {children ? <div className="dashboard-hero-side">{children}</div> : null}
+    </section>
   );
 }
 
@@ -76,11 +57,9 @@ export function DashboardMetric({
 }: DashboardMetricProps) {
   return (
     <motion.article
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
+      initial={false}
       whileHover={{ y: -3, transition: CHOPIFY_SPRING }}
       whileTap={{ scale: 0.99 }}
-      transition={{ duration: 0.32, ease: CHOPIFY_EASE }}
       className={`dashboard-metric dashboard-metric-${tone}`}
     >
       <div className="dashboard-metric-top">

@@ -2,7 +2,6 @@ import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tansta
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
-  CHOPIFY_EASE,
   CHOPIFY_SPRING,
   MotionFadeUp,
   MotionStagger,
@@ -143,10 +142,7 @@ function Home() {
             </span>
           </div>
         </MotionFadeUp>
-        <motion.form
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: CHOPIFY_EASE }}
+        <form
           className="cg-standalone-search"
           onSubmit={(e) => {
             e.preventDefault();
@@ -198,17 +194,11 @@ function Home() {
               <X size={15} />
             </button>
           )}
-        </motion.form>
+        </form>
 
         <LunchCutoffStrip />
 
-        <motion.section
-          className="cg-home-hero"
-          aria-label="Lunch ordering and live tracking overview"
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-        >
+        <section className="cg-home-hero" aria-label="Lunch ordering and live tracking overview">
           <div className="cg-hero-left">
             <div className="cg-hero-user-row">
               <div className="min-w-0">
@@ -270,16 +260,10 @@ function Home() {
               </span>
             </div>
           </div>
-        </motion.section>
+        </section>
 
         {activeLunchOrders.length > 0 && (
-          <motion.section
-            className="mb-6"
-            aria-label="Active deliveries"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, delay: 0.05 }}
-          >
+          <section className="mb-6" aria-label="Active deliveries">
             <div className="section-heading mb-3">
               <h2>Active delivery</h2>
               <Link to="/orders" className="text-button inline-flex items-center gap-1">
@@ -301,7 +285,7 @@ function Home() {
                 />
               ))}
             </div>
-          </motion.section>
+          </section>
         )}
 
         <MotionFadeUp delay={0.04}>
