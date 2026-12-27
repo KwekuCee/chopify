@@ -144,9 +144,9 @@ function Home() {
           </div>
         </MotionFadeUp>
         <motion.form
-          initial={{ opacity: 0, y: 10 }}
+          initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.06, ease: CHOPIFY_EASE }}
+          transition={{ duration: 0.22, ease: CHOPIFY_EASE }}
           className="cg-standalone-search"
           onSubmit={(e) => {
             e.preventDefault();
@@ -205,9 +205,9 @@ function Home() {
         <motion.section
           className="cg-home-hero"
           aria-label="Lunch ordering and live tracking overview"
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         >
           <div className="cg-hero-left">
             <div className="cg-hero-user-row">
@@ -254,7 +254,7 @@ function Home() {
           </div>
 
           <div className="cg-hero-media overflow-hidden">
-            <motion.img
+            <img
               src={foodImages["jollof"]}
               className="cg-hero-photo"
               alt="Ghanaian jollof rice with grilled chicken and golden plantain"
@@ -262,22 +262,13 @@ function Home() {
               decoding="async"
               width={1024}
               height={1024}
-              initial={{ scale: 1.07 }}
-              animate={{ scale: 1 }}
-              whileHover={{ scale: 1.04 }}
-              transition={{ duration: 0.9, ease: CHOPIFY_EASE }}
             />
             <div className="cg-hero-media-scrim" />
-            <motion.div
-              className="cg-hero-media-caption"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: 0.22, ease: CHOPIFY_EASE }}
-            >
+            <div className="cg-hero-media-caption">
               <span className="cg-hero-glass-tag">
                 <strong>Made fresh</strong>
               </span>
-            </motion.div>
+            </div>
           </div>
         </motion.section>
 
@@ -313,7 +304,7 @@ function Home() {
           </motion.section>
         )}
 
-        <MotionFadeUp delay={0.14}>
+        <MotionFadeUp delay={0.04}>
           <div className="cg-lunch-perks" aria-label="Ordering benefits">
             <span>
               <Utensils size={16} /> Shop-price food
@@ -345,7 +336,7 @@ function Home() {
               {openVendors.length} kitchens open
             </span>
           </div>
-          <MotionStagger className="vendor-grid" inView stagger={0.055}>
+          <MotionStagger className="vendor-grid" inView stagger={0.03}>
             {filtered.map((v) => {
               const vendorMode = getVendorMenuMode(v.id, data.vendorSchedules);
               const items = getVendorTodayItems(v.id);
@@ -372,7 +363,12 @@ function Home() {
                       className="vendor-card block h-full"
                     >
                       <div className="vendor-photo overflow-hidden">
-                        <img src={cardImg} alt={`Fresh lunch from ${v.name}`} loading="lazy" />
+                        <img
+                          src={cardImg}
+                          alt={`Fresh lunch from ${v.name}`}
+                          loading="lazy"
+                          decoding="async"
+                        />
                         <span className="vendor-open">
                           <span />
                           Open for lunch

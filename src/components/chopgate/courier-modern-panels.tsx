@@ -35,6 +35,10 @@ export function CourierShiftCockpitBar({
   bondPostedPesewas,
   serviceChargePerDrop,
   availableCreditPesewas,
+  isOnSiteToday = false,
+  onSiteExpiresAt = "",
+  togglingOnSite = false,
+  onToggleOnSite,
 }: {
   rawOrders: ConnectedOrder[];
   online: boolean;
@@ -47,6 +51,10 @@ export function CourierShiftCockpitBar({
   bondPostedPesewas: number;
   serviceChargePerDrop: number;
   availableCreditPesewas: number;
+  isOnSiteToday?: boolean;
+  onSiteExpiresAt?: string;
+  togglingOnSite?: boolean;
+  onToggleOnSite?: (next: boolean) => Promise<void> | void;
 }) {
   const summary = useMemo(
     () => computeCourierShiftSummary(rawOrders, bagCapacity),
@@ -122,6 +130,30 @@ export function CourierShiftCockpitBar({
               Offline
             </button>
           </div>
+          {onToggleOnSite && (
+            <button
+              type="button"
+              disabled={togglingOnSite || (!isOnSiteToday && !canToggleOnline)}
+              onClick={() => void onToggleOnSite(!isOnSiteToday)}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors ${
+                isOnSiteToday
+                  ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                  : "border-border bg-background text-foreground hover:border-primary"
+              }`}
+              title={
+                onSiteExpiresAt
+                  ? `On-site check-in expires ${new Date(onSiteExpiresAt).toUTCString()}`
+                  : "Confirm you are inside Parliament House today"
+              }
+            >
+              <MapPin size={14} />
+              {togglingOnSite
+                ? "Updating..."
+                : isOnSiteToday
+                  ? "On site today · 23:59 GMT"
+                  : "I'm on site"}
+            </button>
+          )}
         </div>
       </div>
 

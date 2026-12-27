@@ -27,6 +27,7 @@ import {
   Volume2,
   VolumeX,
   FileText,
+  RotateCcw,
 } from "lucide-react";
 import { catalogOptions, SLOT_HANDOVER_LABEL } from "@/lib/catalog";
 import {
@@ -35,7 +36,6 @@ import {
   COURIER_PROBATION_MAX_ORDERS_PER_RUN,
   COURIER_REQUIRED_BOND_PESEWAS,
   canAcceptRun,
-  canAssignCodRun,
   computeRiderLedgerBalance,
   customerFoodPayablePesewas,
   DELIVERY_FEE_PESEWAS,
@@ -66,6 +66,9 @@ import {
   claimCourierOrderFn,
   getCourierPortalDataFn,
   markCourierOrderDeliveredFn,
+  releaseBlueGatePickupFn,
+  releaseCourierOrderFn,
+  setCourierOnSiteCheckInFn,
   setCourierOnlineStatusFn,
   updateBlueGatePickupStatusFn,
   uploadCourierProfilePhotoFn,
@@ -113,7 +116,6 @@ type CourierDropOrder = {
   deliveryFeePesewas: number;
   deliveryWindow: "break" | "outside_break";
   requestedDeliveryTime: string;
-  expectedCode: string;
   liveStatus: string;
   state: CourierOrderState;
   assignedCourierId: string | null;
@@ -138,11 +140,12 @@ export function CourierPortal() {
   } = useChopGate();
   const queryClient = useQueryClient();
   const courierAlert = useCourierLiveAlert();
-  const [ledger, setLedger] = useState<RiderLedgerEntry[]>([]);
+  const [ledger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
   const [shiftMode, setShiftMode] = useState<CourierShiftMode>("offline");
   const [bagCapacity, setBagCapacity] = useState<number>(6);
   const [togglingOnline, setTogglingOnline] = useState(false);
+  const [togglingOnSite, setTogglingOnSite] = useState(false);
   const [runFilter, setRunFilter] = useState<"all" | "alerts" | "mine" | "delivered">("all");
   const [orderStates, setOrderStates] = useState<Record<string, CourierOrderState>>({});
   const [attempts, setAttempts] = useState<Record<string, number>>({});
@@ -451,7 +454,6 @@ export function CourierPortal() {
         deliveryFeePesewas: o.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS,
         deliveryWindow: o.deliveryWindow ?? "break",
         requestedDeliveryTime: o.requestedDeliveryTime ?? "",
-        expectedCode: o.handoverCode,
         liveStatus: o.status,
         state:
           orderStates[o.id] ??
@@ -584,6 +586,27 @@ export function CourierPortal() {
     await handleSelectShiftMode(online ? "offline" : "online");
   };
 
+  const isOnSiteToday = Boolean(courierData?.isOnSiteToday);
+  const onSiteExpiresAt = courierData?.onSiteExpiresAt ?? "";
+
+  const handleToggleOnSite = async (next: boolean) => {
+    setTogglingOnSite(true);
+    try {
+      const res = await setCourierOnSiteCheckInFn({ data: { onSite: next } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+      ]);
+      toast.success(
+        res.isOnSiteToday ? "Checked in on site until 23:59 GMT." : "On-site check-in cleared.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update on-site check-in.");
+    } finally {
+      setTogglingOnSite(false);
+    }
+  };
+
   const rawCourierOrders = courierData?.orders ?? [];
   const myRawActiveOrders = rawCourierOrders.filter(
     (o) =>
@@ -610,32 +633,6 @@ export function CourierPortal() {
     Math.round((vendorFoodCashCollected / Math.max(1, effectiveCodCapPesewas)) * 100),
   );
   const overCashCap = vendorFoodCashCollected > RIDER_CASH_CAP_PESEWAS;
-
-  const appendLedgerEntry = (
-    type: RiderLedgerEntry["type"],
-    amountPesewas: number,
-    referenceId: string,
-    reason: string,
-  ) => {
-    setLedger((prev) => {
-      const nextBalance = Math.max(0, computeRiderLedgerBalance(prev) + amountPesewas);
-      const entry: RiderLedgerEntry = {
-        id: `led-${Date.now()}-${prev.length}`,
-        type,
-        amountPesewas,
-        balanceAfterPesewas: nextBalance,
-        referenceId,
-        reason,
-        createdAt:
-          new Date().toLocaleTimeString("en-GB", {
-            hour: "2-digit",
-            minute: "2-digit",
-            timeZone: "UTC",
-          }) + " GMT",
-      };
-      return [entry, ...prev];
-    });
-  };
 
   const handleSaveCourierProfile = async () => {
     if (!account) {
@@ -863,72 +860,36 @@ export function CourierPortal() {
   };
 
   const verifySingleOrder = async (order: CourierDropOrder, entered: string): Promise<boolean> => {
-    if (order.source === "connected") {
-      try {
-        const res = await verifyCourierHandoverFn({
-          data: { orderId: order.id, code: entered },
-        });
-        if (res.ok) {
-          setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
-            queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-            queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
-          ]);
-          toast.success(
-            res.serviceChargeRecorded
-              ? `${order.orderNumber} delivered. ${money(serviceChargePerDrop)} deducted from Security Bond.`
-              : `${order.orderNumber} marked delivered.`,
-          );
-          return true;
-        }
-        if (res.locked) {
-          setOrderStates((prev) => ({ ...prev, [order.id]: "locked" }));
-          toast.error(`3 wrong attempts on ${order.orderNumber}. Handover locked.`);
-        } else {
-          setAttempts((prev) => ({ ...prev, [order.id]: 3 - res.attemptsLeft }));
-          toast.error(`Wrong code. ${res.attemptsLeft} attempt(s) left before lockout.`);
-        }
-        return false;
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Handover verification failed.");
-        return false;
-      }
-    }
-
-    if (entered === order.expectedCode) {
-      if (
-        order.paymentMode === "cash" &&
-        !canAssignCodRun(vendorFoodCashCollected, order.foodCashPesewas)
-      ) {
-        toast.warning(
-          `Collecting this order exceeds the ${money(RIDER_CASH_CAP_PESEWAS)} vendor cash cap. Settle immediately.`,
+    try {
+      const res = await verifyCourierHandoverFn({
+        data: { orderId: order.id, code: entered },
+      });
+      if (res.ok) {
+        setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+          queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        ]);
+        toast.success(
+          res.serviceChargeRecorded
+            ? `${order.orderNumber} delivered. ${money(serviceChargePerDrop)} deducted from Security Bond.`
+            : `${order.orderNumber} marked delivered.`,
         );
+        return true;
       }
-      setOrderStates((prev) => ({ ...prev, [order.id]: "delivered" }));
-      appendLedgerEntry(
-        "delivery_settle",
-        -RIDER_SERVICE_CHARGE_PESEWAS,
-        order.orderNumber,
-        `Handover settled (${order.orderNumber})`,
-      );
-      toast.success(
-        `${order.orderNumber} delivered! ${money(RIDER_SERVICE_CHARGE_PESEWAS)} service charge settled.`,
-      );
-      return true;
+      if (res.locked) {
+        setOrderStates((prev) => ({ ...prev, [order.id]: "locked" }));
+        toast.error(`3 wrong attempts on ${order.orderNumber}. Handover locked.`);
+      } else {
+        setAttempts((prev) => ({ ...prev, [order.id]: 3 - res.attemptsLeft }));
+        toast.error(`Wrong code. ${res.attemptsLeft} attempt(s) left before lockout.`);
+      }
+      return false;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Handover verification failed.");
+      return false;
     }
-
-    const nextAttempts = (attempts[order.id] ?? 0) + 1;
-    setAttempts((prev) => ({ ...prev, [order.id]: nextAttempts }));
-    if (nextAttempts >= 3) {
-      setOrderStates((prev) => ({ ...prev, [order.id]: "locked" }));
-      toast.error(
-        `3 wrong attempts on ${order.orderNumber}. Order locked and coordinator notified.`,
-      );
-    } else {
-      toast.error(`Wrong code. ${3 - nextAttempts} attempt(s) left before lockout.`);
-    }
-    return false;
   };
 
   const handleVerifyCode = async (order: CourierDropOrder) => {
@@ -1889,6 +1850,10 @@ export function CourierPortal() {
             bondPostedPesewas={bondPostedPesewas}
             serviceChargePerDrop={serviceChargePerDrop}
             availableCreditPesewas={availablePesewas}
+            isOnSiteToday={isOnSiteToday}
+            onSiteExpiresAt={onSiteExpiresAt}
+            togglingOnSite={togglingOnSite}
+            onToggleOnSite={handleToggleOnSite}
           />
 
           {runsUnlocked && myRawActiveOrders.length > 0 && (
@@ -1985,6 +1950,39 @@ export function CourierPortal() {
                               : "Collect GH¢7.00 cash on delivery"}
                           </strong>
                         </p>
+                        <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                          {typeof pickup.outsideRiderEtaMinutes === "number" && (
+                            <span className="rounded-md border border-border bg-muted px-2 py-0.5 text-foreground tabular-nums">
+                              ETA ~{pickup.outsideRiderEtaMinutes}m
+                            </span>
+                          )}
+                          {pickup.status === "open" &&
+                            !pickup.initialAlertSentAt &&
+                            pickup.alertScheduledAt && (
+                              <span className="rounded-md border border-border bg-background px-2 py-0.5 text-muted-foreground tabular-nums">
+                                Alert{" "}
+                                {new Date(pickup.alertScheduledAt).toLocaleTimeString([], {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                              </span>
+                            )}
+                          {pickup.realertSentAt && (
+                            <span className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-0.5 text-amber-800">
+                              Re-alerted (3m)
+                            </span>
+                          )}
+                          {pickup.backupAlertSentAt && (
+                            <span className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-destructive">
+                              Backup called (7m)
+                            </span>
+                          )}
+                          {(pickup.releaseCount ?? 0) > 0 && (
+                            <span className="rounded-md border border-border bg-muted px-2 py-0.5 text-muted-foreground tabular-nums">
+                              Released ×{pickup.releaseCount}
+                            </span>
+                          )}
+                        </div>
                         {pickup.pickupProofPhotoUrl && (
                           <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-2 text-xs text-muted-foreground">
                             <img
@@ -1996,27 +1994,36 @@ export function CourierPortal() {
                           </div>
                         )}
                         {pickup.status === "open" && !pickup.assignedCourierId && (
-                          <button
-                            type="button"
-                            className="primary-button min-h-[42px]"
-                            onClick={async () => {
-                              try {
-                                await claimBlueGatePickupFn({ data: { pickupId: pickup.id } });
-                                await queryClient.invalidateQueries({
-                                  queryKey: ["courier-portal-data"],
-                                });
-                                toast.success(`Claimed Blue Gate pickup ${pickup.bookingNumber}.`);
-                              } catch (err) {
-                                toast.error(
-                                  err instanceof Error
-                                    ? err.message
-                                    : "Could not claim Blue Gate pickup.",
-                                );
-                              }
-                            }}
-                          >
-                            <Bike size={15} /> Claim Blue Gate pickup · GH¢7.00
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              className="primary-button min-h-[42px]"
+                              onClick={async () => {
+                                try {
+                                  await claimBlueGatePickupFn({ data: { pickupId: pickup.id } });
+                                  await queryClient.invalidateQueries({
+                                    queryKey: ["courier-portal-data"],
+                                  });
+                                  toast.success(
+                                    `Claimed Blue Gate pickup ${pickup.bookingNumber}.`,
+                                  );
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Could not claim Blue Gate pickup.",
+                                  );
+                                }
+                              }}
+                            >
+                              <Bike size={15} /> Claim Blue Gate pickup · GH¢7.00
+                            </button>
+                            {!isOnSiteToday && (
+                              <span className="text-xs font-medium text-amber-700">
+                                Tap &ldquo;I&apos;m on site&rdquo; above to claim.
+                              </span>
+                            )}
+                          </div>
                         )}
                         {isMine && pickup.status === "accepted" && (
                           <div className="flex flex-wrap items-center gap-2">
@@ -2078,6 +2085,36 @@ export function CourierPortal() {
                               }}
                             >
                               <PackageCheck size={15} /> Mark picked up (no photo)
+                            </button>
+                            <button
+                              type="button"
+                              className="outline-button min-h-[42px] text-xs"
+                              onClick={async () => {
+                                try {
+                                  await releaseBlueGatePickupFn({
+                                    data: { pickupId: pickup.id },
+                                  });
+                                  await Promise.all([
+                                    queryClient.invalidateQueries({
+                                      queryKey: ["courier-portal-data"],
+                                    }),
+                                    queryClient.invalidateQueries({
+                                      queryKey: ["admin-dashboard-data"],
+                                    }),
+                                  ]);
+                                  toast.success(
+                                    `Released ${pickup.bookingNumber} back to on-site couriers.`,
+                                  );
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Could not hand back pickup.",
+                                  );
+                                }
+                              }}
+                            >
+                              <RotateCcw size={14} /> Hand back
                             </button>
                           </div>
                         )}
@@ -2368,6 +2405,45 @@ export function CourierPortal() {
                                 disabled={busyOrderId === order.id}
                                 onConfirm={() => handleStageTransition(order, "picked_up")}
                               />
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  className="outline-button min-h-[38px] text-xs"
+                                  disabled={busyOrderId === order.id}
+                                  onClick={async () => {
+                                    setBusyOrderId(order.id);
+                                    try {
+                                      await releaseCourierOrderFn({
+                                        data: { orderId: order.id },
+                                      });
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["courier-portal-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["admin-dashboard-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["vendor-portal-data"],
+                                        }),
+                                      ]);
+                                      toast.success(
+                                        `Handed ${order.orderNumber} back to available runs.`,
+                                      );
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not hand back job.",
+                                      );
+                                    } finally {
+                                      setBusyOrderId(null);
+                                    }
+                                  }}
+                                >
+                                  <RotateCcw size={13} /> Hand back job
+                                </button>
+                              </div>
                             </>
                           ) : (
                             <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-3">

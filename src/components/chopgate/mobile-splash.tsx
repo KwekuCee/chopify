@@ -4,8 +4,8 @@ import { BrandLogo } from "./brand-logo";
 
 const SPLASH_SESSION_KEY = "chopify_mobile_splash_seen";
 const MOBILE_MAX_WIDTH = 767;
-const SPLASH_DURATION_MS = 1850;
-const REDUCED_MOTION_DURATION_MS = 650;
+const SPLASH_DURATION_MS = 850;
+const REDUCED_MOTION_DURATION_MS = 400;
 
 export function MobileSplashScreen() {
   const [visible, setVisible] = useState(false);
@@ -75,8 +75,8 @@ export function MobileSplashScreen() {
           className="cg-mobile-splash"
           initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: reducedMotion ? 1 : 1.03 }}
-          transition={{ duration: reducedMotion ? 0.25 : 0.36, ease: [0.22, 1, 0.36, 1] }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reducedMotion ? 0.18 : 0.24, ease: [0.22, 1, 0.36, 1] }}
           onClick={dismiss}
         >
           <span className="cg-splash-glow cg-splash-glow-gold" aria-hidden="true" />
@@ -163,8 +163,8 @@ export function MobileSplashScreen() {
                 initial={{ scaleX: reducedMotion ? 1 : 0 }}
                 animate={{ scaleX: 1 }}
                 transition={{
-                  duration: reducedMotion ? 0.2 : 1.15,
-                  delay: reducedMotion ? 0 : 0.38,
+                  duration: reducedMotion ? 0.18 : 0.65,
+                  delay: reducedMotion ? 0 : 0.12,
                   ease: [0.22, 1, 0.36, 1],
                 }}
               />

@@ -5585,23 +5585,30 @@ a.role-pill:hover {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  filter: blur(56px);
 }
 
 .cg-splash-glow-gold {
-  width: 280px;
-  height: 280px;
-  top: -70px;
-  right: -60px;
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  width: 340px;
+  height: 340px;
+  top: -90px;
+  right: -80px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 30%, transparent) 0%,
+    transparent 68%
+  );
 }
 
 .cg-splash-glow-crimson {
-  width: 300px;
-  height: 300px;
-  bottom: -90px;
-  left: -80px;
-  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  width: 360px;
+  height: 360px;
+  bottom: -110px;
+  left: -100px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--primary) 20%, transparent) 0%,
+    transparent 68%
+  );
 }
 
 .cg-splash-stage {
@@ -6315,5 +6322,46 @@ a.role-pill:hover {
   }
   .cg-ptr-host {
     transition: opacity 0.15s ease;
+  }
+}
+
+.workspace main,
+.cg-page-stage {
+  overflow-x: clip;
+}
+
+/* Mobile GPU performance & smooth lower-nav page switching */
+@media (max-width: 767px) {
+  .topbar {
+    background: oklch(1 0 0 / 0.97);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass-popover {
+    background: oklch(1 0 0 / 0.98) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .vendor-handover-pill {
+    background: oklch(0.13 0.01 25 / 0.88);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .cg-hero-glass-tag {
+    background: oklch(0.13 0.01 25 / 0.84);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .mobile-nav.mobile-nav-customer {
+    background: oklch(0.11 0.01 25 / 0.97);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .mobile-nav a,
+  .mobile-nav button,
+  .cg-hero-action-tile,
+  .vendor-card {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 }

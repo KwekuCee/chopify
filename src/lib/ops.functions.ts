@@ -659,6 +659,7 @@ export const createBlueGatePickupFn = createServerFn({ method: "POST" })
       customerPhone?: string;
       notes?: string;
       feePaymentMode?: "cash_on_delivery" | "korapay";
+      outsideRiderEtaMinutes?: number;
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -677,6 +678,34 @@ export const claimBlueGatePickupFn = createServerFn({ method: "POST" })
     const { claimBlueGatePickup } = await import("./ops.server");
     return claimBlueGatePickup(extractBearerToken(), data.pickupId);
   });
+
+export const releaseBlueGatePickupFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { pickupId: string; reason?: string }) => data)
+  .handler(async ({ data }) => {
+    const { releaseBlueGatePickup } = await import("./ops.server");
+    return releaseBlueGatePickup(extractBearerToken(), data);
+  });
+
+export const releaseCourierOrderFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; reason?: string }) => data)
+  .handler(async ({ data }) => {
+    const { releaseCourierOrder } = await import("./ops.server");
+    return releaseCourierOrder(extractBearerToken(), data);
+  });
+
+export const setCourierOnSiteCheckInFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { onSite: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { setCourierOnSiteCheckIn } = await import("./ops.server");
+    return setCourierOnSiteCheckIn(extractBearerToken(), data);
+  });
+
+export const runBlueGateEscalationSweepAdminFn = createServerFn({ method: "POST" }).handler(
+  async () => {
+    const { runBlueGateEscalationSweepAdmin } = await import("./ops.server");
+    return runBlueGateEscalationSweepAdmin(extractBearerToken());
+  },
+);
 
 export const updateBlueGatePickupStatusFn = createServerFn({ method: "POST" })
   .inputValidator(

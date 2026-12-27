@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
@@ -42,6 +42,13 @@ import { BrandLogo } from "./brand-logo";
 import { ContactSupportModal } from "./contact-support-modal";
 import { FloatingActiveOrderBar } from "./customer-modern-widgets";
 import { MotionPageTransition } from "./motion";
+import {
+  getNavPosition,
+  getSlideDirection,
+  MOBILE_TAB_SPRING,
+  type NavPosition,
+  type SlideDirection,
+} from "@/lib/mobile-nav-transition";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -172,6 +179,29 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isSignedInCourier = account?.role === "courier";
   const isSignedInCustomer = account?.role === "customer" || (!account && Boolean(user));
   const isCustomerPath = !isAdminPath && !isCourierPath && !isVendorPath;
+  const navPosition = getNavPosition({ path, adminTab, courierTab, vendorTab });
+  const prevNavRef = useRef<NavPosition | null>(null);
+  const lastNavKeyRef = useRef<string>(navPosition.transitionKey);
+  const lastSlideDirRef = useRef<SlideDirection>(0);
+  if (lastNavKeyRef.current !== navPosition.transitionKey) {
+    lastSlideDirRef.current = getSlideDirection(prevNavRef.current, navPosition);
+    lastNavKeyRef.current = navPosition.transitionKey;
+  }
+  const pageSlideDirection = lastSlideDirRef.current;
+  const {
+    group: navGroup,
+    index: navIndex,
+    routeKey: navRouteKey,
+    transitionKey: navKey,
+  } = navPosition;
+  useEffect(() => {
+    prevNavRef.current = {
+      group: navGroup,
+      index: navIndex,
+      routeKey: navRouteKey,
+      transitionKey: navKey,
+    };
+  }, [navGroup, navIndex, navRouteKey, navKey]);
   const showSidebar = isAdminPath
     ? adminAuthenticated
     : isCourierPath
@@ -1090,7 +1120,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
             )}
-            <MotionPageTransition transitionKey={path}>{children}</MotionPageTransition>
+            <MotionPageTransition
+              transitionKey={navPosition.transitionKey}
+              routeKey={navPosition.routeKey}
+              direction={pageSlideDirection}
+            >
+              {children}
+            </MotionPageTransition>
           </main>
 
           <footer className="page-footer">
@@ -1180,8 +1216,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 return (
                   <motion.div
                     key={item.key}
-                    layout
-                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                    layout="position"
+                    transition={MOBILE_TAB_SPRING}
                     className={`mobile-nav-slot ${active ? "active" : ""}`}
                   >
                     <button
@@ -1195,7 +1231,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         <motion.span
                           layoutId="admin-mobile-nav-pill"
                           className="mobile-nav-circle"
-                          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                          transition={MOBILE_TAB_SPRING}
                         />
                       )}
                       <span className="mobile-nav-icon-slot">
@@ -1244,8 +1280,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 return (
                   <motion.div
                     key={item.key}
-                    layout
-                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                    layout="position"
+                    transition={MOBILE_TAB_SPRING}
                     className={`mobile-nav-slot ${active ? "active" : ""}`}
                   >
                     <button
@@ -1259,7 +1295,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         <motion.span
                           layoutId="courier-mobile-nav-pill"
                           className="mobile-nav-circle"
-                          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                          transition={MOBILE_TAB_SPRING}
                         />
                       )}
                       <span className="mobile-nav-icon-slot">
@@ -1306,8 +1342,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 return (
                   <motion.div
                     key={item.key}
-                    layout
-                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                    layout="position"
+                    transition={MOBILE_TAB_SPRING}
                     className={`mobile-nav-slot ${active ? "active" : ""}`}
                   >
                     <button
@@ -1321,7 +1357,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         <motion.span
                           layoutId="vendor-mobile-nav-pill"
                           className="mobile-nav-circle"
-                          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                          transition={MOBILE_TAB_SPRING}
                         />
                       )}
                       <span className="mobile-nav-icon-slot">
@@ -1365,12 +1401,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
               return (
                 <motion.div
                   key={item.key}
-                  layout
-                  transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                  layout="position"
+                  transition={MOBILE_TAB_SPRING}
                   className={`mobile-nav-slot ${item.active ? "active" : ""}`}
                 >
                   <Link
                     to={item.to}
+                    preload="intent"
                     aria-label={item.ariaLabel}
                     aria-current={item.active ? "page" : undefined}
                     className={`mobile-nav-item ${item.active ? "active" : ""}`}
@@ -1379,7 +1416,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       <motion.span
                         layoutId="customer-mobile-nav-pill"
                         className="mobile-nav-circle"
-                        transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                        transition={MOBILE_TAB_SPRING}
                       />
                     )}
                     <span className="mobile-nav-icon-slot">

@@ -60,6 +60,17 @@ import {
 } from "./vendor-withdrawal";
 import { filterVendorAuditTrail } from "./portal-modernization";
 import {
+  BLUE_GATE_BACKUP_MINUTES,
+  BLUE_GATE_REALERT_MINUTES,
+  computeBlueGateAlertTiming,
+  computeDailyOnSiteExpiry,
+  evaluateBlueGateEscalation,
+  isOnSiteCheckInActive,
+  redactBlueGatePickupForCourier,
+  redactOrderForCourier,
+  withClaimLock,
+} from "./blue-gate-dispatch";
+import {
   ALL_WEEKDAYS,
   getGhanaWeekdayKey,
   getWeekdayLabel,
@@ -222,6 +233,8 @@ type CourierSecurityRecord = {
   probationGraduated: boolean;
   isOnline?: boolean;
   lastOnlineAt?: string;
+  onSiteCheckedInAt?: string;
+  onSiteExpiresAt?: string;
 };
 
 type OpsDatabase = {
@@ -741,6 +754,27 @@ async function updateLiveOrder(order: ConnectedOrder, expectedUpdatedAt: string)
   }
 }
 
+async function claimLiveOrderAtomically(
+  order: ConnectedOrder,
+  expectedUpdatedAt: string,
+): Promise<void> {
+  const client = getPersistentOperationsClient();
+  if (!client) return;
+  const { data, error } = await client
+    .from("chopgate_live_orders")
+    .update(toLiveOrderRow(order))
+    .eq("id", order.id)
+    .eq("status", "ready")
+    .is("assigned_courier_id", null)
+    .eq("updated_at", expectedUpdatedAt)
+    .select("id")
+    .maybeSingle();
+  if (error) throw liveOrderPersistenceError(error);
+  if (!data) {
+    throw new Error("This order was already claimed by another courier. Refresh to see open runs.");
+  }
+}
+
 async function persistLiveOrderAfterServerSettlement(
   order: ConnectedOrder,
   expectedUpdatedAt: string,
@@ -798,6 +832,16 @@ async function syncCourierStateFromSupabase(
     const persistedLastOnline =
       typeof rawCourier["last_online_at"] === "string" ? rawCourier["last_online_at"] : undefined;
     const lastOnlineAt = persistedLastOnline ?? existing?.lastOnlineAt;
+    const persistedOnSiteAt =
+      typeof rawCourier["on_site_checked_in_at"] === "string"
+        ? rawCourier["on_site_checked_in_at"]
+        : undefined;
+    const persistedOnSiteExpires =
+      typeof rawCourier["on_site_expires_at"] === "string"
+        ? rawCourier["on_site_expires_at"]
+        : undefined;
+    const onSiteCheckedInAt = persistedOnSiteAt ?? existing?.onSiteCheckedInAt;
+    const onSiteExpiresAt = persistedOnSiteExpires ?? existing?.onSiteExpiresAt;
     db.courierSecurity[courier.account_id] = {
       livenessStatus:
         courier.liveness_status === "submitted" ||
@@ -822,6 +866,8 @@ async function syncCourierStateFromSupabase(
       probationGraduated: courier.probation_graduated ?? existing?.probationGraduated ?? false,
       isOnline: persistedOnline ?? existing?.isOnline ?? false,
       ...(lastOnlineAt ? { lastOnlineAt } : {}),
+      ...(onSiteCheckedInAt ? { onSiteCheckedInAt } : {}),
+      ...(onSiteExpiresAt ? { onSiteExpiresAt } : {}),
     };
   }
 }
@@ -1649,6 +1695,8 @@ async function persistCourierState(
     ...payload,
     is_online: Boolean(security.isOnline),
     last_online_at: security.lastOnlineAt ?? null,
+    on_site_checked_in_at: security.onSiteCheckedInAt ?? null,
+    on_site_expires_at: security.onSiteExpiresAt ?? null,
   } as typeof payload;
   const { data: existing, error: lookupError } = await client
     .from("couriers")
@@ -1870,6 +1918,9 @@ function getMergedCouriers(
         profilePhotoUrl: sanitizeCourierPhotoUrl(a.courierProfile?.profilePhotoUrl) ?? null,
         isOnline: Boolean(sec.isOnline),
         ...(sec.lastOnlineAt ? { lastOnlineAt: sec.lastOnlineAt } : {}),
+        ...(sec.onSiteCheckedInAt ? { onSiteCheckedInAt: sec.onSiteCheckedInAt } : {}),
+        ...(sec.onSiteExpiresAt ? { onSiteExpiresAt: sec.onSiteExpiresAt } : {}),
+        isOnSiteToday: isOnSiteCheckInActive(sec.onSiteExpiresAt),
         ratingAverage: ratingStats.average,
         ratingCount: ratingStats.count,
         status: toCourierStatus(db.partnerStatuses[a.id], "pending"),
@@ -1892,6 +1943,9 @@ function getMergedCouriers(
       probationGraduated: sec.probationGraduated,
       isOnline: Boolean(sec.isOnline),
       ...(sec.lastOnlineAt ? { lastOnlineAt: sec.lastOnlineAt } : {}),
+      ...(sec.onSiteCheckedInAt ? { onSiteCheckedInAt: sec.onSiteCheckedInAt } : {}),
+      ...(sec.onSiteExpiresAt ? { onSiteExpiresAt: sec.onSiteExpiresAt } : {}),
+      isOnSiteToday: isOnSiteCheckInActive(sec.onSiteExpiresAt),
       ratingAverage: ratingStats.average,
       ratingCount: ratingStats.count,
       status: toCourierStatus(db.partnerStatuses[c.id], c.status),
@@ -4047,6 +4101,9 @@ export async function getCourierPortalData(
 
   let courierStatus: "active" | "pending" | "suspended" = "active";
   let isOnline = false;
+  let isOnSiteToday = false;
+  let onSiteCheckedInAt: string | undefined;
+  let onSiteExpiresAt: string | undefined;
   let ratingAverage: number | null = null;
   let ratingCount = 0;
   let courierSecurity: CourierSecuritySnapshot | undefined;
@@ -4059,6 +4116,9 @@ export async function getCourierPortalData(
     courierStatus = match?.status ?? "pending";
     const sec = getCourierSecurityRecord(db, claims.sub, match);
     isOnline = Boolean(sec.isOnline);
+    onSiteCheckedInAt = sec.onSiteCheckedInAt;
+    onSiteExpiresAt = sec.onSiteExpiresAt;
+    isOnSiteToday = isOnSiteCheckInActive(sec.onSiteExpiresAt);
     const myRating = aggregateCourierRating(db.courierRatings, claims.sub);
     ratingAverage = myRating.average;
     ratingCount = myRating.count;
@@ -4079,6 +4139,9 @@ export async function getCourierPortalData(
       effectiveCodCapPesewas: sec.probationGraduated
         ? db.settings.courierCashCapPesewas
         : db.settings.courierProbationCodCapPesewas,
+      ...(onSiteCheckedInAt ? { onSiteCheckedInAt } : {}),
+      ...(onSiteExpiresAt ? { onSiteExpiresAt } : {}),
+      isOnSiteToday,
       bondLedger: db.courierBondLedger.filter((entry) => entry.courierId === claims.sub),
     };
     if (hasSupabaseAdminConfig()) {
@@ -4167,6 +4230,9 @@ export async function getCourierPortalData(
       authenticated: true,
       courierStatus,
       isOnline,
+      isOnSiteToday,
+      ...(onSiteCheckedInAt ? { onSiteCheckedInAt } : {}),
+      ...(onSiteExpiresAt ? { onSiteExpiresAt } : {}),
       ratingAverage,
       ratingCount,
       ...(courierSecurity ? { courierSecurity } : {}),
@@ -4181,6 +4247,10 @@ export async function getCourierPortalData(
     };
   }
 
+  // Run idempotent Blue Gate ETA window & 3/7-min escalation checks.
+  await processBlueGateEscalations(db, accounts);
+
+  // Never expose customer 4-digit handover PINs to couriers (even after claiming).
   const courierOrders =
     claims.role === "admin"
       ? db.orders
@@ -4194,7 +4264,7 @@ export async function getCourierPortalData(
           )
           .map((order) =>
             order.assignedCourierId === claims.sub
-              ? order
+              ? redactOrderForCourier(order)
               : {
                   ...order,
                   customerAccountId: null,
@@ -4213,6 +4283,7 @@ export async function getCourierPortalData(
       ? db.smsAlerts
       : db.smsAlerts.filter((alert) => courierOrderIds.has(alert.orderId));
 
+  // Never expose customer 4-digit Blue Gate PINs to couriers (even after claiming).
   const courierBlueGatePickups =
     claims.role === "admin"
       ? db.blueGatePickups
@@ -4224,7 +4295,7 @@ export async function getCourierPortalData(
           )
           .map((pickup) =>
             pickup.assignedCourierId === claims.sub
-              ? pickup
+              ? redactBlueGatePickupForCourier(pickup)
               : {
                   ...pickup,
                   customerPhone: "",
@@ -4246,6 +4317,9 @@ export async function getCourierPortalData(
     authenticated: true,
     courierStatus,
     isOnline,
+    isOnSiteToday,
+    ...(onSiteCheckedInAt ? { onSiteCheckedInAt } : {}),
+    ...(onSiteExpiresAt ? { onSiteExpiresAt } : {}),
     ratingAverage,
     ratingCount,
     ...(courierSecurity ? { courierSecurity } : {}),
@@ -4305,6 +4379,60 @@ export async function setCourierOnlineStatus(
   return { isOnline: nextOnline, ...(lastOnlineAt ? { lastOnlineAt } : {}) };
 }
 
+export async function setCourierOnSiteCheckIn(
+  token: string | null | undefined,
+  input: { onSite: boolean },
+): Promise<{ isOnSiteToday: boolean; onSiteCheckedInAt?: string; onSiteExpiresAt?: string }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to update your on-site check-in.");
+  }
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  await syncCourierStateFromSupabase(db, accounts, [caller.account.id]);
+  const sec = getCourierSecurityRecord(db, caller.account.id);
+  const nextOnSite = Boolean(input.onSite);
+  if (nextOnSite) {
+    assertCourierApproved(db, accounts, caller);
+    if (!hasValidCourierBond(db, sec)) {
+      throw new Error(
+        `Top up your refundable Security Bond (min GH¢${((db.settings.serviceChargePesewas || COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS) / 100).toFixed(2)}) before checking in on site.`,
+      );
+    }
+  }
+  const now = new Date();
+  const onSiteCheckedInAt = nextOnSite ? now.toISOString() : undefined;
+  const onSiteExpiresAt = nextOnSite ? computeDailyOnSiteExpiry(now) : undefined;
+  const updatedSec: CourierSecurityRecord = {
+    ...sec,
+    ...(nextOnSite ? { isOnline: true, lastOnlineAt: now.toISOString() } : {}),
+  };
+  if (onSiteCheckedInAt && onSiteExpiresAt) {
+    updatedSec.onSiteCheckedInAt = onSiteCheckedInAt;
+    updatedSec.onSiteExpiresAt = onSiteExpiresAt;
+  } else {
+    delete updatedSec.onSiteCheckedInAt;
+    delete updatedSec.onSiteExpiresAt;
+  }
+  db.courierSecurity[caller.account.id] = updatedSec;
+  await persistCourierState(db, caller.account.id, caller.account);
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    caller.account.id,
+    nextOnSite ? "Courier checked in on site" : "Courier cleared on-site check-in",
+    nextOnSite
+      ? `Confirmed inside Parliament until ${onSiteExpiresAt}.`
+      : "No longer marked on site for Blue Gate pickups.",
+  );
+  writeOpsDb(db);
+  return {
+    isOnSiteToday: nextOnSite,
+    ...(onSiteCheckedInAt ? { onSiteCheckedInAt } : {}),
+    ...(onSiteExpiresAt ? { onSiteExpiresAt } : {}),
+  };
+}
+
 export async function claimCourierOrder(
   token: string | null | undefined,
   orderId: string,
@@ -4313,105 +4441,170 @@ export async function claimCourierOrder(
   if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
     throw new Error("Sign in as a Courier to accept delivery runs.");
   }
-  const db = readOpsDb();
-  const accounts = await listRegisteredAccountsInternal();
-  await loadLiveOrders(db);
-  await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
-  assertCourierApproved(db, accounts, caller);
+  return withClaimLock(`order:${orderId}`, async () => {
+    const db = readOpsDb();
+    const accounts = await listRegisteredAccountsInternal();
+    await loadLiveOrders(db);
+    await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
+    assertCourierApproved(db, accounts, caller);
 
-  const order = db.orders.find((o) => o.id === orderId);
-  if (!order) throw new Error("Order not found.");
-  if (order.status !== "ready") {
-    throw new Error("Orders can be claimed after the kitchen marks them ready for pickup.");
-  }
-  if (order.assignedCourierId) {
-    throw new Error(`Already claimed by ${order.assignedCourierName || "another courier"}.`);
-  }
-
-  if (caller.role === "courier" && caller.account) {
-    const sec = getCourierSecurityRecord(db, caller.account.id);
-    if (!hasValidCourierBond(db, sec)) {
-      throw new Error(
-        `Security Bond required: Post and get Admin confirmation for your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable bond before accepting delivery runs.`,
-      );
+    const order = db.orders.find((o) => o.id === orderId);
+    if (!order) throw new Error("Order not found.");
+    if (order.status !== "ready") {
+      throw new Error("Orders can be claimed after the kitchen marks them ready for pickup.");
     }
-    if (!sec.probationGraduated && order.deliveryType === "office") {
-      throw new Error(
-        `Probation couriers must complete ${sec.probationLimitDrops} verified gate handovers before claiming office deliveries.`,
-      );
+    if (order.assignedCourierId) {
+      throw new Error(`Already claimed by ${order.assignedCourierName || "another courier"}.`);
     }
 
-    const activeRuns = getCourierActiveRunOrders(db, caller.account.id);
-    const alreadyMine = activeRuns.some((o) => o.id === order.id);
-    const maxRuns = sec.probationGraduated
-      ? db.settings.maxOrdersPerRun
-      : db.settings.courierProbationMaxOrdersPerRun;
-    if (!alreadyMine && activeRuns.length >= maxRuns) {
-      throw new Error(
-        sec.probationGraduated
-          ? `Active run limit reached (${maxRuns} orders). Deliver an order before accepting another.`
-          : `Probation cap: You can carry at most ${maxRuns} active run(s) per batch until completing ${sec.probationLimitDrops} verified drops (${sec.probationCompletedDrops}/${sec.probationLimitDrops} done).`,
-      );
-    }
-
-    if (order.paymentMode === "cash") {
-      const effectiveCodCap = sec.probationGraduated
-        ? db.settings.courierCashCapPesewas
-        : db.settings.courierProbationCodCapPesewas;
-      const currentCashHeld = activeRuns
-        .filter((o) => o.paymentMode === "cash" && o.id !== order.id)
-        .reduce((sum, o) => sum + o.foodTotalPesewas, 0);
-      if (currentCashHeld + order.foodTotalPesewas > effectiveCodCap) {
+    if (caller.role === "courier" && caller.account) {
+      const sec = getCourierSecurityRecord(db, caller.account.id);
+      if (!hasValidCourierBond(db, sec)) {
         throw new Error(
-          sec.probationGraduated
-            ? `Cash carrying cap exceeded (GH¢${(effectiveCodCap / 100).toFixed(2)}). Settle cash before taking more COD orders.`
-            : `Probation COD cap: Carrying this order exceeds your GH¢${(effectiveCodCap / 100).toFixed(2)} probation cash limit.`,
+          `Security Bond required: Post and get Admin confirmation for your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable bond before accepting delivery runs.`,
         );
       }
+      if (!sec.probationGraduated && order.deliveryType === "office") {
+        throw new Error(
+          `Probation couriers must complete ${sec.probationLimitDrops} verified gate handovers before claiming office deliveries.`,
+        );
+      }
+
+      const activeRuns = getCourierActiveRunOrders(db, caller.account.id);
+      const alreadyMine = activeRuns.some((o) => o.id === order.id);
+      const maxRuns = sec.probationGraduated
+        ? db.settings.maxOrdersPerRun
+        : db.settings.courierProbationMaxOrdersPerRun;
+      if (!alreadyMine && activeRuns.length >= maxRuns) {
+        throw new Error(
+          sec.probationGraduated
+            ? `Active run limit reached (${maxRuns} orders). Deliver an order before accepting another.`
+            : `Probation cap: You can carry at most ${maxRuns} active run(s) per batch until completing ${sec.probationLimitDrops} verified drops (${sec.probationCompletedDrops}/${sec.probationLimitDrops} done).`,
+        );
+      }
+
+      if (order.paymentMode === "cash") {
+        const effectiveCodCap = sec.probationGraduated
+          ? db.settings.courierCashCapPesewas
+          : db.settings.courierProbationCodCapPesewas;
+        const currentCashHeld = activeRuns
+          .filter((o) => o.paymentMode === "cash" && o.id !== order.id)
+          .reduce((sum, o) => sum + o.foodTotalPesewas, 0);
+        if (currentCashHeld + order.foodTotalPesewas > effectiveCodCap) {
+          throw new Error(
+            sec.probationGraduated
+              ? `Cash carrying cap exceeded (GH¢${(effectiveCodCap / 100).toFixed(2)}). Settle cash before taking more COD orders.`
+              : `Probation COD cap: Carrying this order exceeds your GH¢${(effectiveCodCap / 100).toFixed(2)} probation cash limit.`,
+          );
+        }
+      }
     }
-  }
 
-  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
-  order.assignedCourierId = caller.account?.id ?? "admin";
-  order.assignedCourierName = caller.account?.fullName || "Verified Courier";
-  order.assignedCourierPhone = caller.account?.phone || "";
-  order.assignedCourierPhotoUrl =
-    sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ?? null;
-  order.updatedAt = new Date().toISOString();
+    const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+    order.assignedCourierId = caller.account?.id ?? "admin";
+    order.assignedCourierName = caller.account?.fullName || "Verified Courier";
+    order.assignedCourierPhone = caller.account?.phone || "";
+    order.assignedCourierPhotoUrl =
+      sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ?? null;
+    order.updatedAt = new Date().toISOString();
 
-  appendAudit(
-    db,
-    order.assignedCourierName,
-    order.orderNumber,
-    "Courier accepted delivery run",
-    `Assigned to ${order.assignedCourierName} for ${order.dropPoint}.`,
-  );
-  await updateLiveOrder(order, previousUpdatedAt);
-
-  // Immediately alert the customer on WhatsApp, SMS & Web Push so they see who accepted their order.
-  try {
-    await notifyCustomerCourierAssigned(db, accounts, order);
-  } catch (err) {
-    console.warn("[Chopify] Could not notify customer of courier assignment:", err);
-  }
-
-  // Silence urgent ready-for-delivery alarms on other couriers' devices.
-  const allCouriers = getMergedCouriers(db, accounts);
-  const otherCourierIds = allCouriers
-    .filter((c) => c.id !== order.assignedCourierId)
-    .map((c) => c.id);
-  if (otherCourierIds.length > 0) {
-    void sendWebPushToAccounts(
-      otherCourierIds,
-      buildCourierOrderAlertPushPayload({
-        orderNumber: order.orderNumber,
-        stage: "claimed",
-      }),
+    appendAudit(
+      db,
+      order.assignedCourierName,
+      order.orderNumber,
+      "Courier accepted delivery run",
+      `Assigned to ${order.assignedCourierName} for ${order.dropPoint}.`,
     );
-  }
+    await claimLiveOrderAtomically(order, previousUpdatedAt);
 
-  writeOpsDb(db);
-  return order;
+    // Immediately alert the customer on WhatsApp, SMS & Web Push so they see who accepted their order.
+    try {
+      await notifyCustomerCourierAssigned(db, accounts, order);
+    } catch (err) {
+      console.warn("[Chopify] Could not notify customer of courier assignment:", err);
+    }
+
+    // Silence urgent ready-for-delivery alarms on other couriers' devices.
+    const allCouriers = getMergedCouriers(db, accounts);
+    const otherCourierIds = allCouriers
+      .filter((c) => c.id !== order.assignedCourierId)
+      .map((c) => c.id);
+    if (otherCourierIds.length > 0) {
+      void sendWebPushToAccounts(
+        otherCourierIds,
+        buildCourierOrderAlertPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "claimed",
+        }),
+      );
+    }
+
+    writeOpsDb(db);
+    return caller.role === "admin" ? order : redactOrderForCourier(order);
+  });
+}
+
+export async function releaseCourierOrder(
+  token: string | null | undefined,
+  input: { orderId: string; reason?: string },
+): Promise<ConnectedOrder> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Courier to release a delivery run.");
+  }
+  return withClaimLock(`order:${input.orderId}`, async () => {
+    const db = readOpsDb();
+    const accounts = await listRegisteredAccountsInternal();
+    await loadLiveOrders(db);
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) throw new Error("Order not found.");
+    if (caller.role !== "admin" && order.assignedCourierId !== caller.account?.id) {
+      throw new Error("You can only release delivery runs assigned to you.");
+    }
+    if (order.status !== "ready") {
+      throw new Error("Only orders not yet picked up can be handed back.");
+    }
+    const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+    const formerCourierName = order.assignedCourierName || caller.account?.fullName || "Courier";
+    const formerCourierId = order.assignedCourierId;
+    const cleanReason = (input.reason ?? "").trim().slice(0, 160);
+    order.assignedCourierId = null;
+    order.assignedCourierName = null;
+    order.assignedCourierPhone = null;
+    order.assignedCourierPhotoUrl = null;
+    order.updatedAt = new Date().toISOString();
+
+    await updateLiveOrder(order, previousUpdatedAt);
+    appendAudit(
+      db,
+      formerCourierName,
+      order.orderNumber,
+      "Courier handed back delivery run",
+      cleanReason
+        ? `${formerCourierName} released job: ${cleanReason}`
+        : `${formerCourierName} returned order to available runs.`,
+    );
+    writeOpsDb(db);
+
+    const eligibleIds = getMergedCouriers(db, accounts)
+      .filter((c) => {
+        if (c.status !== "active" || c.id === formerCourierId) return false;
+        const sec = getCourierSecurityRecord(db, c.id, c);
+        return Boolean(sec.isOnline) || isOnSiteCheckInActive(sec.onSiteExpiresAt);
+      })
+      .map((c) => c.id);
+    if (eligibleIds.length > 0) {
+      void sendWebPushToAccounts(
+        eligibleIds,
+        buildCourierOrderAlertPushPayload({
+          orderNumber: order.orderNumber,
+          stage: "ready",
+        }),
+      );
+    }
+
+    return caller.role === "admin" ? order : redactOrderForCourier(order);
+  });
 }
 
 export async function advanceCourierOrderStatus(
@@ -4472,7 +4665,10 @@ export async function advanceCourierOrderStatus(
       : `Picked up from ${order.vendorName}. Customer notified via SMS & Web Push.`,
   );
   writeOpsDb(db);
-  return { order, customerSmsSent };
+  return {
+    order: caller.role === "admin" ? order : redactOrderForCourier(order),
+    customerSmsSent,
+  };
 }
 
 async function notifyCustomerCourierAssigned(
@@ -5138,7 +5334,10 @@ export async function markCourierOrderDelivered(
     auditDetail,
     proof,
   );
-  return { order, serviceChargeRecorded };
+  return {
+    order: caller.role === "admin" ? order : redactOrderForCourier(order),
+    serviceChargeRecorded,
+  };
 }
 
 export async function verifyCourierHandover(
@@ -5171,7 +5370,12 @@ export async function verifyCourierHandover(
     throw new Error("This delivery run is assigned to another courier.");
   }
   if (order.status === "locked") {
-    return { ok: false, locked: true, attemptsLeft: 0, order };
+    return {
+      ok: false,
+      locked: true,
+      attemptsLeft: 0,
+      order: caller.role === "admin" ? order : redactOrderForCourier(order),
+    };
   }
 
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
@@ -5186,7 +5390,13 @@ export async function verifyCourierHandover(
       `4-digit code verified at ${order.dropPoint}.`,
       { method: "pin" },
     );
-    return { ok: true, locked: false, attemptsLeft: 3, order, serviceChargeRecorded };
+    return {
+      ok: true,
+      locked: false,
+      attemptsLeft: 3,
+      order: caller.role === "admin" ? order : redactOrderForCourier(order),
+      serviceChargeRecorded,
+    };
   }
 
   order.failedHandoverAttempts += 1;
@@ -5208,7 +5418,7 @@ export async function verifyCourierHandover(
     ok: false,
     locked,
     attemptsLeft: Math.max(0, 3 - order.failedHandoverAttempts),
-    order,
+    order: caller.role === "admin" ? order : redactOrderForCourier(order),
   };
 }
 
@@ -6466,6 +6676,7 @@ export async function getAdminDashboardData(
     loadVendorWalletAndPayouts(db),
     syncCourierStateFromSupabase(db, accounts),
   ]).then(([tickets, deletions]) => [tickets, deletions] as const);
+  await processBlueGateEscalations(db, accounts);
   const notifyStatus = getNotifyConfigStatus();
   const waStatus = getWasenderStatus();
   const mergedVendors = getMergedVendors(db, accounts);
@@ -6643,6 +6854,19 @@ export function updateAdminSettings(
         ? patch.adminNotificationEmail.trim()
         : db.settings.adminNotificationEmail,
     adminNotificationPhone: nextAdminPhone,
+    ...(patch.backupCourierId !== undefined
+      ? { backupCourierId: patch.backupCourierId.trim() }
+      : {}),
+    ...(patch.backupCourierName !== undefined
+      ? { backupCourierName: patch.backupCourierName.trim().slice(0, 100) }
+      : {}),
+    ...(patch.backupCourierPhone !== undefined
+      ? {
+          backupCourierPhone: patch.backupCourierPhone.trim()
+            ? normalizeGhanaPhone(patch.backupCourierPhone.trim())
+            : "",
+        }
+      : {}),
   };
   appendAudit(
     db,
@@ -10072,6 +10296,7 @@ export async function createBlueGatePickup(
     customerPhone?: string;
     notes?: string;
     feePaymentMode?: "cash_on_delivery" | "korapay";
+    outsideRiderEtaMinutes?: number;
   },
 ): Promise<BlueGatePickupRecord> {
   const caller = await getAccountFromToken(token);
@@ -10112,6 +10337,7 @@ export async function createBlueGatePickup(
 
   const db = readOpsDb();
   const nowIso = new Date().toISOString();
+  const alertTiming = computeBlueGateAlertTiming(input.outsideRiderEtaMinutes, nowIso);
   const booking: BlueGatePickupRecord = {
     id: `bg-${randomUUID()}`,
     bookingNumber: `BG-${randomInt(1000, 9999)}-${randomBytes(1).toString("hex").toUpperCase()}`,
@@ -10138,6 +10364,15 @@ export async function createBlueGatePickup(
     assignedCourierPhone: null,
     status: "open",
     notes: (input.notes ?? "").trim().slice(0, 200),
+    outsideRiderEtaMinutes: alertTiming.clampedEtaMinutes,
+    alertScheduledAt: alertTiming.alertScheduledAt,
+    initialAlertSentAt: alertTiming.shouldAlertNow ? nowIso : null,
+    realertSentAt: null,
+    backupAlertSentAt: null,
+    backupEscalatedToCourierId: null,
+    backupEscalatedToCourierName: null,
+    releaseCount: 0,
+    lastReleasedAt: null,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -10147,26 +10382,167 @@ export async function createBlueGatePickup(
     booking.customerName,
     booking.bookingNumber,
     "Blue Gate pickup booked",
-    `${itemDescription} from ${outsideRiderName} -> ${deliveryDestination} (flat GH¢7.00 fee).`,
+    alertTiming.shouldAlertNow
+      ? `${itemDescription} from ${outsideRiderName} -> ${deliveryDestination} (ETA ${alertTiming.clampedEtaMinutes}m, couriers alerted now).`
+      : `${itemDescription} from ${outsideRiderName} -> ${deliveryDestination} (ETA ${alertTiming.clampedEtaMinutes}m, alert scheduled at ${alertTiming.alertScheduledAt}).`,
   );
   writeOpsDb(db);
 
-  const accounts = await listRegisteredAccountsInternal();
-  const onlineCourierIds = getMergedCouriers(db, accounts)
-    .filter((c) => {
-      const sec = getCourierSecurityRecord(db, c.id, c);
-      return c.status === "active" && Boolean(sec.isOnline);
-    })
-    .map((c) => c.id);
-  if (onlineCourierIds.length > 0) {
-    void sendWebPushToAccounts(onlineCourierIds, {
-      title: `Blue Gate Pickup · ${booking.bookingNumber}`,
-      body: `Flat GH¢7.00 fee · Pick up "${itemDescription}" from Blue Gate. Open Courier Portal to claim.`,
-      url: "/courier",
-      tag: `blue-gate-${booking.bookingNumber}`,
-    });
+  if (alertTiming.shouldAlertNow) {
+    const accounts = await listRegisteredAccountsInternal();
+    const targetCourierIds = getBlueGateTargetCourierIds(db, accounts, false);
+    if (targetCourierIds.length > 0) {
+      void sendWebPushToAccounts(targetCourierIds, {
+        title: `Blue Gate Pickup · ${booking.bookingNumber}`,
+        body: `ETA ~${alertTiming.clampedEtaMinutes}m · GH¢7.00 fee · "${itemDescription}". Claim now if on site.`,
+        url: "/courier",
+        tag: `blue-gate-${booking.bookingNumber}`,
+      });
+    }
   }
   return booking;
+}
+
+function getBlueGateTargetCourierIds(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  includeOnlineFallback: boolean,
+): string[] {
+  const activeCouriers = getMergedCouriers(db, accounts).filter((c) => c.status === "active");
+  const onSiteIds = activeCouriers
+    .filter((c) => {
+      const sec = getCourierSecurityRecord(db, c.id, c);
+      return isOnSiteCheckInActive(sec.onSiteExpiresAt);
+    })
+    .map((c) => c.id);
+  if (onSiteIds.length > 0 || !includeOnlineFallback) {
+    return onSiteIds;
+  }
+  return activeCouriers
+    .filter((c) => {
+      const sec = getCourierSecurityRecord(db, c.id, c);
+      return Boolean(sec.isOnline);
+    })
+    .map((c) => c.id);
+}
+
+async function processBlueGateEscalations(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  nowMs: number = Date.now(),
+): Promise<{ initialAlerts: number; realerts: number; backupEscalations: number }> {
+  let initialAlerts = 0;
+  let realerts = 0;
+  let backupEscalations = 0;
+  let dirty = false;
+  const nowIso = new Date(nowMs).toISOString();
+  const backupId = db.settings.backupCourierId?.trim() || "";
+  const backupCourier = backupId
+    ? getMergedCouriers(db, accounts).find((c) => c.id === backupId)
+    : undefined;
+  const backupName = db.settings.backupCourierName?.trim() || backupCourier?.fullName || "";
+  const backupPhone = db.settings.backupCourierPhone?.trim() || backupCourier?.phone || "";
+
+  for (const pickup of db.blueGatePickups) {
+    const action = evaluateBlueGateEscalation(pickup, nowMs);
+    if (action === "none") continue;
+
+    if (action === "initial_alert") {
+      pickup.initialAlertSentAt = nowIso;
+      pickup.updatedAt = nowIso;
+      initialAlerts += 1;
+      dirty = true;
+      const targets = getBlueGateTargetCourierIds(db, accounts, false);
+      if (targets.length > 0) {
+        void sendWebPushToAccounts(targets, {
+          title: `Blue Gate Pickup · ${pickup.bookingNumber}`,
+          body: `Outside rider ~15 min out · GH¢7.00 fee · "${pickup.itemDescription}". Claim now if on site.`,
+          url: "/courier",
+          tag: `blue-gate-${pickup.bookingNumber}`,
+        });
+      }
+      appendAudit(
+        db,
+        "System",
+        pickup.bookingNumber,
+        "Blue Gate 15-min alert sent",
+        `Alerted ${targets.length} on-site courier(s) ahead of rider arrival.`,
+      );
+      continue;
+    }
+
+    if (action === "realert") {
+      pickup.realertSentAt = nowIso;
+      pickup.updatedAt = nowIso;
+      realerts += 1;
+      dirty = true;
+      const targets = getBlueGateTargetCourierIds(db, accounts, true);
+      if (targets.length > 0) {
+        void sendWebPushToAccounts(targets, {
+          title: `REMINDER (${BLUE_GATE_REALERT_MINUTES}m unclaimed) · ${pickup.bookingNumber}`,
+          body: `Still needs a courier at Blue Gate! GH¢7.00 fee · "${pickup.itemDescription}".`,
+          url: "/courier",
+          tag: `blue-gate-realert-${pickup.bookingNumber}`,
+        });
+      }
+      appendAudit(
+        db,
+        "System",
+        pickup.bookingNumber,
+        "Blue Gate 3-min re-alert sent",
+        `Unclaimed after ${BLUE_GATE_REALERT_MINUTES} min; re-alerted ${targets.length} courier(s).`,
+      );
+      continue;
+    }
+
+    if (action === "backup") {
+      pickup.backupAlertSentAt = nowIso;
+      pickup.backupEscalatedToCourierId = backupId || null;
+      pickup.backupEscalatedToCourierName = backupName || "Coordinator";
+      pickup.updatedAt = nowIso;
+      backupEscalations += 1;
+      dirty = true;
+      if (backupId) {
+        void sendWebPushToAccount(backupId, {
+          title: `BACKUP CALL (${BLUE_GATE_BACKUP_MINUTES}m unclaimed) · ${pickup.bookingNumber}`,
+          body: `You are the named backup courier. Please claim "${pickup.itemDescription}" at Blue Gate (GH¢7.00).`,
+          url: "/courier",
+          tag: `blue-gate-backup-${pickup.bookingNumber}`,
+        });
+      }
+      if (backupPhone) {
+        void sendNotifySmsBatch(
+          [backupPhone],
+          `Chopify BACKUP: Blue Gate pickup ${pickup.bookingNumber} (${pickup.itemDescription}) is unclaimed after ${BLUE_GATE_BACKUP_MINUTES} min. Open Courier Portal to claim.`,
+          { senderId: db.settings.notifySenderId || "Chopify", label: "blue-gate-backup" },
+        ).catch(() => {});
+      }
+      appendAudit(
+        db,
+        "System",
+        pickup.bookingNumber,
+        "Blue Gate 7-min backup escalation",
+        backupName
+          ? `Unclaimed after ${BLUE_GATE_BACKUP_MINUTES} min; called named backup courier ${backupName}${backupPhone ? ` (${backupPhone})` : ""}.`
+          : `Unclaimed after ${BLUE_GATE_BACKUP_MINUTES} min; no named backup courier set yet.`,
+      );
+    }
+  }
+
+  if (dirty) {
+    writeOpsDb(db);
+  }
+  return { initialAlerts, realerts, backupEscalations };
+}
+
+export async function runBlueGateEscalationSweepAdmin(
+  token: string | null | undefined,
+): Promise<{ initialAlerts: number; realerts: number; backupEscalations: number }> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  await syncCourierStateFromSupabase(db, accounts);
+  return processBlueGateEscalations(db, accounts);
 }
 
 export async function listMyBlueGatePickups(
@@ -10175,6 +10551,8 @@ export async function listMyBlueGatePickups(
   const caller = await getAccountFromToken(token);
   if (!caller || !caller.account) return [];
   const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  await processBlueGateEscalations(db, accounts);
   return db.blueGatePickups
     .filter((b) => b.customerAccountId === caller.account!.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -10186,34 +10564,106 @@ export async function claimBlueGatePickup(
 ): Promise<BlueGatePickupRecord> {
   const caller = await getAccountFromToken(token);
   if (!caller) throw new Error("Sign in as an approved Courier to claim a Blue Gate pickup.");
-  const db = readOpsDb();
-  const accounts = await listRegisteredAccountsInternal();
-  assertCourierApproved(db, accounts, caller);
-  const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
-  if (!pickup) throw new Error("Blue Gate booking not found.");
-  if (pickup.status !== "open" || pickup.assignedCourierId) {
-    throw new Error("This Blue Gate pickup has already been claimed.");
-  }
-  pickup.assignedCourierId = caller.account?.id ?? "admin";
-  pickup.assignedCourierName = caller.account?.fullName || "Chopify Courier";
-  pickup.assignedCourierPhone = caller.account?.phone || "";
-  pickup.status = "accepted";
-  pickup.updatedAt = new Date().toISOString();
-  appendAudit(
-    db,
-    pickup.assignedCourierName,
-    pickup.bookingNumber,
-    "Blue Gate pickup claimed",
-    `Courier heading to Blue Gate for ${pickup.itemDescription}.`,
-  );
-  writeOpsDb(db);
-  void sendWebPushToAccount(pickup.customerAccountId, {
-    title: `Courier assigned · ${pickup.bookingNumber}`,
-    body: `${pickup.assignedCourierName} is heading to Blue Gate to collect your delivery.`,
-    url: "/account",
-    tag: `blue-gate-${pickup.bookingNumber}`,
+  return withClaimLock(`bluegate:${pickupId}`, async () => {
+    const db = readOpsDb();
+    const accounts = await listRegisteredAccountsInternal();
+    await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
+    assertCourierApproved(db, accounts, caller);
+
+    if (caller.role === "courier" && caller.account) {
+      const sec = getCourierSecurityRecord(db, caller.account.id);
+      if (!isOnSiteCheckInActive(sec.onSiteExpiresAt)) {
+        throw new Error(
+          'Tap "I\'m on site" first to confirm you are inside Parliament today before claiming Blue Gate pickups.',
+        );
+      }
+    }
+
+    const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
+    if (!pickup) throw new Error("Blue Gate booking not found.");
+    if (pickup.status !== "open" || pickup.assignedCourierId) {
+      throw new Error("This Blue Gate pickup has already been claimed.");
+    }
+    pickup.assignedCourierId = caller.account?.id ?? "admin";
+    pickup.assignedCourierName = caller.account?.fullName || "Chopify Courier";
+    pickup.assignedCourierPhone = caller.account?.phone || "";
+    pickup.status = "accepted";
+    pickup.updatedAt = new Date().toISOString();
+    appendAudit(
+      db,
+      pickup.assignedCourierName,
+      pickup.bookingNumber,
+      "Blue Gate pickup claimed",
+      `Courier heading to Blue Gate for ${pickup.itemDescription}.`,
+    );
+    writeOpsDb(db);
+    void sendWebPushToAccount(pickup.customerAccountId, {
+      title: `Courier assigned · ${pickup.bookingNumber}`,
+      body: `${pickup.assignedCourierName} is heading to Blue Gate to collect your delivery.`,
+      url: "/account",
+      tag: `blue-gate-${pickup.bookingNumber}`,
+    });
+    return caller.role === "admin" ? pickup : redactBlueGatePickupForCourier(pickup);
   });
-  return pickup;
+}
+
+export async function releaseBlueGatePickup(
+  token: string | null | undefined,
+  input: { pickupId: string; reason?: string },
+): Promise<BlueGatePickupRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller) throw new Error("Sign in as an approved Courier.");
+  return withClaimLock(`bluegate:${input.pickupId}`, async () => {
+    const db = readOpsDb();
+    const accounts = await listRegisteredAccountsInternal();
+    const pickup = db.blueGatePickups.find((p) => p.id === input.pickupId);
+    if (!pickup) throw new Error("Blue Gate booking not found.");
+    if (caller.role !== "admin" && pickup.assignedCourierId !== caller.account?.id) {
+      throw new Error("You can only release Blue Gate pickups you claimed.");
+    }
+    if (pickup.status !== "accepted") {
+      throw new Error("Only accepted pickups not yet collected can be handed back.");
+    }
+    const nowIso = new Date().toISOString();
+    const formerCourierName = pickup.assignedCourierName || caller.account?.fullName || "Courier";
+    const formerCourierId = pickup.assignedCourierId;
+    const cleanReason = (input.reason ?? "").trim().slice(0, 160);
+    pickup.assignedCourierId = null;
+    pickup.assignedCourierName = null;
+    pickup.assignedCourierPhone = null;
+    pickup.status = "open";
+    pickup.releaseCount = (pickup.releaseCount ?? 0) + 1;
+    pickup.lastReleasedAt = nowIso;
+    pickup.lastReleaseReason = cleanReason;
+    // Restart the 3-min / 7-min escalation deadline cleanly for the open pickup.
+    pickup.initialAlertSentAt = nowIso;
+    pickup.realertSentAt = null;
+    pickup.backupAlertSentAt = null;
+    pickup.updatedAt = nowIso;
+    appendAudit(
+      db,
+      formerCourierName,
+      pickup.bookingNumber,
+      "Blue Gate pickup released",
+      cleanReason
+        ? `${formerCourierName} handed back pickup: ${cleanReason}`
+        : `${formerCourierName} handed back pickup for reassignment.`,
+    );
+    writeOpsDb(db);
+
+    const targets = getBlueGateTargetCourierIds(db, accounts, true).filter(
+      (id) => id !== formerCourierId,
+    );
+    if (targets.length > 0) {
+      void sendWebPushToAccounts(targets, {
+        title: `Pickup released · ${pickup.bookingNumber}`,
+        body: `Re-opened for claim! "${pickup.itemDescription}" at Blue Gate (GH¢7.00).`,
+        url: "/courier",
+        tag: `blue-gate-release-${pickup.bookingNumber}`,
+      });
+    }
+    return caller.role === "admin" ? pickup : redactBlueGatePickupForCourier(pickup);
+  });
 }
 
 export async function updateBlueGatePickupStatus(
@@ -10287,7 +10737,7 @@ export async function updateBlueGatePickupStatus(
     url: "/account",
     tag: `blue-gate-${pickup.bookingNumber}`,
   });
-  return pickup;
+  return caller.role === "admin" ? pickup : redactBlueGatePickupForCourier(pickup);
 }
 
 export async function cancelBlueGatePickup(

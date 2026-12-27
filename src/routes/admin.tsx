@@ -98,6 +98,7 @@ import {
   resolveAdminIncidentFn,
   resolveAdminVendorPayoutFn,
   reviewAccountDeletionFn,
+  runBlueGateEscalationSweepAdminFn,
   testMnotifySmsFn,
   testWasenderWhatsappFn,
   testWebPushFn,
@@ -556,6 +557,9 @@ function AdminDashboard() {
   const [maintenanceBannerDraft, setMaintenanceBannerDraft] = useState("");
   const [adminNotificationEmailDraft, setAdminNotificationEmailDraft] = useState("");
   const [adminNotificationPhoneDraft, setAdminNotificationPhoneDraft] = useState("");
+  const [backupCourierDraft, setBackupCourierDraft] = useState("");
+  const [savingBackupCourier, setSavingBackupCourier] = useState(false);
+  const [runningEscalationSweep, setRunningEscalationSweep] = useState(false);
 
   // Hard delete order, support tickets & account deletions state
   const [orderToDelete, setOrderToDelete] = useState<{
@@ -620,6 +624,7 @@ function AdminDashboard() {
     setMaintenanceBannerDraft(adminData.settings.maintenanceBanner);
     setAdminNotificationEmailDraft(adminData.settings.adminNotificationEmail);
     setAdminNotificationPhoneDraft(adminData.settings.adminNotificationPhone);
+    setBackupCourierDraft(adminData.settings.backupCourierId ?? "");
   }, [adminData?.settings]);
 
   const refreshAll = async () => {
@@ -1544,16 +1549,93 @@ function AdminDashboard() {
       {adminTab === "dispatch" && (
         <>
           {((adminData?.blueGatePickups?.length ?? 0) > 0 ||
-            (adminData?.courierTips?.length ?? 0) > 0) && (
+            (adminData?.courierTips?.length ?? 0) > 0 ||
+            (adminData?.couriers?.length ?? 0) > 0) && (
             <section className="checkout-section space-y-4">
-              {(adminData?.blueGatePickups?.length ?? 0) > 0 && (
-                <div className="space-y-2">
-                  <div className="section-heading mb-1">
-                    <h2>Blue Gate outside pickups (GH¢7.00 flat)</h2>
-                    <span className="subtle-tag tabular-nums">
-                      {adminData?.blueGatePickups?.length ?? 0} BOOKINGS
-                    </span>
-                  </div>
+              <div className="space-y-3">
+                <div className="section-heading mb-1">
+                  <h2>Blue Gate outside pickups (GH¢7.00 flat)</h2>
+                  <span className="subtle-tag tabular-nums">
+                    {adminData?.blueGatePickups?.length ?? 0} BOOKINGS
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-muted/30 p-3">
+                  <label className="text-xs font-semibold text-foreground min-w-[220px] flex-1">
+                    Named backup courier (7-min escalation)
+                    <select
+                      className="auth-text-input mt-1"
+                      value={backupCourierDraft}
+                      onChange={(e) => setBackupCourierDraft(e.target.value)}
+                    >
+                      <option value="">None selected</option>
+                      {(adminData?.couriers ?? []).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.fullName} ({c.phone || "no phone"})
+                          {c.isOnSiteToday ? " · ON SITE" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="outline-button min-h-[40px] text-xs"
+                    disabled={savingBackupCourier}
+                    onClick={async () => {
+                      const picked = (adminData?.couriers ?? []).find(
+                        (c) => c.id === backupCourierDraft,
+                      );
+                      setSavingBackupCourier(true);
+                      try {
+                        await updateAdminSettingsFn({
+                          data: {
+                            backupCourierId: picked?.id ?? "",
+                            backupCourierName: picked?.fullName ?? "",
+                            backupCourierPhone: picked?.phone ?? "",
+                          },
+                        });
+                        await refreshAll();
+                        toast.success(
+                          picked
+                            ? `Backup courier set to ${picked.fullName}.`
+                            : "Named backup courier cleared.",
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not save backup courier.",
+                        );
+                      } finally {
+                        setSavingBackupCourier(false);
+                      }
+                    }}
+                  >
+                    {savingBackupCourier ? "Saving..." : "Save backup"}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button min-h-[40px] text-xs"
+                    disabled={runningEscalationSweep}
+                    onClick={async () => {
+                      setRunningEscalationSweep(true);
+                      try {
+                        const res = await runBlueGateEscalationSweepAdminFn();
+                        await refreshAll();
+                        toast.success(
+                          `Checked deadlines: ${res.initialSent} alert(s), ${res.realertsSent} re-alert(s), ${res.backupsCalled} backup call(s).`,
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not run deadline check.",
+                        );
+                      } finally {
+                        setRunningEscalationSweep(false);
+                      }
+                    }}
+                  >
+                    <BellRing size={14} />
+                    {runningEscalationSweep ? "Checking..." : "Check deadlines"}
+                  </button>
+                </div>
+                {(adminData?.blueGatePickups?.length ?? 0) > 0 && (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead>
@@ -1561,33 +1643,91 @@ function AdminDashboard() {
                           <th className="py-2 pr-3">Booking</th>
                           <th className="py-2 pr-3">Item</th>
                           <th className="py-2 pr-3">Outside rider</th>
-                          <th className="py-2 pr-3">Destination</th>
+                          <th className="py-2 pr-3">ETA / Alert</th>
+                          <th className="py-2 pr-3">Assigned</th>
                           <th className="py-2 pr-3">Fee</th>
                           <th className="py-2">Status</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(adminData?.blueGatePickups ?? []).slice(0, 15).map((pickup) => (
-                          <tr key={pickup.id} className="border-b border-border/50">
-                            <td className="py-2 pr-3 font-bold tabular-nums">
-                              {pickup.bookingNumber}
-                            </td>
-                            <td className="py-2 pr-3">{pickup.itemDescription}</td>
-                            <td className="py-2 pr-3">
-                              {pickup.outsideRiderName} ({pickup.outsideRiderPhone})
-                            </td>
-                            <td className="py-2 pr-3">{pickup.deliveryDestination}</td>
-                            <td className="py-2 pr-3 font-semibold tabular-nums">
-                              {money(pickup.deliveryFeePesewas)}
-                            </td>
-                            <td className="py-2 capitalize">{pickup.status.replace("_", " ")}</td>
-                          </tr>
-                        ))}
+                        {(adminData?.blueGatePickups ?? []).slice(0, 15).map((pickup) => {
+                          const backupPhone =
+                            adminData?.settings.backupCourierPhone ||
+                            (adminData?.couriers ?? []).find(
+                              (c) => c.id === pickup.backupEscalatedToCourierId,
+                            )?.phone ||
+                            "";
+                          return (
+                            <tr key={pickup.id} className="border-b border-border/50">
+                              <td className="py-2 pr-3 font-bold tabular-nums">
+                                {pickup.bookingNumber}
+                              </td>
+                              <td className="py-2 pr-3">
+                                {pickup.itemDescription}
+                                <span className="block text-[11px] text-muted-foreground">
+                                  → {pickup.deliveryDestination}
+                                </span>
+                              </td>
+                              <td className="py-2 pr-3">
+                                {pickup.outsideRiderName} ({pickup.outsideRiderPhone})
+                              </td>
+                              <td className="py-2 pr-3 space-y-0.5">
+                                <span className="block tabular-nums font-medium">
+                                  ETA ~{pickup.outsideRiderEtaMinutes ?? 15}m
+                                </span>
+                                {pickup.backupAlertSentAt ? (
+                                  <span className="inline-flex flex-wrap items-center gap-1 text-[11px] font-semibold text-destructive">
+                                    7m backup called
+                                    {pickup.backupEscalatedToCourierName
+                                      ? `: ${pickup.backupEscalatedToCourierName}`
+                                      : ""}
+                                    {backupPhone && (
+                                      <a
+                                        href={`tel:${backupPhone}`}
+                                        className="text-primary font-bold ml-1"
+                                      >
+                                        Call
+                                      </a>
+                                    )}
+                                  </span>
+                                ) : pickup.realertSentAt ? (
+                                  <span className="block text-[11px] font-semibold text-amber-700">
+                                    3m re-alert sent
+                                  </span>
+                                ) : pickup.initialAlertSentAt ? (
+                                  <span className="block text-[11px] text-emerald-700">
+                                    Alerted
+                                  </span>
+                                ) : pickup.alertScheduledAt ? (
+                                  <span className="block text-[11px] text-muted-foreground tabular-nums">
+                                    Scheduled{" "}
+                                    {new Date(pickup.alertScheduledAt).toLocaleTimeString([], {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                ) : null}
+                                {(pickup.releaseCount ?? 0) > 0 && (
+                                  <span className="block text-[11px] text-muted-foreground tabular-nums">
+                                    Released ×{pickup.releaseCount}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3">
+                                {pickup.assignedCourierName || "Unclaimed"}
+                              </td>
+                              <td className="py-2 pr-3 font-semibold tabular-nums">
+                                {money(pickup.deliveryFeePesewas)}
+                              </td>
+                              <td className="py-2 capitalize">{pickup.status.replace("_", " ")}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               {(adminData?.courierTips?.length ?? 0) > 0 && (
                 <div className="space-y-2 pt-2 border-t border-border">
@@ -2191,6 +2331,9 @@ function AdminDashboard() {
                           <span className={c.isOnline ? "status-pill tone-ready" : "subtle-tag"}>
                             {c.isOnline ? "ONLINE" : "OFFLINE"}
                           </span>
+                          {c.isOnSiteToday && (
+                            <span className="status-pill tone-ready">ON SITE</span>
+                          )}
                           <span className="status-pill">{c.status.toUpperCase()}</span>
                           <span className="subtle-tag">
                             IDENTITY CHECK: {c.livenessStatus.replaceAll("_", " ").toUpperCase()}

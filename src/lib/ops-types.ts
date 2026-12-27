@@ -37,6 +37,9 @@ export type OpsSettings = {
   adminNotificationPhone: string;
   morningReminderEnabled?: boolean;
   lastMorningReminderDate?: string;
+  backupCourierId?: string;
+  backupCourierName?: string;
+  backupCourierPhone?: string;
 };
 
 export type ConnectedOrderStatus =
@@ -258,6 +261,16 @@ export type BlueGatePickupRecord = {
   assignedCourierPhone: string | null;
   status: BlueGatePickupStatus;
   notes: string;
+  outsideRiderEtaMinutes?: number;
+  alertScheduledAt?: string | null;
+  initialAlertSentAt?: string | null;
+  realertSentAt?: string | null;
+  backupAlertSentAt?: string | null;
+  backupEscalatedToCourierId?: string | null;
+  backupEscalatedToCourierName?: string | null;
+  releaseCount?: number;
+  lastReleasedAt?: string | null;
+  lastReleaseReason?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -390,6 +403,9 @@ export type RegisteredDispatchCourier = {
   profilePhotoUrl?: string | null;
   isOnline?: boolean;
   lastOnlineAt?: string;
+  onSiteCheckedInAt?: string;
+  onSiteExpiresAt?: string;
+  isOnSiteToday?: boolean;
   ratingAverage?: number | null;
   ratingCount?: number;
   status: "active" | "pending" | "suspended";
@@ -630,6 +646,9 @@ export type CourierSecuritySnapshot = {
   activeClaimedCount: number;
   effectiveMaxActiveRuns: number;
   effectiveCodCapPesewas: number;
+  onSiteCheckedInAt?: string;
+  onSiteExpiresAt?: string;
+  isOnSiteToday?: boolean;
   bondLedger: CourierBondEntry[];
 };
 
@@ -637,6 +656,9 @@ export type CourierPortalData = {
   authenticated: boolean;
   courierStatus?: "active" | "pending" | "suspended";
   isOnline?: boolean;
+  isOnSiteToday?: boolean;
+  onSiteCheckedInAt?: string;
+  onSiteExpiresAt?: string;
   ratingAverage?: number | null;
   ratingCount?: number;
   courierSecurity?: CourierSecuritySnapshot;

@@ -19,9 +19,11 @@ export const getRouter = () => {
     context: { queryClient },
     scrollRestoration: true,
     // Lets Query own freshness; set caching defaults on the QueryClient, not the router.
+    defaultPreload: "intent",
+    defaultPreloadDelay: 50,
     defaultPreloadStaleTime: 0,
-    defaultPendingMs: 250,
-    defaultPendingMinMs: 200,
+    defaultPendingMs: 120,
+    defaultPendingMinMs: 120,
   });
 
   return router;

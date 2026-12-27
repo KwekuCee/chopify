@@ -52,6 +52,7 @@ export function BlueGateBookingSection({
   const [payingPickupId, setPayingPickupId] = useState<string | null>(null);
   const [openStkPickupId, setOpenStkPickupId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
+  const [outsideRiderEtaMinutes, setOutsideRiderEtaMinutes] = useState(15);
 
   const { data: bookings = [] } = useQuery({
     queryKey: ["my-blue-gate-pickups", accountId],
@@ -76,6 +77,7 @@ export function BlueGateBookingSection({
           customerPhone: customerPhone.trim(),
           notes: notes.trim(),
           feePaymentMode,
+          outsideRiderEtaMinutes,
         },
       });
     },
@@ -229,8 +231,24 @@ export function BlueGateBookingSection({
             onChange={(e) => setNotes(e.target.value)}
           />
         </label>
-        <label className="text-xs font-semibold text-foreground sm:col-span-2">
-          How do you want to pay the GH¢7.00 courier fee?
+        <label className="text-xs font-semibold text-foreground">
+          Outside rider ETA to Blue Gate
+          <select
+            className="auth-text-input mt-1"
+            value={outsideRiderEtaMinutes}
+            onChange={(e) => setOutsideRiderEtaMinutes(Number(e.target.value))}
+          >
+            <option value={0}>At Blue Gate now</option>
+            <option value={5}>~5 min away</option>
+            <option value={10}>~10 min away</option>
+            <option value={15}>~15 min away</option>
+            <option value={25}>~25 min away</option>
+            <option value={35}>~35 min away</option>
+            <option value={45}>~45+ min away</option>
+          </select>
+        </label>
+        <label className="text-xs font-semibold text-foreground">
+          GH¢7.00 courier fee payment
           <select
             className="auth-text-input mt-1"
             value={feePaymentMode}
@@ -289,7 +307,43 @@ export function BlueGateBookingSection({
                   <PackageCheck size={12} /> Fee: {money(booking.deliveryFeePesewas)}
                   {booking.itemCostPesewas > 0 ? ` · Item: ${money(booking.itemCostPesewas)}` : ""}
                 </span>
+                {typeof booking.outsideRiderEtaMinutes === "number" && (
+                  <span className="tabular-nums font-medium text-foreground">
+                    ETA ~{booking.outsideRiderEtaMinutes} min
+                  </span>
+                )}
               </div>
+              {booking.status === "open" && (
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                  {!booking.initialAlertSentAt && booking.alertScheduledAt && (
+                    <span className="rounded-md border border-border bg-muted px-2 py-0.5 text-muted-foreground tabular-nums">
+                      Alerts at{" "}
+                      {new Date(booking.alertScheduledAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
+                  {booking.initialAlertSentAt && !booking.realertSentAt && (
+                    <span className="rounded-md border border-emerald-500/40 bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                      Couriers alerted
+                    </span>
+                  )}
+                  {booking.realertSentAt && !booking.backupAlertSentAt && (
+                    <span className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-0.5 text-amber-800">
+                      Re-alerted (3m)
+                    </span>
+                  )}
+                  {booking.backupAlertSentAt && (
+                    <span className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-destructive">
+                      Backup called (7m)
+                      {booking.backupEscalatedToCourierName
+                        ? ` · ${booking.backupEscalatedToCourierName}`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+              )}
               <p className="mt-1 text-xs text-muted-foreground">
                 {PAYMENT_STATUS_LABEL[booking.itemPaymentStatus]} ·{" "}
                 <strong className="text-foreground">

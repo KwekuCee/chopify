@@ -480,7 +480,7 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
     const assignedOrder = (await getCourierPortalData(courierTempA.token)).orders.find(
       (o) => o.id === placed.order.id,
     );
-    expect(assignedOrder?.handoverCode).toBe(placed.order.handoverCode);
+    expect(assignedOrder?.handoverCode).toBe("");
 
     // Courier cannot tap Delivered before marking Package picked up
     await expect(
