@@ -1536,6 +1536,7 @@
 }
 .menu-items {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .menu-item {
@@ -1940,6 +1941,7 @@
 }
 .orders-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   margin-top: 30px;
 }
@@ -2295,6 +2297,7 @@ a.role-pill:hover {
 }
 .pay-vendor-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   width: 100%;
   max-width: 100%;
@@ -3297,7 +3300,7 @@ a.role-pill:hover {
     }
   }
   .simple-page {
-    padding: 20px 16px;
+    padding: 20px 16px calc(104px + env(safe-area-inset-bottom, 0px));
     min-height: 70vh;
   }
   .simple-page h1 {
@@ -4326,6 +4329,7 @@ a.role-pill:hover {
   border-radius: 16px;
   padding: 15px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   box-shadow: var(--shadow-soft);
   transition:
@@ -4414,6 +4418,7 @@ a.role-pill:hover {
 
 .cg-route-progress {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .cg-route-track {
@@ -4486,6 +4491,7 @@ a.role-pill:hover {
 /* Orders live tracking page */
 .cg-orders-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
   max-width: 100%;
@@ -4631,6 +4637,7 @@ a.role-pill:hover {
   border-radius: 14px;
   padding: 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   box-shadow: var(--shadow-soft);
 }
@@ -4720,6 +4727,7 @@ a.role-pill:hover {
 /* Tracking details panel + vertical timeline */
 .cg-details-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
   max-width: 100%;
@@ -4734,6 +4742,7 @@ a.role-pill:hover {
   border-radius: 16px;
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
   max-width: 100%;
@@ -4868,6 +4877,7 @@ a.role-pill:hover {
 .cg-kv-list {
   margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -4904,6 +4914,7 @@ a.role-pill:hover {
   border-radius: 16px;
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   min-width: 0;
   max-width: 100%;
@@ -5661,7 +5672,10 @@ a.role-pill:hover {
 }
 .cg-rate-prompt {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   padding: 16px 18px;
   border: 1px solid color-mix(in oklch, var(--dashboard-gold) 52%, var(--border));
   border-radius: 16px;
@@ -6319,7 +6333,10 @@ a.role-pill:hover {
 /* Admin SLA Traffic-Light Feed */
 .cg-sla-strip {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 14px 16px;
   border-radius: 14px;
   border: 1px solid color-mix(in oklch, #dc2626 30%, var(--border));

@@ -1901,10 +1901,10 @@ function Orders() {
                           </div>
                         )}
 
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-2 min-w-0">
                           <button
                             type="button"
-                            className="primary-button flex-1 min-h-[44px]"
+                            className="primary-button flex-1 basis-full sm:basis-auto min-h-[44px]"
                             onClick={() => {
                               let added = 0;
                               for (const item of focusedOrder.items) {
@@ -1933,11 +1933,11 @@ function Orders() {
                             return (
                               <div
                                 key={item.id}
-                                className="flex flex-1 min-w-0 w-full gap-1.5 sm:w-auto sm:min-w-[200px]"
+                                className="flex flex-1 basis-full min-w-0 w-full gap-1.5 sm:basis-auto sm:w-auto sm:min-w-[200px]"
                               >
                                 <button
                                   type="button"
-                                  className="outline-button flex-1"
+                                  className="outline-button flex-1 min-w-0"
                                   onClick={() => {
                                     const catalogItem = catalog?.items.find(
                                       (entry) => entry.id === item.id,
@@ -1984,13 +1984,13 @@ function Orders() {
                           })}
                           <button
                             type="button"
-                            className="outline-button flex-1 min-h-[44px]"
+                            className="outline-button flex-1 basis-full sm:basis-auto min-h-[44px]"
                             onClick={() => setIssueOrderOpen(true)}
                           >
                             <AlertTriangle size={14} /> Report an issue
                           </button>
                           <a
-                            className="outline-button flex-1"
+                            className="outline-button flex-1 basis-full sm:basis-auto"
                             href={buildSupportWhatsappUrl(
                               `Chopify support - ${focusedOrder.orderNumber}`,
                             )}

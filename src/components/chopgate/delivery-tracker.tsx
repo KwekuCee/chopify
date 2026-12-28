@@ -616,98 +616,100 @@ export function LiveRouteMapView({
       </div>
 
       {/* Assigned Dispatch Courier Strip (Light surface, Phone call + WhatsApp chat) */}
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3.5">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="cg-avatar-ring-wrap">
-            {order.assignedCourierPhotoUrl ? (
-              <img
-                src={order.assignedCourierPhotoUrl}
-                alt={order.assignedCourierName || "Assigned courier"}
-                className="cg-courier-avatar"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <span className="cg-courier-avatar cg-courier-avatar-fallback">
-                <Bike size={18} />
-              </span>
-            )}
-            {order.assignedCourierVerified && (
-              <span
-                className="cg-avatar-verified-badge"
-                title="Verified Chopify courier"
-                aria-label="Verified courier"
-              >
-                <Check size={11} strokeWidth={3} />
-              </span>
-            )}
-          </div>
-          <div className="min-w-0">
-            <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Assigned dispatch
-            </span>
-            <div className="flex items-center gap-2 min-w-0">
-              <strong className="block truncate text-sm text-foreground">
-                {order.assignedCourierName || "Assigning dispatch courier"}
-              </strong>
-              {order.assignedCourierName &&
-                (order.assignedCourierRatingCount ?? 0) > 0 &&
-                order.assignedCourierRating != null && (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-600 tabular-nums">
-                    <Star size={12} fill="currentColor" />
-                    {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
-                  </span>
-                )}
+      {order.status !== "cancelled" && (
+        <div className="flex w-full max-w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3.5">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="cg-avatar-ring-wrap shrink-0">
+              {order.assignedCourierPhotoUrl ? (
+                <img
+                  src={order.assignedCourierPhotoUrl}
+                  alt={order.assignedCourierName || "Assigned courier"}
+                  className="cg-courier-avatar"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span className="cg-courier-avatar cg-courier-avatar-fallback">
+                  <Bike size={18} />
+                </span>
+              )}
+              {order.assignedCourierVerified && (
+                <span
+                  className="cg-avatar-verified-badge"
+                  title="Verified Chopify courier"
+                  aria-label="Verified courier"
+                >
+                  <Check size={11} strokeWidth={3} />
+                </span>
+              )}
             </div>
-            <span className="block truncate text-xs text-muted-foreground">
-              {order.assignedCourierName
-                ? order.status === "delivered"
-                  ? `Handover verified${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
-                  : order.status === "at_gate"
-                    ? `Waiting at ${shortPlaceName(order.dropPoint)}${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
-                    : `Accepted your order${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
-                : "Alert sent to verified nearby couriers"}
-            </span>
+            <div className="min-w-0 flex-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Assigned dispatch
+              </span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <strong className="block break-words text-sm leading-snug text-foreground">
+                  {order.assignedCourierName || "Assigning dispatch courier"}
+                </strong>
+                {order.assignedCourierName &&
+                  (order.assignedCourierRatingCount ?? 0) > 0 &&
+                  order.assignedCourierRating != null && (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-amber-600 tabular-nums">
+                      <Star size={12} fill="currentColor" />
+                      {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
+                    </span>
+                  )}
+              </div>
+              <span className="block break-words text-xs leading-snug text-muted-foreground">
+                {order.assignedCourierName
+                  ? order.status === "delivered"
+                    ? `Handover verified${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
+                    : order.status === "at_gate"
+                      ? `Waiting at ${shortPlaceName(order.dropPoint)}${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
+                      : `Accepted your order${order.assignedCourierPhone ? ` · ${order.assignedCourierPhone}` : ""}`
+                  : "Alert sent to verified nearby couriers"}
+              </span>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {courierPhoneClean ? (
+              <a
+                href={`tel:${courierPhoneClean}`}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-primary/30 bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
+                aria-label={`Call ${order.assignedCourierName || "courier"}`}
+                title={`Call ${order.assignedCourierPhone}`}
+              >
+                <Phone size={16} />
+              </a>
+            ) : (
+              <span
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground opacity-50"
+                aria-hidden="true"
+                title="Courier phone number appears once assigned"
+              >
+                <Phone size={16} />
+              </span>
+            )}
+            <a
+              href={
+                whatsappPhone
+                  ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
+                      `Hi ${order.assignedCourierName || "Courier"}, checking on Chopify order ${order.orderNumber}.`,
+                    )}`
+                  : buildSupportWhatsappUrl(`Chopify support - ${order.orderNumber}`)
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
+              aria-label={
+                whatsappPhone ? "Message courier on WhatsApp" : "Message Chopify WhatsApp Support"
+              }
+              title={whatsappPhone ? "Message courier on WhatsApp" : "WhatsApp Support"}
+            >
+              <MessageCircle size={16} />
+            </a>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {courierPhoneClean ? (
-            <a
-              href={`tel:${courierPhoneClean}`}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-primary/30 bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
-              aria-label={`Call ${order.assignedCourierName || "courier"}`}
-              title={`Call ${order.assignedCourierPhone}`}
-            >
-              <Phone size={16} />
-            </a>
-          ) : (
-            <span
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground opacity-50"
-              aria-hidden="true"
-              title="Courier phone number appears once assigned"
-            >
-              <Phone size={16} />
-            </span>
-          )}
-          <a
-            href={
-              whatsappPhone
-                ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
-                    `Hi ${order.assignedCourierName || "Courier"}, checking on Chopify order ${order.orderNumber}.`,
-                  )}`
-                : buildSupportWhatsappUrl(`Chopify support - ${order.orderNumber}`)
-            }
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
-            aria-label={
-              whatsappPhone ? "Message courier on WhatsApp" : "Message Chopify WhatsApp Support"
-            }
-            title={whatsappPhone ? "Message courier on WhatsApp" : "WhatsApp Support"}
-          >
-            <MessageCircle size={16} />
-          </a>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
