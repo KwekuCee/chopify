@@ -1429,14 +1429,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </nav>
         ) : (
-          <nav
-            className="mobile-nav mobile-nav-customer mobile-nav-dock"
-            aria-label="Customer mobile navigation"
-          >
+          <nav className="mobile-nav mobile-nav-customer" aria-label="Customer mobile navigation">
             {customerMobileNavItems.map((item) => {
               const Icon = item.icon;
               return (
-                <div key={item.key} className={`mobile-nav-slot ${item.active ? "active" : ""}`}>
+                <motion.div
+                  key={item.key}
+                  layout
+                  transition={MOBILE_TAB_SPRING}
+                  className={`mobile-nav-slot ${item.active ? "active" : ""}`}
+                >
                   <Link
                     to={item.to}
                     preload="intent"
@@ -1461,9 +1463,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
                         <b className="mobile-nav-count tabular-nums">{item.badge}</b>
                       )}
                     </span>
-                    <span className="mobile-nav-text">{item.label}</span>
+                    <AnimatePresence initial={false} mode="popLayout">
+                      {item.active && (
+                        <motion.span
+                          key={`customer-${item.key}-label`}
+                          initial={{ opacity: 0, x: -6 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -6 }}
+                          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                          className="mobile-nav-text"
+                        >
+                          {item.label}
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                   </Link>
-                </div>
+                </motion.div>
               );
             })}
           </nav>

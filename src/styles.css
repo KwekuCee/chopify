@@ -84,7 +84,7 @@
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 13px;
     -webkit-font-smoothing: antialiased;
   }
   button,
@@ -128,22 +128,22 @@
     flex-shrink: 0;
   }
   h1 {
-    font-size: 32px;
+    font-size: 26px;
     font-weight: 700;
     letter-spacing: -0.03em;
     line-height: 1.2;
     text-wrap: balance;
   }
   h2 {
-    font-size: 19px;
+    font-size: 16px;
     font-weight: 700;
     letter-spacing: -0.02em;
     text-wrap: balance;
   }
   h3 {
-    font-size: 15px;
+    font-size: 13.5px;
     font-weight: 650;
-    letter-spacing: -0.3px;
+    letter-spacing: -0.25px;
   }
   p {
     line-height: 1.65;
@@ -185,16 +185,16 @@
 }
 .brand-logo {
   display: block;
-  width: 176px;
+  width: 136px;
   height: auto;
   object-fit: contain;
   flex: 0 0 auto;
 }
 .topbar-brand .brand-logo {
-  width: 146px;
+  width: 112px;
 }
 .auth-dialog-brand-logo {
-  width: 132px;
+  width: 104px;
 }
 .sidebar-label {
   font-size: 8px;
@@ -2800,7 +2800,7 @@ a.role-pill:hover {
     display: none;
   }
   .topbar-brand .brand-logo {
-    width: 112px;
+    width: 92px;
   }
   .location-icon {
     width: 33px;
@@ -3137,15 +3137,15 @@ a.role-pill:hover {
     left: 0;
     right: 0;
     width: fit-content;
-    min-width: 288px;
+    min-width: 268px;
     max-width: calc(100% - 28px);
     margin-inline: auto;
-    height: 58px;
-    padding: 6px 8px;
-    gap: 6px;
+    height: 52px;
+    padding: 5px 7px;
+    gap: 5px;
     justify-content: space-between;
     border-radius: 999px;
-    background: oklch(0.11 0.01 25 / 0.94);
+    background: oklch(0.11 0.01 25 / 0.96);
     backdrop-filter: blur(18px) saturate(165%);
     -webkit-backdrop-filter: blur(18px) saturate(165%);
     border: 1px solid oklch(1 0 0 / 0.14);
@@ -3167,16 +3167,16 @@ a.role-pill:hover {
     flex-direction: row;
     align-items: center;
     justify-content: center;
-    gap: 7px;
-    height: 44px;
-    min-width: 46px;
-    min-height: 44px;
-    padding: 0 11px;
+    gap: 6px;
+    height: 40px;
+    min-width: 42px;
+    min-height: 40px;
+    padding: 0 10px;
     border: 0;
     border-radius: 999px;
     background: transparent;
-    color: oklch(0.68 0.008 25);
-    font-size: 12px;
+    color: oklch(0.72 0.008 25);
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
     transition: color 0.2s ease;
@@ -3184,14 +3184,14 @@ a.role-pill:hover {
   }
   .mobile-nav.mobile-nav-customer a.mobile-nav-item.active,
   .mobile-nav.mobile-nav-customer button.mobile-nav-item.active {
-    padding: 0 16px;
+    padding: 0 14px;
     color: #ffffff;
   }
   .mobile-nav-icon-slot {
     position: relative;
     z-index: 1;
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -3239,72 +3239,18 @@ a.role-pill:hover {
     .mobile-nav.mobile-nav-customer {
       min-width: 0;
       gap: 3px;
-      padding: 6px;
+      padding: 5px 6px;
     }
     .mobile-nav.mobile-nav-customer a.mobile-nav-item,
     .mobile-nav.mobile-nav-customer button.mobile-nav-item {
-      min-width: 40px;
+      min-width: 38px;
       padding: 0 8px;
-      font-size: 11px;
+      font-size: 10.5px;
     }
     .mobile-nav.mobile-nav-customer a.mobile-nav-item.active,
     .mobile-nav.mobile-nav-customer button.mobile-nav-item.active {
       padding: 0 12px;
     }
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock {
-    width: min(352px, calc(100% - 24px));
-    min-width: 0;
-    height: 58px;
-    padding: 4px 5px;
-    gap: 2px;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    align-items: center;
-    background: oklch(0.14 0.01 25 / 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock .mobile-nav-slot {
-    width: 100%;
-    height: 100%;
-    display: flex;
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock a.mobile-nav-item,
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock button.mobile-nav-item {
-    width: 100%;
-    min-width: 0;
-    height: 48px;
-    min-height: 48px;
-    flex-direction: column;
-    gap: 3px;
-    padding: 5px 4px;
-    border-radius: 999px;
-    font-size: 9.5px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: oklch(0.76 0.008 25);
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock a.mobile-nav-item.active,
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock button.mobile-nav-item.active {
-    padding: 5px 4px;
-    color: #ffffff;
-    font-weight: 700;
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock .mobile-nav-circle {
-    border-radius: 999px;
-    background: var(--primary);
-    box-shadow: 0 6px 18px color-mix(in oklch, var(--primary) 48%, transparent);
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock .mobile-nav-icon-slot {
-    width: 19px;
-    height: 19px;
-  }
-  .mobile-nav.mobile-nav-customer.mobile-nav-dock .mobile-nav-text {
-    font-size: 9.5px;
-    line-height: 1.05;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .simple-page {
     padding: 30px 18px;
@@ -3411,10 +3357,10 @@ a.role-pill:hover {
     gap: 11px;
   }
   .auth-dialog-brand-logo {
-    width: 120px;
+    width: 92px;
   }
   .topbar-brand .brand-logo {
-    width: 124px;
+    width: 88px;
   }
   .auth-dialog .auth-text-input,
   .auth-dialog .auth-phone input,
@@ -3586,33 +3532,36 @@ a.role-pill:hover {
   min-height: 42px;
 }
 .dashboard-account .dashboard-hero {
-  padding: 20px 22px;
-  gap: 16px;
+  padding: 16px 18px;
+  gap: 12px;
 }
 .dashboard-account .dashboard-hero-kicker {
-  font-size: 8.5px;
-  margin-bottom: 10px;
+  font-size: 8px;
+  margin-bottom: 8px;
 }
 .dashboard-account .dashboard-hero-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
 }
 .dashboard-account .dashboard-hero h1 {
-  font-size: clamp(21px, 2.2vw, 27px);
-  letter-spacing: -0.6px;
+  font-size: clamp(18px, 1.8vw, 22px);
+  letter-spacing: -0.5px;
 }
 .dashboard-account .dashboard-hero-actions {
-  gap: 8px;
+  gap: 7px;
 }
 .dashboard-account .dashboard-hero-actions .primary-button,
 .dashboard-account .dashboard-hero-actions .outline-button {
-  min-height: 38px;
-  font-size: 12.5px;
+  min-height: 34px;
+  font-size: 11.5px;
 }
 .dashboard-account .checkout-section h2 {
-  font-size: 15.5px;
-  margin-bottom: 14px;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.dashboard-account .checkout-section label:not(.outline-button):not(.primary-button):not(.google-button) {
+  font-size: 11px;
 }
 .dashboard-page .metric-grid {
   gap: 16px;
@@ -3925,12 +3874,12 @@ a.role-pill:hover {
     max-width: none;
   }
   .dashboard-account .dashboard-hero {
-    padding: 16px 16px;
-    gap: 14px;
+    padding: 14px 14px;
+    gap: 11px;
   }
   .dashboard-account .dashboard-hero h1 {
-    font-size: 21px;
-    letter-spacing: -0.5px;
+    font-size: 18px;
+    letter-spacing: -0.4px;
   }
   .dashboard-page .metric-grid {
     grid-template-columns: 1fr;

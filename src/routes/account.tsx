@@ -223,13 +223,13 @@ function Account() {
         title={isSignedIn && account?.fullName ? `Hello, ${account.fullName}` : "MyChopify"}
         badge={
           isSignedIn ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white">
-                <BadgeCheck size={13} className="shrink-0 text-[var(--dashboard-gold)]" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white">
+                <BadgeCheck size={11} className="shrink-0 text-[var(--dashboard-gold)]" />
                 Chopify Verified
               </span>
               {account?.phone && (
-                <span className="text-[11px] font-medium text-white/80">{account.phone}</span>
+                <span className="text-[10px] font-medium text-white/80">{account.phone}</span>
               )}
             </div>
           ) : undefined
@@ -299,100 +299,53 @@ function Account() {
 
       {isSignedIn && account && accountSection === "hub" && (
         <div className="mt-4">
-          {/* 4 Quick-Action Square Tiles (Uber-style) */}
-          <div className="grid grid-cols-4 gap-2 sm:gap-2.5" aria-label="Quick actions">
-            {(
-              [
-                {
-                  key: "setup",
-                  label: "Settings",
-                  icon: Settings,
-                  onClick: () => setAccountSection("setup"),
-                },
-                {
-                  key: "checkout",
-                  label: "Offices",
-                  icon: Building2,
-                  onClick: () => setAccountSection("checkout"),
-                },
-                {
-                  key: "reorder",
-                  label: "Reorder",
-                  icon: Heart,
-                  onClick: () => setAccountSection("reorder"),
-                },
-                {
-                  key: "help",
-                  label: "Help",
-                  icon: HelpCircle,
-                  onClick: () => openSupportModal("customer"),
-                },
-              ] as const
-            ).map((tile) => {
-              const Icon = tile.icon;
-              return (
-                <button
-                  key={tile.key}
-                  type="button"
-                  onClick={tile.onClick}
-                  className="flex min-h-[66px] sm:min-h-[74px] flex-col items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-1.5 py-2.5 text-center transition-all duration-150 hover:border-primary/35 hover:bg-muted/40 active:scale-[0.98]"
-                >
-                  <Icon size={18} strokeWidth={1.9} className="text-foreground" />
-                  <span className="text-[11px] font-semibold leading-tight text-foreground">
-                    {tile.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
           {/* Manage section */}
-          <section className="mt-5" aria-label="Manage">
-            <h2 className="mb-1 text-[14px] font-bold tracking-tight text-foreground">Manage</h2>
+          <section aria-label="Manage">
+            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">Manage</h2>
             <div className="divide-y divide-border border-t border-b border-border/80">
               <button
                 type="button"
                 onClick={() => setAccountSection("setup")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Settings size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Settings size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <strong className="text-[13px] font-semibold text-foreground">
+                    <strong className="text-[12px] font-semibold text-foreground">
                       Account Settings
                     </strong>
                     {isTemporary && (
-                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
                         Finish setup
                       </span>
                     )}
                   </span>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Profile photo, name, email &amp; password
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setAccountSection("checkout")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
                   {activeDeliveryOffice?.deliveryType === "handover_point" ? (
-                    <MapPin size={17} strokeWidth={1.9} />
+                    <MapPin size={15} strokeWidth={1.9} />
                   ) : (
-                    <Building2 size={17} strokeWidth={1.9} />
+                    <Building2 size={15} strokeWidth={1.9} />
                   )}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Your delivery office
                   </strong>
-                  <span className="mt-0.5 block truncate text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
                     {activeDeliveryOffice
                       ? `${activeDeliveryOffice.label} · ${formatSavedOfficeDetails(activeDeliveryOffice)}`
                       : activeOfficeAddress
@@ -400,167 +353,167 @@ function Account() {
                         : "Not set yet - Set in Faster Checkout"}
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setAccountSection("notifications")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Bell size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Bell size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Notifications
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Live push alerts for your lunch drops
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setAccountSection("privacy")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Shield size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Shield size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Privacy &amp; data
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Export your data or request account deletion
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
             </div>
           </section>
 
           {/* More on Chopify section */}
-          <section className="mt-5" aria-label="More on Chopify">
-            <h2 className="mb-1 text-[14px] font-bold tracking-tight text-foreground">
+          <section className="mt-4" aria-label="More on Chopify">
+            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
               More on {BRAND_NAME}
             </h2>
             <div className="divide-y divide-border border-t border-b border-border/80">
               <button
                 type="button"
                 onClick={() => setAccountSection("reorder")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Heart size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Heart size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     1-Tap Reorder
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Reorder your favourite dishes in one tap
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setAccountSection("pickup")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Package size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Package size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Outside Pickup
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Schedule a gate handover for outside riders
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setAccountSection("referrals")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Gift size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Gift size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Refer friends, unlock perks
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Share your code with colleagues at work
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <button
                 type="button"
                 onClick={() => openSupportModal("customer")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Headphones size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Headphones size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Contact Support Desk
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Send a message directly to Chopify operations
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <a
                 href={buildSupportWhatsappUrl("Hi Chopify Support, I need help with my account.")}
                 target="_blank"
                 rel="noreferrer"
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <MessageCircle size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <MessageCircle size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     WhatsApp Support
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Chat directly with our support team
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </a>
 
               <Link
                 to="/help"
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <HelpCircle size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <HelpCircle size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Help FAQ
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Common questions about ordering &amp; drops
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </Link>
             </div>
           </section>
@@ -568,13 +521,13 @@ function Account() {
       )}
 
       {isSignedIn && account && accountSection !== "hub" && (
-        <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="mt-3.5 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setAccountSection("hub")}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-[11.5px] font-semibold text-foreground transition-colors hover:bg-muted/60"
+            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/60"
           >
-            <ArrowLeft size={14} />
+            <ArrowLeft size={13} />
             Back to MyChopify
           </button>
         </div>
@@ -863,91 +816,91 @@ function Account() {
       )}
 
       {!isSignedIn && (
-        <div className="mt-5">
+        <div className="mt-4">
           <section aria-label="Manage">
-            <h2 className="mb-1 text-[14px] font-bold tracking-tight text-foreground">Manage</h2>
+            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">Manage</h2>
             <div className="divide-y divide-border border-t border-b border-border/80">
               <button
                 type="button"
                 onClick={() => openAuthForRole("customer", "signin")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Building2 size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Building2 size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Your delivery office
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Not set yet - Set in Faster Checkout
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
             </div>
           </section>
 
-          <section className="mt-5" aria-label="Support and help">
-            <h2 className="mb-1 text-[14px] font-bold tracking-tight text-foreground">
+          <section className="mt-4" aria-label="Support and help">
+            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
               More on {BRAND_NAME}
             </h2>
             <div className="divide-y divide-border border-t border-b border-border/80">
               <button
                 type="button"
                 onClick={() => openSupportModal("customer")}
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <Headphones size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <Headphones size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Contact Support Desk
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Send a message directly to Chopify operations
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </button>
 
               <a
                 href={buildSupportWhatsappUrl("Hi Chopify Support, I need help with my account.")}
                 target="_blank"
                 rel="noreferrer"
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <MessageCircle size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <MessageCircle size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     WhatsApp Support
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Chat directly with our support team
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </a>
 
               <Link
                 to="/help"
-                className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center text-foreground">
-                  <HelpCircle size={17} strokeWidth={1.9} />
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                  <HelpCircle size={15} strokeWidth={1.9} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <strong className="block text-[13px] font-semibold text-foreground">
+                  <strong className="block text-[12px] font-semibold text-foreground">
                     Help FAQ
                   </strong>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
                     Common questions about ordering &amp; drops
                   </span>
                 </span>
-                <ChevronRight size={15} className="shrink-0 text-muted-foreground/70" />
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
               </Link>
             </div>
           </section>
