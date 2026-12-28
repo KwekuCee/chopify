@@ -25,7 +25,6 @@ import {
   foodImages,
   getGhanaWeekdayKey,
   getVendorMenuMode,
-  getVendorMenuSchedule,
   isItemScheduledForDay,
   resolveDishImage,
   vendorImage,
@@ -36,7 +35,6 @@ import {
   ActiveDeliveryCard,
   connectedToTrackingOrder,
 } from "@/components/chopgate/delivery-tracker";
-import { LunchCutoffStrip } from "@/components/chopgate/customer-modern-widgets";
 import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
@@ -196,8 +194,6 @@ function Home() {
           )}
         </form>
 
-        <LunchCutoffStrip />
-
         <section className="cg-home-hero" aria-label="Lunch ordering and live tracking overview">
           <div className="cg-hero-left">
             <div className="cg-hero-user-row">
@@ -218,28 +214,16 @@ function Home() {
                 whileTap={{ scale: 0.98 }}
               >
                 <span className="cg-hero-tile-icon alt">
-                  <Utensils size={16} />
+                  <Utensils size={14} />
                 </span>
-                <div>
-                  <strong>Order lunch</strong>
-                  <small>
-                    {openVendors.length} {openVendors.length === 1 ? "kitchen" : "kitchens"} open
-                  </small>
-                </div>
+                <strong className="truncate">Order lunch</strong>
               </motion.a>
               <motion.div whileTap={{ scale: 0.98 }}>
                 <Link to="/orders" className="cg-hero-action-tile">
                   <span className="cg-hero-tile-icon">
-                    <Navigation size={16} />
+                    <Navigation size={14} />
                   </span>
-                  <div>
-                    <strong>Track order</strong>
-                    <small>
-                      {activeLunchOrders.length > 0
-                        ? `${activeLunchOrders.length} active run`
-                        : "Live courier route"}
-                    </small>
-                  </div>
+                  <strong className="truncate">Track order</strong>
                 </Link>
               </motion.div>
             </div>
@@ -321,12 +305,18 @@ function Home() {
               {openVendors.length} {openVendors.length === 1 ? "kitchen" : "kitchens"} open
             </span>
           </div>
-          <MotionStagger className="vendor-grid" inView stagger={0.03}>
+          <MotionStagger
+            className={
+              filtered.length <= 1
+                ? "vendor-grid vendor-grid-single"
+                : "vendor-grid vendor-grid-multi"
+            }
+            inView
+            stagger={0.03}
+          >
             {filtered.map((v) => {
-              const vendorMode = getVendorMenuMode(v.id, data.vendorSchedules);
               const items = getVendorTodayItems(v.id);
               const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
-              const schedule = getVendorMenuSchedule(v.id, vendorMode);
               const customHeroItem = items.find(
                 (i) =>
                   i.image_key &&
@@ -335,6 +325,9 @@ function Home() {
               const cardImg = customHeroItem
                 ? resolveDishImage(customHeroItem.image_key)
                 : vendorImage(v.id);
+              const firstClause = (v.description ?? "").split(/[;.\n—–|:]/)[0]?.trim() ?? "";
+              const shortDescription =
+                firstClause && firstClause.length <= 48 ? firstClause : v.cuisine || firstClause;
               return (
                 <MotionStaggerItem key={v.id}>
                   <motion.div
@@ -354,29 +347,26 @@ function Home() {
                           loading="lazy"
                           decoding="async"
                         />
-                        <span className="vendor-open">Open for lunch</span>
+                        <span className="vendor-open">Open</span>
                         <span className="vendor-handover-pill">
-                          <Clock3 size={12} />
-                          {publicOps?.settings.handoverLabel ?? "12:30 PM"} drop
+                          <Clock3 size={10} />
+                          {publicOps?.settings.handoverLabel ?? "12:30 PM"}
                         </span>
                       </div>
                       <div className="vendor-info">
                         <div className="vendor-name">
-                          <h3>{v.name}</h3>
+                          <h3 className="truncate">{v.name}</h3>
                           <span className="rating tabular-nums">
-                            <Star size={13} fill={v.review_count > 0 ? "currentColor" : "none"} />
+                            <Star size={11} fill={v.review_count > 0 ? "currentColor" : "none"} />
                             {v.review_count > 0 ? Number(v.rating).toFixed(1) : "New"}
                           </span>
                         </div>
-                        <p>
-                          {v.cuisine} ·{" "}
-                          {schedule.mode === "daily" ? "Today's menu" : schedule.badge}
-                        </p>
+                        <p className="truncate">{shortDescription}</p>
                         <div className="vendor-meta">
                           <span className="vendor-price-pill">From {money(min)}</span>
                           <span className="vendor-menu-link">
                             Menu
-                            <ChevronRight size={15} />
+                            <ChevronRight size={13} />
                           </span>
                         </div>
                       </div>

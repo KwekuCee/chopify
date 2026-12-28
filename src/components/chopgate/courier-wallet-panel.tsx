@@ -1,12 +1,6 @@
-import { AlertTriangle, FileText, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ChevronRight, FileText, ReceiptText, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import {
-  money,
-  RIDER_CASH_CAP_PESEWAS,
-  RIDER_CREDIT_CAP_PESEWAS,
-  refundFee,
-  type RiderLedgerEntry,
-} from "@/lib/money";
+import { money, RIDER_CASH_CAP_PESEWAS, RIDER_CREDIT_CAP_PESEWAS, refundFee } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { beginCourierBondPaymentFn } from "@/lib/ops.functions";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
@@ -47,6 +41,7 @@ export type CourierWalletPanelProps = {
   onSubmittingBondChange: (v: boolean) => void;
   onPendingBondRefChange: (ref: string | null) => void;
   onOpenBondReceipt: (receipt: CourierBondReceiptData) => void;
+  onOpenAuditLogs?: () => void;
   lowBond: boolean;
   canGoOnline: boolean;
   shortfallPesewas: number;
@@ -56,7 +51,6 @@ export type CourierWalletPanelProps = {
   balancePesewas: number;
   submittingTopup: boolean;
   onTopUp: (amountPesewas: number) => Promise<void> | void;
-  walletLedger: RiderLedgerEntry[];
 };
 
 export function CourierWalletPanel(props: CourierWalletPanelProps) {
@@ -93,6 +87,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     onSubmittingBondChange,
     onPendingBondRefChange,
     onOpenBondReceipt,
+    onOpenAuditLogs,
     lowBond,
     canGoOnline,
     shortfallPesewas,
@@ -102,7 +97,6 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     balancePesewas,
     submittingTopup,
     onTopUp,
-    walletLedger,
   } = props;
 
   const vehicleSummary = [
@@ -112,85 +106,105 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     .filter(Boolean)
     .join(" · ");
 
+  const latestDeposit = (sec?.bondLedger ?? []).find(isDownloadableBondDepositEntry);
+  const canOpenLatestReceipt = Boolean(
+    latestDeposit || (bondPostedPesewas > 0 && sec?.securityBondReference),
+  );
+
   return (
     <>
       <section className="checkout-section mb-4">
         <div className="section-heading">
           <h2>
-            <ShieldCheck size={18} className="inline mr-2 text-primary" />
+            <ShieldCheck size={16} className="inline mr-1.5 text-primary" />
             Security Bond &amp; probation
           </h2>
           <span className="subtle-tag">{bondStatus.replaceAll("_", " ").toUpperCase()}</span>
         </div>
 
-        <div className="metric-grid">
-          <div className="metric-card">
-            <span>Required Bond</span>
-            <b className="tabular-nums">{money(requiredBondPesewas)}</b>
-          </div>
-          <div className="metric-card">
-            <span>Your Bond Held</span>
-            <b className="tabular-nums">{money(bondPostedPesewas)}</b>
-            {sec?.securityBondReference && <p>Ref: {sec.securityBondReference}</p>}
-            {(() => {
-              const latestDeposit = (sec?.bondLedger ?? []).find(isDownloadableBondDepositEntry);
-              if (!latestDeposit && !(bondPostedPesewas > 0 && sec?.securityBondReference)) {
-                return null;
-              }
-              return (
-                <button
-                  type="button"
-                  className="outline-button mt-2 min-h-[34px] px-2.5 text-xs"
-                  onClick={() =>
-                    onOpenBondReceipt({
-                      id: latestDeposit?.id ?? `BOND-${sec!.securityBondReference!.slice(-8)}`,
-                      reference: latestDeposit?.reference ?? sec!.securityBondReference!,
-                      amountPesewas: latestDeposit?.amountPesewas ?? bondPostedPesewas,
-                      balanceAfterPesewas: latestDeposit?.balanceAfterPesewas ?? bondPostedPesewas,
-                      requiredBondPesewas,
-                      serviceChargePerDropPesewas: serviceChargePerDrop,
-                      note:
-                        latestDeposit?.note ||
-                        "Moolre-verified refundable courier security bond deposit.",
-                      createdAt: latestDeposit?.createdAt ?? new Date().toISOString(),
-                      courierName: account?.fullName || fullName || "Registered Courier",
-                      courierPhone: account?.phone || phone || "",
-                      ...(account?.email || email ? { courierEmail: account?.email || email } : {}),
-                      ...(sec?.ghanaCardId || ghanaCardId
-                        ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
-                        : {}),
-                      ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                      paymentProvider: "Moolre",
-                    })
-                  }
-                >
-                  <FileText size={13} /> Receipt / PDF
-                </button>
-              );
-            })()}
-          </div>
-          <div className="metric-card">
-            <span>Probation Progress</span>
-            <b>
-              {probationGraduated
-                ? "GRADUATED"
-                : `${probationCompletedDrops} / ${probationLimitDrops} drops`}
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+            <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Required
+            </span>
+            <b className="mt-1 block truncate text-[13px] font-extrabold text-foreground tabular-nums sm:text-base">
+              {money(requiredBondPesewas)}
             </b>
-            <p>
-              Active batch cap: {activeClaimedCount}/{effectiveMaxActiveRuns} runs · COD cap{" "}
-              {money(effectiveCodCapPesewas)}
+            <p className="mt-0.5 truncate text-[9.5px] text-muted-foreground sm:text-[10.5px]">
+              {money(serviceChargePerDrop)}/drop fee
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+            <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Bond Held
+            </span>
+            <b className="mt-1 block truncate text-[13px] font-extrabold text-foreground tabular-nums sm:text-base">
+              {money(bondPostedPesewas)}
+            </b>
+            <p className="mt-0.5 truncate text-[9.5px] text-muted-foreground sm:text-[10.5px]">
+              {sec?.securityBondReference
+                ? `Ref ${sec.securityBondReference.slice(-6)}`
+                : `Credit ${money(balancePesewas)}`}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+            <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Probation
+            </span>
+            <b className="mt-1 block truncate text-[13px] font-extrabold text-foreground tabular-nums sm:text-base">
+              {probationGraduated
+                ? "Graduated"
+                : `${probationCompletedDrops}/${probationLimitDrops} drops`}
+            </b>
+            <p className="mt-0.5 truncate text-[9.5px] text-muted-foreground sm:text-[10.5px]">
+              Cap {activeClaimedCount}/{effectiveMaxActiveRuns} · {money(effectiveCodCapPesewas)}
             </p>
           </div>
         </div>
 
+        {canOpenLatestReceipt && (
+          <div className="mt-2.5 flex justify-end">
+            <button
+              type="button"
+              className="outline-button min-h-[32px] px-2.5 text-xs"
+              onClick={() =>
+                onOpenBondReceipt({
+                  id: latestDeposit?.id ?? `BOND-${sec!.securityBondReference!.slice(-8)}`,
+                  reference: latestDeposit?.reference ?? sec!.securityBondReference!,
+                  amountPesewas: latestDeposit?.amountPesewas ?? bondPostedPesewas,
+                  balanceAfterPesewas: latestDeposit?.balanceAfterPesewas ?? bondPostedPesewas,
+                  requiredBondPesewas,
+                  serviceChargePerDropPesewas: serviceChargePerDrop,
+                  note:
+                    latestDeposit?.note ||
+                    "Moolre-verified refundable courier security bond deposit.",
+                  createdAt: latestDeposit?.createdAt ?? new Date().toISOString(),
+                  courierName: account?.fullName || fullName || "Registered Courier",
+                  courierPhone: account?.phone || phone || "",
+                  ...(account?.email || email ? { courierEmail: account?.email || email } : {}),
+                  ...(sec?.ghanaCardId || ghanaCardId
+                    ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
+                    : {}),
+                  ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
+                  paymentProvider: "Moolre",
+                })
+              }
+            >
+              <FileText size={13} /> Latest Bond Receipt / PDF
+            </button>
+          </div>
+        )}
+
         {verifyingBondReturn && (
-          <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs font-semibold text-foreground">
+          <div className="mt-3 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs font-semibold text-foreground">
             Verifying your Moolre Security Bond deposit…
           </div>
         )}
 
         {pendingBondRef && !verifyingBondReturn && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 p-3.5 text-xs">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 p-3 text-xs">
             <span>
               Pending Moolre bond deposit <strong>{pendingBondRef}</strong>
             </span>
@@ -205,8 +219,8 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
         )}
 
         {isCourierAccount && (
-          <div className="mt-4 rounded-xl border border-border bg-background p-4 space-y-3">
-            <strong className="text-xs block">
+          <div className="mt-3 rounded-xl border border-border bg-background p-3.5 space-y-2.5">
+            <strong className="block text-xs">
               {bondSatisfied
                 ? "Top up Security Bond via Moolre"
                 : "Pay Refundable Security Bond via Moolre"}
@@ -216,7 +230,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                 ? `Held: ${money(bondPostedPesewas)} · Moolre`
                 : `Due: ${money(bondOutstandingPesewas)} · Moolre`}
             </p>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-2.5 sm:grid-cols-2">
               <input
                 type="number"
                 min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
@@ -263,77 +277,6 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
               </button>
             </div>
           </div>
-        )}
-
-        {(sec?.bondLedger?.length ?? 0) > 0 && (
-          <table className="ops-table mt-4">
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th>Reference</th>
-                <th>Amount</th>
-                <th>Bond Held After</th>
-                <th>Note</th>
-                <th>Receipt</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sec!.bondLedger.map((entry) => {
-                const canDownloadReceipt = isDownloadableBondDepositEntry(entry);
-                return (
-                  <tr key={entry.id}>
-                    <td className="uppercase text-xs">{entry.kind.replaceAll("_", " ")}</td>
-                    <td>
-                      <strong>{entry.reference}</strong>
-                    </td>
-                    <td className="tabular-nums">
-                      {entry.amountPesewas >= 0 ? "+" : "-"}
-                      {money(Math.abs(entry.amountPesewas))}
-                    </td>
-                    <td className="tabular-nums">
-                      <strong>{money(entry.balanceAfterPesewas)}</strong>
-                    </td>
-                    <td className="text-xs muted">{entry.note}</td>
-                    <td>
-                      {canDownloadReceipt ? (
-                        <button
-                          type="button"
-                          className="outline-button min-h-[32px] px-2.5 text-xs whitespace-nowrap"
-                          aria-label={`Open receipt for ${entry.reference}`}
-                          onClick={() =>
-                            onOpenBondReceipt({
-                              id: entry.id,
-                              reference: entry.reference,
-                              amountPesewas: entry.amountPesewas,
-                              balanceAfterPesewas: entry.balanceAfterPesewas,
-                              requiredBondPesewas,
-                              serviceChargePerDropPesewas: serviceChargePerDrop,
-                              note: entry.note,
-                              createdAt: entry.createdAt,
-                              courierName: account?.fullName || fullName || "Registered Courier",
-                              courierPhone: account?.phone || phone || "",
-                              ...(account?.email || email
-                                ? { courierEmail: account?.email || email }
-                                : {}),
-                              ...(sec?.ghanaCardId || ghanaCardId
-                                ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
-                                : {}),
-                              ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                              paymentProvider: "Moolre",
-                            })
-                          }
-                        >
-                          <FileText size={13} /> Receipt / PDF
-                        </button>
-                      ) : (
-                        <span className="text-xs muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
         )}
       </section>
 
@@ -416,44 +359,27 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
               : `Preview refund (fee ${money(refundFee(availablePesewas))})`}
           </button>
         </div>
-      </section>
 
-      <section className="checkout-section">
-        <div className="section-heading">
-          <h2>Immutable Courier Credit ledger</h2>
-          <span className="subtle-tag">APPEND-ONLY · BALANCE {money(balancePesewas)}</span>
-        </div>
-        <table className="ops-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Type</th>
-              <th>Reference</th>
-              <th>Reason</th>
-              <th>Delta</th>
-              <th>Balance after</th>
-            </tr>
-          </thead>
-          <tbody>
-            {walletLedger.map((entry) => (
-              <tr key={entry.id}>
-                <td>{entry.createdAt}</td>
-                <td>{entry.type}</td>
-                <td>
-                  <strong>{entry.referenceId}</strong>
-                </td>
-                <td>{entry.reason}</td>
-                <td>
-                  {entry.amountPesewas >= 0 ? "+" : "-"}
-                  {money(Math.abs(entry.amountPesewas))}
-                </td>
-                <td>
-                  <strong>{money(entry.balanceAfterPesewas)}</strong>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {onOpenAuditLogs && (
+          <button
+            type="button"
+            onClick={onOpenAuditLogs}
+            className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <ReceiptText size={15} className="shrink-0 text-primary" />
+              <span className="min-w-0">
+                <strong className="block truncate text-[12px] font-semibold text-foreground">
+                  Audit Logs in My Profile
+                </strong>
+                <span className="block truncate text-[10.5px] text-muted-foreground">
+                  View credit audit, order audit &amp; top-up receipts
+                </span>
+              </span>
+            </span>
+            <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+          </button>
+        )}
       </section>
     </>
   );

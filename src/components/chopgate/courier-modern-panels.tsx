@@ -157,15 +157,15 @@ export function CourierShiftCockpitBar({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-border bg-background p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+          <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
             Earned today
           </div>
-          <div className="cg-mono-num mt-1 text-xl font-extrabold text-foreground">
+          <div className="cg-mono-num mt-0.5 truncate text-[15px] font-extrabold text-foreground sm:text-lg">
             {money(summary.totalEarnedTodayPesewas)}
           </div>
-          <div className="mt-1 text-xs text-muted-foreground">
+          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
             {summary.completedTodayCount} drop{summary.completedTodayCount === 1 ? "" : "s"} · Tips{" "}
             <span className="cg-mono-num font-semibold text-foreground">
               {money(summary.tipsTodayPesewas)}
@@ -173,16 +173,16 @@ export function CourierShiftCockpitBar({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-background p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Thermal bag load
+        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+          <div className="flex items-center justify-between gap-1">
+            <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Bag load
             </span>
-            <span className="cg-mono-num text-xs font-bold text-foreground">
-              {summary.activePackCount}/{bagCapacity} packs
+            <span className="cg-mono-num shrink-0 text-[10.5px] font-bold text-foreground">
+              {summary.activePackCount}/{bagCapacity}
             </span>
           </div>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
               className={`h-full rounded-full transition-all ${
                 summary.bagLoadPct >= 90 ? "bg-amber-600" : "bg-primary"
@@ -190,15 +190,19 @@ export function CourierShiftCockpitBar({
               style={{ width: `${summary.bagLoadPct}%` }}
             />
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{summary.remainingBagSlots} slots free</span>
-            <div className="inline-flex items-center gap-1" role="group" aria-label="Bag capacity">
+          <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+            <span className="truncate">{summary.remainingBagSlots} free</span>
+            <div
+              className="inline-flex items-center gap-0.5"
+              role="group"
+              aria-label="Bag capacity"
+            >
               {[4, 6, 8].map((cap) => (
                 <button
                   key={cap}
                   type="button"
                   onClick={() => onBagCapacityChange(cap)}
-                  className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold transition-colors ${
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
                     bagCapacity === cap
                       ? "bg-primary text-primary-foreground"
                       : "bg-muted text-muted-foreground hover:text-foreground"
@@ -211,28 +215,28 @@ export function CourierShiftCockpitBar({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-background p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Bond drop headroom
+        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+          <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Bond headroom
           </div>
-          <div className="cg-mono-num mt-1 text-xl font-extrabold text-foreground">
+          <div className="cg-mono-num mt-0.5 truncate text-[15px] font-extrabold text-foreground sm:text-lg">
             {bondDropsCovered} drops
           </div>
-          <div className="mt-1 text-xs text-muted-foreground">
-            {money(bondPostedPesewas)} held · {money(serviceChargePerDrop)}/drop
+          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+            {money(bondPostedPesewas)} · {money(serviceChargePerDrop)}/drop
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-background p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+          <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
             Available credit
           </div>
-          <div className="cg-mono-num mt-1 text-xl font-extrabold text-foreground">
+          <div className="cg-mono-num mt-0.5 truncate text-[15px] font-extrabold text-foreground sm:text-lg">
             {money(availableCreditPesewas)}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Briefcase size={12} />
-            Ready for instant runs
+          <div className="mt-0.5 flex items-center gap-1 truncate text-[10.5px] text-muted-foreground">
+            <Briefcase size={11} className="shrink-0" />
+            <span className="truncate">Ready for runs</span>
           </div>
         </div>
       </div>

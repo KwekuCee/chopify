@@ -127,7 +127,7 @@ const COURIER_NAV_ITEMS: Array<{
   { key: "runs", label: "Live alerts & runs", shortLabel: "Runs", icon: Navigation },
   { key: "alerts", label: "SMS alert inbox", shortLabel: "Alerts", icon: Smartphone },
   { key: "wallet", label: "Credit & ledger", shortLabel: "Credit", icon: Wallet },
-  { key: "profile", label: "Courier profile", shortLabel: "Profile", icon: UserCheck },
+  { key: "profile", label: "My Profile", shortLabel: "My Profile", icon: UserCheck },
 ];
 
 const VENDOR_NAV_ITEMS: Array<{
