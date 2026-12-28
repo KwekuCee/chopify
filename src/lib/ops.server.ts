@@ -60,6 +60,12 @@ import {
   findOrphanedVendorWithdrawalGroups,
   type VendorWithdrawalPeriod,
 } from "./vendor-withdrawal";
+import {
+  COURIER_INCIDENT_TYPES,
+  COURIER_PICKUP_CHECKLIST_ITEMS,
+  computeCourierWithdrawableSummary,
+  MIN_COURIER_PAYOUT_PESEWAS,
+} from "./courier-withdrawal";
 import { filterVendorAuditTrail } from "./portal-modernization";
 import {
   BLUE_GATE_BACKUP_MINUTES,
@@ -176,8 +182,10 @@ import type {
   ConnectedOrder,
   ConnectedOrderStatus,
   CourierBondEntry,
+  CourierCashSettlementRecord,
   CourierCreditLedgerEntry,
   CourierLivenessStatus,
+  CourierPayoutRecord,
   CourierPortalData,
   CourierRatingRecord,
   CourierSecurityBondStatus,
@@ -205,6 +213,7 @@ import type {
   SupportTicketStatus,
   VendorBillingSettlement,
   VendorCommissionStatement,
+  VendorKitchenControlState,
   VendorPayoutMode,
   VendorPayoutRecord,
   VendorPortalData,
@@ -271,6 +280,9 @@ type OpsDatabase = {
   courierCreditLedgers: Record<string, CourierCreditLedgerEntry[]>;
   accountDeletionRequests: AccountDeletionRequestRecord[];
   courierTips: CourierTipRecord[];
+  courierPayouts: CourierPayoutRecord[];
+  courierCashSettlements: CourierCashSettlementRecord[];
+  vendorKitchenControls: Record<string, VendorKitchenControlState>;
   blueGatePickups: BlueGatePickupRecord[];
   promoCodes: PromoCodeRecord[];
   marketingCampaigns: MarketingCampaignRecord[];
@@ -393,6 +405,9 @@ function defaultOpsDatabase(): OpsDatabase {
     courierCreditLedgers: {},
     accountDeletionRequests: [],
     courierTips: [],
+    courierPayouts: [],
+    courierCashSettlements: [],
+    vendorKitchenControls: {},
     blueGatePickups: [],
     promoCodes: [],
     marketingCampaigns: [],
@@ -478,6 +493,14 @@ function readOpsDb(): OpsDatabase {
           ? parsed.accountDeletionRequests
           : [],
         courierTips: Array.isArray(parsed.courierTips) ? parsed.courierTips : [],
+        courierPayouts: Array.isArray(parsed.courierPayouts) ? parsed.courierPayouts : [],
+        courierCashSettlements: Array.isArray(parsed.courierCashSettlements)
+          ? parsed.courierCashSettlements
+          : [],
+        vendorKitchenControls:
+          parsed.vendorKitchenControls && typeof parsed.vendorKitchenControls === "object"
+            ? parsed.vendorKitchenControls
+            : {},
         blueGatePickups: Array.isArray(parsed.blueGatePickups) ? parsed.blueGatePickups : [],
         promoCodes: Array.isArray(parsed.promoCodes) ? parsed.promoCodes : [],
         marketingCampaigns: Array.isArray(parsed.marketingCampaigns)
@@ -615,6 +638,13 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
       db.accountDeletionRequests = parsed.accountDeletionRequests;
     }
     if (Array.isArray(parsed.courierTips)) db.courierTips = parsed.courierTips;
+    if (Array.isArray(parsed.courierPayouts)) db.courierPayouts = parsed.courierPayouts;
+    if (Array.isArray(parsed.courierCashSettlements)) {
+      db.courierCashSettlements = parsed.courierCashSettlements;
+    }
+    if (parsed.vendorKitchenControls && typeof parsed.vendorKitchenControls === "object") {
+      db.vendorKitchenControls = parsed.vendorKitchenControls;
+    }
     if (Array.isArray(parsed.blueGatePickups)) db.blueGatePickups = parsed.blueGatePickups;
     if (Array.isArray(parsed.promoCodes)) db.promoCodes = parsed.promoCodes;
     if (Array.isArray(parsed.marketingCampaigns)) db.marketingCampaigns = parsed.marketingCampaigns;
@@ -2169,6 +2199,7 @@ export async function placeConnectedOrderAndNotify(
     }>;
     paymentMode: "momo" | "cash";
     paymentProvider?: OrderPaymentProvider;
+    deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
     paymentScreenshotUrl?: string;
     momoPaymentReference?: string;
     notes: string;
@@ -2307,7 +2338,9 @@ export async function placeConnectedOrderAndNotify(
       throw new Error("One of the selected menu items is unavailable from this vendor.");
     }
     const override = db.menuItemOverrides[line.id];
-    const isAvailable = override?.available ?? knownItem.available;
+    const vendorControls = db.vendorKitchenControls[input.vendorId];
+    const isSoldOutToday = vendorControls?.soldOutItemIds?.includes(line.id) ?? false;
+    const isAvailable = (override?.available ?? knownItem.available) && !isSoldOutToday;
     if (!isAvailable) {
       throw new Error(`${knownItem.name} is currently sold out.`);
     }
@@ -2348,6 +2381,32 @@ export async function placeConnectedOrderAndNotify(
       throw new Error(`${vendorMatch.name} is awaiting Admin approval before accepting orders.`);
     }
     throw new Error(`${vendorMatch.name} is currently paused for this lunch slot.`);
+  }
+  const activeVendorControls = db.vendorKitchenControls[input.vendorId];
+  if (activeVendorControls?.ordersPaused) {
+    throw new Error(
+      `${vendorMatch?.name ?? "This kitchen"} has temporarily paused new orders. Please try again shortly.`,
+    );
+  }
+  if (activeVendorControls?.maxPlatesPerBatch && activeVendorControls.maxPlatesPerBatch > 0) {
+    const todayKeyPrefix = new Date().toISOString().slice(0, 10);
+    const activePlatesToday = db.orders
+      .filter(
+        (o) =>
+          o.vendorId === input.vendorId &&
+          o.status !== "cancelled" &&
+          (o.createdAt || "").startsWith(todayKeyPrefix),
+      )
+      .reduce(
+        (sum, o) => sum + (o.items ?? []).reduce((s, it) => s + Math.max(1, it.quantity), 0),
+        0,
+      );
+    const orderPlates = resolvedItems.reduce((s, it) => s + Math.max(1, it.quantity), 0);
+    if (activePlatesToday + orderPlates > activeVendorControls.maxPlatesPerBatch) {
+      throw new Error(
+        `${vendorMatch?.name ?? "This kitchen"} has reached its lunch batch cap of ${activeVendorControls.maxPlatesPerBatch} plates.`,
+      );
+    }
   }
   const vendorName = vendorMatch?.name ?? input.vendorId;
   const commissionBpsSnapshot = vendorMatch?.commissionBps ?? 800;
@@ -2515,6 +2574,19 @@ export async function placeConnectedOrderAndNotify(
         : (vendorMatch?.payoutMode ?? "korapay_next_day") === "instant_momo"
           ? "manual_momo"
           : "korapay",
+    // Combined food + delivery via Moolre is strictly allowed only for Moolre-enabled vendors.
+    ...(input.paymentMode === "momo" &&
+    (vendorMatch?.payoutMode ?? "korapay_next_day") !== "instant_momo" &&
+    input.deliveryFeePaymentMode === "moolre"
+      ? {
+          deliveryFeePrepaid: true,
+          deliveryFeePaymentMode: "moolre" as const,
+          deliveryFeePayoutStatus: "unpaid" as const,
+        }
+      : {
+          deliveryFeePrepaid: false,
+          deliveryFeePaymentMode: "cash_on_delivery" as const,
+        }),
     momoConfirmed: hasCustomOrderItem ? false : input.paymentMode === "cash",
     ...(cleanedMomoRef ? { momoPaymentReference: cleanedMomoRef } : {}),
     ...(cleanedScreenshot
@@ -4340,6 +4412,14 @@ export async function getCourierPortalData(
     pendingBondReference,
     courierTips: myTips,
     courierTipsTotalPesewas: tipsTotalPesewas,
+    courierPayouts:
+      claims.role === "admin"
+        ? db.courierPayouts
+        : db.courierPayouts.filter((p) => p.courierAccountId === claims.sub),
+    cashSettlements:
+      claims.role === "admin"
+        ? db.courierCashSettlements
+        : db.courierCashSettlements.filter((s) => s.courierAccountId === claims.sub),
     momoNetwork: normalizeMomoNetwork(courierAccount?.courierProfile?.momoNetwork),
   };
 }
@@ -5849,6 +5929,20 @@ export async function getVendorPortalData(
     ratingAverage: myRatingSummary?.average ?? null,
     ratingCount: myRatingSummary?.count ?? 0,
     recentReviews: myRatingSummary?.recentReviews ?? [],
+    ...(claims?.role === "vendor"
+      ? {
+          dishRatings: db.dishRatings
+            .filter((r) => r.vendorId === claims.sub)
+            .map((r) => ({ menuItemId: r.menuItemId, rating: r.rating })),
+          kitchenControls: db.vendorKitchenControls[claims.sub] ?? {
+            prepMinutes: 25,
+            ordersPaused: false,
+            maxPlatesPerBatch: null,
+            soldOutItemIds: [],
+            cutoffReminderMinutes: 15,
+          },
+        }
+      : {}),
     orders,
   };
 }
@@ -12164,4 +12258,542 @@ export async function checkKorapayOrderPaymentStatus(
     message:
       "Payment is still waiting for your MoMo PIN approval. Approve the prompt on your phone and tap Check again.",
   };
+}
+
+// ---------------------------------------------------------------------------
+// Courier Instant Moolre Withdrawal, Settlement, Checklist, Incidents & Notes
+// ---------------------------------------------------------------------------
+
+export async function withdrawCourierMoolreEarnings(
+  token: string | null | undefined,
+  input?: { momoNetwork?: MomoNetwork },
+): Promise<CourierPayoutRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to withdraw your Moolre earnings.");
+  }
+
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+
+  const summary = computeCourierWithdrawableSummary({
+    orders: db.orders,
+    tips: db.courierTips,
+    courierId: caller.account.id,
+    payouts: db.courierPayouts,
+  });
+
+  if (summary.grossWithdrawablePesewas < MIN_COURIER_PAYOUT_PESEWAS || !summary.canWithdraw) {
+    throw new Error(
+      `Minimum withdrawal is GH¢${(MIN_COURIER_PAYOUT_PESEWAS / 100).toFixed(2)}. Only confirmed, delivered Moolre-paid orders and paid Moolre tips are withdrawable.`,
+    );
+  }
+
+  const rawMomo = (caller.account.courierProfile?.momoNumber || caller.account.phone || "").trim();
+  const receiverLocalMomo = normalizeGhanaMomoForMoolre(rawMomo);
+  const normalizedMomo = normalizeGhanaPhone(rawMomo);
+  if (!receiverLocalMomo || !normalizedMomo || normalizedMomo.length < 13) {
+    throw new Error("Save a valid Ghana MoMo number in My Profile before withdrawing.");
+  }
+  const network: MomoNetwork =
+    normalizeMomoNetwork(input?.momoNetwork) ||
+    normalizeMomoNetwork(caller.account.courierProfile?.momoNetwork) ||
+    "mtn";
+
+  const nowIso = new Date().toISOString();
+  const payoutId = `cpay-${randomUUID()}`;
+  const reference = `CHOPCOURIER${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
+
+  const payout: CourierPayoutRecord = {
+    id: payoutId,
+    courierAccountId: caller.account.id,
+    courierName: caller.account.fullName || "Courier",
+    reference,
+    providerReference: "",
+    orderIds: summary.eligibleOrderIds,
+    orderNumbers: summary.eligibleOrderNumbers,
+    tipIds: summary.eligibleTipIds,
+    deliveryFeesPesewas: summary.eligibleDeliveryFeesPesewas,
+    tipsPesewas: summary.eligibleTipsPesewas,
+    grossPesewas: summary.grossWithdrawablePesewas,
+    serviceChargeDeductedPesewas: 0, // Security bond + GH¢1.50/drop cover service charges separately
+    transferFeeBps: summary.transferFeeBps,
+    transferFeePesewas: summary.transferFeePesewas,
+    netPayoutPesewas: summary.netWithdrawablePesewas,
+    destinationMomoNumber: normalizedMomo,
+    destinationNetwork: network,
+    status: "processing",
+    failureReason: "",
+    createdAt: nowIso,
+    processedAt: null,
+    updatedAt: nowIso,
+  };
+
+  // Lock included orders & tips to prevent duplicate withdrawals while transfer runs.
+  const orderIdSet = new Set(summary.eligibleOrderIds);
+  const tipIdSet = new Set(summary.eligibleTipIds);
+  for (const order of db.orders) {
+    if (!orderIdSet.has(order.id)) continue;
+    order.deliveryFeePayoutStatus = "processing";
+    order.deliveryFeePayoutRef = reference;
+    order.updatedAt = nowIso;
+  }
+  for (const tip of db.courierTips) {
+    if (!tipIdSet.has(tip.id)) continue;
+    tip.payoutReference = reference;
+    tip.updatedAt = nowIso;
+  }
+
+  db.courierPayouts.unshift(payout);
+
+  if (isMoolreAutoPayoutsEnabled()) {
+    const res = await disburseMoolreMobileMoney({
+      reference,
+      amountPesewas: payout.netPayoutPesewas,
+      mobileNumber: receiverLocalMomo,
+      network,
+      customerName: payout.courierName,
+      customerEmail: caller.account.email || "payouts@chopify.shop",
+      narration: `Chopify courier earnings (${summary.eligibleOrderNumbers.length} drops)`,
+    });
+    if (res.ok) {
+      payout.providerReference = res.providerReference;
+      if (res.status === "success" || res.status === "paid") {
+        payout.status = "paid";
+        payout.processedAt = new Date().toISOString();
+        for (const order of db.orders) {
+          if (orderIdSet.has(order.id)) order.deliveryFeePayoutStatus = "paid";
+        }
+        for (const tip of db.courierTips) {
+          if (tipIdSet.has(tip.id)) {
+            tip.status = "disbursed";
+            tip.disbursedAt = payout.processedAt;
+          }
+        }
+      }
+    } else {
+      payout.status = "failed";
+      payout.failureReason = res.message.slice(0, 240);
+      for (const order of db.orders) {
+        if (orderIdSet.has(order.id)) order.deliveryFeePayoutStatus = "failed";
+      }
+    }
+  } else {
+    // Do NOT fake successful payout when Moolre auto-payouts are not configured.
+    payout.status = "failed";
+    payout.failureReason =
+      "Automatic Moolre MoMo transfers are not enabled on this server yet (MOOLRE_PAYOUTS_ENABLED). You can retry once live payout credentials are active.";
+    for (const order of db.orders) {
+      if (orderIdSet.has(order.id)) order.deliveryFeePayoutStatus = "failed";
+    }
+  }
+
+  payout.updatedAt = new Date().toISOString();
+  appendAudit(
+    db,
+    payout.courierName,
+    reference,
+    payout.status === "paid"
+      ? "Courier Moolre withdrawal paid"
+      : payout.status === "failed"
+        ? "Courier Moolre withdrawal failed"
+        : "Courier Moolre withdrawal processing",
+    `Gross GH¢${(payout.grossPesewas / 100).toFixed(2)}, 1% MoMo fee GH¢${(payout.transferFeePesewas / 100).toFixed(2)}, net GH¢${(payout.netPayoutPesewas / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). ${payout.failureReason}`.trim(),
+  );
+  writeOpsDb(db);
+  return payout;
+}
+
+export async function retryCourierPayout(
+  token: string | null | undefined,
+  input: { payoutId: string },
+): Promise<CourierPayoutRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to retry a failed payout.");
+  }
+  const db = readOpsDb();
+  const payout = db.courierPayouts.find(
+    (p) => p.id === input.payoutId && p.courierAccountId === caller.account!.id,
+  );
+  if (!payout) throw new Error("Payout record not found.");
+  if (payout.status !== "failed") {
+    throw new Error("Only failed transfers can be retried.");
+  }
+
+  const receiverLocalMomo = normalizeGhanaMomoForMoolre(payout.destinationMomoNumber);
+  if (!receiverLocalMomo) {
+    throw new Error("Saved destination MoMo number is invalid.");
+  }
+  const nowIso = new Date().toISOString();
+  payout.status = "processing";
+  payout.failureReason = "";
+  payout.updatedAt = nowIso;
+  const orderIdSet = new Set(payout.orderIds);
+  const tipIdSet = new Set(payout.tipIds);
+
+  if (isMoolreAutoPayoutsEnabled()) {
+    const retryRef = `CHOPCOURIER${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
+    payout.reference = retryRef;
+    const res = await disburseMoolreMobileMoney({
+      reference: retryRef,
+      amountPesewas: payout.netPayoutPesewas,
+      mobileNumber: receiverLocalMomo,
+      network: payout.destinationNetwork,
+      customerName: payout.courierName,
+      customerEmail: caller.account.email || "payouts@chopify.shop",
+      narration: `Chopify courier retry (${payout.orderNumbers.length} drops)`,
+    });
+    if (res.ok) {
+      payout.providerReference = res.providerReference;
+      if (res.status === "success" || res.status === "paid") {
+        payout.status = "paid";
+        payout.processedAt = new Date().toISOString();
+        for (const order of db.orders) {
+          if (orderIdSet.has(order.id)) {
+            order.deliveryFeePayoutStatus = "paid";
+            order.deliveryFeePayoutRef = retryRef;
+          }
+        }
+        for (const tip of db.courierTips) {
+          if (tipIdSet.has(tip.id)) {
+            tip.status = "disbursed";
+            tip.disbursedAt = payout.processedAt;
+          }
+        }
+      }
+    } else {
+      payout.status = "failed";
+      payout.failureReason = res.message.slice(0, 240);
+    }
+  } else {
+    payout.status = "failed";
+    payout.failureReason =
+      "Automatic Moolre MoMo transfers are not enabled on this server yet (MOOLRE_PAYOUTS_ENABLED).";
+  }
+
+  payout.updatedAt = new Date().toISOString();
+  writeOpsDb(db);
+  return payout;
+}
+
+export function syncCourierPayoutWebhookLocal(input: {
+  reference: string;
+  providerReference: string;
+  nextStatus: "paid" | "failed";
+  reason: string;
+}): boolean {
+  const db = readOpsDb();
+  const payout = db.courierPayouts.find(
+    (entry) =>
+      entry.reference === input.reference ||
+      (Boolean(input.providerReference) && entry.providerReference === input.providerReference),
+  );
+  if (!payout) return false;
+  if (payout.status === "paid") return true;
+
+  const nowIso = new Date().toISOString();
+  payout.status = input.nextStatus;
+  if (input.providerReference) payout.providerReference = input.providerReference;
+  if (input.nextStatus === "paid") {
+    payout.processedAt = nowIso;
+    payout.failureReason = "";
+  } else {
+    payout.failureReason = input.reason.slice(0, 240) || "Transfer failed";
+  }
+  payout.updatedAt = nowIso;
+
+  const orderIdSet = new Set(payout.orderIds);
+  const tipIdSet = new Set(payout.tipIds);
+  for (const order of db.orders) {
+    if (!orderIdSet.has(order.id)) continue;
+    order.deliveryFeePayoutStatus = input.nextStatus === "paid" ? "paid" : "failed";
+    order.updatedAt = nowIso;
+  }
+  for (const tip of db.courierTips) {
+    if (!tipIdSet.has(tip.id)) continue;
+    if (input.nextStatus === "paid") {
+      tip.status = "disbursed";
+      tip.disbursedAt = nowIso;
+    } else {
+      tip.failureReason = payout.failureReason;
+    }
+    tip.updatedAt = nowIso;
+  }
+
+  appendAudit(
+    db,
+    "Moolre Webhook",
+    payout.reference,
+    input.nextStatus === "paid" ? "Courier payout MoMo confirmed" : "Courier payout MoMo failed",
+    input.nextStatus === "paid"
+      ? `GH¢${(payout.netPayoutPesewas / 100).toFixed(2)} delivered to ${payout.courierName}.`
+      : payout.failureReason,
+  );
+  writeOpsDb(db);
+  return true;
+}
+
+export async function updateCourierOrderChecklist(
+  token: string | null | undefined,
+  input: { orderId: string; itemKey: string; checked: boolean },
+): Promise<Record<string, boolean>> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to update the pickup checklist.");
+  }
+  const allowedKeys = new Set<string>(COURIER_PICKUP_CHECKLIST_ITEMS.map((i) => i.key));
+  if (!allowedKeys.has(input.itemKey)) {
+    throw new Error("Unknown checklist item.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find(
+    (o) => o.id === input.orderId && o.assignedCourierId === caller.account!.id,
+  );
+  if (!order) throw new Error("Assigned order not found.");
+  const next = { ...(order.courierPickupChecklist ?? {}), [input.itemKey]: Boolean(input.checked) };
+  order.courierPickupChecklist = next;
+  order.updatedAt = new Date().toISOString();
+  writeOpsDb(db);
+  return next;
+}
+
+export async function reportCourierOrderIncident(
+  token: string | null | undefined,
+  input: { orderId: string; type: string; note?: string },
+): Promise<OpsIncident> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to report an incident.");
+  }
+  const validType = COURIER_INCIDENT_TYPES.find((t) => t.id === input.type);
+  if (!validType) {
+    throw new Error("Choose a valid delay/incident reason.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find(
+    (o) => o.id === input.orderId && o.assignedCourierId === caller.account!.id,
+  );
+  if (!order) throw new Error("Assigned order not found.");
+
+  const nowIso = new Date().toISOString();
+  const detail = (input.note?.trim() || validType.label).slice(0, 180);
+  const incident: OpsIncident = {
+    id: `inc-${randomUUID().slice(0, 8)}`,
+    orderNumber: order.orderNumber,
+    category: "delay",
+    note: `${validType.label}: ${detail}`,
+    reportedBy: caller.account.fullName || "Courier",
+    resolved: false,
+    createdAt: nowIso,
+  };
+  db.incidents.unshift(incident);
+  order.courierQuickNotes = [
+    ...(order.courierQuickNotes ?? []),
+    {
+      id: `note-${randomUUID().slice(0, 8)}`,
+      text: `Delay update: ${detail}`,
+      createdAt: nowIso,
+      by: caller.account.fullName || "Courier",
+    },
+  ].slice(-12);
+  order.updatedAt = nowIso;
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    order.orderNumber,
+    `Courier reported: ${validType.label}`,
+    detail,
+  );
+  writeOpsDb(db);
+  return incident;
+}
+
+export async function sendCourierQuickTemplate(
+  token: string | null | undefined,
+  input: { orderId: string; message: string },
+): Promise<{ ok: true; notes: NonNullable<ConnectedOrder["courierQuickNotes"]> }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to send an order update.");
+  }
+  const cleanMsg = (input.message || "").trim().slice(0, 140);
+  if (!cleanMsg) throw new Error("Choose a quick message.");
+
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find(
+    (o) => o.id === input.orderId && o.assignedCourierId === caller.account!.id,
+  );
+  if (!order) throw new Error("Assigned order not found.");
+
+  const nowIso = new Date().toISOString();
+  const nextNotes = [
+    ...(order.courierQuickNotes ?? []),
+    {
+      id: `note-${randomUUID().slice(0, 8)}`,
+      text: cleanMsg,
+      createdAt: nowIso,
+      by: caller.account.fullName || "Courier",
+    },
+  ].slice(-15);
+  order.courierQuickNotes = nextNotes;
+  order.updatedAt = nowIso;
+  appendAudit(
+    db,
+    caller.account.fullName || "Courier",
+    order.orderNumber,
+    "Courier quick update sent",
+    cleanMsg,
+  );
+  writeOpsDb(db);
+  return { ok: true, notes: nextNotes };
+}
+
+export async function recordCourierCashSettlement(
+  token: string | null | undefined,
+  input: { vendorId?: string; vendorName?: string; note?: string },
+): Promise<CourierCashSettlementRecord> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to record a cash settlement.");
+  }
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+
+  const matchingOrders = db.orders.filter(
+    (o) =>
+      o.assignedCourierId === caller.account!.id &&
+      o.paymentMode === "cash" &&
+      o.status !== "cancelled" &&
+      o.vendorCashSettled !== true &&
+      (!input.vendorId || o.vendorId === input.vendorId),
+  );
+  if (matchingOrders.length === 0) {
+    throw new Error("No unsettled cash-on-delivery orders found to confirm.");
+  }
+
+  const amountPesewas = matchingOrders.reduce(
+    (sum, o) => sum + Math.max(0, Math.round(o.foodTotalPesewas)),
+    0,
+  );
+  const nowIso = new Date().toISOString();
+  const reference = `CASHSET-${randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+  const firstVendor = matchingOrders[0]!;
+  const record: CourierCashSettlementRecord = {
+    id: `cset-${randomUUID()}`,
+    courierAccountId: caller.account.id,
+    courierName: caller.account.fullName || "Courier",
+    vendorId: input.vendorId || (matchingOrders.length === 1 ? firstVendor.vendorId : null),
+    vendorName: input.vendorName?.trim() || firstVendor.vendorName || "All cash vendors",
+    amountPesewas,
+    orderNumbers: matchingOrders.map((o) => o.orderNumber),
+    reference,
+    note: (input.note?.trim() || "Handed over cash food money at kitchen counter.").slice(0, 160),
+    settledAt: nowIso,
+  };
+  for (const order of matchingOrders) {
+    order.vendorCashSettled = true;
+    order.updatedAt = nowIso;
+  }
+  db.courierCashSettlements.unshift(record);
+  appendAudit(
+    db,
+    record.courierName,
+    reference,
+    "Cash settlement confirmed with vendor",
+    `GH¢${(amountPesewas / 100).toFixed(2)} across ${record.orderNumbers.join(", ")}.`,
+  );
+  writeOpsDb(db);
+  return record;
+}
+
+export async function updateVendorKitchenControls(
+  token: string | null | undefined,
+  input: {
+    prepMinutes?: number;
+    ordersPaused?: boolean;
+    maxPlatesPerBatch?: number | null;
+    cutoffReminderMinutes?: number;
+  },
+): Promise<VendorKitchenControlState> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "vendor" || !caller.account) {
+    throw new Error("Sign in as a Vendor to update kitchen controls.");
+  }
+  const db = readOpsDb();
+  const prev = db.vendorKitchenControls[caller.account.id] ?? {
+    prepMinutes: 25,
+    ordersPaused: false,
+    maxPlatesPerBatch: null,
+    soldOutItemIds: [],
+    cutoffReminderMinutes: 15,
+  };
+  const nextPrep =
+    typeof input.prepMinutes === "number" && [15, 25, 40].includes(input.prepMinutes)
+      ? input.prepMinutes
+      : prev.prepMinutes;
+  const nextMaxPlates =
+    input.maxPlatesPerBatch === null
+      ? null
+      : typeof input.maxPlatesPerBatch === "number" && Number.isFinite(input.maxPlatesPerBatch)
+        ? Math.max(1, Math.min(500, Math.round(input.maxPlatesPerBatch)))
+        : prev.maxPlatesPerBatch;
+  const nextCutoff =
+    typeof input.cutoffReminderMinutes === "number" && Number.isFinite(input.cutoffReminderMinutes)
+      ? Math.max(5, Math.min(60, Math.round(input.cutoffReminderMinutes)))
+      : prev.cutoffReminderMinutes;
+
+  const updated: VendorKitchenControlState = {
+    ...prev,
+    prepMinutes: nextPrep,
+    ordersPaused: typeof input.ordersPaused === "boolean" ? input.ordersPaused : prev.ordersPaused,
+    maxPlatesPerBatch: nextMaxPlates,
+    cutoffReminderMinutes: nextCutoff,
+    updatedAt: new Date().toISOString(),
+  };
+  db.vendorKitchenControls[caller.account.id] = updated;
+  appendAudit(
+    db,
+    caller.account.vendorProfile?.shopName || caller.account.fullName || "Vendor",
+    caller.account.id,
+    "Kitchen controls updated",
+    `Prep ${updated.prepMinutes}m · ${updated.ordersPaused ? "Paused" : "Open"} · Cap ${updated.maxPlatesPerBatch ?? "Unlimited"}.`,
+  );
+  writeOpsDb(db);
+  return updated;
+}
+
+export async function toggleVendorSoldOutItem(
+  token: string | null | undefined,
+  input: { itemId: string; soldOut: boolean },
+): Promise<VendorKitchenControlState> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "vendor" || !caller.account) {
+    throw new Error("Sign in as a Vendor to toggle dish availability.");
+  }
+  const cleanId = (input.itemId || "").trim();
+  if (!cleanId) throw new Error("Invalid menu item.");
+  const db = readOpsDb();
+  const prev = db.vendorKitchenControls[caller.account.id] ?? {
+    prepMinutes: 25,
+    ordersPaused: false,
+    maxPlatesPerBatch: null,
+    soldOutItemIds: [],
+    cutoffReminderMinutes: 15,
+  };
+  const set = new Set(prev.soldOutItemIds);
+  if (input.soldOut) set.add(cleanId);
+  else set.delete(cleanId);
+
+  const updated: VendorKitchenControlState = {
+    ...prev,
+    soldOutItemIds: Array.from(set),
+    updatedAt: new Date().toISOString(),
+  };
+  db.vendorKitchenControls[caller.account.id] = updated;
+  writeOpsDb(db);
+  return updated;
 }

@@ -357,6 +357,8 @@ export function resolveKorapayOrderCharge(order: {
   paymentProvider?: "korapay" | "manual_momo" | "cash";
   momoConfirmed: boolean;
   status: string;
+  deliveryFeePrepaid?: boolean;
+  deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
   isCustomOrder?: boolean;
   customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | string;
   customQuotePesewas?: number;
@@ -381,14 +383,17 @@ export function resolveKorapayOrderCharge(order: {
       return { payable: false, reason: "This custom order quote was declined." };
     }
   }
-  const chargePesewas = customerFoodPayablePesewas(order);
-  if (!Number.isSafeInteger(chargePesewas) || chargePesewas <= 0) {
+  const foodChargePesewas = customerFoodPayablePesewas(order);
+  if (!Number.isSafeInteger(foodChargePesewas) || foodChargePesewas <= 0) {
     return { payable: false, reason: "Order food total is invalid for online payment." };
   }
+  const deliveryFee = Math.max(0, Math.round(order.deliveryFeePesewas));
+  const includeDelivery =
+    order.deliveryFeePrepaid === true || order.deliveryFeePaymentMode === "moolre";
   return {
     payable: true,
-    chargePesewas,
-    cashDueToCourierPesewas: Math.max(0, Math.round(order.deliveryFeePesewas)),
+    chargePesewas: includeDelivery ? foodChargePesewas + deliveryFee : foodChargePesewas,
+    cashDueToCourierPesewas: includeDelivery ? 0 : deliveryFee,
   };
 }
 

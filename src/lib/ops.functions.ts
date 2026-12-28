@@ -43,6 +43,7 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       }>;
       paymentMode: "momo" | "cash";
       paymentProvider?: "korapay" | "manual_momo" | "cash";
+      deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
       paymentScreenshotUrl?: string;
       momoPaymentReference?: string;
       notes: string;
@@ -913,4 +914,67 @@ export const checkKorapayOrderPaymentStatusFn = createServerFn({ method: "POST" 
   .handler(async ({ data }) => {
     const { checkKorapayOrderPaymentStatus } = await import("./ops.server");
     return checkKorapayOrderPaymentStatus(extractBearerToken(), data);
+  });
+
+export const withdrawCourierMoolreEarningsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { momoNetwork?: MomoNetwork } | undefined) => data)
+  .handler(async ({ data }) => {
+    const { withdrawCourierMoolreEarnings } = await import("./ops.server");
+    return withdrawCourierMoolreEarnings(extractBearerToken(), data);
+  });
+
+export const retryCourierPayoutFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { payoutId: string }) => data)
+  .handler(async ({ data }) => {
+    const { retryCourierPayout } = await import("./ops.server");
+    return retryCourierPayout(extractBearerToken(), data);
+  });
+
+export const updateCourierOrderChecklistFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; itemKey: string; checked: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { updateCourierOrderChecklist } = await import("./ops.server");
+    return updateCourierOrderChecklist(extractBearerToken(), data);
+  });
+
+export const reportCourierOrderIncidentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; type: string; note?: string }) => data)
+  .handler(async ({ data }) => {
+    const { reportCourierOrderIncident } = await import("./ops.server");
+    return reportCourierOrderIncident(extractBearerToken(), data);
+  });
+
+export const sendCourierQuickTemplateFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; message: string }) => data)
+  .handler(async ({ data }) => {
+    const { sendCourierQuickTemplate } = await import("./ops.server");
+    return sendCourierQuickTemplate(extractBearerToken(), data);
+  });
+
+export const recordCourierCashSettlementFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { vendorId?: string; vendorName?: string; note?: string }) => data)
+  .handler(async ({ data }) => {
+    const { recordCourierCashSettlement } = await import("./ops.server");
+    return recordCourierCashSettlement(extractBearerToken(), data);
+  });
+
+export const updateVendorKitchenControlsFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      prepMinutes?: number;
+      ordersPaused?: boolean;
+      maxPlatesPerBatch?: number | null;
+      cutoffReminderMinutes?: number;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { updateVendorKitchenControls } = await import("./ops.server");
+    return updateVendorKitchenControls(extractBearerToken(), data);
+  });
+
+export const toggleVendorSoldOutItemFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { itemId: string; soldOut: boolean }) => data)
+  .handler(async ({ data }) => {
+    const { toggleVendorSoldOutItem } = await import("./ops.server");
+    return toggleVendorSoldOutItem(extractBearerToken(), data);
   });

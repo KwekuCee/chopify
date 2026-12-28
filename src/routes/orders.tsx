@@ -1517,6 +1517,45 @@ function Orders() {
                             </div>
                           )}
 
+                        {focusedConnected && (
+                          <div className="cg-kv-card space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-foreground">Delivery fee</span>
+                              {focusedConnected.deliveryFeePrepaid ? (
+                                <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  Delivery paid via Moolre · GH¢0 at drop
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                                  Pay {money(focusedConnected.deliveryFeePesewas)} cash at drop
+                                </span>
+                              )}
+                            </div>
+                            {Array.isArray(focusedConnected.courierQuickNotes) &&
+                              focusedConnected.courierQuickNotes.length > 0 && (
+                                <div className="border-t border-border pt-2 space-y-1">
+                                  <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                    Courier updates
+                                  </span>
+                                  {focusedConnected.courierQuickNotes.slice(-4).map((note) => (
+                                    <div
+                                      key={note.id}
+                                      className="flex items-start justify-between gap-2 text-[11px] text-foreground"
+                                    >
+                                      <span>{note.text}</span>
+                                      <span className="shrink-0 text-[10px] text-muted-foreground">
+                                        {new Date(note.createdAt).toLocaleTimeString([], {
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                          </div>
+                        )}
+
                         {focusedOrder.status === "delivered" &&
                           focusedConnected?.assignedCourierId &&
                           focusedConnected.assignedCourierId !== "admin" && (
@@ -1536,7 +1575,7 @@ function Orders() {
                                         ? "Sent to courier MoMo"
                                         : focusedConnected.courierTipStatus ===
                                             "paid_pending_payout"
-                                          ? "Paid · releasing to MoMo"
+                                          ? "Paid · in courier withdrawable balance"
                                           : focusedConnected.courierTipStatus === "pending_payment"
                                             ? "Awaiting Moolre"
                                             : "Payout failed"}

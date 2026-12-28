@@ -111,6 +111,13 @@ import {
 } from "@/components/chopgate/vendor-simple-dashboard";
 import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
 import {
+  VendorInsightsCard,
+  VendorKitchenControlBar,
+  VendorKitchenPrepTicketCard,
+  VendorReconciliationCard,
+  VendorSoldOutQuickList,
+} from "@/components/chopgate/vendor-ops-enhancements";
+import {
   computeVendorSimpleSummary,
   mergeVendorOrdersForSimpleView,
 } from "@/lib/vendor-simple-summary";
@@ -1382,6 +1389,28 @@ function VendorPortal() {
           }}
           onSwitchToFull={() => void handleSwitchDashboardMode("full")}
         />
+        <div className="mx-auto max-w-2xl space-y-4 pb-12">
+          <VendorKitchenControlBar
+            controls={
+              vendorPortalData?.kitchenControls ?? {
+                prepMinutes: 25,
+                ordersPaused: false,
+                maxPlatesPerBatch: null,
+                soldOutItemIds: [],
+                cutoffReminderMinutes: 15,
+              }
+            }
+            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+            cutoffLabel={vendorPortalData?.settings.cutoffLabel || "10:30 AM"}
+            onMutated={() =>
+              void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
+            }
+          />
+          <VendorKitchenPrepTicketCard
+            vendorName={kitchenTitle}
+            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+          />
+        </div>
       </div>
     );
   }
@@ -1662,7 +1691,27 @@ function VendorPortal() {
           )}
         </section>
       ) : tab === "orders" ? (
-        <div>
+        <div className="space-y-4">
+          <VendorKitchenControlBar
+            controls={
+              vendorPortalData?.kitchenControls ?? {
+                prepMinutes: 25,
+                ordersPaused: false,
+                maxPlatesPerBatch: null,
+                soldOutItemIds: [],
+                cutoffReminderMinutes: 15,
+              }
+            }
+            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+            cutoffLabel={vendorPortalData?.settings.cutoffLabel || "10:30 AM"}
+            onMutated={() =>
+              void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
+            }
+          />
+          <VendorKitchenPrepTicketCard
+            vendorName={kitchenTitle}
+            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+          />
           <VendorQuickControlBar
             isKitchenOpen={vendorIsActive}
             togglingKitchen={togglingKitchenQuick}
@@ -2395,474 +2444,491 @@ function VendorPortal() {
           )}
         </div>
       ) : tab === "menu" ? (
-        <section className="checkout-section">
-          <div className="section-heading">
-            <h2>
-              <UtensilsCrossed size={18} className="inline mr-2 text-primary" />
-              Menu schedule, food photos &amp; price parity
-            </h2>
-            <span className="subtle-tag">
-              {menuMode === "daily"
-                ? "ONE-TIME / DAILY MENU"
-                : `WEEKLY MENU · ${getWeekdayLabel(todayKey).toUpperCase()}`}
-            </span>
-          </div>
-
-          {/* Menu Schedule Mode configuration moved here from Hero */}
-          <div className="checkout-section mt-0 mb-5">
-            <div className="section-heading mb-3">
-              <div>
-                <h3 className="flex items-center gap-2">
-                  <CalendarDays size={16} className="text-primary" />
-                  Menu schedule mode
-                </h3>
-              </div>
+        <div className="space-y-4">
+          <VendorSoldOutQuickList
+            items={vendorItems}
+            soldOutItemIds={vendorPortalData?.kitchenControls?.soldOutItemIds ?? []}
+            onMutated={() =>
+              void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
+            }
+          />
+          <section className="checkout-section">
+            <div className="section-heading">
+              <h2>
+                <UtensilsCrossed size={18} className="inline mr-2 text-primary" />
+                Menu schedule, food photos &amp; price parity
+              </h2>
               <span className="subtle-tag">
-                {savingMenuMode ? "SAVING..." : menuMode === "weekly" ? "WEEKLY" : "DAILY"}
+                {menuMode === "daily"
+                  ? "ONE-TIME / DAILY MENU"
+                  : `WEEKLY MENU · ${getWeekdayLabel(todayKey).toUpperCase()}`}
               </span>
             </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              <button
-                type="button"
-                disabled={savingMenuMode}
-                className={`payment-choice mt-0 ${menuMode === "daily" ? "selected" : ""}`}
-                onClick={() => void handleMenuModeSwitch("daily")}
-              >
-                <UtensilsCrossed size={18} />
-                <span>
-                  <strong>One-time / Daily menu</strong>
+
+            {/* Menu Schedule Mode configuration moved here from Hero */}
+            <div className="checkout-section mt-0 mb-5">
+              <div className="section-heading mb-3">
+                <div>
+                  <h3 className="flex items-center gap-2">
+                    <CalendarDays size={16} className="text-primary" />
+                    Menu schedule mode
+                  </h3>
+                </div>
+                <span className="subtle-tag">
+                  {savingMenuMode ? "SAVING..." : menuMode === "weekly" ? "WEEKLY" : "DAILY"}
                 </span>
-                <span className="radio-dot" />
-              </button>
-              <button
-                type="button"
-                disabled={savingMenuMode}
-                className={`payment-choice mt-0 ${menuMode === "weekly" ? "selected" : ""}`}
-                onClick={() => void handleMenuModeSwitch("weekly")}
-              >
-                <CalendarDays size={18} />
-                <span>
-                  <strong>Weekly menu (Day-by-day)</strong>
-                </span>
-                <span className="radio-dot" />
-              </button>
-            </div>
-          </div>
-
-          <div className="checkout-section">
-            <h3>Add a dish</h3>
-            <div className="grid gap-3 md:grid-cols-2 mt-3">
-              <input
-                className="auth-text-input"
-                value={newItemName}
-                onChange={(event) => setNewItemName(event.target.value)}
-                placeholder="Dish name (e.g. Waakye & Grilled Chicken)"
-                aria-label="New dish name"
-              />
-              <input
-                className="auth-text-input"
-                value={newItemPrice}
-                onChange={(event) => setNewItemPrice(event.target.value)}
-                placeholder="Price in GH¢ (e.g. 35)"
-                inputMode="decimal"
-                aria-label="New dish price"
-              />
-              <select
-                value={newItemCategory}
-                onChange={(e) => setNewItemCategory(e.target.value)}
-                aria-label="Dish category"
-              >
-                <option value="Local dishes">Local dishes</option>
-                <option value="Rice dishes">Rice dishes</option>
-                <option value="Grills">Grills</option>
-                <option value="Waakye">Waakye</option>
-              </select>
-              <input
-                className="auth-text-input"
-                value={newItemDescription}
-                onChange={(event) => setNewItemDescription(event.target.value)}
-                placeholder="Short dish description (optional)"
-                aria-label="New dish description"
-              />
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <label className="outline-button h-10 cursor-pointer mt-0">
-                <Upload size={14} />
-                {uploadingNewImage
-                  ? "Uploading to bucket..."
-                  : newItemImageName
-                    ? `Photo: ${newItemImageName}`
-                    : "Upload dish photo"}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="hidden"
-                  aria-label="Dish photo"
-                  disabled={uploadingNewImage}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      void handleUploadNewDishPhoto(file);
-                    }
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              {newItemImageUrl && (
-                <div className="flex items-center gap-2">
-                  <img
-                    src={newItemImageUrl}
-                    alt="Uploaded dish preview"
-                    className="h-10 w-10 rounded-md object-cover border border-border"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <button
-                    type="button"
-                    className="text-xs text-muted-foreground underline"
-                    onClick={() => {
-                      setNewItemImageUrl("");
-                      setNewItemImageName("");
-                    }}
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {menuMode === "weekly" && (
-              <div className="mt-4 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold">Days served on weekly menu:</span>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      className="text-xs underline text-primary"
-                      onClick={() => setNewItemDays([...WORKING_WEEKDAYS])}
-                    >
-                      Mon–Fri
-                    </button>
-                    <button
-                      type="button"
-                      className="text-xs underline text-primary"
-                      onClick={() => setNewItemDays([...ALL_WEEKDAYS])}
-                    >
-                      All days
-                    </button>
-                  </div>
-                </div>
-                <div className="weekday-chip-row">
-                  {WEEKDAYS.map((day) => {
-                    const selected = newItemDays.includes(day.key);
-                    return (
-                      <button
-                        key={day.key}
-                        type="button"
-                        className={`weekday-chip ${selected ? "selected" : ""}`}
-                        onClick={() =>
-                          setNewItemDays((prev) =>
-                            prev.includes(day.key)
-                              ? prev.filter((d) => d !== day.key)
-                              : [...prev, day.key],
-                          )
-                        }
-                      >
-                        {day.short}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
-            )}
-
-            <div className="ops-actions mt-4">
-              <button
-                type="button"
-                className="primary-button"
-                disabled={creatingDish || uploadingNewImage}
-                onClick={async () => {
-                  const price = Math.round(Number(newItemPrice) * 100);
-                  if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
-                    toast.error("Enter a dish name and valid price.");
-                    return;
-                  }
-                  if (menuMode === "weekly" && newItemDays.length === 0) {
-                    toast.error("Select at least one weekday for a weekly menu dish.");
-                    return;
-                  }
-                  setCreatingDish(true);
-                  try {
-                    await createVendorMenuItemFn({
-                      data: {
-                        vendorId,
-                        name: newItemName.trim(),
-                        pricePesewas: price,
-                        description: newItemDescription.trim() || "Freshly prepared kitchen dish",
-                        category: newItemCategory,
-                        imageKey: newItemImageUrl || "jollof",
-                        ...(menuMode === "weekly" ? { availableDays: newItemDays } : {}),
-                      },
-                    });
-                    setNewItemName("");
-                    setNewItemPrice("");
-                    setNewItemDescription("");
-                    setNewItemImageUrl("");
-                    setNewItemImageName("");
-                    setNewItemDays(WORKING_WEEKDAYS);
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                    ]);
-                    toast.success("Dish added to the menu.");
-                  } catch (error) {
-                    toast.error(
-                      error instanceof Error ? error.message : "Could not add dish to the menu.",
-                    );
-                  } finally {
-                    setCreatingDish(false);
-                  }
-                }}
-              >
-                {creatingDish ? "Adding dish..." : "Add item"}
-              </button>
+              <div className="grid gap-3 md:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={savingMenuMode}
+                  className={`payment-choice mt-0 ${menuMode === "daily" ? "selected" : ""}`}
+                  onClick={() => void handleMenuModeSwitch("daily")}
+                >
+                  <UtensilsCrossed size={18} />
+                  <span>
+                    <strong>One-time / Daily menu</strong>
+                  </span>
+                  <span className="radio-dot" />
+                </button>
+                <button
+                  type="button"
+                  disabled={savingMenuMode}
+                  className={`payment-choice mt-0 ${menuMode === "weekly" ? "selected" : ""}`}
+                  onClick={() => void handleMenuModeSwitch("weekly")}
+                >
+                  <CalendarDays size={18} />
+                  <span>
+                    <strong>Weekly menu (Day-by-day)</strong>
+                  </span>
+                  <span className="radio-dot" />
+                </button>
+              </div>
             </div>
-          </div>
 
-          {vendorItems.map((item) => {
-            const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
-            const draftPesewas = Math.round(Number(draftValue || 0) * 100);
-            const willWarnParity =
-              Number.isFinite(draftPesewas) &&
-              isPriceParityWarning(item.price_pesewas, draftPesewas);
-            const currentDays =
-              itemDayDrafts[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
-            const visibleToday = isItemScheduledForDay({
-              menuMode,
-              itemDays: currentDays,
-              dayKey: todayKey,
-            });
+            <div className="checkout-section">
+              <h3>Add a dish</h3>
+              <div className="grid gap-3 md:grid-cols-2 mt-3">
+                <input
+                  className="auth-text-input"
+                  value={newItemName}
+                  onChange={(event) => setNewItemName(event.target.value)}
+                  placeholder="Dish name (e.g. Waakye & Grilled Chicken)"
+                  aria-label="New dish name"
+                />
+                <input
+                  className="auth-text-input"
+                  value={newItemPrice}
+                  onChange={(event) => setNewItemPrice(event.target.value)}
+                  placeholder="Price in GH¢ (e.g. 35)"
+                  inputMode="decimal"
+                  aria-label="New dish price"
+                />
+                <select
+                  value={newItemCategory}
+                  onChange={(e) => setNewItemCategory(e.target.value)}
+                  aria-label="Dish category"
+                >
+                  <option value="Local dishes">Local dishes</option>
+                  <option value="Rice dishes">Rice dishes</option>
+                  <option value="Grills">Grills</option>
+                  <option value="Waakye">Waakye</option>
+                </select>
+                <input
+                  className="auth-text-input"
+                  value={newItemDescription}
+                  onChange={(event) => setNewItemDescription(event.target.value)}
+                  placeholder="Short dish description (optional)"
+                  aria-label="New dish description"
+                />
+              </div>
 
-            return (
-              <article className="ops-order" key={item.id}>
-                <div className="section-heading">
-                  <div className="flex items-center gap-3 min-w-0">
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <label className="outline-button h-10 cursor-pointer mt-0">
+                  <Upload size={14} />
+                  {uploadingNewImage
+                    ? "Uploading to bucket..."
+                    : newItemImageName
+                      ? `Photo: ${newItemImageName}`
+                      : "Upload dish photo"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="hidden"
+                    aria-label="Dish photo"
+                    disabled={uploadingNewImage}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        void handleUploadNewDishPhoto(file);
+                      }
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                {newItemImageUrl && (
+                  <div className="flex items-center gap-2">
                     <img
-                      src={resolveDishImage(item.image_key)}
-                      alt={item.name}
-                      className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
+                      src={newItemImageUrl}
+                      alt="Uploaded dish preview"
+                      className="h-10 w-10 rounded-md object-cover border border-border"
                       loading="lazy"
                       decoding="async"
                     />
-                    <div className="min-w-0">
-                      <h3>{item.name}</h3>
-                      <p>
-                        Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
-                        {item.available ? "Available" : "Hidden (Sold out)"}
-                        {menuMode === "weekly" && (
-                          <span>
-                            {" "}
-                            ·{" "}
-                            {visibleToday
-                              ? `Showing today (${getWeekdayLabel(todayKey)})`
-                              : `Off today (${getWeekdayLabel(todayKey)})`}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <label className="outline-button h-10 cursor-pointer mt-0">
-                      <Upload size={14} />
-                      {uploadingDishImageId === item.id ? "Uploading..." : "Change photo"}
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        className="hidden"
-                        disabled={uploadingDishImageId === item.id}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            void handleReplaceDishPhoto(item.id, item.name, file);
-                          }
-                          e.target.value = "";
-                        }}
-                      />
-                    </label>
                     <button
                       type="button"
-                      className={item.available ? "outline-button" : "primary-button"}
-                      onClick={() => toggleItemAvailability(item.id, !item.available, item.name)}
+                      className="text-xs text-muted-foreground underline"
+                      onClick={() => {
+                        setNewItemImageUrl("");
+                        setNewItemImageName("");
+                      }}
                     >
-                      {item.available ? "Mark Sold out" : "Mark Available"}
-                    </button>
-                    <button
-                      type="button"
-                      className="danger-button inline-flex items-center gap-1.5 text-xs"
-                      aria-label={`Delete ${item.name}`}
-                      onClick={() => setDishToDelete({ id: item.id, name: item.name })}
-                    >
-                      <Trash2 size={14} />
-                      Delete
+                      Clear
                     </button>
                   </div>
-                </div>
+                )}
+              </div>
 
-                {menuMode === "weekly" && (
-                  <div className="mt-3 pt-3 border-t border-border space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium muted">
-                        Weekly schedule days for {item.name}:
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          className="text-xs underline text-primary"
-                          onClick={() =>
-                            setItemDayDrafts((prev) => ({
-                              ...prev,
-                              [item.id]: [...WORKING_WEEKDAYS],
-                            }))
-                          }
-                        >
-                          Mon–Fri
-                        </button>
-                        <button
-                          type="button"
-                          className="text-xs underline text-primary"
-                          onClick={() =>
-                            setItemDayDrafts((prev) => ({
-                              ...prev,
-                              [item.id]: [...ALL_WEEKDAYS],
-                            }))
-                          }
-                        >
-                          All days
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="weekday-chip-row">
-                        {WEEKDAYS.map((day) => {
-                          const selected = currentDays.includes(day.key);
-                          return (
-                            <button
-                              key={day.key}
-                              type="button"
-                              className={`weekday-chip ${selected ? "selected" : ""}`}
-                              onClick={() =>
-                                setItemDayDrafts((prev) => {
-                                  const existing =
-                                    prev[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
-                                  const next = existing.includes(day.key)
-                                    ? existing.filter((d) => d !== day.key)
-                                    : [...existing, day.key];
-                                  return { ...prev, [item.id]: next };
-                                })
-                              }
-                            >
-                              {day.short}
-                            </button>
-                          );
-                        })}
-                      </div>
+              {menuMode === "weekly" && (
+                <div className="mt-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">Days served on weekly menu:</span>
+                    <div className="flex gap-2">
                       <button
                         type="button"
-                        className="outline-button h-9 px-3 text-xs shrink-0"
-                        disabled={savingItemDaysId === item.id}
-                        onClick={async () => {
-                          setSavingItemDaysId(item.id);
-                          try {
-                            await updateVendorMenuItemFn({
-                              data: { itemId: item.id, availableDays: currentDays },
-                            });
-                            await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-                            toast.success(`Weekly schedule saved for ${item.name}.`);
-                          } catch (error) {
-                            toast.error(
-                              error instanceof Error
-                                ? error.message
-                                : "Could not save weekly schedule days.",
-                            );
-                          } finally {
-                            setSavingItemDaysId(null);
-                          }
-                        }}
+                        className="text-xs underline text-primary"
+                        onClick={() => setNewItemDays([...WORKING_WEEKDAYS])}
                       >
-                        {savingItemDaysId === item.id ? "Saving..." : "Save schedule days"}
+                        Mon–Fri
+                      </button>
+                      <button
+                        type="button"
+                        className="text-xs underline text-primary"
+                        onClick={() => setNewItemDays([...ALL_WEEKDAYS])}
+                      >
+                        All days
                       </button>
                     </div>
                   </div>
-                )}
+                  <div className="weekday-chip-row">
+                    {WEEKDAYS.map((day) => {
+                      const selected = newItemDays.includes(day.key);
+                      return (
+                        <button
+                          key={day.key}
+                          type="button"
+                          className={`weekday-chip ${selected ? "selected" : ""}`}
+                          onClick={() =>
+                            setNewItemDays((prev) =>
+                              prev.includes(day.key)
+                                ? prev.filter((d) => d !== day.key)
+                                : [...prev, day.key],
+                            )
+                          }
+                        >
+                          {day.short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                <div className="ops-form">
-                  <input
-                    type="number"
-                    step="0.50"
-                    min="1"
-                    aria-label={`Price in cedis for ${item.name}`}
-                    value={draftValue}
-                    onChange={(e) =>
-                      setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+              <div className="ops-actions mt-4">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={creatingDish || uploadingNewImage}
+                  onClick={async () => {
+                    const price = Math.round(Number(newItemPrice) * 100);
+                    if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
+                      toast.error("Enter a dish name and valid price.");
+                      return;
                     }
-                  />
-                  <button
-                    type="button"
-                    className="outline-button shrink-0"
-                    onClick={() => updateItemPrice(item.id, item.price_pesewas, item.name)}
-                  >
-                    Update shop price (GH¢)
-                  </button>
-                </div>
-                <div className="ops-form">
-                  <input
-                    type="number"
-                    min="0"
-                    value={slotCapacity[item.id] ?? item.stock_limit ?? ""}
-                    onChange={(event) =>
-                      setSlotCapacity((prev) => ({
-                        ...prev,
-                        [item.id]: Number(event.target.value),
-                      }))
+                    if (menuMode === "weekly" && newItemDays.length === 0) {
+                      toast.error("Select at least one weekday for a weekly menu dish.");
+                      return;
                     }
-                    aria-label={`Daily slot capacity for ${item.name}`}
-                  />
-                  <button
-                    type="button"
-                    className="outline-button"
-                    onClick={async () => {
-                      const stockLimit = slotCapacity[item.id];
-                      if (stockLimit === undefined) return;
-                      try {
-                        await updateVendorMenuItemFn({
-                          data: { itemId: item.id, stockLimit },
-                        });
-                        await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-                        toast.success(`Daily slot capacity set to ${stockLimit}.`);
-                      } catch (error) {
-                        toast.error(
-                          error instanceof Error
-                            ? error.message
-                            : "Could not save daily slot capacity.",
-                        );
+                    setCreatingDish(true);
+                    try {
+                      await createVendorMenuItemFn({
+                        data: {
+                          vendorId,
+                          name: newItemName.trim(),
+                          pricePesewas: price,
+                          description: newItemDescription.trim() || "Freshly prepared kitchen dish",
+                          category: newItemCategory,
+                          imageKey: newItemImageUrl || "jollof",
+                          ...(menuMode === "weekly" ? { availableDays: newItemDays } : {}),
+                        },
+                      });
+                      setNewItemName("");
+                      setNewItemPrice("");
+                      setNewItemDescription("");
+                      setNewItemImageUrl("");
+                      setNewItemImageName("");
+                      setNewItemDays(WORKING_WEEKDAYS);
+                      await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                      ]);
+                      toast.success("Dish added to the menu.");
+                    } catch (error) {
+                      toast.error(
+                        error instanceof Error ? error.message : "Could not add dish to the menu.",
+                      );
+                    } finally {
+                      setCreatingDish(false);
+                    }
+                  }}
+                >
+                  {creatingDish ? "Adding dish..." : "Add item"}
+                </button>
+              </div>
+            </div>
+
+            {vendorItems.map((item) => {
+              const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
+              const draftPesewas = Math.round(Number(draftValue || 0) * 100);
+              const willWarnParity =
+                Number.isFinite(draftPesewas) &&
+                isPriceParityWarning(item.price_pesewas, draftPesewas);
+              const currentDays =
+                itemDayDrafts[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
+              const visibleToday = isItemScheduledForDay({
+                menuMode,
+                itemDays: currentDays,
+                dayKey: todayKey,
+              });
+
+              return (
+                <article className="ops-order" key={item.id}>
+                  <div className="section-heading">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={resolveDishImage(item.image_key)}
+                        alt={item.name}
+                        className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <div className="min-w-0">
+                        <h3>{item.name}</h3>
+                        <p>
+                          Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
+                          {item.available ? "Available" : "Hidden (Sold out)"}
+                          {menuMode === "weekly" && (
+                            <span>
+                              {" "}
+                              ·{" "}
+                              {visibleToday
+                                ? `Showing today (${getWeekdayLabel(todayKey)})`
+                                : `Off today (${getWeekdayLabel(todayKey)})`}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <label className="outline-button h-10 cursor-pointer mt-0">
+                        <Upload size={14} />
+                        {uploadingDishImageId === item.id ? "Uploading..." : "Change photo"}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          className="hidden"
+                          disabled={uploadingDishImageId === item.id}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              void handleReplaceDishPhoto(item.id, item.name, file);
+                            }
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className={item.available ? "outline-button" : "primary-button"}
+                        onClick={() => toggleItemAvailability(item.id, !item.available, item.name)}
+                      >
+                        {item.available ? "Mark Sold out" : "Mark Available"}
+                      </button>
+                      <button
+                        type="button"
+                        className="danger-button inline-flex items-center gap-1.5 text-xs"
+                        aria-label={`Delete ${item.name}`}
+                        onClick={() => setDishToDelete({ id: item.id, name: item.name })}
+                      >
+                        <Trash2 size={14} />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+
+                  {menuMode === "weekly" && (
+                    <div className="mt-3 pt-3 border-t border-border space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium muted">
+                          Weekly schedule days for {item.name}:
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            className="text-xs underline text-primary"
+                            onClick={() =>
+                              setItemDayDrafts((prev) => ({
+                                ...prev,
+                                [item.id]: [...WORKING_WEEKDAYS],
+                              }))
+                            }
+                          >
+                            Mon–Fri
+                          </button>
+                          <button
+                            type="button"
+                            className="text-xs underline text-primary"
+                            onClick={() =>
+                              setItemDayDrafts((prev) => ({
+                                ...prev,
+                                [item.id]: [...ALL_WEEKDAYS],
+                              }))
+                            }
+                          >
+                            All days
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="weekday-chip-row">
+                          {WEEKDAYS.map((day) => {
+                            const selected = currentDays.includes(day.key);
+                            return (
+                              <button
+                                key={day.key}
+                                type="button"
+                                className={`weekday-chip ${selected ? "selected" : ""}`}
+                                onClick={() =>
+                                  setItemDayDrafts((prev) => {
+                                    const existing =
+                                      prev[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
+                                    const next = existing.includes(day.key)
+                                      ? existing.filter((d) => d !== day.key)
+                                      : [...existing, day.key];
+                                    return { ...prev, [item.id]: next };
+                                  })
+                                }
+                              >
+                                {day.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          className="outline-button h-9 px-3 text-xs shrink-0"
+                          disabled={savingItemDaysId === item.id}
+                          onClick={async () => {
+                            setSavingItemDaysId(item.id);
+                            try {
+                              await updateVendorMenuItemFn({
+                                data: { itemId: item.id, availableDays: currentDays },
+                              });
+                              await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                              toast.success(`Weekly schedule saved for ${item.name}.`);
+                            } catch (error) {
+                              toast.error(
+                                error instanceof Error
+                                  ? error.message
+                                  : "Could not save weekly schedule days.",
+                              );
+                            } finally {
+                              setSavingItemDaysId(null);
+                            }
+                          }}
+                        >
+                          {savingItemDaysId === item.id ? "Saving..." : "Save schedule days"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ops-form">
+                    <input
+                      type="number"
+                      step="0.50"
+                      min="1"
+                      aria-label={`Price in cedis for ${item.name}`}
+                      value={draftValue}
+                      onChange={(e) =>
+                        setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
                       }
-                    }}
-                  >
-                    Save daily slot capacity
-                  </button>
-                </div>
-                {willWarnParity && (
-                  <p className="small text-destructive mt-2">
-                    Heads up: increasing by more than 10% flags a coordinator price-parity review.
-                  </p>
-                )}
-              </article>
-            );
-          })}
-        </section>
+                    />
+                    <button
+                      type="button"
+                      className="outline-button shrink-0"
+                      onClick={() => updateItemPrice(item.id, item.price_pesewas, item.name)}
+                    >
+                      Update shop price (GH¢)
+                    </button>
+                  </div>
+                  <div className="ops-form">
+                    <input
+                      type="number"
+                      min="0"
+                      value={slotCapacity[item.id] ?? item.stock_limit ?? ""}
+                      onChange={(event) =>
+                        setSlotCapacity((prev) => ({
+                          ...prev,
+                          [item.id]: Number(event.target.value),
+                        }))
+                      }
+                      aria-label={`Daily slot capacity for ${item.name}`}
+                    />
+                    <button
+                      type="button"
+                      className="outline-button"
+                      onClick={async () => {
+                        const stockLimit = slotCapacity[item.id];
+                        if (stockLimit === undefined) return;
+                        try {
+                          await updateVendorMenuItemFn({
+                            data: { itemId: item.id, stockLimit },
+                          });
+                          await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                          toast.success(`Daily slot capacity set to ${stockLimit}.`);
+                        } catch (error) {
+                          toast.error(
+                            error instanceof Error
+                              ? error.message
+                              : "Could not save daily slot capacity.",
+                          );
+                        }
+                      }}
+                    >
+                      Save daily slot capacity
+                    </button>
+                  </div>
+                  {willWarnParity && (
+                    <p className="small text-destructive mt-2">
+                      Heads up: increasing by more than 10% flags a coordinator price-parity review.
+                    </p>
+                  )}
+                </article>
+              );
+            })}
+          </section>
+        </div>
       ) : tab === "statements" ? (
-        <>
+        <div className="space-y-4">
+          <VendorReconciliationCard
+            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+            commissionBps={rateBps}
+          />
+          <VendorInsightsCard
+            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+            dishRatings={vendorPortalData?.dishRatings ?? []}
+          />
           <section className="checkout-section">
             <div className="section-heading">
               <h2>
@@ -3566,7 +3632,7 @@ function VendorPortal() {
               </button>
             </div>
           </section>
-        </>
+        </div>
       ) : tab === "audit" ? (
         (() => {
           const allVendorAudit = vendorPortalData?.auditTrail ?? [];

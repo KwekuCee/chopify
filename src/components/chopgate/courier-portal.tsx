@@ -92,6 +92,13 @@ import {
 import { buildGoogleMapsNavUrl, deriveKitchenPickupPin } from "@/lib/portal-modernization";
 import { CourierBondReceiptModal } from "@/components/chopgate/courier-bond-receipt-modal";
 import type { CourierBondReceiptData } from "@/lib/bond-receipt";
+import {
+  CourierCashSettlementLog,
+  CourierEarningsBreakdownCard,
+  CourierMoolreWithdrawalCard,
+  CourierRunOpsTools,
+} from "@/components/chopgate/courier-earnings-and-ops-panels";
+import { recordCourierCashSettlementFn } from "@/lib/ops.functions";
 
 import { lazyWithRetry } from "@/lib/lazy-with-retry";
 
@@ -122,6 +129,7 @@ type CourierDropOrder = {
   momoConfirmed?: boolean | undefined;
   foodCashPesewas: number;
   deliveryFeePesewas: number;
+  deliveryFeePrepaid?: boolean | undefined;
   deliveryWindow: "break" | "outside_break";
   requestedDeliveryTime: string;
   liveStatus: string;
@@ -468,6 +476,7 @@ export function CourierPortal() {
         momoConfirmed: o.momoConfirmed,
         foodCashPesewas: o.paymentMode === "cash" ? customerFoodPayablePesewas(o) : 0,
         deliveryFeePesewas: o.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS,
+        deliveryFeePrepaid: o.deliveryFeePrepaid,
         deliveryWindow: o.deliveryWindow ?? "break",
         requestedDeliveryTime: o.requestedDeliveryTime ?? "",
         liveStatus: o.status,
@@ -1447,6 +1456,25 @@ export function CourierPortal() {
 
       {courierTab === "wallet" && (
         <Suspense fallback={<div className="checkout-section small muted">Loading wallet…</div>}>
+          {isCourierAccount && account?.id && (
+            <>
+              <CourierMoolreWithdrawalCard
+                courierId={account.id}
+                orders={rawCourierOrders}
+                tips={courierData?.courierTips ?? []}
+                payouts={courierData?.courierPayouts ?? []}
+                momoNumber={account.courierProfile?.momoNumber || account.phone || ""}
+                momoNetwork={courierData?.momoNetwork ?? ""}
+                onEditMomo={() => setCourierTab("profile")}
+                onMutated={() => void qc.invalidateQueries({ queryKey: ["courier-portal-data"] })}
+              />
+              <CourierCashSettlementLog
+                unsettledCashPesewas={vendorFoodCashCollected}
+                settlements={courierData?.cashSettlements ?? []}
+                onMutated={() => void qc.invalidateQueries({ queryKey: ["courier-portal-data"] })}
+              />
+            </>
+          )}
           <CourierWalletPanel
             account={account}
             user={user}
@@ -2010,7 +2038,7 @@ export function CourierPortal() {
                 {visibleRunOrders.map((order) => {
                   const usedAttempts = attempts[order.id] ?? 0;
                   const totalCashAtGate =
-                    order.deliveryFeePesewas +
+                    (order.deliveryFeePrepaid ? 0 : order.deliveryFeePesewas) +
                     (order.paymentMode === "cash" ? order.foodCashPesewas : 0);
                   const needsClaim = !order.assignedCourierId;
                   const isExpanded = Boolean(expandedRunIds[order.id]);
@@ -2043,6 +2071,11 @@ export function CourierPortal() {
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          {order.deliveryFeePrepaid && (
+                            <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                              Delivery paid
+                            </span>
+                          )}
                           <span
                             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
                               order.state === "delivered"
@@ -2116,19 +2149,43 @@ export function CourierPortal() {
                             )}
                           </div>
 
-                          <p className="small mt-2">
-                            Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
-                            {money(order.deliveryFeePesewas)}{" "}
-                            {order.deliveryWindow === "outside_break"
-                              ? "outside-break delivery fee"
-                              : "delivery fee"}
-                            {order.paymentMode === "cash"
-                              ? ` + ${money(order.foodCashPesewas)} vendor food cash`
-                              : order.paymentProvider === "korapay"
-                                ? " · food paid via Moolre"
-                                : " · food paid via MoMo"}
-                            )
-                          </p>
+                          {order.deliveryFeePrepaid ? (
+                            <p className="small mt-2 font-semibold text-emerald-700 dark:text-emerald-300">
+                              Collect at drop: <strong>GH¢0.00</strong> (food &amp;{" "}
+                              {money(order.deliveryFeePesewas)} delivery paid via Moolre ·
+                              withdrawable after delivery)
+                            </p>
+                          ) : (
+                            <p className="small mt-2">
+                              Collect at drop: <strong>{money(totalCashAtGate)} cash</strong> (
+                              {money(order.deliveryFeePesewas)}{" "}
+                              {order.deliveryWindow === "outside_break"
+                                ? "outside-break delivery fee"
+                                : "delivery fee"}
+                              {order.paymentMode === "cash"
+                                ? ` + ${money(order.foodCashPesewas)} vendor food cash`
+                                : order.paymentProvider === "korapay"
+                                  ? " · food paid via Moolre"
+                                  : " · food paid via MoMo"}
+                              )
+                            </p>
+                          )}
+
+                          {!needsClaim &&
+                            order.state === "pending" &&
+                            (() => {
+                              const fullConnectedOrder = rawCourierOrders.find(
+                                (r) => r.id === order.id,
+                              );
+                              return fullConnectedOrder ? (
+                                <CourierRunOpsTools
+                                  order={fullConnectedOrder}
+                                  onMutated={() =>
+                                    void qc.invalidateQueries({ queryKey: ["courier-portal-data"] })
+                                  }
+                                />
+                              ) : null;
+                            })()}
 
                           {needsClaim ? (
                             <div className="ops-actions mt-3">
@@ -2459,11 +2516,21 @@ export function CourierPortal() {
                 <button
                   type="button"
                   className="primary-button"
-                  onClick={() => {
-                    setCashSettledWithVendors(true);
-                    toast.success(
-                      `Settled ${money(vendorFoodCashCollected)} vendor food cash. Vendor confirmation recorded.`,
-                    );
+                  onClick={async () => {
+                    try {
+                      const rec = await recordCourierCashSettlementFn({
+                        data: { note: "Settled vendor food cash from active run panel." },
+                      });
+                      setCashSettledWithVendors(true);
+                      await qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
+                      toast.success(
+                        `Logged settlement ${rec.reference}: ${money(rec.amountPesewas)} vendor food cash.`,
+                      );
+                    } catch (err) {
+                      toast.error(
+                        err instanceof Error ? err.message : "Could not record cash settlement.",
+                      );
+                    }
                   }}
                 >
                   Settle {money(vendorFoodCashCollected)} food cash with vendors
@@ -2471,6 +2538,15 @@ export function CourierPortal() {
               </div>
             )}
           </section>
+          {isCourierAccount && account?.id && (
+            <CourierEarningsBreakdownCard
+              courierId={account.id}
+              orders={rawCourierOrders}
+              tips={courierData?.courierTips ?? []}
+              ledger={courierData?.creditLedger ?? []}
+              serviceChargePerDropPesewas={serviceChargePerDrop}
+            />
+          )}
         </div>
       )}
 

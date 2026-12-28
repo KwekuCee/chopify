@@ -202,10 +202,72 @@ export type ConnectedOrder = {
   dishRatings?: Record<string, number>;
   courierTipPesewas?: number;
   courierTipStatus?: CourierTipStatus | null;
+  deliveryFeePrepaid?: boolean;
+  deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
+  deliveryFeePayoutStatus?: "unpaid" | "processing" | "paid" | "failed";
+  deliveryFeePayoutRef?: string;
+  courierPickupChecklist?: Record<string, boolean>;
+  courierQuickNotes?: CourierOrderQuickNote[];
   commissionBpsSnapshot?: number;
   createdAt: string;
   deliveredAt?: string;
   chopifiedEmailSentAt?: string;
+  updatedAt?: string;
+};
+
+export type CourierOrderQuickNote = {
+  id: string;
+  text: string;
+  createdAt: string;
+  by: string;
+};
+
+export type CourierPayoutStatus = "requested" | "processing" | "paid" | "failed";
+
+export type CourierPayoutRecord = {
+  id: string;
+  courierAccountId: string;
+  courierName: string;
+  reference: string;
+  providerReference: string;
+  orderIds: string[];
+  orderNumbers: string[];
+  tipIds: string[];
+  deliveryFeesPesewas: number;
+  tipsPesewas: number;
+  grossPesewas: number;
+  serviceChargeDeductedPesewas: number;
+  transferFeeBps: number;
+  transferFeePesewas: number;
+  netPayoutPesewas: number;
+  destinationMomoNumber: string;
+  destinationNetwork: MomoNetwork;
+  status: CourierPayoutStatus;
+  failureReason: string;
+  createdAt: string;
+  processedAt?: string | null;
+  updatedAt: string;
+};
+
+export type CourierCashSettlementRecord = {
+  id: string;
+  courierAccountId: string;
+  courierName: string;
+  vendorId?: string | null;
+  vendorName: string;
+  amountPesewas: number;
+  orderNumbers: string[];
+  reference: string;
+  note: string;
+  settledAt: string;
+};
+
+export type VendorKitchenControlState = {
+  prepMinutes: number;
+  ordersPaused: boolean;
+  maxPlatesPerBatch: number | null;
+  soldOutItemIds: string[];
+  cutoffReminderMinutes: number;
   updatedAt?: string;
 };
 
@@ -672,6 +734,8 @@ export type CourierPortalData = {
   blueGatePickups?: BlueGatePickupRecord[];
   courierTips?: CourierTipRecord[];
   courierTipsTotalPesewas?: number;
+  courierPayouts?: CourierPayoutRecord[];
+  cashSettlements?: CourierCashSettlementRecord[];
   momoNetwork?: MomoNetwork | "";
   pendingBondReference?: string | null;
 };
@@ -696,6 +760,8 @@ export type VendorPortalData = {
   ratingAverage?: number | null;
   ratingCount?: number;
   recentReviews?: PublicVendorReview[];
+  dishRatings?: Array<{ menuItemId: string; rating: number }>;
+  kitchenControls?: VendorKitchenControlState;
   myMenuItems?: Database["public"]["Tables"]["menu_items"]["Row"][];
   auditTrail?: OpsAuditEntry[];
   orders: ConnectedOrder[];

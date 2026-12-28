@@ -54,8 +54,11 @@ export const Route = createFileRoute("/api/moolre/webhook")({
                 typeof result["reference"] === "string"
               ) {
                 try {
-                  const { syncCourierTipTransferWebhookLocal, syncVendorPayoutWebhookLocal } =
-                    await import("@/lib/ops.server");
+                  const {
+                    syncCourierPayoutWebhookLocal,
+                    syncCourierTipTransferWebhookLocal,
+                    syncVendorPayoutWebhookLocal,
+                  } = await import("@/lib/ops.server");
                   syncVendorPayoutWebhookLocal({
                     reference: result["reference"],
                     providerReference: evt.providerReference,
@@ -64,6 +67,12 @@ export const Route = createFileRoute("/api/moolre/webhook")({
                     reason: evt.message,
                   });
                   syncCourierTipTransferWebhookLocal({
+                    reference: result["reference"],
+                    providerReference: evt.providerReference,
+                    nextStatus: evt.status === "success" ? "paid" : "failed",
+                    reason: evt.message,
+                  });
+                  syncCourierPayoutWebhookLocal({
                     reference: result["reference"],
                     providerReference: evt.providerReference,
                     nextStatus: evt.status === "success" ? "paid" : "failed",

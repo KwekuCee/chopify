@@ -156,10 +156,14 @@ function Checkout() {
   const [deliveryContactPhone, setDeliveryContactPhone] = useState(account?.phone ?? "");
 
   const [mode, setMode] = useState<"momo" | "cash">("momo");
+  const [deliveryFeePaymentMode, setDeliveryFeePaymentMode] = useState<
+    "moolre" | "cash_on_delivery"
+  >("moolre");
   const [korapayEmail, setKorapayEmail] = useState(account?.email ?? user?.email ?? "");
   const [order, setOrder] = useState<PreviewOrder | null>(null);
   const [placedIsCustomPendingQuote, setPlacedIsCustomPendingQuote] = useState(false);
   const [placedPayableFoodPesewas, setPlacedPayableFoodPesewas] = useState<number | null>(null);
+  const [placedDeliveryPrepaid, setPlacedDeliveryPrepaid] = useState(false);
   const [placedMomoConfirmed, setPlacedMomoConfirmed] = useState(false);
   const [placedKorapayReference, setPlacedKorapayReference] = useState<string | undefined>(
     undefined,
@@ -361,6 +365,8 @@ function Checkout() {
           })),
           paymentMode: mode,
           paymentProvider: requestedProvider,
+          deliveryFeePaymentMode:
+            mode === "momo" && !isInstantMomoVendor ? deliveryFeePaymentMode : "cash_on_delivery",
           notes,
           deliveryType,
           deliveryWindow,
@@ -433,6 +439,7 @@ function Checkout() {
       setOrder(placedOrder);
       setPlacedIsCustomPendingQuote(isCustomPendingQuote);
       setPlacedPayableFoodPesewas(payableFoodPesewas);
+      setPlacedDeliveryPrepaid(Boolean(connectedOrder.deliveryFeePrepaid));
       setPlacedMomoConfirmed(Boolean(connectedOrder.momoConfirmed));
       setPlacedKorapayReference(connectedOrder.korapayReference);
       setPlacedPaymentProvider(paymentProvider);
@@ -603,8 +610,15 @@ function Checkout() {
           </div>
         ) : isAwaitingKorapay ? (
           <div className="pay-vendor-card">
-            <span className="eyebrow">VERIFIED MOOLRE CHECKOUT · FOOD ONLY</span>
+            <span className="eyebrow">
+              {placedDeliveryPrepaid
+                ? "VERIFIED MOOLRE CHECKOUT · FOOD + DELIVERY INCLUDED"
+                : "VERIFIED MOOLRE CHECKOUT · FOOD ONLY"}
+            </span>
             <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
+            {placedDeliveryPrepaid && (
+              <p className="small muted">Nothing owed to the courier at handover.</p>
+            )}
             <DirectMomoStkBox
               purpose="customer_order"
               targetId={order.id}
@@ -1112,11 +1126,56 @@ function Checkout() {
               <small>
                 {isInstantMomoVendor
                   ? `Direct MoMo · Delivery ${money(deliveryFeePesewas)} cash`
-                  : `Moolre prompt · Delivery ${money(deliveryFeePesewas)} cash`}
+                  : deliveryFeePaymentMode === "moolre"
+                    ? `Moolre checkout · Food + delivery ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)}`
+                    : `Moolre prompt · Delivery ${money(deliveryFeePesewas)} cash at drop`}
               </small>
             </span>
             <span className="radio-dot" />
           </button>
+
+          {mode === "momo" && !isInstantMomoVendor && (
+            <div className="mt-2.5 space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
+              <span className="block text-[11px] font-bold uppercase tracking-wide text-foreground">
+                Delivery fee option ({money(deliveryFeePesewas)})
+              </span>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setDeliveryFeePaymentMode("moolre")}
+                  className={`rounded-lg border px-3 py-2 text-left transition ${
+                    deliveryFeePaymentMode === "moolre"
+                      ? "border-primary bg-background shadow-xs ring-1 ring-primary/30"
+                      : "border-border bg-background/70 hover:bg-background"
+                  }`}
+                >
+                  <strong className="block text-xs font-bold text-foreground">
+                    Pay food + delivery together
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
+                    {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} via Moolre · GH¢0 at
+                    drop
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryFeePaymentMode("cash_on_delivery")}
+                  className={`rounded-lg border px-3 py-2 text-left transition ${
+                    deliveryFeePaymentMode === "cash_on_delivery"
+                      ? "border-primary bg-background shadow-xs ring-1 ring-primary/30"
+                      : "border-border bg-background/70 hover:bg-background"
+                  }`}
+                >
+                  <strong className="block text-xs font-bold text-foreground">
+                    Pay delivery in cash at drop
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
+                    {money(effectiveFoodTotalPesewas)} now · {money(deliveryFeePesewas)} cash
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
           <button
             type="button"
             className={`payment-choice ${mode === "cash" ? "selected" : ""}`}
@@ -1305,7 +1364,9 @@ function Checkout() {
                   ? mode === "momo"
                     ? isInstantMomoVendor
                       ? `Place order & pay ${money(effectiveFoodTotalPesewas)} via MoMo`
-                      : `Place order & pay ${money(effectiveFoodTotalPesewas)}`
+                      : deliveryFeePaymentMode === "moolre"
+                        ? `Place order & pay ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)}`
+                        : `Place order & pay ${money(effectiveFoodTotalPesewas)}`
                     : "Place cash order"
                   : isWrongRole
                     ? "Switch to Customer account to order"
