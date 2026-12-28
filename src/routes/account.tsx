@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Store,
   Bike,
-  BadgeCheck,
   Building2,
   Camera,
   Headphones,
@@ -219,19 +218,12 @@ function Account() {
         icon={UserRound}
         avatarUrl={isSignedIn ? profilePhotoUrl || undefined : undefined}
         avatarAlt={account?.fullName || "Profile photo"}
-        eyebrow="MY CHOPIFY · LUNCH, YOUR WAY"
-        title={isSignedIn && account?.fullName ? `Hello, ${account.fullName}` : "MyChopify"}
+        identityName={isSignedIn && account?.fullName ? `Hello, ${account.fullName}` : "MyChopify"}
+        verified={isSignedIn}
+        verifiedLabel="Verified"
         badge={
-          isSignedIn ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white">
-                <BadgeCheck size={11} className="shrink-0 text-[var(--dashboard-gold)]" />
-                Chopify Verified
-              </span>
-              {account?.phone && (
-                <span className="text-[10px] font-medium text-white/80">{account.phone}</span>
-              )}
-            </div>
+          isSignedIn && account?.phone ? (
+            <span className="text-[10.5px] font-medium text-white/80">{account.phone}</span>
           ) : undefined
         }
       >

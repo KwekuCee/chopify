@@ -2,7 +2,6 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
-  BadgeCheck,
   Bike,
   Wallet,
   KeyRound,
@@ -1033,7 +1032,9 @@ export function CourierPortal() {
         icon={Bike}
         avatarUrl={profilePhotoUrl || null}
         avatarAlt={account?.fullName || fullName || "Courier profile"}
-        eyebrow="COURIER DISPATCH · PARLIAMENT HOUSE"
+        identityName={account?.fullName || fullName || "Registered Courier"}
+        verified={isCourierVerifiedBadge}
+        verifiedLabel="Verified courier"
         title={
           courierTab === "runs"
             ? "Live alerts & delivery runs"
@@ -1041,16 +1042,10 @@ export function CourierPortal() {
               ? "Mobile SMS alert inbox"
               : courierTab === "wallet"
                 ? "Courier Credit & Bond"
-                : account?.fullName || fullName || "Registered Courier"
+                : undefined
         }
         badge={
           <div className="flex flex-wrap items-center gap-1.5">
-            {isCourierVerifiedBadge && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white">
-                <BadgeCheck size={11} className="shrink-0 text-[var(--dashboard-gold)]" />
-                Verified
-              </span>
-            )}
             {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
               <span
                 className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white tabular-nums"

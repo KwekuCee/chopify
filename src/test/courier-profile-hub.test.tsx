@@ -1,5 +1,5 @@
 import { render } from "@testing-library/react";
-import { Bike, BadgeCheck, Star } from "lucide-react";
+import { Bike, Star, Store, UserRound } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardHero } from "@/components/chopgate/dashboard";
 import { CourierProfileHub } from "@/components/chopgate/courier-profile-hub";
@@ -26,21 +26,19 @@ const mockAccount: AccountProfile = {
   },
 };
 
-describe("Courier red card & My Profile hub", () => {
-  it("renders photo, courier name, verified badge, rating, and probation on the red hero card", () => {
-    const { getByAltText, getByText } = render(
+describe("Inline identity & verified checkmark on red hero cards", () => {
+  it("places courier photo, name, and verified checkmark inline with no eyebrow or separate Verified pill", () => {
+    const { container, getByAltText, getByLabelText, getByText, queryByText } = render(
       <DashboardHero
         tone="courier"
         icon={Bike}
         avatarUrl="https://example.com/mike.webp"
         avatarAlt="Mike Den"
-        eyebrow="COURIER DISPATCH · PARLIAMENT HOUSE"
-        title="Mike Den"
+        identityName="Mike Den"
+        verified={true}
+        verifiedLabel="Verified courier"
         badge={
           <div>
-            <span>
-              <BadgeCheck size={11} /> Verified
-            </span>
             <span>
               <Star size={11} /> 4.9 (14)
             </span>
@@ -52,10 +50,50 @@ describe("Courier red card & My Profile hub", () => {
 
     const img = getByAltText("Mike Den") as HTMLImageElement;
     expect(img.src).toContain("mike.webp");
+    expect(container.querySelector(".dashboard-hero-kicker.is-identity")).toBeTruthy();
     expect(getByText("Mike Den")).toBeTruthy();
-    expect(getByText("Verified")).toBeTruthy();
+    expect(getByLabelText("Verified courier")).toBeTruthy();
+    expect(queryByText("COURIER DISPATCH · PARLIAMENT HOUSE")).toBeNull();
+    expect(queryByText("Verified")).toBeNull();
     expect(getByText("4.9 (14)")).toBeTruthy();
     expect(getByText("3/5 probation drops")).toBeTruthy();
+    expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("places customer greeting and verified checkmark inline with no MyChopify eyebrow or Chopify Verified pill", () => {
+    const { container, getByLabelText, getByText, queryByText } = render(
+      <DashboardHero
+        tone="account"
+        icon={UserRound}
+        identityName="Hello, Steve Ampofo"
+        verified={true}
+        verifiedLabel="Verified"
+      />,
+    );
+
+    expect(container.querySelector(".dashboard-hero-kicker.is-identity")).toBeTruthy();
+    expect(getByText("Hello, Steve Ampofo")).toBeTruthy();
+    expect(getByLabelText("Verified")).toBeTruthy();
+    expect(queryByText("MY CHOPIFY · LUNCH, YOUR WAY")).toBeNull();
+    expect(queryByText("Chopify Verified")).toBeNull();
+    expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("places vendor kitchen name and verified checkmark inline with no workspace eyebrow", () => {
+    const { container, getByLabelText, getByText, queryByText } = render(
+      <DashboardHero
+        tone="vendor"
+        icon={Store}
+        identityName="Honey Rod Food Joint"
+        verified={true}
+        verifiedLabel="Verified kitchen"
+      />,
+    );
+
+    expect(getByText("Honey Rod Food Joint")).toBeTruthy();
+    expect(getByLabelText("Verified kitchen")).toBeTruthy();
+    expect(queryByText("VENDOR WORKSPACE · TODAY'S LUNCH BATCH")).toBeNull();
+    expect(container.querySelector("h1")).toBeNull();
   });
 
   it("removes the duplicate courier identity card below the red card in My Profile hub", () => {

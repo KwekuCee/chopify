@@ -1425,8 +1425,9 @@ function VendorPortal() {
       <DashboardHero
         tone="vendor"
         icon={Store}
-        eyebrow="VENDOR WORKSPACE · TODAY'S LUNCH BATCH"
-        title={kitchenTitle}
+        identityName={kitchenTitle}
+        verified={vendorIsActive}
+        verifiedLabel="Verified kitchen"
       >
         <div className="ops-controls">
           {(vendorPortalData?.ratingCount ?? 0) > 0 && vendorPortalData?.ratingAverage != null && (

@@ -1,11 +1,15 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { BadgeCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { CHOPIFY_SPRING } from "./motion";
 
 type DashboardHeroProps = {
-  eyebrow: string;
-  title: string;
+  eyebrow?: string;
+  title?: string;
+  identityName?: string;
+  verified?: boolean;
+  verifiedLabel?: string;
   description?: string;
   icon: LucideIcon;
   avatarUrl?: string | null;
@@ -18,6 +22,9 @@ type DashboardHeroProps = {
 export function DashboardHero({
   eyebrow,
   title,
+  identityName,
+  verified,
+  verifiedLabel,
   description,
   icon: Icon,
   avatarUrl,
@@ -26,10 +33,11 @@ export function DashboardHero({
   tone = "account",
   children,
 }: DashboardHeroProps) {
+  const showIdentity = Boolean(identityName);
   return (
     <section className={`dashboard-hero dashboard-hero-${tone}`}>
       <div className="dashboard-hero-main">
-        <div className="dashboard-hero-kicker">
+        <div className={`dashboard-hero-kicker ${showIdentity ? "is-identity" : ""}`}>
           <span
             className={`dashboard-hero-icon ${
               avatarUrl ? "overflow-hidden ring-2 ring-white/30" : ""
@@ -38,7 +46,7 @@ export function DashboardHero({
             {avatarUrl ? (
               <img
                 src={avatarUrl}
-                alt={avatarAlt || title}
+                alt={avatarAlt || identityName || title || "Profile"}
                 className="h-full w-full object-cover"
                 referrerPolicy="no-referrer"
               />
@@ -46,12 +54,27 @@ export function DashboardHero({
               <Icon size={21} strokeWidth={1.8} />
             )}
           </span>
-          <span>{eyebrow}</span>
+          {showIdentity ? (
+            <span className="dashboard-hero-identity">
+              <strong className="dashboard-hero-identity-name">{identityName}</strong>
+              {verified ? (
+                <BadgeCheck
+                  size={17}
+                  className="shrink-0 text-[var(--dashboard-gold)]"
+                  aria-label={verifiedLabel || "Verified"}
+                />
+              ) : null}
+            </span>
+          ) : eyebrow ? (
+            <span>{eyebrow}</span>
+          ) : null}
         </div>
-        <h1>
-          {title}
-          <span>.</span>
-        </h1>
+        {title ? (
+          <h1>
+            {title}
+            <span>.</span>
+          </h1>
+        ) : null}
         {badge ? <div className="mt-2.5">{badge}</div> : null}
         {description ? <p>{description}</p> : null}
       </div>

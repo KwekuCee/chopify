@@ -3506,6 +3506,34 @@ a.role-pill:hover {
   height: 48px;
   border-radius: 9999px;
 }
+.dashboard-hero-kicker.is-identity {
+  align-items: center;
+  margin-bottom: 0;
+  color: var(--dashboard-hero-foreground);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.dashboard-hero-kicker.is-identity:has(+ h1) {
+  margin-bottom: 10px;
+}
+.dashboard-hero-identity {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.dashboard-hero-identity-name {
+  color: var(--dashboard-hero-foreground);
+  font-size: clamp(17px, 2vw, 22px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.4px;
+  overflow-wrap: anywhere;
+}
+.dashboard-account .dashboard-hero-identity-name {
+  font-size: clamp(16px, 1.8vw, 20px);
+}
 .dashboard-hero h1 {
   color: var(--dashboard-hero-foreground);
   font-size: clamp(28px, 3vw, 38px);
