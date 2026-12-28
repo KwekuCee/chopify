@@ -342,11 +342,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
     {
       key: "account",
       to: "/account" as const,
-      label: "Account",
+      label: "MyChopify",
       icon: UserRound,
       active: path === "/account",
       badge: 0,
-      ariaLabel: "My account",
+      ariaLabel: "MyChopify",
     },
   ];
 
@@ -1429,16 +1429,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </nav>
         ) : (
-          <nav className="mobile-nav mobile-nav-customer" aria-label="Customer mobile navigation">
+          <nav
+            className="mobile-nav mobile-nav-customer mobile-nav-dock"
+            aria-label="Customer mobile navigation"
+          >
             {customerMobileNavItems.map((item) => {
               const Icon = item.icon;
               return (
-                <motion.div
-                  key={item.key}
-                  layout="position"
-                  transition={MOBILE_TAB_SPRING}
-                  className={`mobile-nav-slot ${item.active ? "active" : ""}`}
-                >
+                <div key={item.key} className={`mobile-nav-slot ${item.active ? "active" : ""}`}>
                   <Link
                     to={item.to}
                     preload="intent"
@@ -1454,27 +1452,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       />
                     )}
                     <span className="mobile-nav-icon-slot">
-                      <Icon size={18} strokeWidth={2.2} className="mobile-nav-svg" />
+                      <Icon
+                        size={19}
+                        strokeWidth={item.active ? 2.3 : 2}
+                        className="mobile-nav-svg"
+                      />
                       {item.badge > 0 && (
                         <b className="mobile-nav-count tabular-nums">{item.badge}</b>
                       )}
                     </span>
-                    <AnimatePresence initial={false} mode="popLayout">
-                      {item.active && (
-                        <motion.span
-                          key={`${item.key}-label`}
-                          initial={{ opacity: 0, x: -6 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -6 }}
-                          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                          className="mobile-nav-text"
-                        >
-                          {item.label}
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
+                    <span className="mobile-nav-text">{item.label}</span>
                   </Link>
-                </motion.div>
+                </div>
               );
             })}
           </nav>
