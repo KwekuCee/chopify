@@ -141,10 +141,7 @@ function Menu() {
             fetchPriority="high"
             decoding="async"
           />
-          <span className="vendor-open">
-            <span />
-            Open for lunch
-          </span>
+          <span className="vendor-open">Open for lunch</span>
         </div>
         <div className="menu-heading">
           <span className="eyebrow">FRESH FROM YOUR NEIGHBOURHOOD</span>

@@ -222,7 +222,9 @@ function Home() {
                 </span>
                 <div>
                   <strong>Order lunch</strong>
-                  <small>{openVendors.length} kitchens open</small>
+                  <small>
+                    {openVendors.length} {openVendors.length === 1 ? "kitchen" : "kitchens"} open
+                  </small>
                 </div>
               </motion.a>
               <motion.div whileTap={{ scale: 0.98 }}>
@@ -316,8 +318,7 @@ function Home() {
               <h2>Good kitchens, close by</h2>
             </div>
             <span className="open-count">
-              <span />
-              {openVendors.length} kitchens open
+              {openVendors.length} {openVendors.length === 1 ? "kitchen" : "kitchens"} open
             </span>
           </div>
           <MotionStagger className="vendor-grid" inView stagger={0.03}>
@@ -353,13 +354,10 @@ function Home() {
                           loading="lazy"
                           decoding="async"
                         />
-                        <span className="vendor-open">
-                          <span />
-                          Open for lunch
-                        </span>
+                        <span className="vendor-open">Open for lunch</span>
                         <span className="vendor-handover-pill">
                           <Clock3 size={12} />
-                          {publicOps?.settings.handoverLabel ?? "12:30 PM"}
+                          {publicOps?.settings.handoverLabel ?? "12:30 PM"} drop
                         </span>
                       </div>
                       <div className="vendor-info">

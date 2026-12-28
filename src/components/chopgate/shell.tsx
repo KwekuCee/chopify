@@ -844,93 +844,119 @@ export function Shell({ children }: { children: React.ReactNode }) {
         >
           <header className="topbar">
             <div className="topbar-left">
-              {!showSidebar && (
-                <Link to="/" className="brand topbar-brand">
-                  <BrandLogo className="brand-logo" />
-                </Link>
-              )}
-              {isAdminPath ? (
-                <div className="location-wrap">
-                  <div className="location-button">
-                    <span className="location-icon">
-                      <ShieldCheck size={20} />
-                    </span>
-                    <span>
-                      <small>OPERATIONS CONTROL</small>
-                      <strong>
-                        {slotOpen ? "Sitting day active" : "Recess / Closed"}{" "}
-                        <span>
-                          · {activeHandoverPoints.length} handover point
-                          {activeHandoverPoints.length === 1 ? "" : "s"}
-                        </span>
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-              ) : isCourierPath ? (
-                <div className="location-wrap">
-                  <div className="location-button">
-                    <span className="location-icon">
-                      <Bike size={20} />
-                    </span>
-                    <span>
-                      <small>COURIER ACCOUNT</small>
-                      <strong>{account?.fullName || user?.email || "Courier"}</strong>
-                    </span>
-                  </div>
-                </div>
-              ) : isVendorPath ? (
-                <div className="location-wrap">
-                  <div className="location-button">
-                    <span className="location-icon">
-                      <ChefHat size={20} />
-                    </span>
-                    <span>
-                      <small>VENDOR ACCOUNT</small>
-                      <strong>
-                        {account?.vendorProfile?.shopName || account?.fullName || "Partner Kitchen"}
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-              ) : isSignedInCustomer ? (
-                <Link
-                  to="/account"
-                  className="topbar-profile-pill"
-                  aria-label={`${shortUserName} — Open account`}
-                >
-                  <span className="avatar topbar-avatar">
-                    {customerPhotoUrl ? (
-                      <img
-                        src={customerPhotoUrl}
-                        alt={shortUserName}
-                        className="h-full w-full object-cover"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      signedInInitial
+              {(() => {
+                const isAccountPage = path === "/account" || path.startsWith("/account/");
+                const isMobileLogoOnlyCustomerPage = isCustomerPath && !isAccountPage;
+                const brandClassName = !showSidebar
+                  ? isAccountPage
+                    ? "brand topbar-brand topbar-brand-desktop-only"
+                    : "brand topbar-brand"
+                  : isMobileLogoOnlyCustomerPage
+                    ? "brand topbar-brand topbar-brand-mobile-only"
+                    : null;
+                return (
+                  <>
+                    {brandClassName && (
+                      <Link to="/" className={brandClassName} aria-label={`${BRAND_NAME} home`}>
+                        <BrandLogo className="brand-logo" />
+                      </Link>
                     )}
-                  </span>
-                  <span className="topbar-profile-name inline-flex items-center gap-1">
-                    {shortUserName}
-                    <BadgeCheck
-                      size={14}
-                      className="text-primary shrink-0"
-                      aria-label="Chopify Verified"
-                    />
-                  </span>
-                </Link>
-              ) : (
-                renderAuthTrigger("start")
-              )}
+                    {isAdminPath ? (
+                      <div className="location-wrap">
+                        <div className="location-button">
+                          <span className="location-icon">
+                            <ShieldCheck size={20} />
+                          </span>
+                          <span>
+                            <small>OPERATIONS CONTROL</small>
+                            <strong>
+                              {slotOpen ? "Sitting day active" : "Recess / Closed"}{" "}
+                              <span>
+                                · {activeHandoverPoints.length} handover point
+                                {activeHandoverPoints.length === 1 ? "" : "s"}
+                              </span>
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    ) : isCourierPath ? (
+                      <div className="location-wrap">
+                        <div className="location-button">
+                          <span className="location-icon">
+                            <Bike size={20} />
+                          </span>
+                          <span>
+                            <small>COURIER ACCOUNT</small>
+                            <strong>{account?.fullName || user?.email || "Courier"}</strong>
+                          </span>
+                        </div>
+                      </div>
+                    ) : isVendorPath ? (
+                      <div className="location-wrap">
+                        <div className="location-button">
+                          <span className="location-icon">
+                            <ChefHat size={20} />
+                          </span>
+                          <span>
+                            <small>VENDOR ACCOUNT</small>
+                            <strong>
+                              {account?.vendorProfile?.shopName ||
+                                account?.fullName ||
+                                "Partner Kitchen"}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                    ) : isSignedInCustomer ? (
+                      <div
+                        className={
+                          isMobileLogoOnlyCustomerPage ? "topbar-profile-desktop-only" : undefined
+                        }
+                      >
+                        <Link
+                          to="/account"
+                          className="topbar-profile-pill"
+                          aria-label={`${shortUserName} — Open account`}
+                        >
+                          <span className="avatar topbar-avatar">
+                            {customerPhotoUrl ? (
+                              <img
+                                src={customerPhotoUrl}
+                                alt={shortUserName}
+                                className="h-full w-full object-cover"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              signedInInitial
+                            )}
+                          </span>
+                          <span className="topbar-profile-name inline-flex items-center gap-1">
+                            {shortUserName}
+                            <BadgeCheck
+                              size={14}
+                              className="text-primary shrink-0"
+                              aria-label="Chopify Verified"
+                            />
+                          </span>
+                        </Link>
+                      </div>
+                    ) : (
+                      <div
+                        className={
+                          isMobileLogoOnlyCustomerPage ? "topbar-profile-desktop-only" : undefined
+                        }
+                      >
+                        {renderAuthTrigger("start")}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             <div className="topbar-actions">
               {!isCourierPath && !isVendorPath && (
-                <span className="pilot-tag">
-                  <span />
-                  {isAdminPath ? "ADMIN 2FA" : "PILOT PREVIEW"}
-                </span>
+                <span className="pilot-tag">{isAdminPath ? "ADMIN 2FA" : "PILOT PREVIEW"}</span>
               )}
 
               {isCustomerPath && (

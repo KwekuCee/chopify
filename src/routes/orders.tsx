@@ -597,12 +597,20 @@ function Orders() {
         </div>
       ) : !isCustomerSession ? (
         <div className="empty-state">
-          <ReceiptText size={40} />
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-secondary text-primary">
+            <ReceiptText size={28} />
+          </div>
           <h2>
             {isWrongRole && account
               ? `Signed in as ${account.role}`
               : "Track every lunch drop live."}
           </h2>
+          {!isWrongRole && (
+            <p>
+              Sign in to follow your courier in real time and view your private 4-digit handover
+              PIN.
+            </p>
+          )}
           {isWrongRole && account ? (
             <div className="ops-actions justify-center">
               <button
