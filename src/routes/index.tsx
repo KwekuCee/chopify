@@ -15,9 +15,7 @@ import {
   Utensils,
   ChevronRight,
   Navigation,
-  ShieldCheck,
   X,
-  Headphones,
 } from "lucide-react";
 import {
   catalogOptions,
@@ -71,7 +69,7 @@ export const Route = createFileRoute("/")({
 
 function Home() {
   const { data } = useSuspenseQuery(catalogOptions);
-  const { user, account, openSupportModal } = useChopGate();
+  const { user, account } = useChopGate();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const routerNavigate = useRouterNavigate();
@@ -273,28 +271,6 @@ function Home() {
             </div>
           </section>
         )}
-
-        <MotionFadeUp delay={0.04}>
-          <div className="cg-lunch-perks" aria-label="Ordering benefits">
-            <span>
-              <Utensils size={16} /> Shop-price food
-            </span>
-            <span>
-              <ShieldCheck size={16} /> No platform fee
-            </span>
-            <span>
-              <Clock3 size={16} /> Scheduled lunch drops
-            </span>
-            <button
-              type="button"
-              className="text-button inline-flex items-center gap-1.5 text-xs font-semibold p-0"
-              onClick={() => openSupportModal("customer")}
-            >
-              <Headphones size={15} />
-              Contact Support
-            </button>
-          </div>
-        </MotionFadeUp>
 
         <section id="kitchens" className="kitchens-section">
           <div className="section-heading">
