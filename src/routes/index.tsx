@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
   CHOPIFY_SPRING,
@@ -7,6 +7,7 @@ import {
   MotionStagger,
   MotionStaggerItem,
 } from "@/components/chopgate/motion";
+import { DataLoadGate, HomeKitchensBlurPlaceholder } from "@/components/chopgate/loading-veil";
 import {
   Search,
   ArrowRight,
@@ -40,8 +41,13 @@ import { buildHomeJsonLd } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional() }),
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG),
+  loader: ({ context }) => {
+    if (typeof window !== "undefined") {
+      void context.queryClient.prefetchQuery(catalogOptions).catch(() => EMPTY_CATALOG);
+      return context.queryClient.getQueryData(catalogOptions.queryKey);
+    }
+    return context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG);
+  },
   head: () =>
     pageHead(
       "Accra Lunch Delivery · Parliament House, Ministries, Osu & Ridge",
@@ -68,7 +74,12 @@ export const Route = createFileRoute("/")({
 });
 
 function Home() {
-  const { data } = useSuspenseQuery(catalogOptions);
+  const loaderCatalog = Route.useLoaderData();
+  const { data: catalogData, isPending: catalogPending } = useQuery({
+    ...catalogOptions,
+    ...(loaderCatalog ? { initialData: loaderCatalog } : {}),
+  });
+  const data = catalogData ?? EMPTY_CATALOG;
   const { user, account } = useChopGate();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -278,81 +289,98 @@ function Home() {
               <h2>Good kitchens, close by</h2>
             </div>
             <span className="open-count">
-              {openVendors.length} {openVendors.length === 1 ? "kitchen" : "kitchens"} open
+              {catalogPending && openVendors.length === 0
+                ? "Loading kitchens…"
+                : `${openVendors.length} ${openVendors.length === 1 ? "kitchen" : "kitchens"} open`}
             </span>
           </div>
-          <MotionStagger
-            className={
-              filtered.length <= 1
-                ? "vendor-grid vendor-grid-single"
-                : "vendor-grid vendor-grid-multi"
-            }
-            inView
-            stagger={0.03}
+          <DataLoadGate
+            loading={catalogPending && openVendors.length === 0}
+            label="Loading open kitchens…"
           >
-            {filtered.map((v) => {
-              const items = getVendorTodayItems(v.id);
-              const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
-              const customHeroItem = items.find(
-                (i) =>
-                  i.image_key &&
-                  (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
-              );
-              const cardImg = customHeroItem
-                ? resolveDishImage(customHeroItem.image_key)
-                : vendorImage(v.id);
-              const firstClause = (v.description ?? "").split(/[;.\n—–|:]/)[0]?.trim() ?? "";
-              const shortDescription =
-                firstClause && firstClause.length <= 48 ? firstClause : v.cuisine || firstClause;
-              return (
-                <MotionStaggerItem key={v.id}>
-                  <motion.div
-                    whileHover={{ y: -4, transition: CHOPIFY_SPRING }}
-                    whileTap={{ scale: 0.985 }}
-                    className="h-full"
-                  >
-                    <Link
-                      to="/vendors/$vendorId"
-                      params={{ vendorId: v.id }}
-                      className="vendor-card block h-full"
-                    >
-                      <div className="vendor-photo overflow-hidden">
-                        <img
-                          src={cardImg}
-                          alt={`Fresh lunch from ${v.name}`}
-                          loading="lazy"
-                          decoding="async"
-                        />
-                        <span className="vendor-open">Open</span>
-                        <span className="vendor-handover-pill">
-                          <Clock3 size={10} />
-                          {publicOps?.settings.handoverLabel ?? "12:30 PM"}
-                        </span>
-                      </div>
-                      <div className="vendor-info">
-                        <div className="vendor-name">
-                          <h3 className="truncate">{v.name}</h3>
-                          <span className="rating tabular-nums">
-                            <Star size={11} fill={v.review_count > 0 ? "currentColor" : "none"} />
-                            {v.review_count > 0 ? Number(v.rating).toFixed(1) : "New"}
-                          </span>
-                        </div>
-                        <p className="truncate">{shortDescription}</p>
-                        <div className="vendor-meta">
-                          <span className="vendor-price-pill">From {money(min)}</span>
-                          <span className="vendor-menu-link">
-                            Menu
-                            <ChevronRight size={13} />
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  </motion.div>
-                </MotionStaggerItem>
-              );
-            })}
-          </MotionStagger>
-          {filtered.length === 0 && (
+            {catalogPending && openVendors.length === 0 ? (
+              <HomeKitchensBlurPlaceholder />
+            ) : (
+              <MotionStagger
+                className={
+                  filtered.length <= 1
+                    ? "vendor-grid vendor-grid-single"
+                    : "vendor-grid vendor-grid-multi"
+                }
+                inView
+                stagger={0.03}
+              >
+                {filtered.map((v) => {
+                  const items = getVendorTodayItems(v.id);
+                  const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
+                  const customHeroItem = items.find(
+                    (i) =>
+                      i.image_key &&
+                      (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
+                  );
+                  const cardImg = customHeroItem
+                    ? resolveDishImage(customHeroItem.image_key)
+                    : vendorImage(v.id);
+                  const firstClause = (v.description ?? "").split(/[;.\n—–|:]/)[0]?.trim() ?? "";
+                  const shortDescription =
+                    firstClause && firstClause.length <= 48
+                      ? firstClause
+                      : v.cuisine || firstClause;
+                  return (
+                    <MotionStaggerItem key={v.id}>
+                      <motion.div
+                        whileHover={{ y: -4, transition: CHOPIFY_SPRING }}
+                        whileTap={{ scale: 0.985 }}
+                        className="h-full"
+                      >
+                        <Link
+                          to="/vendors/$vendorId"
+                          params={{ vendorId: v.id }}
+                          preload="render"
+                          className="vendor-card block h-full"
+                        >
+                          <div className="vendor-photo overflow-hidden">
+                            <img
+                              src={cardImg}
+                              alt={`Fresh lunch from ${v.name}`}
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            <span className="vendor-open">Open</span>
+                            <span className="vendor-handover-pill">
+                              <Clock3 size={10} />
+                              {publicOps?.settings.handoverLabel ?? "12:30 PM"}
+                            </span>
+                          </div>
+                          <div className="vendor-info">
+                            <div className="vendor-name">
+                              <h3 className="truncate">{v.name}</h3>
+                              <span className="rating tabular-nums">
+                                <Star
+                                  size={11}
+                                  fill={v.review_count > 0 ? "currentColor" : "none"}
+                                />
+                                {v.review_count > 0 ? Number(v.rating).toFixed(1) : "New"}
+                              </span>
+                            </div>
+                            <p className="truncate">{shortDescription}</p>
+                            <div className="vendor-meta">
+                              <span className="vendor-price-pill">From {money(min)}</span>
+                              <span className="vendor-menu-link">
+                                Menu
+                                <ChevronRight size={13} />
+                              </span>
+                            </div>
+                          </div>
+                        </Link>
+                      </motion.div>
+                    </MotionStaggerItem>
+                  );
+                })}
+              </MotionStagger>
+            )}
+          </DataLoadGate>
+          {!catalogPending && filtered.length === 0 && (
             <div className="empty-results">
               <Search size={26} />
               <h3>

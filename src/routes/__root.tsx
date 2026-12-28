@@ -20,8 +20,10 @@ import { BrandedPullToRefresh } from "@/components/chopgate/pull-to-refresh";
 import { AppUpdateModal } from "@/components/chopgate/app-update-modal";
 import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
 import { CourierLiveAlertProvider } from "@/components/chopgate/courier-live-alert-monitor";
+import logoUrl from "@/assets/chopify-full-logo.webp";
 import { BRAND_NAME } from "@/lib/catalog";
 import { isChunkLoadErrorMessage, performHardAppRefresh } from "@/lib/app-update";
+import { MOBILE_BOOT_SPLASH_SESSION_KEY, MOBILE_WELCOME_MAX_WIDTH } from "@/lib/mobile-welcome";
 
 function NotFoundComponent() {
   return (
@@ -179,10 +181,18 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         }),
       },
       {
+        children: `(function(){try{var p=(window.location.pathname||"/").toLowerCase();var q=new URLSearchParams(window.location.search);var force=q.get("welcome")==="1"||q.get("splash")==="1";var skipAuto=q.get("autostart")==="1";var excluded=p==="/admin"||p.indexOf("/admin/")===0||p==="/privacy"||p.indexOf("/privacy/")===0||p==="/terms"||p.indexOf("/terms/")===0||p==="/help"||p.indexOf("/help/")===0;var played=false;try{played=window.sessionStorage.getItem("${MOBILE_BOOT_SPLASH_SESSION_KEY}")==="1";}catch(_){}var show=force||(!skipAuto&&window.innerWidth<=${MOBILE_WELCOME_MAX_WIDTH}&&!excluded&&!played);if(!show){document.documentElement.dataset.cgSplash="skip";}else{window.setTimeout(function(){if(!document.documentElement.dataset.cgSplash){document.documentElement.dataset.cgSplash="skip";}},4500);}}catch(_){document.documentElement.dataset.cgSplash="skip";}})();`,
+      },
+      {
         children: `(function(){var K="chopify_client_boot_reload";function isModErr(m){return typeof m==="string"&&(m.indexOf("Failed to fetch dynamically imported module")!==-1||m.indexOf("Importing a module script failed")!==-1||m.indexOf("error loading dynamically imported module")!==-1);}function recover(ev,msg){if(!isModErr(msg))return;try{var last=Number(window.sessionStorage.getItem(K)||"0");var now=Date.now();if(now-last<15000)return;window.sessionStorage.setItem(K,String(now));if(ev&&ev.preventDefault)ev.preventDefault();window.location.reload();}catch(_){}}window.addEventListener("unhandledrejection",function(ev){var r=ev&&ev.reason;recover(ev,r&&typeof r==="object"&&"message"in r?String(r.message):String(r||""));});window.addEventListener("error",function(ev){recover(ev,ev&&ev.message?String(ev.message):"");});})();`,
       },
     ],
     links: [
+      {
+        rel: "preload",
+        as: "image",
+        href: logoUrl,
+      },
       {
         rel: "stylesheet",
         href: appCss,
@@ -204,11 +214,33 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <style>{`
+          .cg-boot-splash{display:none}
+          @media(max-width:${MOBILE_WELCOME_MAX_WIDTH}px){
+            html:not([data-cg-splash="skip"]):not([data-cg-splash="hydrated"]) .cg-boot-splash{
+              position:fixed;inset:0;z-index:9998;display:flex;flex-direction:column;
+              align-items:center;justify-content:center;gap:20px;background:#ffffff;
+              padding:20px 22px;overflow:hidden;pointer-events:auto;
+            }
+          }
+          html[data-cg-splash="skip"] .cg-boot-splash,
+          html[data-cg-splash="hydrated"] .cg-boot-splash{display:none!important}
+          .cg-boot-splash-logo{display:block;width:208px;max-width:68vw;height:auto;object-fit:contain}
+          .cg-boot-splash-track{width:108px;height:3.5px;border-radius:9999px;background:rgba(158,42,43,0.14);overflow:hidden}
+          .cg-boot-splash-bar{display:block;width:100%;height:100%;border-radius:inherit;transform-origin:left center;background:linear-gradient(90deg,#9e2a2b 0%,#e09f3e 100%);animation:cgBootGrow 0.9s cubic-bezier(0.22,1,0.36,1) forwards}
+          @keyframes cgBootGrow{from{transform:scaleX(0.06)}to{transform:scaleX(0.48)}}
+        `}</style>
       </head>
       <body>
+        <div id="cg-boot-splash" className="cg-boot-splash" aria-hidden="true">
+          <img src={logoUrl} alt="" className="cg-boot-splash-logo" fetchPriority="high" />
+          <div className="cg-boot-splash-track">
+            <span className="cg-boot-splash-bar" />
+          </div>
+        </div>
         {children}
         <Scripts />
       </body>

@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -18,6 +19,7 @@ import {
   Tag,
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
+import { DataLoadGate } from "@/components/chopgate/loading-veil";
 import { Basket } from "@/components/chopgate/cart";
 import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
 import { ActiveDeliveryCard } from "@/components/chopgate/delivery-tracker";
@@ -99,7 +101,7 @@ function Checkout() {
     clear,
   } = useChopGate();
   const { data: catalog } = useQuery(catalogOptions);
-  const { data: publicOps } = useQuery({
+  const { data: publicOps, isPending: publicOpsPending } = useQuery({
     queryKey: ["public-ops-config"],
     queryFn: () => getPublicOpsConfigFn(),
     staleTime: 10_000,
@@ -822,12 +824,92 @@ function Checkout() {
 
   if (!cart.length) {
     return (
-      <div className="simple-page">
-        <h1>Your lunch basket is empty.</h1>
-        <Link to="/" className="primary-button">
-          Explore kitchens
-          <ArrowRight size={18} />
-        </Link>
+      <div className="simple-page cg-empty-basket-page">
+        <div className="cg-empty-basket-stage">
+          <div className="cg-empty-basket-icon-wrap" aria-hidden="true">
+            <motion.span
+              className="cg-empty-basket-halo"
+              animate={{ scale: [0.94, 1.07, 0.94], opacity: [0.45, 0.85, 0.45] }}
+              transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
+            />
+            <motion.svg
+              viewBox="0 0 96 96"
+              fill="none"
+              className="cg-empty-basket-svg"
+              animate={{ y: [0, -5, 0], rotate: [-2.2, 2.2, -2.2] }}
+              transition={{ duration: 3.4, repeat: Infinity, ease: "easeInOut" }}
+            >
+              {/* Subtle floating empty-air puffs above the open basket */}
+              <motion.path
+                d="M36 22C36 18 39 16 39 13"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                className="text-primary/40"
+                animate={{ y: [3, -4, 3], opacity: [0.2, 0.75, 0.2] }}
+                transition={{ duration: 2.6, repeat: Infinity, ease: "easeInOut" }}
+              />
+              <motion.path
+                d="M48 19C48 14 51 12 51 8"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                className="text-amber-500/60"
+                animate={{ y: [4, -5, 4], opacity: [0.25, 0.85, 0.25] }}
+                transition={{ duration: 2.9, delay: 0.35, repeat: Infinity, ease: "easeInOut" }}
+              />
+              <motion.path
+                d="M60 22C60 18 63 16 63 13"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                className="text-primary/40"
+                animate={{ y: [3, -4, 3], opacity: [0.2, 0.75, 0.2] }}
+                transition={{ duration: 2.7, delay: 0.7, repeat: Infinity, ease: "easeInOut" }}
+              />
+              {/* Basket handle */}
+              <path
+                d="M31 44C31 32.5 38.6 25 48 25C57.4 25 65 32.5 65 44"
+                stroke="currentColor"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                className="text-primary"
+              />
+              {/* Open basket rim */}
+              <rect
+                x="18"
+                y="42"
+                width="60"
+                height="9"
+                rx="4.5"
+                className="fill-primary/15 stroke-primary"
+                strokeWidth="3"
+              />
+              {/* Hollow empty basket body */}
+              <path
+                d="M23 51L28.5 76C29.2 79.2 32 81.5 35.3 81.5H60.7C64 81.5 66.8 79.2 67.5 76L73 51H23Z"
+                className="fill-card stroke-primary"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+              {/* Dashed empty interior lines */}
+              <motion.path
+                d="M36 60V72M48 59V73M60 60V72"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeDasharray="3 5"
+                className="text-primary/45"
+                animate={{ opacity: [0.35, 0.85, 0.35] }}
+                transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
+              />
+            </motion.svg>
+          </div>
+          <p className="cg-empty-basket-text">Your lunch basket is empty</p>
+          <Link to="/" className="cg-empty-basket-cta">
+            Explore kitchens
+          </Link>
+        </div>
       </div>
     );
   }
@@ -846,265 +928,276 @@ function Checkout() {
             <strong>Lunch slots are closed for Recess / Holiday.</strong>
           </div>
         )}
-        <section className="checkout-section">
-          <h2>1. Where and when</h2>
-          <div className="space-y-2.5">
-            <span className="auth-phone-label block">Delivery window &amp; rate</span>
-            <button
-              type="button"
-              className={`payment-choice ${deliveryWindow === "break" ? "selected" : ""}`}
-              onClick={() => setDeliveryWindow("break")}
-              disabled={!slotOpen}
-            >
-              <Clock3 size={22} />
-              <span>
-                <strong>Break time (12:00 PM – 1:00 PM) · {money(standardBreakFeePesewas)}</strong>
-                <small>
-                  {slotOpen
-                    ? `${publicOps?.settings.handoverLabel ?? "12:30 PM"} lunch run`
-                    : "Closed"}
-                </small>
-              </span>
-              <span className="radio-dot" />
-            </button>
-
-            <button
-              type="button"
-              className={`payment-choice ${deliveryWindow === "outside_break" ? "selected" : ""}`}
-              onClick={() => setDeliveryWindow("outside_break")}
-              disabled={!slotOpen}
-            >
-              <Clock3 size={22} />
-              <span>
-                <strong>Outside break time · {money(outsideBreakFeePesewas)} each right now</strong>
-                <small>{outsideBreakOrdersToday} active · GH¢8 / GH¢7 / GH¢6 pooled</small>
-              </span>
-              <span className="radio-dot" />
-            </button>
-          </div>
-
-          {deliveryWindow === "outside_break" && (
-            <div className="mt-4 space-y-2">
-              <label htmlFor="checkout-outside-break-time">
-                Preferred delivery time (outside 12:00 PM – 1:00 PM)
-                <select
-                  id="checkout-outside-break-time"
-                  value={requestedDeliveryTime}
-                  onChange={(e) => setRequestedDeliveryTime(e.target.value)}
-                >
-                  <option value="10:30 AM">10:30 AM (Before break)</option>
-                  <option value="11:00 AM">11:00 AM (Before break)</option>
-                  <option value="11:30 AM">11:30 AM (Before break)</option>
-                  <option value="1:30 PM">1:30 PM (After break)</option>
-                  <option value="2:00 PM">2:00 PM (After break)</option>
-                  <option value="2:30 PM">2:30 PM (After break)</option>
-                  <option value="3:00 PM">3:00 PM (After break)</option>
-                  <option value="4:00 PM">4:00 PM (After break)</option>
-                </select>
-              </label>
-              {outsideBreakTimeInvalid && (
-                <p className="small text-destructive">Pick outside 12–1 PM.</p>
-              )}
-            </div>
-          )}
-
-          <div className="mt-4 space-y-2.5">
-            <span className="auth-phone-label block">Delivery destination</span>
-            <button
-              type="button"
-              className={`payment-choice ${deliveryType === "handover_point" ? "selected" : ""}`}
-              onClick={() => {
-                userEditedDestinationRef.current = true;
-                setDeliveryType("handover_point");
-                setSelectedSavedSpot(null);
-              }}
-            >
-              <MapPin size={22} />
-              <span>
-                <strong>Admin Handover Point</strong>
-                <small>{activeHandoverPoints.length} active gates</small>
-              </span>
-              <span className="radio-dot" />
-            </button>
-
-            {allowOfficeDelivery && (
+        <DataLoadGate
+          loading={publicOpsPending && !publicOps}
+          label="Loading delivery options & handover points…"
+        >
+          <section className="checkout-section">
+            <h2>1. Where and when</h2>
+            <div className="space-y-2.5">
+              <span className="auth-phone-label block">Delivery window &amp; rate</span>
               <button
                 type="button"
-                className={`payment-choice ${deliveryType === "office" ? "selected" : ""}`}
-                onClick={() => {
-                  userEditedDestinationRef.current = true;
-                  setDeliveryType("office");
-                }}
+                className={`payment-choice ${deliveryWindow === "break" ? "selected" : ""}`}
+                onClick={() => setDeliveryWindow("break")}
+                disabled={!slotOpen}
               >
-                <Building2 size={22} />
+                <Clock3 size={22} />
                 <span>
-                  <strong>Deliver directly to my office / desk</strong>
-                  <small>Department, floor &amp; room drop.</small>
+                  <strong>
+                    Break time (12:00 PM – 1:00 PM) · {money(standardBreakFeePesewas)}
+                  </strong>
+                  <small>
+                    {slotOpen
+                      ? `${publicOps?.settings.handoverLabel ?? "12:30 PM"} lunch run`
+                      : "Closed"}
+                  </small>
                 </span>
                 <span className="radio-dot" />
               </button>
-            )}
-          </div>
 
-          {deliveryType === "handover_point" ? (
-            <div className="mt-4 space-y-2">
-              <label htmlFor="checkout-handover-point">
-                Select handover point
-                <select
-                  id="checkout-handover-point"
-                  value={selectedHandover?.id ?? ""}
-                  onChange={(e) => {
-                    userEditedDestinationRef.current = true;
-                    setSelectedHandoverId(e.target.value);
-                  }}
-                >
-                  {activeHandoverPoints.length > 0 ? (
-                    activeHandoverPoints.map((hp) => (
-                      <option key={hp.id} value={hp.id}>
-                        {hp.name} ({hp.area})
-                      </option>
-                    ))
-                  ) : (
-                    <option value="">{PILOT_SITE}</option>
-                  )}
-                </select>
-              </label>
-              {selectedHandover && <p className="small muted">{selectedHandover.instructions}</p>}
+              <button
+                type="button"
+                className={`payment-choice ${deliveryWindow === "outside_break" ? "selected" : ""}`}
+                onClick={() => setDeliveryWindow("outside_break")}
+                disabled={!slotOpen}
+              >
+                <Clock3 size={22} />
+                <span>
+                  <strong>
+                    Outside break time · {money(outsideBreakFeePesewas)} each right now
+                  </strong>
+                  <small>{outsideBreakOrdersToday} active · GH¢8 / GH¢7 / GH¢6 pooled</small>
+                </span>
+                <span className="radio-dot" />
+              </button>
             </div>
-          ) : (
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              <div className="md:col-span-2">
-                <label className="auth-phone-label" htmlFor="checkout-office-address">
-                  Office building, department, floor &amp; room
+
+            {deliveryWindow === "outside_break" && (
+              <div className="mt-4 space-y-2">
+                <label htmlFor="checkout-outside-break-time">
+                  Preferred delivery time (outside 12:00 PM – 1:00 PM)
+                  <select
+                    id="checkout-outside-break-time"
+                    value={requestedDeliveryTime}
+                    onChange={(e) => setRequestedDeliveryTime(e.target.value)}
+                  >
+                    <option value="10:30 AM">10:30 AM (Before break)</option>
+                    <option value="11:00 AM">11:00 AM (Before break)</option>
+                    <option value="11:30 AM">11:30 AM (Before break)</option>
+                    <option value="1:30 PM">1:30 PM (After break)</option>
+                    <option value="2:00 PM">2:00 PM (After break)</option>
+                    <option value="2:30 PM">2:30 PM (After break)</option>
+                    <option value="3:00 PM">3:00 PM (After break)</option>
+                    <option value="4:00 PM">4:00 PM (After break)</option>
+                  </select>
                 </label>
-                <input
-                  id="checkout-office-address"
-                  className="auth-text-input mt-1.5"
-                  placeholder="e.g. Job 600, Public Affairs Dept, 4th Floor, Room 412"
-                  value={officeAddress}
-                  onChange={(e) => {
-                    userEditedDestinationRef.current = true;
-                    setOfficeAddress(e.target.value);
-                    setSelectedSavedSpot(null);
-                  }}
-                />
-                {selectedSavedSpot && selectedSavedSpot.deliveryType === "office" && (
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    Courier destination:{" "}
-                    <strong className="text-foreground">
-                      {formatSavedOfficeDetails(selectedSavedSpot)}
-                    </strong>
-                  </p>
+                {outsideBreakTimeInvalid && (
+                  <p className="small text-destructive">Pick outside 12–1 PM.</p>
                 )}
               </div>
-              <div className="md:col-span-2">
-                <label className="auth-phone-label" htmlFor="checkout-delivery-phone">
-                  Delivery contact phone (courier calls on arrival)
-                </label>
-                <input
-                  id="checkout-delivery-phone"
-                  className="auth-text-input mt-1.5"
-                  type="tel"
-                  placeholder="024 000 0000"
-                  value={deliveryContactPhone}
-                  onChange={(e) => setDeliveryContactPhone(e.target.value)}
-                />
-              </div>
-              {isSignedIn && officeAddress.trim().length >= 4 && (
-                <div className="md:col-span-2 flex justify-end">
-                  <button
-                    type="button"
-                    className="outline-button min-h-[40px] text-xs"
-                    disabled={savingSpot}
-                    onClick={async () => {
-                      setSavingSpot(true);
-                      try {
-                        const nextSpots = await saveMyDeliverySpotFn({
-                          data: {
-                            label: officeAddress.trim().slice(0, 32),
-                            deliveryType: "office",
-                            dropPoint: officeAddress.trim(),
-                          },
-                        });
-                        qc.setQueryData(
-                          ["my-saved-delivery-spots", account?.id ?? "guest"],
-                          nextSpots,
-                        );
-                        if (account) {
-                          const primary = nextSpots[0];
-                          updateAccountProfile({
-                            ...account,
-                            customerPreferences: {
-                              ...(account.customerPreferences ?? {}),
-                              savedDeliverySpots: nextSpots,
-                              ...(primary
-                                ? {
-                                    primaryDeliverySpotId: primary.id,
-                                    defaultDeliveryType: primary.deliveryType,
-                                    savedOfficeAddress: formatSavedOfficeAddress(primary),
-                                  }
-                                : {}),
-                            },
-                          });
-                        }
-                        await qc.invalidateQueries({
-                          queryKey: ["my-saved-delivery-spots", account?.id ?? "guest"],
-                        });
-                        toast.success("Office saved for 1-tap checkout!");
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Could not save office.");
-                      } finally {
-                        setSavingSpot(false);
-                      }
-                    }}
-                  >
-                    <BookmarkPlus size={14} /> {savingSpot ? "Saving…" : "Save this office"}
-                  </button>
-                </div>
+            )}
+
+            <div className="mt-4 space-y-2.5">
+              <span className="auth-phone-label block">Delivery destination</span>
+              <button
+                type="button"
+                className={`payment-choice ${deliveryType === "handover_point" ? "selected" : ""}`}
+                onClick={() => {
+                  userEditedDestinationRef.current = true;
+                  setDeliveryType("handover_point");
+                  setSelectedSavedSpot(null);
+                }}
+              >
+                <MapPin size={22} />
+                <span>
+                  <strong>Admin Handover Point</strong>
+                  <small>{activeHandoverPoints.length} active gates</small>
+                </span>
+                <span className="radio-dot" />
+              </button>
+
+              {allowOfficeDelivery && (
+                <button
+                  type="button"
+                  className={`payment-choice ${deliveryType === "office" ? "selected" : ""}`}
+                  onClick={() => {
+                    userEditedDestinationRef.current = true;
+                    setDeliveryType("office");
+                  }}
+                >
+                  <Building2 size={22} />
+                  <span>
+                    <strong>Deliver directly to my office / desk</strong>
+                    <small>Department, floor &amp; room drop.</small>
+                  </span>
+                  <span className="radio-dot" />
+                </button>
               )}
             </div>
-          )}
-          {savedSpots.length > 0 && (
-            <div className="mt-4 border-t border-border pt-3 space-y-2">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Quick pick saved office
+
+            {deliveryType === "handover_point" ? (
+              <div className="mt-4 space-y-2">
+                <label htmlFor="checkout-handover-point">
+                  Select handover point
+                  <select
+                    id="checkout-handover-point"
+                    value={selectedHandover?.id ?? ""}
+                    onChange={(e) => {
+                      userEditedDestinationRef.current = true;
+                      setSelectedHandoverId(e.target.value);
+                    }}
+                  >
+                    {activeHandoverPoints.length > 0 ? (
+                      activeHandoverPoints.map((hp) => (
+                        <option key={hp.id} value={hp.id}>
+                          {hp.name} ({hp.area})
+                        </option>
+                      ))
+                    ) : (
+                      <option value="">{PILOT_SITE}</option>
+                    )}
+                  </select>
+                </label>
+                {selectedHandover && <p className="small muted">{selectedHandover.instructions}</p>}
               </div>
-              <div className="flex flex-wrap gap-2">
-                {savedSpots.map((spot) => {
-                  const showDeptOnChip =
-                    Boolean(spot.department?.trim()) &&
-                    !spot.label.toLowerCase().includes(spot.department!.trim().toLowerCase());
-                  return (
+            ) : (
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                <div className="md:col-span-2">
+                  <label className="auth-phone-label" htmlFor="checkout-office-address">
+                    Office building, department, floor &amp; room
+                  </label>
+                  <input
+                    id="checkout-office-address"
+                    className="auth-text-input mt-1.5"
+                    placeholder="e.g. Job 600, Public Affairs Dept, 4th Floor, Room 412"
+                    value={officeAddress}
+                    onChange={(e) => {
+                      userEditedDestinationRef.current = true;
+                      setOfficeAddress(e.target.value);
+                      setSelectedSavedSpot(null);
+                    }}
+                  />
+                  {selectedSavedSpot && selectedSavedSpot.deliveryType === "office" && (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      Courier destination:{" "}
+                      <strong className="text-foreground">
+                        {formatSavedOfficeDetails(selectedSavedSpot)}
+                      </strong>
+                    </p>
+                  )}
+                </div>
+                <div className="md:col-span-2">
+                  <label className="auth-phone-label" htmlFor="checkout-delivery-phone">
+                    Delivery contact phone (courier calls on arrival)
+                  </label>
+                  <input
+                    id="checkout-delivery-phone"
+                    className="auth-text-input mt-1.5"
+                    type="tel"
+                    placeholder="024 000 0000"
+                    value={deliveryContactPhone}
+                    onChange={(e) => setDeliveryContactPhone(e.target.value)}
+                  />
+                </div>
+                {isSignedIn && officeAddress.trim().length >= 4 && (
+                  <div className="md:col-span-2 flex justify-end">
                     <button
-                      key={spot.id}
                       type="button"
-                      className={`outline-button min-h-[38px] px-3 text-xs ${
-                        selectedSavedSpot?.id === spot.id ? "border-primary bg-primary/10" : ""
-                      }`}
-                      onClick={() => {
-                        userEditedDestinationRef.current = true;
-                        setDeliveryType(spot.deliveryType);
-                        setSelectedSavedSpot(spot);
-                        if (spot.deliveryType === "office") {
-                          setOfficeAddress(formatSavedOfficeAddress(spot));
-                        } else {
-                          const match = activeHandoverPoints.find((hp) =>
-                            hp.name.toLowerCase().includes(spot.dropPoint.toLowerCase()),
+                      className="outline-button min-h-[40px] text-xs"
+                      disabled={savingSpot}
+                      onClick={async () => {
+                        setSavingSpot(true);
+                        try {
+                          const nextSpots = await saveMyDeliverySpotFn({
+                            data: {
+                              label: officeAddress.trim().slice(0, 32),
+                              deliveryType: "office",
+                              dropPoint: officeAddress.trim(),
+                            },
+                          });
+                          qc.setQueryData(
+                            ["my-saved-delivery-spots", account?.id ?? "guest"],
+                            nextSpots,
                           );
-                          if (match) setSelectedHandoverId(match.id);
+                          if (account) {
+                            const primary = nextSpots[0];
+                            updateAccountProfile({
+                              ...account,
+                              customerPreferences: {
+                                ...(account.customerPreferences ?? {}),
+                                savedDeliverySpots: nextSpots,
+                                ...(primary
+                                  ? {
+                                      primaryDeliverySpotId: primary.id,
+                                      defaultDeliveryType: primary.deliveryType,
+                                      savedOfficeAddress: formatSavedOfficeAddress(primary),
+                                    }
+                                  : {}),
+                              },
+                            });
+                          }
+                          await qc.invalidateQueries({
+                            queryKey: ["my-saved-delivery-spots", account?.id ?? "guest"],
+                          });
+                          toast.success("Office saved for 1-tap checkout!");
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error ? err.message : "Could not save office.",
+                          );
+                        } finally {
+                          setSavingSpot(false);
                         }
-                        toast.success(`Selected ${spot.label}.`);
                       }}
                     >
-                      <MapPin size={12} /> {spot.label}
-                      {showDeptOnChip ? ` · ${spot.department}` : ""}
+                      <BookmarkPlus size={14} /> {savingSpot ? "Saving…" : "Save this office"}
                     </button>
-                  );
-                })}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </section>
+            )}
+            {savedSpots.length > 0 && (
+              <div className="mt-4 border-t border-border pt-3 space-y-2">
+                <div className="text-xs font-semibold text-muted-foreground">
+                  Quick pick saved office
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {savedSpots.map((spot) => {
+                    const showDeptOnChip =
+                      Boolean(spot.department?.trim()) &&
+                      !spot.label.toLowerCase().includes(spot.department!.trim().toLowerCase());
+                    return (
+                      <button
+                        key={spot.id}
+                        type="button"
+                        className={`outline-button min-h-[38px] px-3 text-xs ${
+                          selectedSavedSpot?.id === spot.id ? "border-primary bg-primary/10" : ""
+                        }`}
+                        onClick={() => {
+                          userEditedDestinationRef.current = true;
+                          setDeliveryType(spot.deliveryType);
+                          setSelectedSavedSpot(spot);
+                          if (spot.deliveryType === "office") {
+                            setOfficeAddress(formatSavedOfficeAddress(spot));
+                          } else {
+                            const match = activeHandoverPoints.find((hp) =>
+                              hp.name.toLowerCase().includes(spot.dropPoint.toLowerCase()),
+                            );
+                            if (match) setSelectedHandoverId(match.id);
+                          }
+                          toast.success(`Selected ${spot.label}.`);
+                        }}
+                      >
+                        <MapPin size={12} /> {spot.label}
+                        {showDeptOnChip ? ` · ${spot.department}` : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        </DataLoadGate>
 
         <section className="checkout-section">
           <h2>2. How you’ll pay for food</h2>

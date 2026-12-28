@@ -24,6 +24,11 @@ import type {
 } from "./auth-types";
 import { AUTH_SESSION_TTL_SECONDS } from "./auth-types";
 import {
+  canUseGoogleSignIn,
+  canUsePasswordSignIn,
+  requiresPasswordForProfileSave,
+} from "./social-auth-rules";
+import {
   formatSavedOfficeAddress,
   getPrimarySavedDeliverySpot,
   normalizeSavedSpotField,
@@ -406,6 +411,27 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
     ? (row.courier_profile as unknown as CourierProfileData)
     : undefined;
 
+  const authMetaRaw = prefsRaw && isRecord(prefsRaw["__authMeta"]) ? prefsRaw["__authMeta"] : null;
+  const authProvider: "phone" | "google" | undefined =
+    authMetaRaw?.["authProvider"] === "google"
+      ? "google"
+      : authMetaRaw?.["authProvider"] === "phone"
+        ? "phone"
+        : undefined;
+  const socialLoginEnabled =
+    typeof authMetaRaw?.["socialLoginEnabled"] === "boolean"
+      ? authMetaRaw["socialLoginEnabled"]
+      : undefined;
+  const socialLoginDisabledAt =
+    typeof authMetaRaw?.["socialLoginDisabledAt"] === "string" &&
+    authMetaRaw["socialLoginDisabledAt"].trim()
+      ? authMetaRaw["socialLoginDisabledAt"].trim()
+      : undefined;
+  const googleEmailVerified =
+    typeof authMetaRaw?.["googleEmailVerified"] === "boolean"
+      ? authMetaRaw["googleEmailVerified"]
+      : undefined;
+
   return {
     id: row.id,
     authUserId: row.auth_user_id,
@@ -418,6 +444,10 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
     passwordSet: row.password_set,
     profileCompleted: row.profile_completed,
     onboardingStatus: row.onboarding_status === "active" ? "active" : "temporary",
+    ...(authProvider ? { authProvider } : {}),
+    ...(socialLoginEnabled !== undefined ? { socialLoginEnabled } : {}),
+    ...(socialLoginDisabledAt ? { socialLoginDisabledAt } : {}),
+    ...(googleEmailVerified !== undefined ? { googleEmailVerified } : {}),
     ...(row.welcome_email_sent_at ? { welcomeEmailSentAt: row.welcome_email_sent_at } : {}),
     ...(customerPreferences && Object.keys(customerPreferences).length > 0
       ? { customerPreferences }
@@ -431,6 +461,22 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
 function mapStoredAccountToRow(
   account: StoredAccount,
 ): Database["public"]["Tables"]["portal_accounts"]["Insert"] {
+  const authMeta: Record<string, unknown> = {};
+  if (account.authProvider) authMeta["authProvider"] = account.authProvider;
+  if (account.socialLoginEnabled !== undefined) {
+    authMeta["socialLoginEnabled"] = account.socialLoginEnabled;
+  }
+  if (account.socialLoginDisabledAt) {
+    authMeta["socialLoginDisabledAt"] = account.socialLoginDisabledAt;
+  }
+  if (account.googleEmailVerified !== undefined) {
+    authMeta["googleEmailVerified"] = account.googleEmailVerified;
+  }
+  const mergedCustomerPreferences: Record<string, unknown> = {
+    ...(account.customerPreferences ?? {}),
+    ...(Object.keys(authMeta).length > 0 ? { __authMeta: authMeta } : {}),
+  };
+
   return {
     id: account.id,
     auth_user_id: account.authUserId ?? null,
@@ -447,7 +493,7 @@ function mapStoredAccountToRow(
     default_drop_point:
       account.customerPreferences?.defaultDropPoint || "Parliament House · Main gate",
     saved_office_address: account.customerPreferences?.savedOfficeAddress || "",
-    customer_preferences: (account.customerPreferences ?? {}) as unknown as NonNullable<Json>,
+    customer_preferences: mergedCustomerPreferences as unknown as NonNullable<Json>,
     vendor_profile: (account.vendorProfile ?? null) as unknown as Json | null,
     courier_profile: (account.courierProfile ?? null) as unknown as Json | null,
     updated_at: account.updatedAt,
@@ -1214,6 +1260,12 @@ export function verifySessionToken(token: string | null | undefined): TokenClaim
   }
 }
 
+export function refreshSessionToken(token: string | null | undefined): string | null {
+  const claims = verifySessionToken(token);
+  if (!claims) return null;
+  return signToken({ sub: claims.sub, role: claims.role });
+}
+
 function toPublicAccount(account: StoredAccount): AccountProfile {
   const { passwordHash: _ignored, authUserId: _ignoredAuthId, ...rest } = account;
   return rest;
@@ -1916,16 +1968,31 @@ export async function signInWithPassword(input: {
     );
   }
 
-  const verifiedAccount = matchingRole.find(
+  const activeCandidates = matchingRole.filter(
+    (candidate) => !candidate.phone.startsWith("DEL_") && candidate.fullName !== "Deleted Account",
+  );
+
+  if (activeCandidates.length > 0 && activeCandidates.every((c) => Boolean(c.socialLoginEnabled))) {
+    const check = canUsePasswordSignIn(activeCandidates[0]!);
+    if (!check.allowed) {
+      throw new Error(check.message);
+    }
+  }
+
+  const verifiedAccount = activeCandidates.find(
     (candidate) =>
-      !candidate.phone.startsWith("DEL_") &&
-      candidate.fullName !== "Deleted Account" &&
+      !candidate.socialLoginEnabled &&
       Boolean(candidate.passwordHash) &&
       verifySecret(input.password, candidate.passwordHash!),
   );
 
   if (!verifiedAccount) {
-    const anyWithoutPassword = matchingRole.some((c) => !c.passwordSet || !c.passwordHash);
+    const anySocialOnly = activeCandidates.some((c) => Boolean(c.socialLoginEnabled));
+    if (anySocialOnly) {
+      const check = canUsePasswordSignIn({ socialLoginEnabled: true });
+      if (!check.allowed) throw new Error(check.message);
+    }
+    const anyWithoutPassword = activeCandidates.some((c) => !c.passwordSet || !c.passwordHash);
     if (anyWithoutPassword) {
       throw new Error(
         "Your temporary account does not have a password yet. Register with SMS OTP or set a password in My account.",
@@ -1947,12 +2014,13 @@ export async function signInWithPassword(input: {
   };
 }
 
-export async function bridgeGoogleAccount(input: {
-  role: UserPortalRole;
-  accessToken: string;
-}): Promise<AuthSessionPayload> {
-  const accessToken = (input.accessToken ?? "").trim();
-  if (!accessToken) {
+async function resolveVerifiedGoogleUser(accessToken: string): Promise<{
+  authUserId: string;
+  email: string;
+  fullName: string;
+}> {
+  const cleanToken = (accessToken ?? "").trim();
+  if (!cleanToken) {
     throw new Error("A verified Google OAuth access token is required.");
   }
 
@@ -1961,7 +2029,7 @@ export async function bridgeGoogleAccount(input: {
     throw new Error("Google sign-in requires Supabase Auth to be configured on the server.");
   }
 
-  const { data, error } = await supabase.auth.getUser(accessToken);
+  const { data, error } = await supabase.auth.getUser(cleanToken);
   if (error || !data?.user) {
     throw new Error("Google sign-in token is invalid or expired. Please sign in again.");
   }
@@ -1980,29 +2048,222 @@ export async function bridgeGoogleAccount(input: {
         : "";
   const cleanName = rawMetaName.trim().slice(0, 120);
 
-  let account = await findAccountByRoleAndEmailInStore(input.role, cleanEmail);
-  let isNewAccount = false;
+  return {
+    authUserId: verifiedUser.id,
+    email: cleanEmail,
+    fullName: cleanName,
+  };
+}
 
+export async function requestGoogleEmailOtp(input: {
+  role: UserPortalRole;
+  accessToken: string;
+}): Promise<{
+  ok: true;
+  role: UserPortalRole;
+  email: string;
+  fullName: string;
+  delivery: "resend" | "preview";
+  previewCode?: string;
+}> {
+  const role = asUserPortalRole(input.role);
+  const googleUser = await resolveVerifiedGoogleUser(input.accessToken);
+  const existing = await findAccountByRoleAndEmailInStore(role, googleUser.email);
+
+  const googleCheck = canUseGoogleSignIn(existing);
+  if (!googleCheck.allowed) {
+    throw new Error(googleCheck.message);
+  }
+
+  const now = Date.now();
+  const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+  const OTP_WINDOW_MS = 60 * 60 * 1000;
+  const OTP_MAX_REQUESTS_PER_WINDOW = 6;
+
+  const key = `google_email:${role}:${googleUser.email}`;
+  const prevChallenge = await getChallengeFromStore(key);
+  if (prevChallenge?.lockedUntil && prevChallenge.lockedUntil > now) {
+    throw new Error("Too many failed verification attempts. Try again in 15 minutes.");
+  }
+
+  const memRate = otpRequestRateMap.get(key);
+  const lastRequestedAt = Math.max(
+    prevChallenge?.lastRequestedAt ?? 0,
+    memRate?.lastRequestedAt ?? 0,
+  );
+  if (lastRequestedAt && now - lastRequestedAt < OTP_RESEND_COOLDOWN_MS) {
+    const waitSeconds = Math.max(
+      1,
+      Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastRequestedAt)) / 1000),
+    );
+    throw new Error(`Please wait ${waitSeconds} seconds before requesting another email code.`);
+  }
+
+  const windowStartAt =
+    memRate && now - memRate.windowStartAt < OTP_WINDOW_MS
+      ? memRate.windowStartAt
+      : prevChallenge?.windowStartAt && now - prevChallenge.windowStartAt < OTP_WINDOW_MS
+        ? prevChallenge.windowStartAt
+        : now;
+  const prevCount =
+    memRate && now - memRate.windowStartAt < OTP_WINDOW_MS
+      ? memRate.count
+      : prevChallenge?.windowStartAt && now - prevChallenge.windowStartAt < OTP_WINDOW_MS
+        ? (prevChallenge.requestCount ?? 0)
+        : 0;
+  if (prevCount >= OTP_MAX_REQUESTS_PER_WINDOW) {
+    throw new Error("Too many email code requests. Please try again in an hour.");
+  }
+
+  const nextRequestCount = prevCount + 1;
+  otpRequestRateMap.set(key, { lastRequestedAt: now, windowStartAt, count: nextRequestCount });
+
+  const code = String(randomInt(100000, 1000000));
+  const salt = randomBytes(16).toString("hex");
+  await saveChallengeToStore(key, {
+    role,
+    phone: googleUser.email,
+    fullName: existing?.fullName || googleUser.fullName || "Chopify User",
+    salt,
+    codeHash: hashOtp(code, salt),
+    expiresAt: now + 10 * 60 * 1000,
+    attempts: 0,
+    lockedUntil: null,
+    lastRequestedAt: now,
+    windowStartAt,
+    requestCount: nextRequestCount,
+  });
+
+  const safeName = escapeHtml(existing?.fullName || googleUser.fullName || "there");
+  const safeCode = escapeHtml(code);
+  const safeRole = escapeHtml(formatRoleLabel(role));
+  const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#faf8f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1c1917;">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #ece7e2;">
+      <div style="background:#b4121b;padding:20px 24px;text-align:center;">
+        ${buildEmailLogoHeaderHtml(`${safeRole} Google Sign-In Verification`, true)}
+      </div>
+      <div style="padding:24px;">
+        <p style="margin:0 0 12px;font-size:15px;">Hi ${safeName},</p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#57534e;">
+          Enter this 6-digit verification code to confirm your Google email and open your Chopify ${safeRole.toLowerCase()} account:
+        </p>
+        <div style="text-align:center;margin:20px 0;">
+          <span style="display:inline-block;padding:12px 24px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;font-size:28px;font-weight:800;letter-spacing:8px;color:#b4121b;">
+            ${safeCode}
+          </span>
+        </div>
+        <p style="margin:16px 0 0;font-size:12px;color:#78716c;">
+          This code expires in 10 minutes. If you did not try to sign in with Google, you can safely ignore this email.
+        </p>
+      </div>
+    </div>
+  </body>
+</html>`;
+  const text = `Hi ${existing?.fullName || googleUser.fullName || "there"},\n\nYour Chopify Google verification code is ${code}. It expires in 10 minutes.`;
+
+  const emailRes = await sendTransactionalEmail({
+    to: googleUser.email,
+    subject: `${code} is your Chopify verification code`,
+    html,
+    text,
+  });
+
+  return {
+    ok: true,
+    role,
+    email: googleUser.email,
+    fullName: existing?.fullName || googleUser.fullName,
+    delivery: emailRes.channel,
+    ...(emailRes.channel === "preview" ? { previewCode: code } : {}),
+  };
+}
+
+export async function verifyGoogleEmailOtp(input: {
+  role: UserPortalRole;
+  accessToken: string;
+  code: string;
+}): Promise<AuthSessionPayload> {
+  const role = asUserPortalRole(input.role);
+  const cleanCode = (input.code ?? "").replace(/\D/g, "");
+  if (cleanCode.length !== 6) {
+    throw new Error("Enter the 6-digit verification code sent to your email.");
+  }
+
+  const googleUser = await resolveVerifiedGoogleUser(input.accessToken);
+  const key = `google_email:${role}:${googleUser.email}`;
+  const challenge = await getChallengeFromStore(key);
+  const now = Date.now();
+
+  if (!challenge) {
+    throw new Error("Verification code not found or already used. Request a new code.");
+  }
+  if (challenge.lockedUntil && challenge.lockedUntil > now) {
+    throw new Error("Too many failed attempts. Please try again in 15 minutes.");
+  }
+  if (challenge.expiresAt < now) {
+    await deleteChallengeFromStore(key);
+    throw new Error("Verification code expired. Please request a fresh code.");
+  }
+
+  const expectedBuf = Buffer.from(challenge.codeHash, "hex");
+  const actualBuf = Buffer.from(hashOtp(cleanCode, challenge.salt), "hex");
+  const match = expectedBuf.length === actualBuf.length && timingSafeEqual(expectedBuf, actualBuf);
+
+  if (!match) {
+    const nextAttempts = challenge.attempts + 1;
+    await saveChallengeToStore(key, {
+      ...challenge,
+      attempts: nextAttempts,
+      lockedUntil: nextAttempts >= 5 ? now + 15 * 60 * 1000 : null,
+    });
+    throw new Error(
+      nextAttempts >= 5
+        ? "Too many incorrect codes. Try again in 15 minutes."
+        : "Incorrect verification code. Check your email and try again.",
+    );
+  }
+
+  await deleteChallengeFromStore(key);
+
+  let account = await findAccountByRoleAndEmailInStore(role, googleUser.email);
+  const googleCheck = canUseGoogleSignIn(account);
+  if (!googleCheck.allowed) {
+    throw new Error(googleCheck.message);
+  }
+
+  let isNewAccount = false;
   if (!account) {
     isNewAccount = true;
     account = await saveAccountToStore({
       id: randomUUID(),
-      authUserId: verifiedUser.id,
-      role: input.role,
-      fullName: cleanName,
-      fullNameLocked: Boolean(cleanName),
+      authUserId: googleUser.authUserId,
+      role,
+      fullName: googleUser.fullName,
+      fullNameLocked: false,
       phone: "",
-      email: cleanEmail,
+      email: googleUser.email,
       passwordHash: null,
       passwordSet: false,
-      profileCompleted: false,
-      onboardingStatus: "temporary",
+      authProvider: "google",
+      socialLoginEnabled: true,
+      googleEmailVerified: true,
+      profileCompleted: role === "customer",
+      onboardingStatus: role === "customer" ? "active" : "temporary",
       updatedAt: new Date().toISOString(),
     });
-  } else if (!account.authUserId) {
+  } else {
     account = await saveAccountToStore({
       ...account,
-      authUserId: verifiedUser.id,
+      authUserId: account.authUserId || googleUser.authUserId,
+      fullName: account.fullName || googleUser.fullName,
+      fullNameLocked: false,
+      authProvider: "google",
+      socialLoginEnabled: true,
+      googleEmailVerified: true,
+      profileCompleted: role === "customer" ? true : account.profileCompleted,
+      onboardingStatus: role === "customer" ? "active" : account.onboardingStatus,
       updatedAt: new Date().toISOString(),
     });
   }
@@ -2025,7 +2286,77 @@ export async function bridgeGoogleAccount(input: {
   const token = signToken({
     sub: account.id,
     role: account.role,
-    temporary: !account.passwordSet || !account.profileCompleted,
+    temporary: !account.profileCompleted,
+  });
+
+  return {
+    token,
+    role: account.role,
+    account: toPublicAccount(account),
+  };
+}
+
+export async function bridgeGoogleAccount(input: {
+  role: UserPortalRole;
+  accessToken: string;
+}): Promise<AuthSessionPayload> {
+  const googleUser = await resolveVerifiedGoogleUser(input.accessToken);
+  let account = await findAccountByRoleAndEmailInStore(input.role, googleUser.email);
+  const googleCheck = canUseGoogleSignIn(account);
+  if (!googleCheck.allowed) {
+    throw new Error(googleCheck.message);
+  }
+  let isNewAccount = false;
+
+  if (!account) {
+    isNewAccount = true;
+    account = await saveAccountToStore({
+      id: randomUUID(),
+      authUserId: googleUser.authUserId,
+      role: input.role,
+      fullName: googleUser.fullName,
+      fullNameLocked: false,
+      phone: "",
+      email: googleUser.email,
+      passwordHash: null,
+      passwordSet: false,
+      authProvider: "google",
+      socialLoginEnabled: true,
+      googleEmailVerified: true,
+      profileCompleted: input.role === "customer",
+      onboardingStatus: input.role === "customer" ? "active" : "temporary",
+      updatedAt: new Date().toISOString(),
+    });
+  } else if (!account.authUserId) {
+    account = await saveAccountToStore({
+      ...account,
+      authUserId: googleUser.authUserId,
+      authProvider: "google",
+      socialLoginEnabled: true,
+      googleEmailVerified: true,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  if (account.email && (isNewAccount || !account.welcomeEmailSentAt)) {
+    try {
+      const welcomeRes = await sendChopifyWelcomeEmail(account);
+      if (welcomeRes.sent) {
+        account = await saveAccountToStore({
+          ...account,
+          welcomeEmailSentAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (welcomeErr) {
+      console.warn("[Chopify] Could not send Google signup welcome email:", welcomeErr);
+    }
+  }
+
+  const token = signToken({
+    sub: account.id,
+    role: account.role,
+    temporary: !account.profileCompleted,
   });
 
   return {
@@ -3315,7 +3646,7 @@ export async function saveAccountOnboarding(
       throw new Error("Enter a valid Ghana phone number.");
     }
     nextPhone = normalized;
-  } else if (!nextPhone) {
+  } else if (!nextPhone && !account.socialLoginEnabled) {
     throw new Error("A contact phone number is required.");
   }
 
@@ -3336,7 +3667,7 @@ export async function saveAccountOnboarding(
   const { phoneConflict, emailConflict } = await checkPhoneOrEmailConflict({
     excludeId: account.id,
     role: account.role,
-    phone: nextPhone,
+    phone: nextPhone || undefined,
     emailLower: nextEmail.toLowerCase(),
   });
   if (phoneConflict) {
@@ -3349,12 +3680,17 @@ export async function saveAccountOnboarding(
   let nextPasswordHash = account.passwordHash;
   let nextPasswordSet = account.passwordSet;
   if (input.newPassword && input.newPassword.length > 0) {
+    if (account.socialLoginEnabled) {
+      throw new Error(
+        "Disable Google sign-in first before setting an email & password for this account.",
+      );
+    }
     if (input.newPassword.length < 8) {
       throw new Error("Password must be at least 8 characters.");
     }
     nextPasswordHash = hashSecret(input.newPassword);
     nextPasswordSet = true;
-  } else if (!nextPasswordSet) {
+  } else if (requiresPasswordForProfileSave(account)) {
     throw new Error("Set a password (at least 8 characters) to finish temporary access setup.");
   }
 
@@ -3488,6 +3824,78 @@ export async function saveAccountOnboarding(
     role: updatedAccount.role,
     account: toPublicAccount(updatedAccount),
     ...(welcomeEmail ? { welcomeEmail } : {}),
+  };
+}
+
+export async function disableSocialLogin(
+  token: string | null | undefined,
+  input: {
+    newPassword: string;
+    phone?: string | undefined;
+  },
+): Promise<AuthSessionPayload> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to update your login settings.");
+  }
+
+  const account = await findAccountByIdInStore(claims.sub);
+  if (!account) {
+    throw new Error("Account session not found. Please sign in again.");
+  }
+
+  const cleanPassword = input.newPassword ?? "";
+  if (cleanPassword.length < 8) {
+    throw new Error("Choose a password of at least 8 characters to disable Google sign-in.");
+  }
+
+  let nextPhone = account.phone;
+  if (typeof input.phone === "string" && input.phone.trim()) {
+    const normalized = normalizeGhanaPhone(input.phone);
+    if (!normalized || normalized.length < 13) {
+      throw new Error("Enter a valid Ghana phone number.");
+    }
+    const { phoneConflict } = await checkPhoneOrEmailConflict({
+      excludeId: account.id,
+      role: account.role,
+      phone: normalized,
+    });
+    if (phoneConflict) {
+      throw new Error("That phone number is already linked to another account.");
+    }
+    nextPhone = normalized;
+  }
+
+  let updatedAccount: StoredAccount = {
+    ...account,
+    phone: nextPhone,
+    passwordHash: hashSecret(cleanPassword),
+    passwordSet: true,
+    authProvider: "phone",
+    socialLoginEnabled: false,
+    socialLoginDisabledAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (updatedAccount.email) {
+    const authUserId = await ensureSupabaseAuthUser(updatedAccount, cleanPassword);
+    if (authUserId) {
+      updatedAccount = { ...updatedAccount, authUserId };
+    }
+  }
+
+  updatedAccount = await saveAccountToStore(updatedAccount);
+
+  const nextToken = signToken({
+    sub: updatedAccount.id,
+    role: updatedAccount.role,
+    temporary: !updatedAccount.profileCompleted,
+  });
+
+  return {
+    token: nextToken,
+    role: updatedAccount.role,
+    account: toPublicAccount(updatedAccount),
   };
 }
 

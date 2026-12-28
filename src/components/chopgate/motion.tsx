@@ -33,7 +33,6 @@ function prefersReducedMotion(): boolean {
 
 export function MotionPageTransition({
   transitionKey,
-  routeKey,
   direction = 0,
   children,
   className,
@@ -51,16 +50,15 @@ export function MotionPageTransition({
     const el = containerRef.current;
     if (!el) return;
 
-    // Skip animation on initial app load (direction === 0), but animate
-    // immediately when navigating between tabs/routes with a direction.
+    // Skip animation on initial app load, then animate every subsequent route/tab switch immediately.
     if (lastKeyRef.current === null) {
       lastKeyRef.current = transitionKey;
-      if (direction === 0) return;
-    } else if (lastKeyRef.current === transitionKey) {
       return;
-    } else {
-      lastKeyRef.current = transitionKey;
     }
+    if (lastKeyRef.current === transitionKey) {
+      return;
+    }
+    lastKeyRef.current = transitionKey;
 
     if (prefersReducedMotion() || typeof el.animate !== "function") return;
 
@@ -79,7 +77,6 @@ export function MotionPageTransition({
   return (
     <div
       ref={containerRef}
-      key={routeKey ?? transitionKey}
       className={className ? `cg-page-stage ${className}` : "cg-page-stage"}
       data-transition-key={transitionKey}
       data-slide-dir={direction}

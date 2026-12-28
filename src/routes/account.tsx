@@ -33,6 +33,8 @@ import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
+import { DataLoadGate, PageFieldsBlurPlaceholder } from "@/components/chopgate/loading-veil";
+import { MotionTabPanel } from "@/components/chopgate/motion";
 import { ProfilePhotoCropDialog } from "@/components/chopgate/profile-photo-crop-dialog";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { BlueGateBookingSection } from "@/components/chopgate/blue-gate-booking";
@@ -95,7 +97,7 @@ function Account() {
     staleTime: 10_000,
   });
 
-  const { data: fetchedSavedSpots } = useQuery({
+  const { data: fetchedSavedSpots, isFetching: spotsFetching } = useQuery({
     queryKey: ["my-saved-delivery-spots", account?.id],
     queryFn: () => getMySavedDeliverySpotsFn(),
     enabled: Boolean(isSignedIn && account?.id),
@@ -157,7 +159,7 @@ function Account() {
       toast.error("Passwords do not match.");
       return;
     }
-    if (!account.passwordSet && password.length < 8) {
+    if (!account.passwordSet && !account.socialLoginEnabled && password.length < 8) {
       toast.error("Set a password of at least 8 characters to finish temporary access.");
       return;
     }
@@ -289,615 +291,647 @@ function Account() {
         </div>
       </DashboardHero>
 
-      {isSignedIn && account && accountSection === "hub" && (
+      {!ready && !isSignedIn && !isWrongRole && (
         <div className="mt-4">
-          {/* Manage section */}
-          <section aria-label="Manage">
-            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">Manage</h2>
-            <div className="divide-y divide-border border-t border-b border-border/80">
-              <button
-                type="button"
-                onClick={() => setAccountSection("setup")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Settings size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <strong className="text-[12px] font-semibold text-foreground">
-                      Account Settings
-                    </strong>
-                    {isTemporary && (
-                      <span className="rounded bg-secondary px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
-                        Finish setup
-                      </span>
-                    )}
-                  </span>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Profile photo, name, email &amp; password
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAccountSection("checkout")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  {activeDeliveryOffice?.deliveryType === "handover_point" ? (
-                    <MapPin size={15} strokeWidth={1.9} />
-                  ) : (
-                    <Building2 size={15} strokeWidth={1.9} />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Your delivery office
-                  </strong>
-                  <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                    {activeDeliveryOffice
-                      ? `${activeDeliveryOffice.label} · ${formatSavedOfficeDetails(activeDeliveryOffice)}`
-                      : activeOfficeAddress
-                        ? activeOfficeAddress
-                        : "Not set yet - Set in Faster Checkout"}
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAccountSection("notifications")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Bell size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Notifications
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Live push alerts for your lunch drops
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAccountSection("privacy")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Shield size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Privacy &amp; data
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Export your data or request account deletion
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-            </div>
-          </section>
-
-          {/* More on Chopify section */}
-          <section className="mt-4" aria-label="More on Chopify">
-            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
-              More on {BRAND_NAME}
-            </h2>
-            <div className="divide-y divide-border border-t border-b border-border/80">
-              <button
-                type="button"
-                onClick={() => setAccountSection("reorder")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Heart size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    1-Tap Reorder
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Reorder your favourite dishes in one tap
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAccountSection("pickup")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Package size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Outside Pickup
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Schedule a gate handover for outside riders
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAccountSection("referrals")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Gift size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Refer friends, unlock perks
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Share your code with colleagues at work
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openSupportModal("customer")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Headphones size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Contact Support Desk
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Send a message directly to Chopify operations
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-
-              <a
-                href={buildSupportWhatsappUrl("Hi Chopify Support, I need help with my account.")}
-                target="_blank"
-                rel="noreferrer"
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <MessageCircle size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    WhatsApp Support
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Chat directly with our support team
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </a>
-
-              <Link
-                to="/help"
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <HelpCircle size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Help FAQ
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Common questions about ordering &amp; drops
-                  </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </Link>
-            </div>
-          </section>
+          <DataLoadGate loading={true} label="Restoring your account…">
+            <PageFieldsBlurPlaceholder rows={4} />
+          </DataLoadGate>
         </div>
       )}
 
-      {isSignedIn && account && accountSection !== "hub" && (
-        <div className="mt-3.5 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setAccountSection("hub")}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/60"
+      <MotionTabPanel panelKey={accountSection}>
+        {isSignedIn && account && accountSection === "hub" && (
+          <DataLoadGate
+            loading={spotsFetching && savedSpots.length === 0}
+            label="Refreshing your saved delivery office…"
+            className="mt-4"
           >
-            <ArrowLeft size={13} />
-            Back to MyChopify
-          </button>
-        </div>
-      )}
+            <div>
+              {/* Manage section */}
+              <section aria-label="Manage">
+                <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
+                  Manage
+                </h2>
+                <div className="divide-y divide-border border-t border-b border-border/80">
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("setup")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Settings size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <strong className="text-[12px] font-semibold text-foreground">
+                          Account Settings
+                        </strong>
+                        {isTemporary ? (
+                          <span className="rounded bg-secondary px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
+                            Finish setup
+                          </span>
+                        ) : account.socialLoginEnabled && !account.phone ? (
+                          <span className="rounded bg-secondary px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
+                            Add phone
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        {account.socialLoginEnabled
+                          ? "Profile photo, name, phone & Google sign-in"
+                          : "Profile photo, name, email & password"}
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
 
-      {account && account.role === "customer" && accountSection === "setup" && (
-        <section className="checkout-section">
-          <div className="section-heading">
-            <h2>Account Settings</h2>
-            <span className="subtle-tag">
-              {account.passwordSet ? "PASSWORD SET" : "FINISH SETUP"}
-            </span>
-          </div>
-          {isTemporary && (
-            <div className="preview-alert mt-0 mb-4">
-              <strong>Temporary access active</strong>
-            </div>
-          )}
-          {account && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 p-3.5 sm:p-4">
-              <div className="flex min-w-0 sm:min-w-[160px] flex-1 items-center gap-3">
-                <div className="h-12 w-12 sm:h-14 sm:w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
-                  {profilePhotoUrl ? (
-                    <img
-                      src={profilePhotoUrl}
-                      alt={account.fullName || "Customer avatar"}
-                      className="h-full w-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <UserRound size={22} className="text-primary" />
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("checkout")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      {activeDeliveryOffice?.deliveryType === "handover_point" ? (
+                        <MapPin size={15} strokeWidth={1.9} />
+                      ) : (
+                        <Building2 size={15} strokeWidth={1.9} />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Your delivery office
+                      </strong>
+                      <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
+                        {activeDeliveryOffice
+                          ? `${activeDeliveryOffice.label} · ${formatSavedOfficeDetails(activeDeliveryOffice)}`
+                          : activeOfficeAddress
+                            ? activeOfficeAddress
+                            : "Not set yet - Set in Faster Checkout"}
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("notifications")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Bell size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Notifications
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Live push alerts for your lunch drops
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("privacy")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Shield size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Privacy &amp; data
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Export your data or request account deletion
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
                 </div>
-                <strong className="text-sm font-semibold whitespace-nowrap">Profile photo</strong>
-              </div>
-              <label className="outline-button cursor-pointer shrink-0 whitespace-nowrap">
-                <Camera size={15} />
-                {uploadingPhoto
-                  ? "Uploading..."
-                  : profilePhotoUrl
-                    ? "Change photo"
-                    : "Upload photo"}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="sr-only"
-                  disabled={uploadingPhoto}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      if (file.size > 10 * 1024 * 1024) {
-                        toast.error("Profile photo must be under 10 MB.");
-                      } else {
-                        setCropFile(file);
-                      }
-                    }
-                    e.target.value = "";
-                  }}
-                />
-              </label>
+              </section>
+
+              {/* More on Chopify section */}
+              <section className="mt-4" aria-label="More on Chopify">
+                <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
+                  More on {BRAND_NAME}
+                </h2>
+                <div className="divide-y divide-border border-t border-b border-border/80">
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("reorder")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Heart size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        1-Tap Reorder
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Reorder your favourite dishes in one tap
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("pickup")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Package size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Outside Pickup
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Schedule a gate handover for outside riders
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("referrals")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Gift size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Refer friends, unlock perks
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Share your code with colleagues at work
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openSupportModal("customer")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Headphones size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Contact Support Desk
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Send a message directly to Chopify operations
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <a
+                    href={buildSupportWhatsappUrl(
+                      "Hi Chopify Support, I need help with my account.",
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <MessageCircle size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        WhatsApp Support
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Chat directly with our support team
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </a>
+
+                  <Link
+                    to="/help"
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <HelpCircle size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Help FAQ
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        Common questions about ordering &amp; drops
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </Link>
+                </div>
+              </section>
             </div>
-          )}
+          </DataLoadGate>
+        )}
 
-          <IdentityFields
-            fullName={fullName}
-            onFullNameChange={setFullName}
-            fullNameLocked={false}
-            phone={phone}
-            onPhoneChange={setPhone}
-            email={email}
-            onEmailChange={setEmail}
-            password={password}
-            onPasswordChange={setPassword}
-            confirmPassword={confirmPassword}
-            onConfirmPasswordChange={setConfirmPassword}
-            passwordAlreadySet={account.passwordSet}
-          />
-
-          <div className="ops-actions flex-wrap mt-5">
+        {isSignedIn && account && accountSection !== "hub" && (
+          <div className="mt-3.5 flex items-center justify-between gap-3">
             <button
               type="button"
-              className="primary-button"
-              disabled={saving}
-              onClick={handleSaveProfile}
+              onClick={() => setAccountSection("hub")}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/60"
             >
-              {saving ? "Saving..." : "Save account settings"}
+              <ArrowLeft size={13} />
+              Back to MyChopify
             </button>
           </div>
-        </section>
-      )}
+        )}
 
-      <ProfilePhotoCropDialog
-        file={cropFile}
-        uploading={uploadingPhoto}
-        onCancel={() => setCropFile(null)}
-        onConfirm={(croppedFile) => handleUploadProfilePhoto(croppedFile)}
-      />
-
-      {isSignedIn && account && accountSection === "reorder" && (
-        <CustomerFavouritesPanel accountId={account.id} />
-      )}
-
-      {isSignedIn && account && accountSection === "checkout" && (
-        <SavedOfficesSection accountId={account.id} />
-      )}
-
-      {isSignedIn && account && accountSection === "pickup" && (
-        <BlueGateBookingSection
-          accountId={account.id}
-          defaultPhone={account.phone}
-          defaultDestination={activeOfficeAddress}
-        />
-      )}
-
-      {isSignedIn && account && accountSection === "referrals" && (
-        <ReferralsSection accountId={account.id} />
-      )}
-
-      {isSignedIn && account && accountSection === "notifications" && (
-        <section className="checkout-section">
-          <WebPushCard isAuthenticated roleLabel="order status alerts" compact />
-        </section>
-      )}
-
-      {isSignedIn && account && accountSection === "privacy" && (
-        <>
+        {account && account.role === "customer" && accountSection === "setup" && (
           <section className="checkout-section">
-            <h2>Privacy &amp; data export</h2>
-            <label className="consent-line">
-              <input
-                type="checkbox"
-                checked={consent}
-                onChange={(event) => setConsent(event.target.checked)}
-              />
-              <span>
-                I accept the{" "}
-                <Link
-                  to="/privacy"
-                  className="underline underline-offset-2 text-foreground font-medium"
-                >
-                  Privacy Policy
-                </Link>{" "}
-                and{" "}
-                <Link
-                  to="/terms"
-                  className="underline underline-offset-2 text-foreground font-medium"
-                >
-                  Terms of Service
-                </Link>
-                .
+            <div className="section-heading">
+              <h2>Account Settings</h2>
+              <span className="subtle-tag">
+                {account.socialLoginEnabled
+                  ? "GOOGLE SIGN-IN"
+                  : account.passwordSet
+                    ? "PASSWORD SET"
+                    : "FINISH SETUP"}
               </span>
-            </label>
-            <div className="ops-actions flex-wrap">
-              <button
-                type="button"
-                className="outline-button"
-                onClick={async () => {
-                  const connected = await getMyConnectedOrdersFn().catch(() => []);
-                  const supaRes = user
-                    ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
-                    : { data: [] };
-                  const blob = new Blob(
-                    [
-                      JSON.stringify(
-                        {
-                          account,
-                          connectedOrders: connected,
-                          previewOrders: supaRes.data ?? [],
-                        },
-                        null,
-                        2,
-                      ),
-                    ],
-                    { type: "application/json" },
-                  );
-                  const url = URL.createObjectURL(blob);
-                  const link = document.createElement("a");
-                  link.href = url;
-                  link.download = "chopify-my-data.json";
-                  link.click();
-                  URL.revokeObjectURL(url);
-                  toast.success("Account and order history exported.");
-                }}
-              >
-                Export my data
-              </button>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={async () => {
-                  await signOutSession();
-                  toast.success("Signed out and session cleared.");
-                }}
-              >
-                Sign out &amp; revoke session
-              </button>
             </div>
-          </section>
-
-          {canRequestDeletion && (
-            <section className="checkout-section border-destructive/25">
-              <div className="section-heading">
-                <h2>
-                  <AlertTriangle size={18} className="inline mr-2 text-destructive" />
-                  Account deletion request
-                </h2>
-                <span className="subtle-tag">
-                  {deletionRequest ? deletionRequest.status.toUpperCase() : "PERMANENT REMOVAL"}
-                </span>
+            {isTemporary && (
+              <div className="preview-alert mt-0 mb-4">
+                <strong>Temporary access active</strong>
               </div>
-              {deletionRequest && deletionRequest.status === "pending" ? (
-                <div className="preview-alert my-2">
-                  <strong>Deletion request pending review</strong>
-                  <p>
-                    {new Date(deletionRequest.createdAt).toLocaleDateString()} ·{" "}
-                    <em>{deletionRequest.reason}</em>
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {deletionRequest && deletionRequest.status === "rejected" && (
-                    <div className="checkout-info my-2">
-                      <span>
-                        Previous request rejected
-                        {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : ""}
-                      </span>
-                    </div>
-                  )}
-                  <textarea
-                    rows={3}
-                    maxLength={1000}
-                    className="w-full rounded-xl border border-border bg-background p-3 text-sm"
-                    placeholder="Reason for deletion"
-                    value={deletionReason}
-                    onChange={(e) => setDeletionReason(e.target.value)}
-                  />
-                  <label className="consent-line mt-3">
-                    <input
-                      type="checkbox"
-                      checked={deletionConfirmChecked}
-                      onChange={(e) => setDeletionConfirmChecked(e.target.checked)}
-                    />
-                    <span>I confirm permanent account removal.</span>
-                  </label>
-                  <div className="ops-actions mt-3 flex-wrap">
-                    <button
-                      type="button"
-                      className="danger-button"
-                      disabled={
-                        submittingDeletion ||
-                        !deletionConfirmChecked ||
-                        deletionReason.trim().length < 5
-                      }
-                      onClick={async () => {
-                        setSubmittingDeletion(true);
-                        try {
-                          await requestAccountDeletionFn({
-                            data: { reason: deletionReason.trim() },
-                          });
-                          setDeletionReason("");
-                          setDeletionConfirmChecked(false);
-                          await refetchDeletion();
-                          toast.success(
-                            "Account deletion request submitted. Operations has been notified.",
-                          );
-                        } catch (err) {
-                          toast.error(
-                            err instanceof Error
-                              ? err.message
-                              : "Could not submit deletion request.",
-                          );
-                        } finally {
-                          setSubmittingDeletion(false);
-                        }
-                      }}
-                    >
-                      <Trash2 size={15} />
-                      {submittingDeletion ? "Submitting request..." : "Request Account Deletion"}
-                    </button>
+            )}
+            {account && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 p-3.5 sm:p-4">
+                <div className="flex min-w-0 sm:min-w-[160px] flex-1 items-center gap-3">
+                  <div className="h-12 w-12 sm:h-14 sm:w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
+                    {profilePhotoUrl ? (
+                      <img
+                        src={profilePhotoUrl}
+                        alt={account.fullName || "Customer avatar"}
+                        className="h-full w-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <UserRound size={22} className="text-primary" />
+                    )}
                   </div>
-                </>
-              )}
+                  <strong className="text-sm font-semibold whitespace-nowrap">Profile photo</strong>
+                </div>
+                <label className="outline-button cursor-pointer shrink-0 whitespace-nowrap">
+                  <Camera size={15} />
+                  {uploadingPhoto
+                    ? "Uploading..."
+                    : profilePhotoUrl
+                      ? "Change photo"
+                      : "Upload photo"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="sr-only"
+                    disabled={uploadingPhoto}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        if (file.size > 10 * 1024 * 1024) {
+                          toast.error("Profile photo must be under 10 MB.");
+                        } else {
+                          setCropFile(file);
+                        }
+                      }
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+
+            <IdentityFields
+              fullName={fullName}
+              onFullNameChange={setFullName}
+              fullNameLocked={false}
+              phone={phone}
+              onPhoneChange={setPhone}
+              email={email}
+              onEmailChange={setEmail}
+              password={password}
+              onPasswordChange={setPassword}
+              confirmPassword={confirmPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              passwordAlreadySet={account.passwordSet}
+            />
+
+            <div className="ops-actions flex-wrap mt-5">
+              <button
+                type="button"
+                className="primary-button"
+                disabled={saving}
+                onClick={handleSaveProfile}
+              >
+                {saving ? "Saving..." : "Save account settings"}
+              </button>
+            </div>
+          </section>
+        )}
+
+        <ProfilePhotoCropDialog
+          file={cropFile}
+          uploading={uploadingPhoto}
+          onCancel={() => setCropFile(null)}
+          onConfirm={(croppedFile) => handleUploadProfilePhoto(croppedFile)}
+        />
+
+        {isSignedIn && account && accountSection === "reorder" && (
+          <CustomerFavouritesPanel accountId={account.id} />
+        )}
+
+        {isSignedIn && account && accountSection === "checkout" && (
+          <SavedOfficesSection accountId={account.id} />
+        )}
+
+        {isSignedIn && account && accountSection === "pickup" && (
+          <BlueGateBookingSection
+            accountId={account.id}
+            defaultPhone={account.phone}
+            defaultDestination={activeOfficeAddress}
+          />
+        )}
+
+        {isSignedIn && account && accountSection === "referrals" && (
+          <ReferralsSection accountId={account.id} />
+        )}
+
+        {isSignedIn && account && accountSection === "notifications" && (
+          <section className="checkout-section">
+            <WebPushCard isAuthenticated roleLabel="order status alerts" compact />
+          </section>
+        )}
+
+        {isSignedIn && account && accountSection === "privacy" && (
+          <>
+            <section className="checkout-section">
+              <h2>Privacy &amp; data export</h2>
+              <label className="consent-line">
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  onChange={(event) => setConsent(event.target.checked)}
+                />
+                <span>
+                  I accept the{" "}
+                  <Link
+                    to="/privacy"
+                    className="underline underline-offset-2 text-foreground font-medium"
+                  >
+                    Privacy Policy
+                  </Link>{" "}
+                  and{" "}
+                  <Link
+                    to="/terms"
+                    className="underline underline-offset-2 text-foreground font-medium"
+                  >
+                    Terms of Service
+                  </Link>
+                  .
+                </span>
+              </label>
+              <div className="ops-actions flex-wrap">
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={async () => {
+                    const connected = await getMyConnectedOrdersFn().catch(() => []);
+                    const supaRes = user
+                      ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
+                      : { data: [] };
+                    const blob = new Blob(
+                      [
+                        JSON.stringify(
+                          {
+                            account,
+                            connectedOrders: connected,
+                            previewOrders: supaRes.data ?? [],
+                          },
+                          null,
+                          2,
+                        ),
+                      ],
+                      { type: "application/json" },
+                    );
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = "chopify-my-data.json";
+                    link.click();
+                    URL.revokeObjectURL(url);
+                    toast.success("Account and order history exported.");
+                  }}
+                >
+                  Export my data
+                </button>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={async () => {
+                    await signOutSession();
+                    toast.success("Signed out and session cleared.");
+                  }}
+                >
+                  Sign out &amp; revoke session
+                </button>
+              </div>
             </section>
-          )}
-        </>
-      )}
 
-      {!isSignedIn && (
-        <div className="mt-4">
-          <section aria-label="Manage">
-            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">Manage</h2>
-            <div className="divide-y divide-border border-t border-b border-border/80">
-              <button
-                type="button"
-                onClick={() => openAuthForRole("customer", "signin")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Building2 size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Your delivery office
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Not set yet - Set in Faster Checkout
+            {canRequestDeletion && (
+              <section className="checkout-section border-destructive/25">
+                <div className="section-heading">
+                  <h2>
+                    <AlertTriangle size={18} className="inline mr-2 text-destructive" />
+                    Account deletion request
+                  </h2>
+                  <span className="subtle-tag">
+                    {deletionRequest ? deletionRequest.status.toUpperCase() : "PERMANENT REMOVAL"}
                   </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
-            </div>
-          </section>
+                </div>
+                {deletionRequest && deletionRequest.status === "pending" ? (
+                  <div className="preview-alert my-2">
+                    <strong>Deletion request pending review</strong>
+                    <p>
+                      {new Date(deletionRequest.createdAt).toLocaleDateString()} ·{" "}
+                      <em>{deletionRequest.reason}</em>
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {deletionRequest && deletionRequest.status === "rejected" && (
+                      <div className="checkout-info my-2">
+                        <span>
+                          Previous request rejected
+                          {deletionRequest.adminNotes ? `: ${deletionRequest.adminNotes}` : ""}
+                        </span>
+                      </div>
+                    )}
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      className="w-full rounded-xl border border-border bg-background p-3 text-sm"
+                      placeholder="Reason for deletion"
+                      value={deletionReason}
+                      onChange={(e) => setDeletionReason(e.target.value)}
+                    />
+                    <label className="consent-line mt-3">
+                      <input
+                        type="checkbox"
+                        checked={deletionConfirmChecked}
+                        onChange={(e) => setDeletionConfirmChecked(e.target.checked)}
+                      />
+                      <span>I confirm permanent account removal.</span>
+                    </label>
+                    <div className="ops-actions mt-3 flex-wrap">
+                      <button
+                        type="button"
+                        className="danger-button"
+                        disabled={
+                          submittingDeletion ||
+                          !deletionConfirmChecked ||
+                          deletionReason.trim().length < 5
+                        }
+                        onClick={async () => {
+                          setSubmittingDeletion(true);
+                          try {
+                            await requestAccountDeletionFn({
+                              data: { reason: deletionReason.trim() },
+                            });
+                            setDeletionReason("");
+                            setDeletionConfirmChecked(false);
+                            await refetchDeletion();
+                            toast.success(
+                              "Account deletion request submitted. Operations has been notified.",
+                            );
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : "Could not submit deletion request.",
+                            );
+                          } finally {
+                            setSubmittingDeletion(false);
+                          }
+                        }}
+                      >
+                        <Trash2 size={15} />
+                        {submittingDeletion ? "Submitting request..." : "Request Account Deletion"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+          </>
+        )}
 
-          <section className="mt-4" aria-label="Support and help">
-            <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
-              More on {BRAND_NAME}
-            </h2>
-            <div className="divide-y divide-border border-t border-b border-border/80">
-              <button
-                type="button"
-                onClick={() => openSupportModal("customer")}
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <Headphones size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Contact Support Desk
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Send a message directly to Chopify operations
+        {!isSignedIn && (
+          <div className="mt-4">
+            <section aria-label="Manage">
+              <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
+                Manage
+              </h2>
+              <div className="divide-y divide-border border-t border-b border-border/80">
+                <button
+                  type="button"
+                  onClick={() => openAuthForRole("customer", "signin")}
+                  className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                    <Building2 size={15} strokeWidth={1.9} />
                   </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </button>
+                  <span className="min-w-0 flex-1">
+                    <strong className="block text-[12px] font-semibold text-foreground">
+                      Your delivery office
+                    </strong>
+                    <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                      Not set yet - Set in Faster Checkout
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                </button>
+              </div>
+            </section>
 
-              <a
-                href={buildSupportWhatsappUrl("Hi Chopify Support, I need help with my account.")}
-                target="_blank"
-                rel="noreferrer"
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <MessageCircle size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    WhatsApp Support
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Chat directly with our support team
+            <section className="mt-4" aria-label="Support and help">
+              <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
+                More on {BRAND_NAME}
+              </h2>
+              <div className="divide-y divide-border border-t border-b border-border/80">
+                <button
+                  type="button"
+                  onClick={() => openSupportModal("customer")}
+                  className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                    <Headphones size={15} strokeWidth={1.9} />
                   </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </a>
+                  <span className="min-w-0 flex-1">
+                    <strong className="block text-[12px] font-semibold text-foreground">
+                      Contact Support Desk
+                    </strong>
+                    <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                      Send a message directly to Chopify operations
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                </button>
 
-              <Link
-                to="/help"
-                className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                  <HelpCircle size={15} strokeWidth={1.9} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <strong className="block text-[12px] font-semibold text-foreground">
-                    Help FAQ
-                  </strong>
-                  <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                    Common questions about ordering &amp; drops
+                <a
+                  href={buildSupportWhatsappUrl("Hi Chopify Support, I need help with my account.")}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                    <MessageCircle size={15} strokeWidth={1.9} />
                   </span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-              </Link>
-            </div>
-          </section>
-        </div>
-      )}
+                  <span className="min-w-0 flex-1">
+                    <strong className="block text-[12px] font-semibold text-foreground">
+                      WhatsApp Support
+                    </strong>
+                    <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                      Chat directly with our support team
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                </a>
+
+                <Link
+                  to="/help"
+                  className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                    <HelpCircle size={15} strokeWidth={1.9} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <strong className="block text-[12px] font-semibold text-foreground">
+                      Help FAQ
+                    </strong>
+                    <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                      Common questions about ordering &amp; drops
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                </Link>
+              </div>
+            </section>
+          </div>
+        )}
+      </MotionTabPanel>
     </div>
   );
 }

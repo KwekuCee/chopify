@@ -139,8 +139,13 @@ import type {
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/admin")({
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG),
+  loader: ({ context }) => {
+    if (typeof window !== "undefined") {
+      void context.queryClient.prefetchQuery(catalogOptions).catch(() => EMPTY_CATALOG);
+      return context.queryClient.getQueryData(catalogOptions.queryKey) ?? EMPTY_CATALOG;
+    }
+    return context.queryClient.ensureQueryData(catalogOptions).catch(() => EMPTY_CATALOG);
+  },
   head: () =>
     pageHead(
       "Coordinator operations dashboard",

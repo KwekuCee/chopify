@@ -69,11 +69,24 @@ export type AccountProfile = {
   passwordSet: boolean;
   profileCompleted: boolean;
   onboardingStatus: "temporary" | "active";
+  authProvider?: "phone" | "google";
+  socialLoginEnabled?: boolean;
+  socialLoginDisabledAt?: string;
+  googleEmailVerified?: boolean;
   welcomeEmailSentAt?: string;
   customerPreferences?: CustomerPreferences;
   vendorProfile?: VendorProfileData;
   courierProfile?: CourierProfileData;
   updatedAt: string;
+};
+
+export type PendingGoogleOtpChallenge = {
+  role: UserPortalRole;
+  email: string;
+  fullName: string;
+  accessToken: string;
+  delivery: "resend" | "preview";
+  previewCode?: string;
 };
 
 export type AuthSessionPayload = {
@@ -85,7 +98,8 @@ export type AuthSessionPayload = {
 };
 
 export const AUTH_SESSION_COOKIE_NAME = "chopify_session";
-export const AUTH_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const AUTH_SESSION_TTL_SECONDS = 10 * 365 * 24 * 60 * 60;
+export const AUTH_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 export type AdminTotpStatus = {
   enrolled: boolean;

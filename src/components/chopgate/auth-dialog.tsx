@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 import { PasswordInput } from "./password-input";
 import { BrandLogo } from "./brand-logo";
+import { GoogleEmailOtpPanel } from "./google-email-otp-panel";
+import { isEligibleMobileWelcomeRoute, MOBILE_WELCOME_MAX_WIDTH } from "@/lib/mobile-welcome";
 
 const ROLE_OPTIONS: Array<{
   role: UserPortalRole;
@@ -53,8 +55,18 @@ const ROLE_OPTIONS: Array<{
 ];
 
 export function AuthDialog() {
-  const { authOpen, setAuthOpen, authMode, setAuthMode, authRole, setAuthRole, applyAuthSession } =
-    useChopGate();
+  const {
+    account,
+    adminAuthenticated,
+    pendingGoogleOtp,
+    authOpen,
+    setAuthOpen,
+    authMode,
+    setAuthMode,
+    authRole,
+    setAuthRole,
+    applyAuthSession,
+  } = useChopGate();
   const [busy, setBusy] = useState(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
@@ -365,8 +377,19 @@ export function AuthDialog() {
     }
   };
 
+  const isMobileFullScreenGateActive =
+    typeof window !== "undefined" &&
+    window.innerWidth <= MOBILE_WELCOME_MAX_WIDTH &&
+    !account &&
+    !adminAuthenticated &&
+    isEligibleMobileWelcomeRoute(path);
+
+  if (isMobileFullScreenGateActive) {
+    return null;
+  }
+
   return (
-    <Dialog open={authOpen} onOpenChange={setAuthOpen}>
+    <Dialog open={authOpen || Boolean(pendingGoogleOtp)} onOpenChange={setAuthOpen}>
       <DialogContent className="auth-dialog">
         <div className="flex items-center gap-3 pr-7">
           <BrandLogo className="brand-logo auth-dialog-brand-logo shrink-0" />
@@ -403,273 +426,283 @@ export function AuthDialog() {
           {authMode === "signin" ? currentRole.signInDescription : currentRole.registerDescription}
         </DialogDescription>
 
-        <div className="auth-mode-switch" role="tablist" aria-label="Choose Sign in or Register">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={authMode === "signin"}
-            className={authMode === "signin" ? "selected" : ""}
-            onClick={() => {
-              setFormError(null);
-              setAuthMode("signin");
-            }}
-          >
-            <LogIn size={13} />
-            Sign in
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={authMode === "register"}
-            className={authMode === "register" ? "selected" : ""}
-            onClick={() => {
-              setFormError(null);
-              setAuthMode("register");
-            }}
-          >
-            <UserPlus size={13} />
-            Register
-          </button>
-        </div>
-
-        {formError && (
-          <div className="preview-alert my-0" role="alert">
-            <strong>{authMode === "signin" ? "Sign-in issue" : "Registration issue"}</strong>
-            <p>{formError}</p>
-          </div>
-        )}
-
-        {authMode === "signin" ? (
-          <form
-            className="grid gap-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handlePasswordSignIn();
-            }}
-          >
-            <div>
-              <label className="auth-phone-label" htmlFor="auth-identifier">
-                Phone number or email
-              </label>
-              <input
-                id="auth-identifier"
-                className="auth-text-input mt-1.5"
-                type="text"
-                autoComplete="username"
-                placeholder="024 123 4567 or you@example.com"
-                value={identifier}
-                onChange={(event) => setIdentifier(event.target.value)}
-              />
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="auth-password">
-                Password
-              </label>
-              <PasswordInput
-                id="auth-password"
-                wrapperClassName="mt-1.5"
-                className="auth-text-input"
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </div>
-            <button
-              type="submit"
-              className="primary-button"
-              disabled={busy || !identifier.trim() || !password}
-            >
-              {busy ? "Signing in..." : "Sign in"}
-            </button>
-            <p className="small muted text-center">
-              New here?{" "}
-              <button
-                type="button"
-                className="text-button py-0"
-                onClick={() => {
-                  setFormError(null);
-                  setAuthMode("register");
-                }}
-              >
-                Register with name &amp; phone
-              </button>
-            </p>
-          </form>
+        {pendingGoogleOtp ? (
+          <GoogleEmailOtpPanel />
         ) : (
-          <div className="grid gap-3">
-            <div>
-              <label className="auth-phone-label" htmlFor="auth-full-name">
-                Full name
-              </label>
-              <input
-                id="auth-full-name"
-                className="auth-text-input mt-1.5"
-                type="text"
-                autoComplete="name"
-                placeholder="e.g. Kwame Mensah"
-                value={fullName}
-                disabled={otpSent}
-                onChange={(event) => setFullName(event.target.value)}
-              />
-            </div>
-
-            <div>
-              <label className="auth-phone-label" htmlFor="auth-phone">
-                Ghana phone number
-              </label>
-              <div className="auth-phone mt-1.5">
-                <span>+233</span>
-                <input
-                  id="auth-phone"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  placeholder="24 123 4567"
-                  value={phone}
-                  disabled={otpSent}
-                  onChange={(event) => setPhone(event.target.value.replace(/[^0-9 ]/g, ""))}
-                />
-              </div>
-            </div>
-
-            {otpSent && (
-              <form
-                className="grid gap-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleVerifyOtp();
-                }}
-              >
-                <label className="auth-phone-label" htmlFor="otp-digit-0">
-                  Enter or paste the 6-digit verification code
-                </label>
-                {previewOtpCode && (
-                  <p className="small muted">
-                    Preview code (provider key not set): <strong>{previewOtpCode}</strong>
-                  </p>
-                )}
-                <div className="otp-grid">
-                  {otp.map((digit, index) => (
-                    <input
-                      key={index}
-                      id={`otp-digit-${index}`}
-                      ref={(el) => {
-                        otpInputRefs.current[index] = el;
-                      }}
-                      aria-label={`OTP digit ${index + 1}`}
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete={index === 0 ? "one-time-code" : "off"}
-                      value={digit}
-                      onFocus={(event) => event.target.select()}
-                      onChange={(event) => handleOtpChange(index, event.target.value)}
-                      onKeyDown={(event) => handleOtpKeyDown(index, event)}
-                      onPaste={(event) => handleOtpPaste(index, event)}
-                    />
-                  ))}
-                </div>
-                {currentRole.role === "customer" && (
-                  <div className="pt-1">
-                    <label className="auth-phone-label" htmlFor="auth-referral-code">
-                      Colleague referral code (optional)
-                    </label>
-                    <input
-                      id="auth-referral-code"
-                      className="auth-text-input mt-1.5 uppercase placeholder:normal-case"
-                      type="text"
-                      autoComplete="off"
-                      placeholder="e.g. CHOP-KWAM-1234"
-                      value={referralCode}
-                      onChange={(event) =>
-                        setReferralCode(event.target.value.toUpperCase().slice(0, 24))
-                      }
-                    />
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  className="primary-button"
-                  disabled={busy || otp.join("").length !== 6}
-                >
-                  {busy ? "Verifying..." : "Verify & continue"}
-                </button>
-              </form>
-            )}
-
-            {!otpSent ? (
-              <>
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={
-                    busy || fullName.trim().length < 2 || phone.replace(/\D/g, "").length < 9
-                  }
-                  onClick={handleSendOtp}
-                >
-                  {busy ? "Sending code..." : "Send verification code"}
-                </button>
-              </>
-            ) : resendSeconds > 0 ? (
-              <div className="flex items-center justify-between gap-2">
-                <p className="small muted">Resend available in {resendSeconds}s</p>
-                <button type="button" className="text-button" onClick={resetOtpFlow}>
-                  Change details
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={busy}
-                  onClick={handleSendOtp}
-                >
-                  Resend verification code
-                </button>
-                <button type="button" className="text-button" onClick={resetOtpFlow}>
-                  Change details
-                </button>
-              </div>
-            )}
-
-            <p className="small muted text-center">
-              Already configured a password?{" "}
+          <>
+            <div
+              className="auth-mode-switch"
+              role="tablist"
+              aria-label="Choose Sign in or Register"
+            >
               <button
                 type="button"
-                className="text-button py-0"
+                role="tab"
+                aria-selected={authMode === "signin"}
+                className={authMode === "signin" ? "selected" : ""}
                 onClick={() => {
                   setFormError(null);
                   setAuthMode("signin");
                 }}
               >
-                Sign in with phone or email
+                <LogIn size={13} />
+                Sign in
               </button>
-            </p>
-          </div>
-        )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === "register"}
+                className={authMode === "register" ? "selected" : ""}
+                onClick={() => {
+                  setFormError(null);
+                  setAuthMode("register");
+                }}
+              >
+                <UserPlus size={13} />
+                Register
+              </button>
+            </div>
 
-        <button className="google-button" disabled={busy} onClick={signInWithGoogle}>
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
-            <path
-              fill="#4285F4"
-              d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-            />
-          </svg>
-          Continue with Google
-        </button>
+            {formError && (
+              <div className="preview-alert my-0" role="alert">
+                <strong>{authMode === "signin" ? "Sign-in issue" : "Registration issue"}</strong>
+                <p>{formError}</p>
+              </div>
+            )}
+
+            {authMode === "signin" ? (
+              <form
+                className="grid gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handlePasswordSignIn();
+                }}
+              >
+                <div>
+                  <label className="auth-phone-label" htmlFor="auth-identifier">
+                    Phone number or email
+                  </label>
+                  <input
+                    id="auth-identifier"
+                    className="auth-text-input mt-1.5"
+                    type="text"
+                    autoComplete="username"
+                    placeholder="024 123 4567 or you@example.com"
+                    value={identifier}
+                    onChange={(event) => setIdentifier(event.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="auth-password">
+                    Password
+                  </label>
+                  <PasswordInput
+                    id="auth-password"
+                    wrapperClassName="mt-1.5"
+                    className="auth-text-input"
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={busy || !identifier.trim() || !password}
+                >
+                  {busy ? "Signing in..." : "Sign in"}
+                </button>
+                <p className="small muted text-center">
+                  New here?{" "}
+                  <button
+                    type="button"
+                    className="text-button py-0"
+                    onClick={() => {
+                      setFormError(null);
+                      setAuthMode("register");
+                    }}
+                  >
+                    Register with name &amp; phone
+                  </button>
+                </p>
+              </form>
+            ) : (
+              <div className="grid gap-3">
+                <div>
+                  <label className="auth-phone-label" htmlFor="auth-full-name">
+                    Full name
+                  </label>
+                  <input
+                    id="auth-full-name"
+                    className="auth-text-input mt-1.5"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="e.g. Kwame Mensah"
+                    value={fullName}
+                    disabled={otpSent}
+                    onChange={(event) => setFullName(event.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label className="auth-phone-label" htmlFor="auth-phone">
+                    Ghana phone number
+                  </label>
+                  <div className="auth-phone mt-1.5">
+                    <span>+233</span>
+                    <input
+                      id="auth-phone"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="24 123 4567"
+                      value={phone}
+                      disabled={otpSent}
+                      onChange={(event) => setPhone(event.target.value.replace(/[^0-9 ]/g, ""))}
+                    />
+                  </div>
+                </div>
+
+                {otpSent && (
+                  <form
+                    className="grid gap-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleVerifyOtp();
+                    }}
+                  >
+                    <label className="auth-phone-label" htmlFor="otp-digit-0">
+                      Enter or paste the 6-digit verification code
+                    </label>
+                    {previewOtpCode && (
+                      <p className="small muted">
+                        Preview code (provider key not set): <strong>{previewOtpCode}</strong>
+                      </p>
+                    )}
+                    <div className="otp-grid">
+                      {otp.map((digit, index) => (
+                        <input
+                          key={index}
+                          id={`otp-digit-${index}`}
+                          ref={(el) => {
+                            otpInputRefs.current[index] = el;
+                          }}
+                          aria-label={`OTP digit ${index + 1}`}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          autoComplete={index === 0 ? "one-time-code" : "off"}
+                          value={digit}
+                          onFocus={(event) => event.target.select()}
+                          onChange={(event) => handleOtpChange(index, event.target.value)}
+                          onKeyDown={(event) => handleOtpKeyDown(index, event)}
+                          onPaste={(event) => handleOtpPaste(index, event)}
+                        />
+                      ))}
+                    </div>
+                    {currentRole.role === "customer" && (
+                      <div className="pt-1">
+                        <label className="auth-phone-label" htmlFor="auth-referral-code">
+                          Colleague referral code (optional)
+                        </label>
+                        <input
+                          id="auth-referral-code"
+                          className="auth-text-input mt-1.5 uppercase placeholder:normal-case"
+                          type="text"
+                          autoComplete="off"
+                          placeholder="e.g. CHOP-KWAM-1234"
+                          value={referralCode}
+                          onChange={(event) =>
+                            setReferralCode(event.target.value.toUpperCase().slice(0, 24))
+                          }
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="submit"
+                      className="primary-button"
+                      disabled={busy || otp.join("").length !== 6}
+                    >
+                      {busy ? "Verifying..." : "Verify & continue"}
+                    </button>
+                  </form>
+                )}
+
+                {!otpSent ? (
+                  <>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={
+                        busy || fullName.trim().length < 2 || phone.replace(/\D/g, "").length < 9
+                      }
+                      onClick={handleSendOtp}
+                    >
+                      {busy ? "Sending code..." : "Send verification code"}
+                    </button>
+                  </>
+                ) : resendSeconds > 0 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="small muted">Resend available in {resendSeconds}s</p>
+                    <button type="button" className="text-button" onClick={resetOtpFlow}>
+                      Change details
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={handleSendOtp}
+                    >
+                      Resend verification code
+                    </button>
+                    <button type="button" className="text-button" onClick={resetOtpFlow}>
+                      Change details
+                    </button>
+                  </div>
+                )}
+
+                <p className="small muted text-center">
+                  Already configured a password?{" "}
+                  <button
+                    type="button"
+                    className="text-button py-0"
+                    onClick={() => {
+                      setFormError(null);
+                      setAuthMode("signin");
+                    }}
+                  >
+                    Sign in with phone or email
+                  </button>
+                </p>
+              </div>
+            )}
+
+            <button className="google-button" disabled={busy} onClick={signInWithGoogle}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                />
+              </svg>
+              Continue with Google
+            </button>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -6,12 +6,12 @@ import type {
   UserPortalRole,
   VendorProfileData,
 } from "./auth-types";
-import { AUTH_SESSION_COOKIE_NAME, AUTH_SESSION_TTL_SECONDS } from "./auth-types";
+import { AUTH_COOKIE_MAX_AGE_SECONDS, AUTH_SESSION_COOKIE_NAME } from "./auth-types";
 
 function sessionCookieOptions() {
   return {
     httpOnly: true,
-    maxAge: AUTH_SESSION_TTL_SECONDS,
+    maxAge: AUTH_COOKIE_MAX_AGE_SECONDS,
     path: "/",
     sameSite: "lax" as const,
     secure: process.env["NODE_ENV"] === "production",
@@ -76,9 +76,40 @@ export const googleSessionBridgeFn = createServerFn({ method: "POST" })
     return session;
   });
 
+export const requestGoogleEmailOtpFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { role: UserPortalRole; accessToken: string }) => data)
+  .handler(async ({ data }) => {
+    const { requestGoogleEmailOtp } = await import("./auth.server");
+    return requestGoogleEmailOtp(data);
+  });
+
+export const verifyGoogleEmailOtpFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { role: UserPortalRole; accessToken: string; code: string }) => data)
+  .handler(async ({ data }) => {
+    const { verifyGoogleEmailOtp } = await import("./auth.server");
+    const session = await verifyGoogleEmailOtp(data);
+    setSessionCookie(session.token);
+    return session;
+  });
+
+export const disableSocialLoginFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { newPassword: string; phone?: string | undefined }) => data)
+  .handler(async ({ data }) => {
+    const { disableSocialLogin } = await import("./auth.server");
+    const session = await disableSocialLogin(extractBearerToken(), data);
+    setSessionCookie(session.token);
+    return session;
+  });
+
 export const getMyAccountFn = createServerFn({ method: "GET" }).handler(async () => {
-  const { getAccountFromToken } = await import("./auth.server");
-  return getAccountFromToken(extractBearerToken());
+  const { getAccountFromToken, refreshSessionToken } = await import("./auth.server");
+  const token = extractBearerToken();
+  const result = await getAccountFromToken(token);
+  if (result && token) {
+    const refreshed = refreshSessionToken(token);
+    if (refreshed) setSessionCookie(refreshed);
+  }
+  return result;
 });
 
 export const saveAccountOnboardingFn = createServerFn({ method: "POST" })

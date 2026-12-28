@@ -9,7 +9,8 @@ export const getRouter = () => {
       queries: {
         retry: 2,
         retryDelay: (attemptIndex) => Math.min(800 * (attemptIndex + 1), 2500),
-        staleTime: 10_000,
+        staleTime: 30_000,
+        gcTime: 10 * 60_000,
       },
     },
   });
@@ -18,12 +19,12 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
-    // Lets Query own freshness; set caching defaults on the QueryClient, not the router.
+    // Keep client navigation instant while Query owns freshness in the background.
     defaultPreload: "intent",
-    defaultPreloadDelay: 50,
+    defaultPreloadDelay: 25,
     defaultPreloadStaleTime: 0,
-    defaultPendingMs: 120,
-    defaultPendingMinMs: 120,
+    defaultPendingMs: 0,
+    defaultPendingMinMs: 0,
   });
 
   return router;

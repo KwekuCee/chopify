@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
@@ -164,7 +164,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
   } = useChopGate();
   const [vendorPayoutMenuOpen, setVendorPayoutMenuOpen] = useState(false);
   const navigate = useNavigate();
+  const router = useRouter();
   const basketCount = cart.reduce((a, b) => a + b.quantity, 0);
+
+  // Warm primary mobile tab route chunks in the background so tapping any tab opens instantly.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const targets = ["/", "/orders", "/checkout", "/account"] as const;
+    const warm = () => {
+      for (const to of targets) {
+        void router.preloadRoute({ to }).catch(() => {});
+      }
+    };
+    const timer = window.setTimeout(warm, 120);
+    return () => window.clearTimeout(timer);
+  }, [router]);
 
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
@@ -1441,7 +1455,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 >
                   <Link
                     to={item.to}
-                    preload="intent"
+                    preload="render"
                     aria-label={item.ariaLabel}
                     aria-current={item.active ? "page" : undefined}
                     className={`mobile-nav-item ${item.active ? "active" : ""}`}
