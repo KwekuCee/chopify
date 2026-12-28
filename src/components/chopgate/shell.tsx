@@ -1453,7 +1453,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     )}
                     <span className="mobile-nav-icon-slot">
                       <Icon
-                        size={19}
+                        size={17}
                         strokeWidth={item.active ? 2.3 : 2}
                         className="mobile-nav-svg"
                       />

@@ -3253,10 +3253,10 @@ a.role-pill:hover {
     }
   }
   .mobile-nav.mobile-nav-customer.mobile-nav-dock {
-    width: min(356px, calc(100% - 24px));
+    width: min(352px, calc(100% - 24px));
     min-width: 0;
-    height: 66px;
-    padding: 5px 6px;
+    height: 58px;
+    padding: 4px 5px;
     gap: 2px;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3273,20 +3273,20 @@ a.role-pill:hover {
   .mobile-nav.mobile-nav-customer.mobile-nav-dock button.mobile-nav-item {
     width: 100%;
     min-width: 0;
-    height: 54px;
-    min-height: 54px;
+    height: 48px;
+    min-height: 48px;
     flex-direction: column;
-    gap: 4px;
-    padding: 6px 4px;
+    gap: 3px;
+    padding: 5px 4px;
     border-radius: 999px;
-    font-size: 10.5px;
+    font-size: 9.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
     color: oklch(0.76 0.008 25);
   }
   .mobile-nav.mobile-nav-customer.mobile-nav-dock a.mobile-nav-item.active,
   .mobile-nav.mobile-nav-customer.mobile-nav-dock button.mobile-nav-item.active {
-    padding: 6px 4px;
+    padding: 5px 4px;
     color: #ffffff;
     font-weight: 700;
   }
@@ -3296,11 +3296,11 @@ a.role-pill:hover {
     box-shadow: 0 6px 18px color-mix(in oklch, var(--primary) 48%, transparent);
   }
   .mobile-nav.mobile-nav-customer.mobile-nav-dock .mobile-nav-icon-slot {
-    width: 22px;
-    height: 22px;
+    width: 19px;
+    height: 19px;
   }
   .mobile-nav.mobile-nav-customer.mobile-nav-dock .mobile-nav-text {
-    font-size: 10.5px;
+    font-size: 9.5px;
     line-height: 1.05;
     max-width: 100%;
     overflow: hidden;
@@ -3584,6 +3584,35 @@ a.role-pill:hover {
 .dashboard-hero-actions .outline-button {
   justify-content: center;
   min-height: 42px;
+}
+.dashboard-account .dashboard-hero {
+  padding: 20px 22px;
+  gap: 16px;
+}
+.dashboard-account .dashboard-hero-kicker {
+  font-size: 8.5px;
+  margin-bottom: 10px;
+}
+.dashboard-account .dashboard-hero-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.dashboard-account .dashboard-hero h1 {
+  font-size: clamp(21px, 2.2vw, 27px);
+  letter-spacing: -0.6px;
+}
+.dashboard-account .dashboard-hero-actions {
+  gap: 8px;
+}
+.dashboard-account .dashboard-hero-actions .primary-button,
+.dashboard-account .dashboard-hero-actions .outline-button {
+  min-height: 38px;
+  font-size: 12.5px;
+}
+.dashboard-account .checkout-section h2 {
+  font-size: 15.5px;
+  margin-bottom: 14px;
 }
 .dashboard-page .metric-grid {
   gap: 16px;
@@ -3894,6 +3923,14 @@ a.role-pill:hover {
   }
   .dashboard-hero-actions {
     max-width: none;
+  }
+  .dashboard-account .dashboard-hero {
+    padding: 16px 16px;
+    gap: 14px;
+  }
+  .dashboard-account .dashboard-hero h1 {
+    font-size: 21px;
+    letter-spacing: -0.5px;
   }
   .dashboard-page .metric-grid {
     grid-template-columns: 1fr;
