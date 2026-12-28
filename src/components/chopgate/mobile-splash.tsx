@@ -20,6 +20,7 @@ import {
   shouldRunMobileBootSplash,
   shouldShowMobileWelcome,
 } from "@/lib/mobile-welcome";
+import { buildGoogleOAuthRedirectUrl, checkSupabaseGoogleProviderStatus } from "@/lib/google-oauth";
 import courierHeroPhoto from "@/assets/images/chopify_courier_hero_realistic_1798455082139.jpg";
 
 type IntroStage = "hidden" | "splash" | "welcome" | "auth";
@@ -538,12 +539,13 @@ export function MobileSplashScreen() {
         toast.error(msg);
         return;
       }
-      const targetRoute =
-        selectedRole === "vendor"
-          ? "/vendor"
-          : selectedRole === "courier"
-            ? "/courier"
-            : "/account";
+      const providerCheck = await checkSupabaseGoogleProviderStatus();
+      if (providerCheck.status === "disabled" || providerCheck.status === "unconfigured") {
+        setFormError(providerCheck.message);
+        toast.error(providerCheck.message);
+        return;
+      }
+      const redirectTo = buildGoogleOAuthRedirectUrl(window.location.origin, selectedRole);
       try {
         window.localStorage.setItem("chopgate_portal_role", selectedRole);
       } catch {
@@ -551,13 +553,24 @@ export function MobileSplashScreen() {
       }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}${targetRoute}` },
+        options: {
+          redirectTo,
+          queryParams: { prompt: "select_account" },
+        },
       });
       if (error) {
-        toast.error("Google sign-in did not finish. Please try again.");
+        const msg =
+          error.message?.toLowerCase().includes("provider is not enabled") ||
+          error.message?.toLowerCase().includes("unsupported provider")
+            ? "Google sign-in is temporarily unavailable while we finish connecting it. Please continue with your Ghana phone number."
+            : "Google sign-in did not finish. Please try again.";
+        setFormError(msg);
+        toast.error(msg);
       }
     } catch {
-      toast.error("Google sign-in could not connect. Please try again.");
+      const msg = "Google sign-in could not connect. Please try again.";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }

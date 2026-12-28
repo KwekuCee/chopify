@@ -2036,7 +2036,8 @@ async function resolveVerifiedGoogleUser(accessToken: string): Promise<{
 
   const verifiedUser = data.user;
   const cleanEmail = (verifiedUser.email ?? "").trim().toLowerCase();
-  if (!cleanEmail || !verifiedUser.email_confirmed_at) {
+  const isEmailConfirmed = Boolean(verifiedUser.email_confirmed_at || verifiedUser.confirmed_at);
+  if (!cleanEmail || !isEmailConfirmed) {
     throw new Error("Your Google account must have a verified email address.");
   }
 

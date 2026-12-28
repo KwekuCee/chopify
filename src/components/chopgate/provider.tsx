@@ -24,6 +24,7 @@ import { getMyAccountFn, requestGoogleEmailOtpFn, signOutSessionFn } from "@/lib
 import { syncExistingWebPushSubscription } from "@/hooks/use-web-push";
 import type { SupportTicketCategory } from "@/lib/ops-types";
 import { addCartItem, changeCartItemQty, getCartLineKey, removeCartItem } from "@/lib/cart-utils";
+import { isGoogleOAuthUser, parseOAuthCallbackError } from "@/lib/google-oauth";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
 export type AuthDialogMode = "signin" | "register";
@@ -143,6 +144,11 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const [supportDefaultOrderNumber, setSupportDefaultOrderNumber] = useState("");
   const loaded = useRef(false);
   const googleChallengeInFlightRef = useRef<string | null>(null);
+  const hasAuthenticatedSessionRef = useRef(false);
+
+  useEffect(() => {
+    hasAuthenticatedSessionRef.current = Boolean(account || adminAuthenticated);
+  }, [account, adminAuthenticated]);
 
   useEffect(() => {
     const stored = readStoredRole();
@@ -174,12 +180,14 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       setPendingGoogleOtp(null);
       googleChallengeInFlightRef.current = null;
       if (payload.role === "admin") {
+        hasAuthenticatedSessionRef.current = true;
         setAdminAuthenticated(true);
         setActiveRole("admin");
         void syncExistingWebPushSubscription();
         return;
       }
       if (payload.account) {
+        hasAuthenticatedSessionRef.current = true;
         setAccount(payload.account);
         setActiveRole(payload.account.role);
         void syncExistingWebPushSubscription();
@@ -209,6 +217,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     setMemoryAuthToken(null);
     setPendingGoogleOtp(null);
     googleChallengeInFlightRef.current = null;
+    hasAuthenticatedSessionRef.current = false;
     setAccount(null);
     setAdminAuthenticated(false);
     setActiveRole("customer");
@@ -225,6 +234,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     const initiateGoogleEmailChallenge = async (accessToken: string) => {
+      if (hasAuthenticatedSessionRef.current) return;
       if (googleChallengeInFlightRef.current === accessToken) return;
       googleChallengeInFlightRef.current = accessToken;
       const storedRole = readStoredRole();
@@ -273,6 +283,17 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     };
     const restoreSession = async () => {
       try {
+        if (typeof window !== "undefined") {
+          const callbackError = parseOAuthCallbackError(
+            window.location.search,
+            window.location.hash,
+          );
+          if (callbackError) {
+            toast.error(callbackError);
+            const cleanUrl = `${window.location.pathname}`;
+            window.history.replaceState({}, document.title, cleanUrl);
+          }
+        }
         const [sessionRes, savedSession] = await Promise.all([
           supabase.auth.getSession().catch(() => ({ data: { session: null } })),
           fetchSavedSessionWithRetry(),
@@ -281,19 +302,21 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         const supaSession = sessionRes.data.session;
         setUser(supaSession?.user ?? null);
         if (savedSession?.role === "admin") {
+          hasAuthenticatedSessionRef.current = true;
           setAdminAuthenticated(true);
           setActiveRoleState("admin");
           writeStoredRole("admin");
           void syncExistingWebPushSubscription();
         } else if (savedSession?.account) {
+          hasAuthenticatedSessionRef.current = true;
           setAccount(savedSession.account);
           setActiveRoleState(savedSession.account.role);
           writeStoredRole(savedSession.account.role);
           void syncExistingWebPushSubscription();
-        } else if (
-          supaSession?.access_token &&
-          supaSession.user?.app_metadata?.["provider"] === "google"
-        ) {
+        } else if (supaSession?.access_token && isGoogleOAuthUser(supaSession.user)) {
+          if (typeof window !== "undefined" && window.location.search.includes("code=")) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
           void initiateGoogleEmailChallenge(supaSession.access_token);
         }
       } catch {
@@ -307,9 +330,13 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       setUser(session?.user ?? null);
       if (
         event === "SIGNED_IN" &&
+        !hasAuthenticatedSessionRef.current &&
         session?.access_token &&
-        session.user?.app_metadata?.["provider"] === "google"
+        isGoogleOAuthUser(session.user)
       ) {
+        if (typeof window !== "undefined" && window.location.search.includes("code=")) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
         void initiateGoogleEmailChallenge(session.access_token);
       }
     });

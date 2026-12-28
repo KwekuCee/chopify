@@ -10,6 +10,7 @@ import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 import { PasswordInput } from "./password-input";
 import { BrandLogo } from "./brand-logo";
 import { GoogleEmailOtpPanel } from "./google-email-otp-panel";
+import { buildGoogleOAuthRedirectUrl, checkSupabaseGoogleProviderStatus } from "@/lib/google-oauth";
 import { isEligibleMobileWelcomeRoute, MOBILE_WELCOME_MAX_WIDTH } from "@/lib/mobile-welcome";
 
 const ROLE_OPTIONS: Array<{
@@ -347,19 +348,22 @@ export function AuthDialog() {
 
   const signInWithGoogle = async () => {
     setBusy(true);
+    setFormError(null);
     try {
       if (!hasSupabaseConfig()) {
-        toast.error(
-          "Google sign-in requires Supabase Auth configuration. Use phone OTP or password sign-in.",
-        );
+        const msg =
+          "Google sign-in requires Supabase Auth configuration. Use phone OTP or password sign-in.";
+        setFormError(msg);
+        toast.error(msg);
         return;
       }
-      const targetRoute =
-        currentRole.role === "vendor"
-          ? "/vendor"
-          : currentRole.role === "courier"
-            ? "/courier"
-            : "/account";
+      const providerCheck = await checkSupabaseGoogleProviderStatus();
+      if (providerCheck.status === "disabled" || providerCheck.status === "unconfigured") {
+        setFormError(providerCheck.message);
+        toast.error(providerCheck.message);
+        return;
+      }
+      const redirectTo = buildGoogleOAuthRedirectUrl(window.location.origin, currentRole.role);
       try {
         window.localStorage.setItem("chopgate_portal_role", currentRole.role);
       } catch {
@@ -367,11 +371,24 @@ export function AuthDialog() {
       }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}${targetRoute}` },
+        options: {
+          redirectTo,
+          queryParams: { prompt: "select_account" },
+        },
       });
-      if (error) toast.error("Google sign-in did not finish. Please try again.");
+      if (error) {
+        const msg =
+          error.message?.toLowerCase().includes("provider is not enabled") ||
+          error.message?.toLowerCase().includes("unsupported provider")
+            ? "Google sign-in is temporarily unavailable while we finish connecting it. Please continue with your Ghana phone number."
+            : "Google sign-in did not finish. Please try again.";
+        setFormError(msg);
+        toast.error(msg);
+      }
     } catch {
-      toast.error("Google sign-in could not connect. Please try again.");
+      const msg = "Google sign-in could not connect. Please try again.";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
