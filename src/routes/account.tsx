@@ -463,7 +463,7 @@ function Account() {
                     ? `${activeDeliveryOffice.label} · ${formatSavedOfficeDetails(activeDeliveryOffice)}`
                     : activeOfficeAddress
                       ? activeOfficeAddress
-                      : "Not set yet — set your office in Faster Checkout so checkout is prefilled automatically."}
+                      : "Not set yet - Set in Faster Checkout"}
                 </p>
               </div>
               {isSignedIn && account ? (
