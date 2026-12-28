@@ -1134,7 +1134,7 @@ function VendorPortal() {
     try {
       const res = await saveAccountOnboardingFn({
         data: {
-          fullName: account.fullNameLocked ? undefined : fullName,
+          fullName: fullName.trim() || undefined,
           phone,
           email: email.trim(),
           newPassword: password || undefined,

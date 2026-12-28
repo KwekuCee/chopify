@@ -3370,6 +3370,7 @@ a.role-pill:hover {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
+  overflow: hidden;
   border-radius: 12px;
   background: var(--dashboard-gold);
   color: var(--dashboard-ink);

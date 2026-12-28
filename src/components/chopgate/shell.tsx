@@ -35,6 +35,7 @@ import {
   MessageSquareText,
   UserX,
   Megaphone,
+  BadgeCheck,
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
@@ -910,7 +911,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       signedInInitial
                     )}
                   </span>
-                  <span className="topbar-profile-name">{shortUserName}</span>
+                  <span className="topbar-profile-name inline-flex items-center gap-1">
+                    {shortUserName}
+                    <BadgeCheck
+                      size={14}
+                      className="text-primary shrink-0"
+                      aria-label="Chopify Verified"
+                    />
+                  </span>
                 </Link>
               ) : (
                 renderAuthTrigger("start")

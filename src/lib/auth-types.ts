@@ -1,3 +1,5 @@
+import type { SavedDeliverySpot } from "./growth";
+
 export type PortalRole = "customer" | "vendor" | "courier" | "admin";
 export type UserPortalRole = "customer" | "vendor" | "courier";
 
@@ -43,6 +45,8 @@ export type CustomerPreferences = {
   defaultHandoverPointId?: string;
   defaultDropPoint?: string;
   savedOfficeAddress?: string;
+  savedDeliverySpots?: SavedDeliverySpot[];
+  primaryDeliverySpotId?: string;
   profilePhotoUrl?: string;
 };
 

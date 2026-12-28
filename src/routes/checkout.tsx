@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -41,7 +41,13 @@ import {
   resolveKorapayOrderCharge,
   type DeliveryWindow,
 } from "@/lib/money";
-import { selectSingleOrderDiscount } from "@/lib/growth";
+import {
+  formatSavedOfficeAddress,
+  formatSavedOfficeDetails,
+  getPrimarySavedDeliverySpot,
+  resolveCheckoutPrefillFromSavedOffice,
+} from "@/lib/delivery-office";
+import { selectSingleOrderDiscount, type SavedDeliverySpot } from "@/lib/growth";
 import {
   beginCustomerOrderKorapayFn,
   checkKorapayOrderPaymentStatusFn,
@@ -81,8 +87,17 @@ export const Route = createFileRoute("/checkout")({
 });
 
 function Checkout() {
-  const { cart, notes, setNotes, user, account, openAuthForRole, signOutSession, clear } =
-    useChopGate();
+  const {
+    cart,
+    notes,
+    setNotes,
+    user,
+    account,
+    openAuthForRole,
+    updateAccountProfile,
+    signOutSession,
+    clear,
+  } = useChopGate();
   const { data: catalog } = useQuery(catalogOptions);
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
@@ -115,15 +130,29 @@ function Checkout() {
   const maintenanceBanner =
     publicOps?.settings.maintenanceBanner || "Platform maintenance is in progress.";
 
+  const initialPrefill = resolveCheckoutPrefillFromSavedOffice({
+    spots: account?.customerPreferences?.savedDeliverySpots,
+    primarySpotId: account?.customerPreferences?.primaryDeliverySpotId,
+    legacySavedOfficeAddress: account?.customerPreferences?.savedOfficeAddress,
+  });
   const [deliveryType, setDeliveryType] = useState<"handover_point" | "office">(
-    account?.customerPreferences?.defaultDeliveryType ?? "handover_point",
+    initialPrefill?.deliveryType ??
+      account?.customerPreferences?.defaultDeliveryType ??
+      "handover_point",
   );
   const [selectedHandoverId, setSelectedHandoverId] = useState<string>(
-    account?.customerPreferences?.defaultHandoverPointId ?? "",
+    initialPrefill?.handoverPointId ?? account?.customerPreferences?.defaultHandoverPointId ?? "",
   );
   const [officeAddress, setOfficeAddress] = useState(
-    account?.customerPreferences?.savedOfficeAddress ?? "",
+    initialPrefill?.officeAddress ?? account?.customerPreferences?.savedOfficeAddress ?? "",
   );
+  const [selectedSavedSpot, setSelectedSavedSpot] = useState<SavedDeliverySpot | null>(() =>
+    getPrimarySavedDeliverySpot(
+      account?.customerPreferences?.savedDeliverySpots,
+      account?.customerPreferences?.primaryDeliverySpotId,
+    ),
+  );
+  const userEditedDestinationRef = useRef(false);
   const [deliveryContactPhone, setDeliveryContactPhone] = useState(account?.phone ?? "");
 
   const [mode, setMode] = useState<"momo" | "cash">("momo");
@@ -166,11 +195,16 @@ function Checkout() {
   const isSignedIn = account?.role === "customer" || (!account && Boolean(user));
   const isWrongRole = Boolean(account && account.role !== "customer");
 
-  const { data: savedSpots = [] } = useQuery({
+  const { data: fetchedSavedSpots } = useQuery({
     queryKey: ["my-saved-delivery-spots", account?.id ?? "guest"],
     queryFn: () => getMySavedDeliverySpotsFn(),
     enabled: isSignedIn && Boolean(account?.id),
+    staleTime: 0,
   });
+  const savedSpots = useMemo(
+    () => fetchedSavedSpots ?? account?.customerPreferences?.savedDeliverySpots ?? [],
+    [fetchedSavedSpots, account?.customerPreferences?.savedDeliverySpots],
+  );
   const { data: referralSummary } = useQuery({
     queryKey: ["my-referral-summary", account?.id ?? "guest"],
     queryFn: () => getMyReferralSummaryFn(),
@@ -205,25 +239,52 @@ function Checkout() {
   }, [activeHandoverPoints, selectedHandoverId]);
 
   useEffect(() => {
+    if (userEditedDestinationRef.current) return;
+    const prefill = resolveCheckoutPrefillFromSavedOffice({
+      spots: savedSpots,
+      primarySpotId: account?.customerPreferences?.primaryDeliverySpotId,
+      legacySavedOfficeAddress: account?.customerPreferences?.savedOfficeAddress,
+      handoverPoints: activeHandoverPoints,
+    });
+    if (!prefill) return;
+    if (prefill.deliveryType === "office" && allowOfficeDelivery) {
+      setDeliveryType("office");
+      setOfficeAddress(prefill.officeAddress);
+      setSelectedSavedSpot(
+        getPrimarySavedDeliverySpot(
+          savedSpots,
+          account?.customerPreferences?.primaryDeliverySpotId,
+        ),
+      );
+    } else if (prefill.deliveryType === "handover_point") {
+      setDeliveryType("handover_point");
+      if (prefill.handoverPointId) {
+        setSelectedHandoverId(prefill.handoverPointId);
+      }
+      setSelectedSavedSpot(
+        getPrimarySavedDeliverySpot(
+          savedSpots,
+          account?.customerPreferences?.primaryDeliverySpotId,
+        ),
+      );
+    }
+  }, [
+    savedSpots,
+    account?.customerPreferences?.primaryDeliverySpotId,
+    account?.customerPreferences?.savedOfficeAddress,
+    activeHandoverPoints,
+    allowOfficeDelivery,
+  ]);
+
+  useEffect(() => {
     if (account?.phone && !deliveryContactPhone) {
       setDeliveryContactPhone(account.phone);
-    }
-    if (account?.customerPreferences?.savedOfficeAddress && !officeAddress) {
-      setOfficeAddress(account.customerPreferences.savedOfficeAddress);
     }
     const accountEmail = account?.email ?? user?.email ?? "";
     if (accountEmail && !korapayEmail) {
       setKorapayEmail(accountEmail);
     }
-  }, [
-    account?.phone,
-    account?.email,
-    user?.email,
-    account?.customerPreferences?.savedOfficeAddress,
-    deliveryContactPhone,
-    officeAddress,
-    korapayEmail,
-  ]);
+  }, [account?.phone, account?.email, user?.email, deliveryContactPhone, korapayEmail]);
 
   // Auto-verify a Moolre payment when returning to this tab after paying on Moolre or approving USSD.
   useEffect(() => {
@@ -838,7 +899,11 @@ function Checkout() {
             <button
               type="button"
               className={`payment-choice ${deliveryType === "handover_point" ? "selected" : ""}`}
-              onClick={() => setDeliveryType("handover_point")}
+              onClick={() => {
+                userEditedDestinationRef.current = true;
+                setDeliveryType("handover_point");
+                setSelectedSavedSpot(null);
+              }}
             >
               <MapPin size={22} />
               <span>
@@ -852,12 +917,15 @@ function Checkout() {
               <button
                 type="button"
                 className={`payment-choice ${deliveryType === "office" ? "selected" : ""}`}
-                onClick={() => setDeliveryType("office")}
+                onClick={() => {
+                  userEditedDestinationRef.current = true;
+                  setDeliveryType("office");
+                }}
               >
                 <Building2 size={22} />
                 <span>
                   <strong>Deliver directly to my office / desk</strong>
-                  <small>Floor &amp; room drop.</small>
+                  <small>Department, floor &amp; room drop.</small>
                 </span>
                 <span className="radio-dot" />
               </button>
@@ -871,7 +939,10 @@ function Checkout() {
                 <select
                   id="checkout-handover-point"
                   value={selectedHandover?.id ?? ""}
-                  onChange={(e) => setSelectedHandoverId(e.target.value)}
+                  onChange={(e) => {
+                    userEditedDestinationRef.current = true;
+                    setSelectedHandoverId(e.target.value);
+                  }}
                 >
                   {activeHandoverPoints.length > 0 ? (
                     activeHandoverPoints.map((hp) => (
@@ -890,15 +961,27 @@ function Checkout() {
             <div className="mt-4 grid gap-3 md:grid-cols-2">
               <div className="md:col-span-2">
                 <label className="auth-phone-label" htmlFor="checkout-office-address">
-                  Office building, floor &amp; room
+                  Office building, department, floor &amp; room
                 </label>
                 <input
                   id="checkout-office-address"
                   className="auth-text-input mt-1.5"
-                  placeholder="e.g. Job 600, 4th Floor, Room 412"
+                  placeholder="e.g. Job 600, Public Affairs Dept, 4th Floor, Room 412"
                   value={officeAddress}
-                  onChange={(e) => setOfficeAddress(e.target.value)}
+                  onChange={(e) => {
+                    userEditedDestinationRef.current = true;
+                    setOfficeAddress(e.target.value);
+                    setSelectedSavedSpot(null);
+                  }}
                 />
+                {selectedSavedSpot && selectedSavedSpot.deliveryType === "office" && (
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    Courier destination:{" "}
+                    <strong className="text-foreground">
+                      {formatSavedOfficeDetails(selectedSavedSpot)}
+                    </strong>
+                  </p>
+                )}
               </div>
               <div className="md:col-span-2">
                 <label className="auth-phone-label" htmlFor="checkout-delivery-phone">
@@ -922,13 +1005,34 @@ function Checkout() {
                     onClick={async () => {
                       setSavingSpot(true);
                       try {
-                        await saveMyDeliverySpotFn({
+                        const nextSpots = await saveMyDeliverySpotFn({
                           data: {
                             label: officeAddress.trim().slice(0, 32),
                             deliveryType: "office",
                             dropPoint: officeAddress.trim(),
                           },
                         });
+                        qc.setQueryData(
+                          ["my-saved-delivery-spots", account?.id ?? "guest"],
+                          nextSpots,
+                        );
+                        if (account) {
+                          const primary = nextSpots[0];
+                          updateAccountProfile({
+                            ...account,
+                            customerPreferences: {
+                              ...(account.customerPreferences ?? {}),
+                              savedDeliverySpots: nextSpots,
+                              ...(primary
+                                ? {
+                                    primaryDeliverySpotId: primary.id,
+                                    defaultDeliveryType: primary.deliveryType,
+                                    savedOfficeAddress: formatSavedOfficeAddress(primary),
+                                  }
+                                : {}),
+                            },
+                          });
+                        }
                         await qc.invalidateQueries({
                           queryKey: ["my-saved-delivery-spots", account?.id ?? "guest"],
                         });
@@ -952,30 +1056,37 @@ function Checkout() {
                 Quick pick saved office
               </div>
               <div className="flex flex-wrap gap-2">
-                {savedSpots.map((spot) => (
-                  <button
-                    key={spot.id}
-                    type="button"
-                    className="outline-button min-h-[38px] px-3 text-xs"
-                    onClick={() => {
-                      setDeliveryType(spot.deliveryType);
-                      if (spot.deliveryType === "office") {
-                        const full = [spot.dropPoint, spot.officeFloor, spot.officeRoom]
-                          .filter(Boolean)
-                          .join(", ");
-                        setOfficeAddress(full);
-                      } else {
-                        const match = activeHandoverPoints.find((hp) =>
-                          hp.name.toLowerCase().includes(spot.dropPoint.toLowerCase()),
-                        );
-                        if (match) setSelectedHandoverId(match.id);
-                      }
-                      toast.success(`Selected ${spot.label}.`);
-                    }}
-                  >
-                    <MapPin size={12} /> {spot.label}
-                  </button>
-                ))}
+                {savedSpots.map((spot) => {
+                  const showDeptOnChip =
+                    Boolean(spot.department?.trim()) &&
+                    !spot.label.toLowerCase().includes(spot.department!.trim().toLowerCase());
+                  return (
+                    <button
+                      key={spot.id}
+                      type="button"
+                      className={`outline-button min-h-[38px] px-3 text-xs ${
+                        selectedSavedSpot?.id === spot.id ? "border-primary bg-primary/10" : ""
+                      }`}
+                      onClick={() => {
+                        userEditedDestinationRef.current = true;
+                        setDeliveryType(spot.deliveryType);
+                        setSelectedSavedSpot(spot);
+                        if (spot.deliveryType === "office") {
+                          setOfficeAddress(formatSavedOfficeAddress(spot));
+                        } else {
+                          const match = activeHandoverPoints.find((hp) =>
+                            hp.name.toLowerCase().includes(spot.dropPoint.toLowerCase()),
+                          );
+                          if (match) setSelectedHandoverId(match.id);
+                        }
+                        toast.success(`Selected ${spot.label}.`);
+                      }}
+                    >
+                      <MapPin size={12} /> {spot.label}
+                      {showDeptOnChip ? ` · ${spot.department}` : ""}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}

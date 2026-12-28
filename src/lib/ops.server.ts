@@ -22,12 +22,14 @@ import {
   sendVendorSpotlightEmailCampaign,
   setCourierAccountProfilePhoto,
   setCustomerAccountProfilePhoto,
+  setCustomerSavedDeliverySpots,
   setVendorAccountDashboardMode,
   setVendorAccountMenuMode,
   setVendorAccountPayoutMode,
   setVendorAccountTechSurvey,
   verifySessionToken,
 } from "./auth.server";
+import { mergeSavedDeliverySpots, normalizeSavedSpotField } from "./delivery-office";
 import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
 import {
   getAccountPushStatus,
@@ -11299,7 +11301,18 @@ export async function getMySavedDeliverySpots(
   const caller = await getAccountFromToken(token);
   if (!caller || !caller.account) return [];
   const db = readOpsDb();
-  return db.savedDeliverySpots[caller.account.id] ?? [];
+  await hydrateOpsSnapshotSupabase(db);
+  const accountSpots = caller.account.customerPreferences?.savedDeliverySpots ?? [];
+  const legacySpots = db.savedDeliverySpots[caller.account.id] ?? [];
+  const merged = mergeSavedDeliverySpots(accountSpots, legacySpots);
+  if (merged.length > accountSpots.length) {
+    await setCustomerSavedDeliverySpots(
+      caller.account.id,
+      merged,
+      caller.account.customerPreferences?.primaryDeliverySpotId ?? merged[0]?.id ?? null,
+    );
+  }
+  return merged;
 }
 
 export async function saveMyDeliverySpot(
@@ -11308,6 +11321,7 @@ export async function saveMyDeliverySpot(
     label: string;
     deliveryType: "handover_point" | "office";
     dropPoint: string;
+    department?: string;
     officeFloor?: string;
     officeRoom?: string;
     notes?: string;
@@ -11317,14 +11331,22 @@ export async function saveMyDeliverySpot(
   if (!caller || !caller.account) {
     throw new Error("Sign in to save delivery offices.");
   }
-  const label = (input.label ?? "").trim().slice(0, 40);
-  const dropPoint = (input.dropPoint ?? "").trim().slice(0, 120);
+  const label = normalizeSavedSpotField(input.label, 40);
+  const dropPoint = normalizeSavedSpotField(input.dropPoint, 120);
+  const department = normalizeSavedSpotField(input.department, 60);
+  const officeFloor = normalizeSavedSpotField(input.officeFloor, 30);
+  const officeRoom = normalizeSavedSpotField(input.officeRoom, 30);
+  const notes = normalizeSavedSpotField(input.notes, 120);
   if (label.length < 2) throw new Error("Enter a short label (e.g. Main Office, Job 600).");
   if (dropPoint.length < 3) throw new Error("Enter a valid drop point or office building.");
 
   const db = readOpsDb();
-  const list = [...(db.savedDeliverySpots[caller.account.id] ?? [])];
-  if (list.length >= 8) {
+  await hydrateOpsSnapshotSupabase(db);
+  const existing = mergeSavedDeliverySpots(
+    caller.account.customerPreferences?.savedDeliverySpots,
+    db.savedDeliverySpots[caller.account.id],
+  );
+  if (existing.length >= 8) {
     throw new Error("You can save up to 8 delivery offices. Remove one to add another.");
   }
   const spot: SavedDeliverySpot = {
@@ -11332,15 +11354,42 @@ export async function saveMyDeliverySpot(
     label,
     deliveryType: input.deliveryType === "office" ? "office" : "handover_point",
     dropPoint,
-    ...(input.officeFloor?.trim() ? { officeFloor: input.officeFloor.trim().slice(0, 30) } : {}),
-    ...(input.officeRoom?.trim() ? { officeRoom: input.officeRoom.trim().slice(0, 30) } : {}),
-    ...(input.notes?.trim() ? { notes: input.notes.trim().slice(0, 120) } : {}),
+    ...(department ? { department } : {}),
+    ...(officeFloor ? { officeFloor } : {}),
+    ...(officeRoom ? { officeRoom } : {}),
+    ...(notes ? { notes } : {}),
     createdAt: new Date().toISOString(),
   };
-  list.unshift(spot);
+  const list = [spot, ...existing].slice(0, 8);
+  await setCustomerSavedDeliverySpots(caller.account.id, list, spot.id);
   db.savedDeliverySpots[caller.account.id] = list;
   writeOpsDb(db);
   return list;
+}
+
+export async function setPrimaryMyDeliverySpot(
+  token: string | null | undefined,
+  spotId: string,
+): Promise<SavedDeliverySpot[]> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to select your delivery office.");
+  }
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  const existing = mergeSavedDeliverySpots(
+    caller.account.customerPreferences?.savedDeliverySpots,
+    db.savedDeliverySpots[caller.account.id],
+  );
+  const target = existing.find((s) => s.id === spotId);
+  if (!target) {
+    throw new Error("Saved delivery office not found.");
+  }
+  const reordered = [target, ...existing.filter((s) => s.id !== spotId)];
+  await setCustomerSavedDeliverySpots(caller.account.id, reordered, target.id);
+  db.savedDeliverySpots[caller.account.id] = reordered;
+  writeOpsDb(db);
+  return reordered;
 }
 
 export async function deleteMyDeliverySpot(
@@ -11352,7 +11401,18 @@ export async function deleteMyDeliverySpot(
     throw new Error("Sign in to manage saved delivery offices.");
   }
   const db = readOpsDb();
-  const next = (db.savedDeliverySpots[caller.account.id] ?? []).filter((s) => s.id !== spotId);
+  await hydrateOpsSnapshotSupabase(db);
+  const existing = mergeSavedDeliverySpots(
+    caller.account.customerPreferences?.savedDeliverySpots,
+    db.savedDeliverySpots[caller.account.id],
+  );
+  const next = existing.filter((s) => s.id !== spotId);
+  const currentPrimaryId = caller.account.customerPreferences?.primaryDeliverySpotId;
+  const nextPrimaryId =
+    currentPrimaryId && next.some((s) => s.id === currentPrimaryId)
+      ? currentPrimaryId
+      : (next[0]?.id ?? null);
+  await setCustomerSavedDeliverySpots(caller.account.id, next, nextPrimaryId);
   db.savedDeliverySpots[caller.account.id] = next;
   writeOpsDb(db);
   return next;

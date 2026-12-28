@@ -28,6 +28,7 @@ export type SavedDeliverySpot = {
   label: string;
   deliveryType: "handover_point" | "office";
   dropPoint: string;
+  department?: string;
   officeFloor?: string;
   officeRoom?: string;
   notes?: string;

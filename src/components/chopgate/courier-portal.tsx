@@ -663,7 +663,7 @@ export function CourierPortal() {
     try {
       const res = await saveAccountOnboardingFn({
         data: {
-          ...(account.fullNameLocked ? {} : { fullName }),
+          ...(fullName.trim() ? { fullName: fullName.trim() } : {}),
           phone,
           email: email.trim(),
           ...(password ? { newPassword: password } : {}),

@@ -807,6 +807,7 @@ export const saveMyDeliverySpotFn = createServerFn({ method: "POST" })
       label: string;
       deliveryType: "handover_point" | "office";
       dropPoint: string;
+      department?: string;
       officeFloor?: string;
       officeRoom?: string;
       notes?: string;
@@ -815,6 +816,13 @@ export const saveMyDeliverySpotFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { saveMyDeliverySpot } = await import("./ops.server");
     return saveMyDeliverySpot(extractBearerToken(), data);
+  });
+
+export const setPrimaryMyDeliverySpotFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { spotId: string }) => data)
+  .handler(async ({ data }) => {
+    const { setPrimaryMyDeliverySpot } = await import("./ops.server");
+    return setPrimaryMyDeliverySpot(extractBearerToken(), data.spotId);
   });
 
 export const deleteMyDeliverySpotFn = createServerFn({ method: "POST" })

@@ -98,7 +98,7 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
           <IdentityFields
             fullName={props.fullName}
             onFullNameChange={props.setFullName}
-            fullNameLocked={props.account.fullNameLocked}
+            fullNameLocked={false}
             phone={props.phone}
             onPhoneChange={props.setPhone}
             email={props.email}

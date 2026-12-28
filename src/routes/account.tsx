@@ -7,11 +7,9 @@ import {
   ArrowRight,
   Store,
   Bike,
-  CheckCircle2,
-  Clock3,
+  BadgeCheck,
   Building2,
   MailCheck,
-  Navigation,
   Camera,
   Headphones,
   MessageCircle,
@@ -21,7 +19,12 @@ import {
   Gift,
   Package,
 } from "lucide-react";
-import { BRAND_NAME, pageHead, PILOT_SITE } from "@/lib/catalog";
+import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import {
+  formatSavedOfficeAddress,
+  formatSavedOfficeDetails,
+  getPrimarySavedDeliverySpot,
+} from "@/lib/delivery-office";
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
@@ -39,7 +42,7 @@ import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import {
   getMyAccountDeletionRequestFn,
   getMyConnectedOrdersFn,
-  getPublicOpsConfigFn,
+  getMySavedDeliverySpotsFn,
   requestAccountDeletionFn,
   uploadCustomerProfilePhotoFn,
 } from "@/lib/ops.functions";
@@ -51,7 +54,7 @@ export const Route = createFileRoute("/account")({
   head: () =>
     pageHead(
       "My account",
-      `Manage your ${BRAND_NAME} account, saved handover point, and office delivery preferences.`,
+      `Manage your ${BRAND_NAME} account settings and saved delivery office.`,
       undefined,
       "/account",
       { noindex: true },
@@ -74,11 +77,10 @@ function Account() {
     signOutSession,
   } = useChopGate();
 
-  const { data: publicOps } = useQuery({
-    queryKey: ["public-ops-config"],
-    queryFn: () => getPublicOpsConfigFn(),
-    staleTime: 10_000,
-  });
+  const isCustomerAccount = account?.role === "customer" || (!account && Boolean(user));
+  const isWrongRole = Boolean(account && account.role !== "customer");
+  const isSignedIn = isCustomerAccount;
+  const isTemporary = account ? account.onboardingStatus === "temporary" : false;
 
   const canRequestDeletion = Boolean(account && activeRole !== "admin");
   const { data: deletionRequest, refetch: refetchDeletion } = useQuery({
@@ -88,16 +90,22 @@ function Account() {
     staleTime: 10_000,
   });
 
-  const handoverPoints = publicOps?.handoverPoints ?? [];
-  const [defaultDeliveryType, setDefaultDeliveryType] = useState<"handover_point" | "office">(
-    account?.customerPreferences?.defaultDeliveryType ?? "handover_point",
+  const { data: fetchedSavedSpots } = useQuery({
+    queryKey: ["my-saved-delivery-spots", account?.id],
+    queryFn: () => getMySavedDeliverySpotsFn(),
+    enabled: Boolean(isSignedIn && account?.id),
+    staleTime: 0,
+  });
+
+  const savedSpots = fetchedSavedSpots ?? account?.customerPreferences?.savedDeliverySpots ?? [];
+  const activeDeliveryOffice = getPrimarySavedDeliverySpot(
+    savedSpots,
+    account?.customerPreferences?.primaryDeliverySpotId,
   );
-  const [defaultHandoverId, setDefaultHandoverId] = useState(
-    account?.customerPreferences?.defaultHandoverPointId ?? handoverPoints[0]?.id ?? "hp-main-gate",
-  );
-  const [savedOfficeAddress, setSavedOfficeAddress] = useState(
-    account?.customerPreferences?.savedOfficeAddress ?? "",
-  );
+  const activeOfficeAddress = activeDeliveryOffice
+    ? formatSavedOfficeAddress(activeDeliveryOffice)
+    : (account?.customerPreferences?.savedOfficeAddress ?? "");
+
   const [consent, setConsent] = useState(false);
 
   const [fullName, setFullName] = useState(account?.fullName ?? "");
@@ -122,33 +130,18 @@ function Account() {
       setPhone(account.phone);
       setEmail(account.email);
       setProfilePhotoUrl(account.customerPreferences?.profilePhotoUrl ?? "");
-      if (account.customerPreferences?.defaultDeliveryType) {
-        setDefaultDeliveryType(account.customerPreferences.defaultDeliveryType);
-      }
-      if (account.customerPreferences?.defaultHandoverPointId) {
-        setDefaultHandoverId(account.customerPreferences.defaultHandoverPointId);
-      }
-      if (account.customerPreferences?.savedOfficeAddress) {
-        setSavedOfficeAddress(account.customerPreferences.savedOfficeAddress);
-      }
     } else if (user?.email) {
       setEmail(user.email);
     }
   }, [account, user]);
 
-  const isCustomerAccount = account?.role === "customer" || (!account && Boolean(user));
-  const isWrongRole = Boolean(account && account.role !== "customer");
-  const isSignedIn = isCustomerAccount;
-  const isTemporary = account ? account.onboardingStatus === "temporary" : false;
-
-  const selectedHandoverName =
-    handoverPoints.find((h) => h.id === defaultHandoverId)?.name ??
-    account?.customerPreferences?.defaultDropPoint ??
-    PILOT_SITE;
-
   const handleSaveProfile = async () => {
     if (!account) {
       toast.info("Register or sign in first to save your account credentials.");
+      return;
+    }
+    if (fullName.trim().length < 2) {
+      toast.error("Please enter your full name.");
       return;
     }
     if (!email.trim()) {
@@ -169,17 +162,10 @@ function Account() {
     try {
       const res = await saveAccountOnboardingFn({
         data: {
-          fullName: account.fullNameLocked ? undefined : fullName,
+          fullName: fullName.trim(),
           phone,
           email: email.trim(),
           newPassword: password || undefined,
-          customerPreferences: {
-            defaultDeliveryType,
-            defaultHandoverPointId: defaultHandoverId,
-            defaultDropPoint: selectedHandoverName,
-            savedOfficeAddress: savedOfficeAddress.trim(),
-            ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
-          },
         },
       });
       if (res.account) {
@@ -199,7 +185,7 @@ function Account() {
           "Account saved! Add RESEND_API_KEY on the server to send live welcome emails.",
         );
       } else {
-        toast.success("Account details, delivery preference, and password saved.");
+        toast.success("Account settings saved.");
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save profile.");
@@ -258,113 +244,94 @@ function Account() {
       <DashboardHero
         tone="account"
         icon={UserRound}
+        avatarUrl={isSignedIn ? profilePhotoUrl || undefined : undefined}
+        avatarAlt={account?.fullName || "Profile photo"}
         eyebrow="MY CHOPIFY · LUNCH, YOUR WAY"
-        title={account?.fullName ? `Hello, ${account.fullName.split(" ")[0]}` : "My account"}
+        title={isSignedIn && account?.fullName ? `Hello, ${account.fullName}` : "My account"}
+        badge={
+          isSignedIn ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/12 px-2.5 py-1 text-xs font-bold tracking-wide text-white">
+                <BadgeCheck size={14} className="shrink-0 text-[var(--dashboard-gold)]" />
+                Chopify Verified
+              </span>
+              {account?.phone && (
+                <span className="text-xs font-medium text-white/80">{account.phone}</span>
+              )}
+            </div>
+          ) : undefined
+        }
       >
         <div className="dashboard-hero-actions">
-          <span className="status-pill">
-            <Clock3 size={14} />
-            12:30 PM handover
-          </span>
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => openSupportModal("customer")}
-          >
-            <Headphones size={15} />
-            Contact Support
-          </button>
-          <Link to="/orders" className="outline-button">
-            My orders <ArrowRight size={15} />
-          </Link>
+          {!ready && !isSignedIn && !isWrongRole ? (
+            <span className="text-xs font-medium text-white/80">Restoring your account…</span>
+          ) : isWrongRole && account ? (
+            <>
+              <Link
+                to={account.role === "vendor" ? "/vendor" : "/courier"}
+                className="primary-button"
+              >
+                {account.role === "vendor" ? <Store size={16} /> : <Bike size={16} />}
+                Go to {account.role === "vendor" ? "Vendor" : "Courier"} portal
+              </Link>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={async () => {
+                  await signOutSession();
+                  openAuthForRole("customer", "signin");
+                }}
+              >
+                Switch to Customer account
+              </button>
+            </>
+          ) : !isSignedIn ? (
+            <>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => openAuthForRole("customer", "signin")}
+              >
+                Sign in
+                <ArrowRight size={16} />
+              </button>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => openAuthForRole("customer", "register")}
+              >
+                Register new account
+              </button>
+            </>
+          ) : (
+            <>
+              <Link to="/orders" className="outline-button">
+                My orders <ArrowRight size={15} />
+              </Link>
+              <button
+                type="button"
+                className="outline-button"
+                onClick={async () => {
+                  await signOutSession();
+                  toast.success("You’re signed out.");
+                }}
+              >
+                <LogOut size={15} />
+                Sign out
+              </button>
+            </>
+          )}
         </div>
       </DashboardHero>
-
-      <div className="account-card account-profile-card">
-        <span className="account-icon overflow-hidden">
-          {profilePhotoUrl ? (
-            <img
-              src={profilePhotoUrl}
-              alt={account?.fullName || "Profile photo"}
-              className="h-full w-full object-cover"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <UserRound size={32} />
-          )}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <h2>{account?.fullName || account?.email || user?.email || "Welcome, lunch lover."}</h2>
-          {account && (
-            <span className="status-pill">
-              {isTemporary ? <Clock3 size={12} /> : <CheckCircle2 size={12} />}
-              {isTemporary ? "Temporary access" : "Active account"}
-            </span>
-          )}
-        </div>
-        {isSignedIn && account?.phone && <p className="small muted">{account.phone}</p>}
-        {!ready && !isSignedIn && !isWrongRole ? (
-          <p className="small muted">Restoring your account…</p>
-        ) : isWrongRole && account ? (
-          <div className="ops-actions mt-0 flex-wrap">
-            <Link
-              to={account.role === "vendor" ? "/vendor" : "/courier"}
-              className="primary-button"
-            >
-              {account.role === "vendor" ? <Store size={17} /> : <Bike size={17} />}
-              Go to {account.role === "vendor" ? "Vendor" : "Courier"} portal
-            </Link>
-            <button
-              type="button"
-              className="outline-button"
-              onClick={async () => {
-                await signOutSession();
-                openAuthForRole("customer", "signin");
-              }}
-            >
-              Switch to Customer account
-            </button>
-          </div>
-        ) : !isSignedIn ? (
-          <div className="ops-actions mt-0 flex-wrap">
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => openAuthForRole("customer", "signin")}
-            >
-              Sign in
-              <ArrowRight size={18} />
-            </button>
-            <button
-              type="button"
-              className="outline-button"
-              onClick={() => openAuthForRole("customer", "register")}
-            >
-              Register new account
-            </button>
-          </div>
-        ) : (
-          <button
-            className="outline-button"
-            onClick={async () => {
-              await signOutSession();
-              toast.success("You’re signed out.");
-            }}
-          >
-            <LogOut size={17} />
-            Sign out
-          </button>
-        )}
-      </div>
 
       {isSignedIn && account && (
         <nav
           aria-label="Account sections"
-          className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center rounded-2xl border border-border bg-card p-2"
+          className="mt-4 flex items-center justify-center sm:justify-start gap-1.5 overflow-x-auto rounded-2xl border border-border bg-card p-1.5"
         >
           {(
             [
-              { key: "setup", label: "Account & Delivery", icon: UserRound },
+              { key: "setup", label: "Account Settings", icon: UserRound },
               { key: "reorder", label: "1-Tap Reorder", icon: Heart },
               { key: "checkout", label: "Faster Checkout", icon: Building2 },
               { key: "pickup", label: "Outside Pickup", icon: Package },
@@ -377,16 +344,26 @@ function Account() {
               <button
                 key={item.key}
                 type="button"
+                aria-label={item.label}
+                title={item.label}
                 aria-current={active ? "page" : undefined}
+                data-active={active ? "true" : "false"}
                 onClick={() => setAccountSection(item.key)}
-                className={`inline-flex min-h-[42px] items-center justify-center sm:justify-start gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                className={`inline-flex h-11 shrink-0 items-center justify-center rounded-xl px-3.5 text-xs font-bold transition-colors duration-300 ease-out motion-reduce:transition-none ${
                   active
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                 }`}
               >
-                <Icon size={15} className="shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <Icon size={17} className="shrink-0" />
+                <span
+                  aria-hidden={!active}
+                  className={`grid transition-[grid-template-columns,opacity,margin] duration-300 ease-out motion-reduce:transition-none ${
+                    active ? "ml-2 grid-cols-[1fr] opacity-100" : "ml-0 grid-cols-[0fr] opacity-0"
+                  }`}
+                >
+                  <span className="overflow-hidden whitespace-nowrap">{item.label}</span>
+                </span>
               </button>
             );
           })}
@@ -396,7 +373,7 @@ function Account() {
       {account && account.role === "customer" && accountSection === "setup" && (
         <section className="checkout-section">
           <div className="section-heading">
-            <h2>Account &amp; delivery</h2>
+            <h2>Account Settings</h2>
             <span className="subtle-tag">
               {account.passwordSet ? "PASSWORD SET" : "FINISH SETUP"}
             </span>
@@ -448,7 +425,7 @@ function Account() {
           <IdentityFields
             fullName={fullName}
             onFullNameChange={setFullName}
-            fullNameLocked={account.fullNameLocked}
+            fullNameLocked={false}
             phone={phone}
             onPhoneChange={setPhone}
             email={email}
@@ -460,64 +437,14 @@ function Account() {
             passwordAlreadySet={account.passwordSet}
           />
 
-          <div className="mt-5 grid gap-4 md:grid-cols-2">
-            <div>
-              <label className="auth-phone-label" htmlFor="acct-delivery-mode">
-                Preferred checkout delivery method
-              </label>
-              <select
-                id="acct-delivery-mode"
-                value={defaultDeliveryType}
-                onChange={(e) =>
-                  setDefaultDeliveryType(e.target.value === "office" ? "office" : "handover_point")
-                }
-              >
-                <option value="handover_point">Handover Point (Gate / Hub)</option>
-                <option value="office">Direct Office / Floor Delivery</option>
-              </select>
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="acct-handover">
-                Default handover point
-              </label>
-              <select
-                id="acct-handover"
-                value={defaultHandoverId}
-                onChange={(e) => setDefaultHandoverId(e.target.value)}
-              >
-                {handoverPoints.length ? (
-                  handoverPoints.map((hp) => (
-                    <option key={hp.id} value={hp.id}>
-                      {hp.name}
-                    </option>
-                  ))
-                ) : (
-                  <option value="hp-main-gate">{PILOT_SITE}</option>
-                )}
-              </select>
-            </div>
-            <div className="md:col-span-2">
-              <label className="auth-phone-label" htmlFor="acct-office">
-                Saved office building, floor &amp; room (optional)
-              </label>
-              <input
-                id="acct-office"
-                className="auth-text-input mt-1.5"
-                placeholder="e.g. Job 600, 4th Floor, Room 412"
-                value={savedOfficeAddress}
-                onChange={(e) => setSavedOfficeAddress(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="ops-actions flex-wrap mt-4">
+          <div className="ops-actions flex-wrap mt-5">
             <button
               type="button"
               className="primary-button"
               disabled={saving}
               onClick={handleSaveProfile}
             >
-              {saving ? "Saving..." : "Save account & delivery details"}
+              {saving ? "Saving..." : "Save account settings"}
             </button>
             {account.profileCompleted && account.email && (
               <button
@@ -557,7 +484,7 @@ function Account() {
         <BlueGateBookingSection
           accountId={account.id}
           defaultPhone={account.phone}
-          defaultDestination={account.customerPreferences?.savedOfficeAddress ?? ""}
+          defaultDestination={activeOfficeAddress}
         />
       )}
 
@@ -568,29 +495,31 @@ function Account() {
       {(!isSignedIn || accountSection === "setup") && (
         <>
           <div className="account-quick-grid">
-            <Link
-              to="/orders"
-              className="account-row hover:bg-muted/40 transition-colors px-2 rounded-xl"
-            >
-              <Navigation />
-              <div>
-                <strong>Orders &amp; live delivery tracking</strong>
-              </div>
-              <ArrowRight size={17} />
-            </Link>
-            <div className="account-row">
-              {defaultDeliveryType === "office" ? <Building2 /> : <MapPin />}
-              <div>
-                <strong>Your default delivery destination</strong>
+            <div className="account-row flex-wrap">
+              {activeDeliveryOffice?.deliveryType === "handover_point" ? <MapPin /> : <Building2 />}
+              <div className="min-w-0 flex-1">
+                <strong>Your delivery office</strong>
                 <p>
-                  {defaultDeliveryType === "office" && savedOfficeAddress
-                    ? `Office · ${savedOfficeAddress}`
-                    : selectedHandoverName}
+                  {activeDeliveryOffice
+                    ? `${activeDeliveryOffice.label} · ${formatSavedOfficeDetails(activeDeliveryOffice)}`
+                    : activeOfficeAddress
+                      ? activeOfficeAddress
+                      : "Not set yet — set your office in Faster Checkout so checkout is prefilled automatically."}
                 </p>
               </div>
-              <span className="subtle-tag">
-                {defaultDeliveryType === "office" ? "OFFICE" : "HANDOVER POINT"}
-              </span>
+              {isSignedIn && account ? (
+                <button
+                  type="button"
+                  className="outline-button min-h-[40px] shrink-0 text-xs"
+                  onClick={() => setAccountSection("checkout")}
+                >
+                  {activeDeliveryOffice || activeOfficeAddress
+                    ? "Change in Faster Checkout"
+                    : "Set in Faster Checkout"}
+                </button>
+              ) : (
+                <span className="subtle-tag">FASTER CHECKOUT</span>
+              )}
             </div>
           </div>
 

@@ -8,6 +8,9 @@ type DashboardHeroProps = {
   title: string;
   description?: string;
   icon: LucideIcon;
+  avatarUrl?: string | null;
+  avatarAlt?: string;
+  badge?: ReactNode;
   tone?: "account" | "vendor" | "courier" | "admin";
   children?: ReactNode;
 };
@@ -17,6 +20,9 @@ export function DashboardHero({
   title,
   description,
   icon: Icon,
+  avatarUrl,
+  avatarAlt,
+  badge,
   tone = "account",
   children,
 }: DashboardHeroProps) {
@@ -24,8 +30,21 @@ export function DashboardHero({
     <section className={`dashboard-hero dashboard-hero-${tone}`}>
       <div className="dashboard-hero-main">
         <div className="dashboard-hero-kicker">
-          <span className="dashboard-hero-icon">
-            <Icon size={21} strokeWidth={1.8} />
+          <span
+            className={`dashboard-hero-icon ${
+              avatarUrl ? "overflow-hidden ring-2 ring-white/30" : ""
+            }`}
+          >
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={avatarAlt || title}
+                className="h-full w-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <Icon size={21} strokeWidth={1.8} />
+            )}
           </span>
           <span>{eyebrow}</span>
         </div>
@@ -33,6 +52,7 @@ export function DashboardHero({
           {title}
           <span>.</span>
         </h1>
+        {badge ? <div className="mt-2.5">{badge}</div> : null}
         {description ? <p>{description}</p> : null}
       </div>
       {children ? <div className="dashboard-hero-side">{children}</div> : null}

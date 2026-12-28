@@ -1,11 +1,10 @@
-import { useState } from "react";
-import { Lock, Pencil, Check } from "lucide-react";
+import { Lock } from "lucide-react";
 import { PasswordInput } from "./password-input";
 
 type IdentityFieldsProps = {
   fullName: string;
   onFullNameChange: (value: string) => void;
-  fullNameLocked: boolean;
+  fullNameLocked?: boolean;
   phone: string;
   onPhoneChange: (value: string) => void;
   email: string;
@@ -20,7 +19,7 @@ type IdentityFieldsProps = {
 export function IdentityFields({
   fullName,
   onFullNameChange,
-  fullNameLocked,
+  fullNameLocked = false,
   phone,
   onPhoneChange,
   email,
@@ -31,8 +30,6 @@ export function IdentityFields({
   onConfirmPasswordChange,
   passwordAlreadySet,
 }: IdentityFieldsProps) {
-  const [editingPhone, setEditingPhone] = useState(!phone);
-
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <div>
@@ -65,36 +62,15 @@ export function IdentityFields({
           <label className="auth-phone-label" htmlFor="onboarding-phone">
             Contact phone
           </label>
-          {phone && (
-            <button
-              type="button"
-              className="text-button inline-flex items-center gap-1 py-0"
-              onClick={() => setEditingPhone((prev) => !prev)}
-            >
-              {editingPhone ? (
-                <>
-                  <Check size={12} /> Done
-                </>
-              ) : (
-                <>
-                  <Pencil size={12} /> Edit
-                </>
-              )}
-            </button>
-          )}
         </div>
         <input
           id="onboarding-phone"
           className="auth-text-input mt-1.5"
           type="tel"
           inputMode="tel"
-          readOnly={!editingPhone}
-          aria-readonly={!editingPhone}
           placeholder="+233 24 123 4567"
           value={phone}
-          onChange={(e) => {
-            if (editingPhone) onPhoneChange(e.target.value);
-          }}
+          onChange={(e) => onPhoneChange(e.target.value)}
         />
       </div>
 

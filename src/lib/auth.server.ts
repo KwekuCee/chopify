@@ -24,6 +24,12 @@ import type {
 } from "./auth-types";
 import { AUTH_SESSION_TTL_SECONDS } from "./auth-types";
 import {
+  formatSavedOfficeAddress,
+  getPrimarySavedDeliverySpot,
+  normalizeSavedSpotField,
+} from "./delivery-office";
+import type { SavedDeliverySpot } from "./growth";
+import {
   formatSupabaseDbError,
   getSupabaseAdminClient,
   resolveSupabaseAdminEnv,
@@ -298,9 +304,71 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function sanitizeSavedDeliverySpots(raw: unknown): SavedDeliverySpot[] {
+  if (!Array.isArray(raw)) return [];
+  const spots: SavedDeliverySpot[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const id = typeof item["id"] === "string" ? item["id"].trim().slice(0, 64) : "";
+    const label = normalizeSavedSpotField(
+      typeof item["label"] === "string" ? item["label"] : "",
+      40,
+    );
+    const dropPoint = normalizeSavedSpotField(
+      typeof item["dropPoint"] === "string" ? item["dropPoint"] : "",
+      120,
+    );
+    if (!id || !label || !dropPoint || seen.has(id)) continue;
+    seen.add(id);
+    const department = normalizeSavedSpotField(
+      typeof item["department"] === "string" ? item["department"] : "",
+      60,
+    );
+    const officeFloor = normalizeSavedSpotField(
+      typeof item["officeFloor"] === "string" ? item["officeFloor"] : "",
+      30,
+    );
+    const officeRoom = normalizeSavedSpotField(
+      typeof item["officeRoom"] === "string" ? item["officeRoom"] : "",
+      30,
+    );
+    const notes = normalizeSavedSpotField(
+      typeof item["notes"] === "string" ? item["notes"] : "",
+      120,
+    );
+    const createdAt =
+      typeof item["createdAt"] === "string" && item["createdAt"].trim()
+        ? item["createdAt"].trim()
+        : new Date().toISOString();
+    spots.push({
+      id,
+      label,
+      deliveryType: item["deliveryType"] === "handover_point" ? "handover_point" : "office",
+      dropPoint,
+      ...(department ? { department } : {}),
+      ...(officeFloor ? { officeFloor } : {}),
+      ...(officeRoom ? { officeRoom } : {}),
+      ...(notes ? { notes } : {}),
+      createdAt,
+    });
+    if (spots.length >= 8) break;
+  }
+  return spots;
+}
+
 function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
   const prefsRaw = isRecord(row.customer_preferences) ? row.customer_preferences : null;
   const cleanPhotoUrl = prefsRaw ? sanitizeCourierPhotoUrl(prefsRaw["profilePhotoUrl"]) : undefined;
+  const savedDeliverySpots = prefsRaw
+    ? sanitizeSavedDeliverySpots(prefsRaw["savedDeliverySpots"])
+    : [];
+  const primaryDeliverySpotId =
+    prefsRaw &&
+    typeof prefsRaw["primaryDeliverySpotId"] === "string" &&
+    prefsRaw["primaryDeliverySpotId"].trim()
+      ? prefsRaw["primaryDeliverySpotId"].trim()
+      : undefined;
   const customerPreferences: CustomerPreferences | undefined = prefsRaw
     ? {
         ...(prefsRaw["defaultDeliveryType"] === "handover_point" ||
@@ -320,6 +388,8 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
           : row.saved_office_address
             ? { savedOfficeAddress: row.saved_office_address }
             : {}),
+        ...(savedDeliverySpots.length > 0 ? { savedDeliverySpots } : {}),
+        ...(primaryDeliverySpotId ? { primaryDeliverySpotId } : {}),
         ...(cleanPhotoUrl ? { profilePhotoUrl: cleanPhotoUrl } : {}),
       }
     : row.default_drop_point || row.saved_office_address
@@ -3167,6 +3237,43 @@ export async function setCustomerAccountProfilePhoto(
   return toPublicAccount(saved);
 }
 
+export async function setCustomerSavedDeliverySpots(
+  accountId: string,
+  spots: SavedDeliverySpot[],
+  primarySpotId?: string | null,
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing) return null;
+
+  const cleanSpots = sanitizeSavedDeliverySpots(spots);
+  const primary = getPrimarySavedDeliverySpot(cleanSpots, primarySpotId);
+  const nextPrefs: CustomerPreferences = {
+    ...(existing.customerPreferences ?? {}),
+    savedDeliverySpots: cleanSpots,
+    savedOfficeAddress: primary?.deliveryType === "office" ? formatSavedOfficeAddress(primary) : "",
+    ...(primary
+      ? {
+          primaryDeliverySpotId: primary.id,
+          defaultDeliveryType: primary.deliveryType,
+          defaultDropPoint:
+            primary.deliveryType === "office"
+              ? `Office · ${formatSavedOfficeAddress(primary)}`
+              : primary.dropPoint,
+        }
+      : {}),
+  };
+  if (!primary) {
+    delete nextPrefs.primaryDeliverySpotId;
+  }
+
+  const saved = await saveAccountToStore({
+    ...existing,
+    customerPreferences: nextPrefs,
+    updatedAt: new Date().toISOString(),
+  });
+  return toPublicAccount(saved);
+}
+
 export async function saveAccountOnboarding(
   token: string | null | undefined,
   input: {
@@ -3193,14 +3300,15 @@ export async function saveAccountOnboarding(
   const previousEmail = account.email.toLowerCase();
 
   let nextName = account.fullName;
-  let nextNameLocked = account.fullNameLocked;
-  if (!account.fullNameLocked) {
-    const trimmedName = (input.fullName ?? "").trim();
+  const nextNameLocked = account.fullNameLocked;
+  if (typeof input.fullName === "string") {
+    const trimmedName = input.fullName.trim().replace(/\s+/g, " ").slice(0, 80);
     if (trimmedName.length < 2) {
       throw new Error("Please provide your full name.");
     }
     nextName = trimmedName;
-    nextNameLocked = true;
+  } else if (!nextName || nextName.trim().length < 2) {
+    throw new Error("Please provide your full name.");
   }
 
   let nextPhone = account.phone;
