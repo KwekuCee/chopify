@@ -733,7 +733,7 @@ function Orders() {
                   })}
                 </div>
                 <input
-                  className="auth-text-input flex-1 min-w-[180px]"
+                  className="auth-text-input flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px]"
                   aria-label="Optional courier feedback"
                   placeholder="Optional comment about this delivery..."
                   maxLength={240}
@@ -808,7 +808,7 @@ function Orders() {
                   })}
                 </div>
                 <input
-                  className="auth-text-input flex-1 min-w-[180px]"
+                  className="auth-text-input flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px]"
                   aria-label="Optional kitchen review"
                   placeholder="Optional review for other diners..."
                   maxLength={280}
@@ -879,7 +879,7 @@ function Orders() {
           {(() => {
             const expandedOrderPanel = focusedOrder ? (
               <div
-                className="space-y-3 rounded-2xl border border-primary/25 bg-card p-3 sm:p-4 shadow-sm"
+                className="w-full max-w-full min-w-0 space-y-3 rounded-2xl border border-primary/25 bg-card p-3 sm:p-4 shadow-sm"
                 aria-label={`Live tracking for ${focusedOrder.orderNumber}`}
               >
                 <div className="cg-tracker-panel-head">
@@ -1127,7 +1127,7 @@ function Orders() {
                                   ? " via Moolre"
                                   : ""}
                               </strong>
-                              <p className="small m-0">
+                              <p className="small m-0 break-words">
                                 <strong className="tabular-nums">
                                   {money(customerFoodPayablePesewas(focusedConnected))}
                                 </strong>
@@ -1135,9 +1135,12 @@ function Orders() {
                                 focusedConnected.vendorPayoutStatus === "processing"
                                   ? ` · Sent to ${focusedConnected.vendorName}${focusedConnected.vendorPayoutDestination ? ` (${focusedConnected.vendorPayoutDestination})` : ""}`
                                   : ""}
-                                {focusedConnected.korapayReference
-                                  ? ` · Ref ${focusedConnected.korapayReference}`
-                                  : ""}
+                                {focusedConnected.korapayReference ? (
+                                  <span className="break-all">
+                                    {" "}
+                                    · Ref {focusedConnected.korapayReference}
+                                  </span>
+                                ) : null}
                               </p>
                             </div>
                           )}
@@ -1206,6 +1209,7 @@ function Orders() {
                                     </button>
                                   )}
                                   <input
+                                    className="auth-text-input"
                                     aria-label="Optional MoMo transaction reference"
                                     placeholder="Optional MoMo transaction ID / reference"
                                     maxLength={80}
@@ -1927,7 +1931,10 @@ function Orders() {
                           {focusedOrder.items.map((item) => {
                             const isFav = favDishIds.includes(item.id);
                             return (
-                              <div key={item.id} className="flex flex-1 min-w-[200px] gap-1.5">
+                              <div
+                                key={item.id}
+                                className="flex flex-1 min-w-0 w-full gap-1.5 sm:w-auto sm:min-w-[200px]"
+                              >
                                 <button
                                   type="button"
                                   className="outline-button flex-1"

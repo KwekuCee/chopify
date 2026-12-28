@@ -477,7 +477,7 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
                 </span>
               )}
             </div>
-            <div className="min-w-[180px] flex-1 space-y-1.5">
+            <div className="min-w-0 sm:min-w-[180px] flex-1 space-y-1.5">
               <strong className="block text-xs">Delivery profile photo</strong>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="outline-button inline-flex cursor-pointer items-center gap-1.5 text-xs">

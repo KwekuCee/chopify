@@ -1288,6 +1288,7 @@
   background: var(--primary);
   color: var(--primary-foreground);
   height: 46px;
+  max-width: 100%;
   padding: 0 22px;
   border-radius: 10px;
   font-size: 13.5px;
@@ -1746,6 +1747,8 @@
   padding: 23px;
   background: var(--card);
   margin-top: 23px;
+  min-width: 0;
+  max-width: 100%;
 }
 .checkout-section h2 {
   margin-bottom: 20px;
@@ -1824,6 +1827,12 @@
   font-size: 11px;
   line-height: 1.7;
   margin: 18px 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.checkout-info > span {
+  min-width: 0;
 }
 .checkout-section textarea {
   width: 100%;
@@ -1849,6 +1858,9 @@
   padding: 17px;
   margin: 23px 0;
   font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .preview-alert p {
   font-size: 11px;
@@ -1872,7 +1884,9 @@
 }
 .confirmation {
   text-align: center;
+  width: 100%;
   max-width: 760px;
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-direction: column;
@@ -1897,6 +1911,9 @@
   background: var(--card);
   border-radius: 14px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .confirmation-card > span {
   font-size: 12px;
@@ -2020,6 +2037,7 @@
     justify-content: center;
     gap: 10px;
     height: 46px;
+    max-width: 100%;
     padding: 0 15px;
     font-weight: 500;
     font-size: 12px;
@@ -2168,6 +2186,8 @@ a.role-pill:hover {
 }
 .auth-text-input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--background);
@@ -2276,10 +2296,18 @@ a.role-pill:hover {
 .pay-vendor-card {
   display: grid;
   gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   border: 2px solid var(--primary);
   border-radius: 14px;
   padding: 20px;
   background: var(--accent);
+}
+.pay-vendor-card > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .pay-vendor-card h2 {
   font-size: 28px;
@@ -4290,6 +4318,8 @@ a.role-pill:hover {
 /* Active delivery card (horizontal route tracker) */
 .cg-track-card {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   text-align: left;
   background: var(--card);
   border: 1px solid var(--border);
@@ -4457,6 +4487,8 @@ a.role-pill:hover {
 .cg-orders-page {
   display: grid;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-orders-header {
   display: flex;
@@ -4503,17 +4535,35 @@ a.role-pill:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.cg-tracker-toolbar > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-tracker-split {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   gap: 20px;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.cg-tracker-split > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-track-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+.cg-track-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Live route map + courier contact strip */
@@ -4671,6 +4721,12 @@ a.role-pill:hover {
 .cg-details-panel {
   display: grid;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+.cg-details-panel > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-details-header {
   background: var(--card);
@@ -4679,6 +4735,8 @@ a.role-pill:hover {
   padding: 16px;
   display: grid;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-details-icon {
   width: 40px;
@@ -4791,6 +4849,13 @@ a.role-pill:hover {
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 15px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cg-kv-card > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-kv-head {
   display: flex;
@@ -4804,6 +4869,7 @@ a.role-pill:hover {
   margin: 0;
   display: grid;
   gap: 8px;
+  min-width: 0;
 }
 .cg-kv-list > div {
   display: flex;
@@ -4813,6 +4879,7 @@ a.role-pill:hover {
   font-size: 12px;
   padding-bottom: 7px;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
 }
 .cg-kv-list > div:last-child {
   padding-bottom: 0;
@@ -4828,6 +4895,8 @@ a.role-pill:hover {
   font-weight: 600;
   text-align: right;
   color: var(--foreground);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cg-timeline-card {
   background: var(--card);
@@ -4836,6 +4905,8 @@ a.role-pill:hover {
   padding: 16px;
   display: grid;
   gap: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .cg-timeline-row {
   display: grid;
@@ -6579,5 +6650,47 @@ a.role-pill:hover {
   .vendor-card {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+  }
+  /* Prevent iOS Safari & Android Chrome forced auto-zoom when tapping inputs under 16px */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  .primary-button,
+  .outline-button {
+    max-width: 100%;
+    height: auto;
+    min-height: 44px;
+    padding-block: 10px;
+    padding-inline: 14px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.28;
+  }
+  .pay-vendor-card {
+    padding: 16px;
+  }
+  .pay-vendor-card h2 {
+    font-size: 24px;
+  }
+  .handover-code {
+    font-size: clamp(30px, 9vw, 44px);
+    letter-spacing: 0.2em;
+  }
+  .cg-handover-strip {
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .cg-handover-digits {
+    font-size: clamp(18px, 5.5vw, 22px);
+    letter-spacing: 0.14em;
+  }
+  .cg-kv-list > div {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+  .ops-form {
+    flex-wrap: wrap;
   }
 }

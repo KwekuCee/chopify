@@ -227,7 +227,7 @@ export function CourierOnboardingWizard(props: CourierOnboardingWizardProps) {
                 </span>
               )}
             </div>
-            <div className="min-w-[200px] flex-1 space-y-2">
+            <div className="min-w-0 sm:min-w-[200px] flex-1 space-y-2">
               <strong className="block text-sm">Delivery profile photo</strong>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="outline-button cursor-pointer inline-flex items-center gap-1.5">

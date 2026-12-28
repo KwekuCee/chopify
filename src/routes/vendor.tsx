@@ -3658,7 +3658,7 @@ function VendorPortal() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 min-w-[220px]">
+                <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[220px]">
                   <Search
                     size={15}
                     className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"

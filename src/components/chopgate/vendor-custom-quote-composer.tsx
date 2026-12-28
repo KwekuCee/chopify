@@ -205,7 +205,7 @@ export function VendorCustomQuoteComposer({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Optional note (e.g. 2 sausages + 1 fried egg)"
-              className="auth-text-input min-w-[160px] flex-1 text-xs"
+              className="auth-text-input min-w-0 w-full flex-1 text-xs sm:w-auto sm:min-w-[160px]"
             />
           </div>
 

@@ -655,16 +655,16 @@ function Checkout() {
           <div className="pay-vendor-card">
             <span className="eyebrow">INSTANT MOMO · DIRECT TO VENDOR (VENDOR APPROVES)</span>
             <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
-            <p className="small muted">
-              Ref: <strong>{order.order_number}</strong>
+            <p className="small muted break-words">
+              Ref: <strong className="break-all">{order.order_number}</strong>
             </p>
-            <div className="mt-3 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 p-3">
-                <div>
+            <div className="mt-3 w-full max-w-full min-w-0 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 p-3 min-w-0">
+                <div className="min-w-0 flex-1">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                     Vendor MoMo number
                   </span>
-                  <strong className="block font-mono text-base font-bold tabular-nums text-foreground">
+                  <strong className="block break-all font-mono text-base font-bold tabular-nums text-foreground">
                     {placedVendorMomo || "Contact vendor"}
                   </strong>
                   {placedVendorMomoName && (
@@ -1215,7 +1215,7 @@ function Checkout() {
 
               <div className="flex flex-wrap gap-2">
                 <input
-                  className="auth-text-input min-w-[180px] flex-1 uppercase placeholder:normal-case"
+                  className="auth-text-input min-w-0 w-full flex-1 uppercase placeholder:normal-case sm:w-auto sm:min-w-[180px]"
                   placeholder="e.g. LUNCH5"
                   value={promoInput}
                   onChange={(e) => {

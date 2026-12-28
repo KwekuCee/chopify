@@ -34,7 +34,7 @@ export function AdminBlueGatePanel({
         <span className="subtle-tag tabular-nums">{blueGatePickups.length} BOOKINGS</span>
       </div>
       <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-muted/30 p-3">
-        <label className="text-xs font-semibold text-foreground min-w-[220px] flex-1">
+        <label className="text-xs font-semibold text-foreground min-w-0 w-full sm:w-auto sm:min-w-[220px] flex-1">
           Named backup courier (7-min escalation)
           <select
             className="auth-text-input mt-1"

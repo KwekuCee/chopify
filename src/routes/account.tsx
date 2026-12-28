@@ -548,7 +548,7 @@ function Account() {
           )}
           {account && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 p-3.5 sm:p-4">
-              <div className="flex min-w-[160px] flex-1 items-center gap-3">
+              <div className="flex min-w-0 sm:min-w-[160px] flex-1 items-center gap-3">
                 <div className="h-12 w-12 sm:h-14 sm:w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
                   {profilePhotoUrl ? (
                     <img

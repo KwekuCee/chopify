@@ -228,26 +228,28 @@ export function DirectMomoStkBox({
   };
 
   return (
-    <div className="mt-3 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
+    <div className="mt-3 w-full max-w-full min-w-0 space-y-3 rounded-xl border border-border bg-background/80 p-3.5 text-left">
       {hasVendorDetails && (
-        <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
+        <div className="w-full max-w-full min-w-0 rounded-lg border border-primary/25 bg-primary/5 p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 Paying vendor
               </span>
-              <strong className="block text-sm font-bold text-foreground">
+              <strong className="block break-words text-sm font-bold text-foreground">
                 {vendorName || "Kitchen"}
               </strong>
               {vendorMomoNumber && (
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground">
-                  <span className="font-mono font-semibold tabular-nums">{vendorMomoNumber}</span>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground min-w-0">
+                  <span className="break-all font-mono font-semibold tabular-nums">
+                    {vendorMomoNumber}
+                  </span>
                   {vendorMomoName && (
-                    <span className="text-muted-foreground">({vendorMomoName})</span>
+                    <span className="break-words text-muted-foreground">({vendorMomoName})</span>
                   )}
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
                     onClick={async () => {
                       try {
                         await navigator.clipboard.writeText(vendorMomoNumber);
@@ -262,7 +264,7 @@ export function DirectMomoStkBox({
                 </div>
               )}
             </div>
-            <div className="text-right">
+            <div className="shrink-0 text-left sm:text-right">
               <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
               <span className="mt-1 block text-[11px] font-medium text-muted-foreground">
                 {isInstantVendorPayout ? "Instant MoMo confirmation" : "Moolre verified"}
@@ -273,23 +275,23 @@ export function DirectMomoStkBox({
       )}
 
       {!hasVendorDetails && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <strong className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground">
-            <Smartphone size={14} className="text-primary" />
-            Instant MoMo PIN prompt via Moolre
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <strong className="inline-flex min-w-0 items-center gap-1.5 text-xs font-bold text-foreground">
+            <Smartphone size={14} className="shrink-0 text-primary" />
+            <span className="break-words">Instant MoMo PIN prompt via Moolre</span>
           </strong>
-          <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
+          <span className="subtle-tag shrink-0 tabular-nums">{money(amountPesewas)}</span>
         </div>
       )}
 
       {korapayError && (
-        <div className="preview-alert my-0 text-left">
-          <p className="m-0 text-xs">{korapayError}</p>
+        <div className="preview-alert my-0 w-full max-w-full min-w-0 text-left">
+          <p className="m-0 break-words text-xs">{korapayError}</p>
         </div>
       )}
 
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+      <div className="grid w-full max-w-full min-w-0 gap-2.5 sm:grid-cols-2">
+        <label className="min-w-0 text-xs font-semibold text-foreground sm:col-span-2">
           Your Ghana MoMo number (receives USSD PIN prompt)
           <input
             type="tel"
@@ -300,7 +302,7 @@ export function DirectMomoStkBox({
             onChange={(e) => setMomoPhone(e.target.value)}
           />
         </label>
-        <label className="text-xs font-semibold text-foreground">
+        <label className="min-w-0 text-xs font-semibold text-foreground">
           Your MoMo network
           <select
             className="auth-text-input mt-1"
@@ -312,7 +314,7 @@ export function DirectMomoStkBox({
             <option value="airteltigo">AT Money (AirtelTigo)</option>
           </select>
         </label>
-        <label className="text-xs font-semibold text-foreground">
+        <label className="min-w-0 text-xs font-semibold text-foreground">
           Amount (pre-filled)
           <input
             type="text"
@@ -322,7 +324,7 @@ export function DirectMomoStkBox({
             value={money(amountPesewas)}
           />
         </label>
-        <label className="text-xs font-semibold text-foreground sm:col-span-2">
+        <label className="min-w-0 text-xs font-semibold text-foreground sm:col-span-2">
           Name on your MoMo account
           <input
             type="text"
@@ -333,7 +335,7 @@ export function DirectMomoStkBox({
           />
         </label>
         {showEmailInput && (
-          <label className="text-xs font-semibold text-foreground sm:col-span-2">
+          <label className="min-w-0 text-xs font-semibold text-foreground sm:col-span-2">
             Receipt email (optional for MoMo prompt; needed for card page)
             <input
               type="email"
@@ -350,25 +352,25 @@ export function DirectMomoStkBox({
       </div>
 
       {stkInfo?.requiresOtp && (
-        <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left">
+        <div className="w-full max-w-full min-w-0 space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left">
           <p className="m-0 text-xs font-semibold text-foreground">
             <KeyRound size={13} className="mr-1 inline" />
             SMS verification required (first-time MoMo number)
           </p>
-          <p className="m-0 text-xs text-muted-foreground">{stkInfo.message}</p>
-          <div className="flex flex-wrap gap-2">
+          <p className="m-0 break-words text-xs text-muted-foreground">{stkInfo.message}</p>
+          <div className="flex flex-wrap gap-2 min-w-0">
             <input
               type="text"
               inputMode="numeric"
               maxLength={8}
-              className="auth-text-input flex-1 tabular-nums"
+              className="auth-text-input min-w-0 w-full flex-1 tabular-nums sm:w-auto"
               placeholder="Enter Moolre SMS OTP"
               value={otpInput}
               onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 8))}
             />
             <button
               type="button"
-              className="primary-button min-h-[42px]"
+              className="primary-button min-h-[42px] w-full min-w-0 max-w-full whitespace-normal text-center sm:w-auto"
               disabled={sendingPrompt}
               onClick={() => void handleSendPrompt(true)}
             >
@@ -379,22 +381,23 @@ export function DirectMomoStkBox({
       )}
 
       {stkInfo && !stkInfo.requiresOtp && (
-        <div className="checkout-info my-0 text-left">
+        <div className="checkout-info my-0 w-full max-w-full min-w-0 text-left">
           <CheckCircle2 size={16} className="shrink-0" />
-          <span className="text-xs">
-            <strong>USSD prompt sent (ref {stkInfo.reference}):</strong> {stkInfo.message}
+          <span className="min-w-0 break-words text-xs">
+            <strong className="break-all">USSD prompt sent (ref {stkInfo.reference}):</strong>{" "}
+            {stkInfo.message}
           </span>
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 min-w-0">
         <button
           type="button"
-          className="primary-button min-h-[44px] flex-1"
+          className="primary-button min-h-[44px] w-full min-w-0 max-w-full flex-1 basis-full whitespace-normal text-center sm:w-auto sm:basis-auto"
           disabled={sendingPrompt}
           onClick={() => void handleSendPrompt(false)}
         >
-          <Smartphone size={16} />
+          <Smartphone size={16} className="shrink-0" />
           {sendingPrompt
             ? "Sending USSD prompt…"
             : stkInfo && !stkInfo.requiresOtp
@@ -407,11 +410,11 @@ export function DirectMomoStkBox({
         {activeReference && !stkInfo?.requiresOtp && (
           <button
             type="button"
-            className="outline-button min-h-[44px] flex-1"
+            className="outline-button min-h-[44px] w-full min-w-0 max-w-full flex-1 basis-full whitespace-normal text-center sm:w-auto sm:basis-auto"
             disabled={checkingPayment}
             onClick={() => void handleCheckStatus()}
           >
-            <RefreshCw size={15} className={checkingPayment ? "animate-spin" : ""} />
+            <RefreshCw size={15} className={`shrink-0 ${checkingPayment ? "animate-spin" : ""}`} />
             {checkingPayment
               ? "Confirming via Moolre…"
               : stkInfo
@@ -421,14 +424,14 @@ export function DirectMomoStkBox({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5 min-w-0">
         <button
           type="button"
-          className="outline-button min-h-[38px] text-xs"
+          className="outline-button min-h-[38px] max-w-full whitespace-normal text-center text-xs"
           disabled={fallbackPending}
           onClick={() => onFallbackCheckout(resolvedEmail)}
         >
-          <CreditCard size={14} />
+          <CreditCard size={14} className="shrink-0" />
           {fallbackPending
             ? "Opening Moolre…"
             : fallbackLabel || `Open Moolre checkout · ${money(amountPesewas)}`}

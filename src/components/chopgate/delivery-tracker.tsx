@@ -740,8 +740,8 @@ export function DeliveryDetailsPanel({
     <div className="cg-details-panel">
       {/* Header + 5-step connected horizontal progress line */}
       <div className="cg-details-header">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <span
               className={`cg-details-icon ${
                 isDelivered ? "!bg-emerald-100 !text-emerald-700" : ""
@@ -749,12 +749,12 @@ export function DeliveryDetailsPanel({
             >
               <PackageCheck size={18} />
             </span>
-            <div>
+            <div className="min-w-0">
               <span className="block text-[11px] font-medium text-muted-foreground">
                 Tracking ID
               </span>
-              <div className="flex items-center gap-1.5">
-                <strong className="text-base tracking-tight tabular-nums">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <strong className="break-all text-base tracking-tight tabular-nums">
                   {order.orderNumber}
                 </strong>
                 <button
@@ -858,9 +858,9 @@ export function DeliveryDetailsPanel({
         </div>
       ) : (
         <div className="cg-handover-strip">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <ShieldCheck size={18} className="shrink-0 text-primary" />
-            <div>
+            <div className="min-w-0">
               <span className="block text-[11px] font-semibold text-muted-foreground">
                 4-digit handover code
               </span>
