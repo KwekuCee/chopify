@@ -145,33 +145,17 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
 
     expect(activeSession.account?.onboardingStatus).toBe("active");
     expect(activeSession.account?.passwordSet).toBe(true);
-    expect(activeSession.account?.welcomeEmailSentAt).toBeTruthy();
-    expect(activeSession.welcomeEmail?.sent).toBe(true);
-    expect(activeSession.welcomeEmail?.channel).toBe("resend");
+    expect(activeSession.welcomeEmail).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [fetchUrl, fetchInit] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(fetchUrl).toBe("https://api.resend.com/emails");
-    const sentBody = JSON.parse(String(fetchInit.body)) as {
-      from: string;
-      to: string[];
-      subject: string;
-      html: string;
-    };
-    expect(sentBody.from).toBe("Chopify <hello@chopify.gh>");
-    expect(sentBody.to).toEqual([emailAddress]);
-    expect(sentBody.subject).toContain("Chopify");
-    expect(sentBody.html).toContain("Kwame &lt;Test&gt; Mensah");
-    expect(sentBody.html).not.toContain("Kwame <Test> Mensah");
-    expect(sentBody.html).toContain("https://chopify.shop/account");
-    expect(sentBody.html).not.toContain("registration email has been confirmed");
-
-    const repeatedSave = await saveAccountOnboarding(activeSession.token, {
+    const renamedSave = await saveAccountOnboarding(activeSession.token, {
+      fullName: "Kwame Updated Mensah",
       phone: phoneDigits,
       email: emailAddress,
     });
-    expect(repeatedSave.welcomeEmail).toBeUndefined();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(renamedSave.account?.fullName).toBe("Kwame Updated Mensah");
+    expect(renamedSave.welcomeEmail).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
 
     const phoneLogin = await signInWithPassword({
       role: "customer",
@@ -263,18 +247,18 @@ describe("Auth registration, Resend welcome email, and sign-in", () => {
     expect(vendorSession.account?.welcomeEmailSentAt).toBeTruthy();
     expect(courierSession.welcomeEmail?.sent).toBe(true);
     expect(courierSession.account?.welcomeEmailSentAt).toBeTruthy();
-    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
 
-    const roleEmails = fetchMock.mock.calls.slice(0, 3).map((call) => {
+    const roleEmails = fetchMock.mock.calls.slice(0, 2).map((call) => {
       const init = call[1] as RequestInit;
       return JSON.parse(String(init.body)) as { to: string[]; subject: string; html: string };
     });
-    expect(roleEmails[1]?.to).toEqual([vendorEmail]);
-    expect(roleEmails[1]?.subject).toContain("Vendor Kitchen Partner");
-    expect(roleEmails[1]?.html).toContain("https://chopify.shop/vendor");
-    expect(roleEmails[2]?.to).toEqual([courierEmail]);
-    expect(roleEmails[2]?.subject).toContain("Courier Dispatch Partner");
-    expect(roleEmails[2]?.html).toContain("https://chopify.shop/courier");
+    expect(roleEmails[0]?.to).toEqual([vendorEmail]);
+    expect(roleEmails[0]?.subject).toContain("Vendor Kitchen Partner");
+    expect(roleEmails[0]?.html).toContain("https://chopify.shop/vendor");
+    expect(roleEmails[1]?.to).toEqual([courierEmail]);
+    expect(roleEmails[1]?.subject).toContain("Courier Dispatch Partner");
+    expect(roleEmails[1]?.html).toContain("https://chopify.shop/courier");
 
     // Cross-role sign-in attempts must be rejected
     await expect(

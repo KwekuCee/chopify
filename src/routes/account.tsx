@@ -9,7 +9,6 @@ import {
   Bike,
   BadgeCheck,
   Building2,
-  MailCheck,
   Camera,
   Headphones,
   MessageCircle,
@@ -29,6 +28,7 @@ import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { useChopGate } from "@/components/chopgate/provider";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { DashboardHero } from "@/components/chopgate/dashboard";
+import { ProfilePhotoCropDialog } from "@/components/chopgate/profile-photo-crop-dialog";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { BlueGateBookingSection } from "@/components/chopgate/blue-gate-booking";
 import {
@@ -36,8 +36,7 @@ import {
   SavedOfficesSection,
 } from "@/components/chopgate/saved-offices-and-referrals";
 import { CustomerFavouritesPanel } from "@/components/chopgate/customer-modern-widgets";
-import { resendWelcomeEmailFn, saveAccountOnboardingFn } from "@/lib/auth.functions";
-import type { WelcomeEmailResult } from "@/lib/auth-types";
+import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import {
   getMyAccountDeletionRequestFn,
@@ -116,10 +115,9 @@ function Account() {
   const [profilePhotoUrl, setProfilePhotoUrl] = useState(
     account?.customerPreferences?.profilePhotoUrl ?? "",
   );
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [resendingEmail, setResendingEmail] = useState(false);
-  const [welcomeNotice, setWelcomeNotice] = useState<WelcomeEmailResult | null>(null);
   const [deletionReason, setDeletionReason] = useState("");
   const [deletionConfirmChecked, setDeletionConfirmChecked] = useState(false);
   const [submittingDeletion, setSubmittingDeletion] = useState(false);
@@ -145,9 +143,7 @@ function Account() {
       return;
     }
     if (!email.trim()) {
-      toast.error(
-        "Enter your email address to activate permanent access and receive your welcome email.",
-      );
+      toast.error("Enter your email address to activate permanent access.");
       return;
     }
     if (password && password !== confirmPassword) {
@@ -171,44 +167,13 @@ function Account() {
       if (res.account) {
         updateAccountProfile(res.account);
       }
-      if (res.welcomeEmail) {
-        setWelcomeNotice(res.welcomeEmail);
-      }
       setPassword("");
       setConfirmPassword("");
-      if (res.welcomeEmail?.sent) {
-        toast.success(`Permanent access active! Welcome email sent to ${res.welcomeEmail.to}.`);
-      } else if (res.welcomeEmail?.attempted && !res.welcomeEmail.sent) {
-        toast.warning(res.welcomeEmail.message);
-      } else if (res.welcomeEmail?.channel === "preview") {
-        toast.success(
-          "Account saved! Add RESEND_API_KEY on the server to send live welcome emails.",
-        );
-      } else {
-        toast.success("Account settings saved.");
-      }
+      toast.success("Account settings saved.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save profile.");
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleResendWelcomeEmail = async () => {
-    setResendingEmail(true);
-    try {
-      const res = await resendWelcomeEmailFn();
-      updateAccountProfile(res.account);
-      setWelcomeNotice(res.welcomeEmail);
-      if (res.welcomeEmail.sent) {
-        toast.success(`Chopify welcome email sent to ${res.welcomeEmail.to}.`);
-      } else {
-        toast.warning(res.welcomeEmail.message);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not send welcome email.");
-    } finally {
-      setResendingEmail(false);
     }
   };
 
@@ -219,7 +184,7 @@ function Account() {
     }
     setUploadingPhoto(true);
     try {
-      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 480, quality: 0.78 });
+      const prepared = await prepareLowDataWebpUpload(file, { maxDimension: 480, quality: 0.82 });
       const res = await uploadCustomerProfilePhotoFn({
         data: {
           fileName: prepared.fileName,
@@ -231,6 +196,7 @@ function Account() {
       if (res.account) {
         updateAccountProfile(res.account);
       }
+      setCropFile(null);
       toast.success("Profile photo updated!");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not upload profile photo.");
@@ -327,11 +293,11 @@ function Account() {
       {isSignedIn && account && (
         <nav
           aria-label="Account sections"
-          className="mt-4 flex items-center justify-center sm:justify-start gap-1.5 overflow-x-auto rounded-2xl border border-border bg-card p-1.5"
+          className="mt-4 flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 overflow-hidden rounded-2xl border border-border bg-card p-1 sm:p-1.5"
         >
           {(
             [
-              { key: "setup", label: "Account Settings", icon: UserRound },
+              { key: "setup", label: "Account", icon: UserRound },
               { key: "reorder", label: "1-Tap Reorder", icon: Heart },
               { key: "checkout", label: "Faster Checkout", icon: Building2 },
               { key: "pickup", label: "Outside Pickup", icon: Package },
@@ -349,7 +315,7 @@ function Account() {
                 aria-current={active ? "page" : undefined}
                 data-active={active ? "true" : "false"}
                 onClick={() => setAccountSection(item.key)}
-                className={`inline-flex h-11 shrink-0 items-center justify-center rounded-xl px-3.5 text-xs font-bold transition-colors duration-300 ease-out motion-reduce:transition-none ${
+                className={`inline-flex h-10 sm:h-11 shrink-0 items-center justify-center rounded-xl px-2.5 sm:px-3.5 text-xs font-bold transition-colors duration-300 ease-out motion-reduce:transition-none ${
                   active
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -359,7 +325,9 @@ function Account() {
                 <span
                   aria-hidden={!active}
                   className={`grid transition-[grid-template-columns,opacity,margin] duration-300 ease-out motion-reduce:transition-none ${
-                    active ? "ml-2 grid-cols-[1fr] opacity-100" : "ml-0 grid-cols-[0fr] opacity-0"
+                    active
+                      ? "ml-1.5 sm:ml-2 grid-cols-[1fr] opacity-100"
+                      : "ml-0 grid-cols-[0fr] opacity-0"
                   }`}
                 >
                   <span className="overflow-hidden whitespace-nowrap">{item.label}</span>
@@ -384,23 +352,23 @@ function Account() {
             </div>
           )}
           {account && (
-            <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-border bg-muted/35 p-4">
-              <div className="h-14 w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
-                {profilePhotoUrl ? (
-                  <img
-                    src={profilePhotoUrl}
-                    alt={account.fullName || "Customer avatar"}
-                    className="h-full w-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <UserRound size={24} className="text-primary" />
-                )}
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 p-3.5 sm:p-4">
+              <div className="flex min-w-[160px] flex-1 items-center gap-3">
+                <div className="h-12 w-12 sm:h-14 sm:w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
+                  {profilePhotoUrl ? (
+                    <img
+                      src={profilePhotoUrl}
+                      alt={account.fullName || "Customer avatar"}
+                      className="h-full w-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <UserRound size={22} className="text-primary" />
+                  )}
+                </div>
+                <strong className="text-sm font-semibold whitespace-nowrap">Profile photo</strong>
               </div>
-              <div className="min-w-0 flex-1">
-                <strong className="block text-sm font-semibold">Profile photo</strong>
-              </div>
-              <label className="outline-button cursor-pointer shrink-0">
+              <label className="outline-button cursor-pointer shrink-0 whitespace-nowrap">
                 <Camera size={15} />
                 {uploadingPhoto
                   ? "Uploading..."
@@ -414,7 +382,13 @@ function Account() {
                   disabled={uploadingPhoto}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) void handleUploadProfilePhoto(file);
+                    if (file) {
+                      if (file.size > 10 * 1024 * 1024) {
+                        toast.error("Profile photo must be under 10 MB.");
+                      } else {
+                        setCropFile(file);
+                      }
+                    }
                     e.target.value = "";
                   }}
                 />
@@ -446,31 +420,16 @@ function Account() {
             >
               {saving ? "Saving..." : "Save account settings"}
             </button>
-            {account.profileCompleted && account.email && (
-              <button
-                type="button"
-                className="outline-button"
-                disabled={resendingEmail}
-                onClick={handleResendWelcomeEmail}
-              >
-                <MailCheck size={16} />
-                {resendingEmail ? "Sending welcome email..." : "Resend welcome email"}
-              </button>
-            )}
           </div>
-
-          {(welcomeNotice || account.welcomeEmailSentAt) && (
-            <div className="checkout-info mt-4 mb-0">
-              <MailCheck size={18} />
-              <span>
-                {welcomeNotice
-                  ? welcomeNotice.message
-                  : `Chopify welcome email sent to ${account.email}.`}
-              </span>
-            </div>
-          )}
         </section>
       )}
+
+      <ProfilePhotoCropDialog
+        file={cropFile}
+        uploading={uploadingPhoto}
+        onCancel={() => setCropFile(null)}
+        onConfirm={(croppedFile) => handleUploadProfilePhoto(croppedFile)}
+      />
 
       {isSignedIn && account && accountSection === "reorder" && (
         <CustomerFavouritesPanel accountId={account.id} />

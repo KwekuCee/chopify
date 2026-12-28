@@ -3296,9 +3296,6 @@ export async function saveAccountOnboarding(
     throw new Error("Account session not found. Please sign in again.");
   }
 
-  const wasCompleted = account.profileCompleted;
-  const previousEmail = account.email.toLowerCase();
-
   let nextName = account.fullName;
   const nextNameLocked = account.fullNameLocked;
   if (typeof input.fullName === "string") {
@@ -3421,6 +3418,7 @@ export async function saveAccountOnboarding(
     }
   }
 
+  const wasCompleted = account.profileCompleted;
   let updatedAccount: StoredAccount = {
     ...account,
     fullName: nextName,
@@ -3446,23 +3444,6 @@ export async function saveAccountOnboarding(
 
   updatedAccount = await saveAccountToStore(updatedAccount);
 
-  const emailChanged =
-    Boolean(updatedAccount.email) && updatedAccount.email.toLowerCase() !== previousEmail;
-  const shouldSendWelcomeEmail =
-    Boolean(updatedAccount.email) &&
-    (!wasCompleted || emailChanged || !updatedAccount.welcomeEmailSentAt);
-
-  let welcomeEmail: WelcomeEmailResult | undefined;
-  if (shouldSendWelcomeEmail) {
-    welcomeEmail = await sendChopifyWelcomeEmail(updatedAccount);
-    if (welcomeEmail.sent) {
-      updatedAccount = await saveAccountToStore({
-        ...updatedAccount,
-        welcomeEmailSentAt: new Date().toISOString(),
-      });
-    }
-  }
-
   if (updatedAccount.role === "courier") {
     try {
       const { notifyAdminOfPendingCourier } = await import("./ops.server");
@@ -3476,6 +3457,23 @@ export async function saveAccountOnboarding(
       await ensureNewVendorPendingAndNotify(toPublicAccount(updatedAccount));
     } catch (error) {
       console.warn("[Chopify] Could not dispatch pending vendor admin notification:", error);
+    }
+  }
+
+  let welcomeEmail: WelcomeEmailResult | undefined;
+  if (
+    updatedAccount.role !== "customer" &&
+    !wasCompleted &&
+    updatedAccount.email &&
+    !updatedAccount.welcomeEmailSentAt
+  ) {
+    welcomeEmail = await sendChopifyWelcomeEmail(updatedAccount);
+    if (welcomeEmail.sent) {
+      updatedAccount = await saveAccountToStore({
+        ...updatedAccount,
+        welcomeEmailSentAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
     }
   }
 
