@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
-  BadgeCheck,
   Bell,
   Camera,
   Check,
@@ -15,7 +14,6 @@ import {
   ReceiptText,
   Settings,
   ShieldCheck,
-  Star,
   Upload,
   Wallet,
 } from "lucide-react";
@@ -111,8 +109,6 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
     sec,
     courierStatus,
     isCourierVerifiedBadge,
-    ratingAverage,
-    ratingCount,
     probationGraduated,
     probationCompletedDrops,
     probationLimitDrops,
@@ -190,54 +186,6 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
   if (section === "hub") {
     return (
       <div className="mt-3 space-y-4">
-        {/* Compact Courier Identity Strip */}
-        <div className="flex items-center gap-3 rounded-xl border border-border/80 bg-card px-3 py-2.5">
-          <div className="cg-avatar-ring-wrap shrink-0">
-            <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-border bg-muted">
-              {profilePhotoUrl ? (
-                <img
-                  src={profilePhotoUrl}
-                  alt={account.fullName || "Courier profile"}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Camera size={18} className="text-muted-foreground" />
-              )}
-            </div>
-            {isCourierVerifiedBadge && (
-              <span className="cg-avatar-verified-badge" aria-label="Verified courier">
-                <Check size={10} strokeWidth={3} />
-              </span>
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <strong className="truncate text-[12.5px] font-bold text-foreground">
-                {account.fullName || fullName || "Registered Courier"}
-              </strong>
-              {isCourierVerifiedBadge && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/12 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  <BadgeCheck size={10} /> Verified
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground">
-              {vehicleSummary && <span className="capitalize">{vehicleSummary}</span>}
-              {ratingCount > 0 && ratingAverage != null && (
-                <span className="inline-flex items-center gap-0.5 font-semibold text-foreground tabular-nums">
-                  <Star size={10} fill="currentColor" className="text-amber-500" />
-                  {ratingAverage.toFixed(1)} ({ratingCount})
-                </span>
-              )}
-              <span>
-                {probationGraduated
-                  ? "Probation graduated"
-                  : `${probationCompletedDrops}/${probationLimitDrops} probation drops`}
-              </span>
-            </div>
-          </div>
-        </div>
-
         {/* Manage section */}
         <section aria-label="Manage">
           <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">Manage</h2>

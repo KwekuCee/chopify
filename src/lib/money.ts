@@ -765,3 +765,22 @@ export function isCourierFullyVerified(params: {
 }): boolean {
   return params.status === "active" && params.livenessStatus === "verified";
 }
+
+export const COURIER_TIP_WINDOW_MS = 60 * 60 * 1000;
+
+export function isCourierTipWindowOpen(
+  order: {
+    status: string;
+    updatedAt?: string | null | undefined;
+    createdAt?: string | null | undefined;
+  },
+  nowMs: number = Date.now(),
+): boolean {
+  if (order.status !== "delivered") return false;
+  const completedAtRaw = order.updatedAt || order.createdAt;
+  if (!completedAtRaw) return false;
+  const completedAtMs = Date.parse(completedAtRaw);
+  if (!Number.isFinite(completedAtMs)) return false;
+  const elapsedMs = nowMs - completedAtMs;
+  return elapsedMs <= COURIER_TIP_WINDOW_MS && elapsedMs >= -60_000;
+}

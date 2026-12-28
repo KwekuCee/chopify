@@ -724,13 +724,13 @@ export function DeliveryDetailsPanel({
   onClearNotification?: (() => void) | undefined;
 }) {
   const meta = getTrackingMeta(order.status);
-  const timeline = buildTrackingTimeline(order);
   const totalPesewas = customerFoodPayablePesewas(order) + order.deliveryFeePesewas;
   const itemSummary =
     order.items.length > 0
       ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")
       : "Lunch pack";
   const isDelivered = order.status === "delivered";
+  const isCancelled = order.status === "cancelled";
   const linePercent =
     TRACKING_STAGES.length > 1
       ? Math.min(100, Math.max(0, (meta.step / (TRACKING_STAGES.length - 1)) * 100))
@@ -828,205 +828,186 @@ export function DeliveryDetailsPanel({
         )}
       </div>
 
-      {/* Arrival Banner & 4-digit handover code */}
-      {order.status === "at_gate" ? (
-        <div className="at-gate-view my-0">
-          {order.assignedCourierPhotoUrl ? (
-            <div className="cg-avatar-ring-wrap">
-              <img
-                src={order.assignedCourierPhotoUrl}
-                alt={order.assignedCourierName || "Your courier"}
-                className="h-16 w-16 rounded-full object-cover border-2 border-white shadow-sm"
-                referrerPolicy="no-referrer"
-              />
-              {order.assignedCourierVerified && (
-                <span
-                  className="cg-avatar-verified-badge"
-                  title="Verified Chopify courier"
-                  aria-label="Verified courier"
-                >
-                  <Check size={11} strokeWidth={3} />
-                </span>
-              )}
-            </div>
-          ) : (
-            <QrCode size={46} />
-          )}
-          <strong>COURIER AT DROP POINT</strong>
-          <span>
-            Show code <strong className="tabular-nums">{order.handoverCode}</strong> to{" "}
-            {order.assignedCourierName || "your courier"}
-          </span>
-        </div>
-      ) : (
-        <div className="cg-handover-strip">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <ShieldCheck size={18} className="shrink-0 text-primary" />
-            <div className="min-w-0">
-              <span className="block text-[11px] font-semibold text-muted-foreground">
-                4-digit handover code
-              </span>
-              <span className="block text-xs text-muted-foreground">
-                Share only when your courier hands over your meal
-              </span>
-            </div>
+      {/* Arrival Banner & 4-digit handover code (active orders only) */}
+      {!isCancelled &&
+        !isDelivered &&
+        (order.status === "at_gate" ? (
+          <div className="at-gate-view my-0">
+            {order.assignedCourierPhotoUrl ? (
+              <div className="cg-avatar-ring-wrap">
+                <img
+                  src={order.assignedCourierPhotoUrl}
+                  alt={order.assignedCourierName || "Your courier"}
+                  className="h-16 w-16 rounded-full object-cover border-2 border-white shadow-sm"
+                  referrerPolicy="no-referrer"
+                />
+                {order.assignedCourierVerified && (
+                  <span
+                    className="cg-avatar-verified-badge"
+                    title="Verified Chopify courier"
+                    aria-label="Verified courier"
+                  >
+                    <Check size={11} strokeWidth={3} />
+                  </span>
+                )}
+              </div>
+            ) : (
+              <QrCode size={46} />
+            )}
+            <strong>COURIER AT DROP POINT</strong>
+            <span>
+              Show code <strong className="tabular-nums">{order.handoverCode}</strong> to{" "}
+              {order.assignedCourierName || "your courier"}
+            </span>
           </div>
-          <strong className="cg-handover-digits tabular-nums">{order.handoverCode}</strong>
+        ) : (
+          <div className="cg-handover-strip">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <ShieldCheck size={18} className="shrink-0 text-primary" />
+              <div className="min-w-0">
+                <span className="block text-[11px] font-semibold text-muted-foreground">
+                  4-digit handover code
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  Share only when your courier hands over your meal
+                </span>
+              </div>
+            </div>
+            <strong className="cg-handover-digits tabular-nums">{order.handoverCode}</strong>
+          </div>
+        ))}
+
+      {/* Key-value Delivery Details card (hidden for cancelled orders) */}
+      {!isCancelled && (
+        <div className="cg-kv-card">
+          <div className="cg-kv-head">
+            <Bike size={15} className="text-primary" />
+            <span>Delivery details</span>
+          </div>
+          <dl className="cg-kv-list">
+            <div>
+              <dt>Kitchen</dt>
+              <dd>{order.vendorName}</dd>
+            </div>
+            {order.assignedCourierName && (
+              <div>
+                <dt>Courier</dt>
+                <dd className="flex flex-col items-end gap-1">
+                  <div className="inline-flex items-center justify-end gap-1.5">
+                    <span>{order.assignedCourierName}</span>
+                    {(order.assignedCourierRatingCount ?? 0) > 0 &&
+                    order.assignedCourierRating != null ? (
+                      <span className="courier-rating-inline tabular-nums">
+                        <Star size={11} fill="currentColor" />
+                        {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount}
+                        )
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-normal text-muted-foreground">
+                        Verified rider
+                      </span>
+                    )}
+                  </div>
+                  {(courierPhoneClean || whatsappPhone) && (
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      {courierPhoneClean && (
+                        <a
+                          href={`tel:${courierPhoneClean}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                        >
+                          <Phone size={11} />
+                          {order.assignedCourierPhone}
+                        </a>
+                      )}
+                      {whatsappPhone && (
+                        <a
+                          href={`https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
+                            `Hi ${order.assignedCourierName}, checking on Chopify order ${order.orderNumber}.`,
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        >
+                          <MessageCircle size={11} />
+                          WhatsApp
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Drop point</dt>
+              <dd>{order.dropPoint || PILOT_SITE}</dd>
+            </div>
+            <div>
+              <dt>Window</dt>
+              <dd>
+                {order.deliveryWindow === "outside_break"
+                  ? `${order.requestedDeliveryTime || "Outside break"} (Outside break)`
+                  : `${order.requestedDeliveryTime || "12:30 PM"} lunch break`}
+              </dd>
+            </div>
+            <div>
+              <dt>Items</dt>
+              <dd>{itemSummary}</dd>
+            </div>
+            <div>
+              <dt>Total</dt>
+              <dd className="tabular-nums">
+                {money(totalPesewas)} (
+                {order.paymentProvider === "korapay"
+                  ? order.momoConfirmed
+                    ? "Moolre verified + cash delivery"
+                    : "Moolre pending + cash delivery"
+                  : order.paymentMode === "momo"
+                    ? "MoMo + cash delivery"
+                    : "Cash at delivery"}
+                )
+              </dd>
+            </div>
+            {order.status === "delivered" && order.deliveryProofMethod && (
+              <div>
+                <dt>Proof of delivery</dt>
+                <dd className="flex flex-col items-end gap-1">
+                  <ProofOfDeliveryBadge
+                    method={order.deliveryProofMethod}
+                    photoUrl={order.deliveryProofPhotoUrl}
+                    note={order.deliveryProofNote}
+                    orderNumber={order.orderNumber}
+                  />
+                  {order.deliveryProofNote?.trim() && order.deliveryProofMethod === "photo" && (
+                    <span className="text-[11px] font-normal text-muted-foreground">
+                      “{order.deliveryProofNote.trim()}”
+                    </span>
+                  )}
+                </dd>
+              </div>
+            )}
+            {order.customQuoteBreakdown && order.customQuoteBreakdown.length > 0 && (
+              <div>
+                <dt>Itemized kitchen price</dt>
+                <dd className="space-y-0.5 text-right">
+                  {order.customQuoteBreakdown.map((item, idx) => (
+                    <div key={`${item.name}-${idx}`} className="text-xs tabular-nums">
+                      {item.name}: <strong>{money(item.pricePesewas)}</strong>
+                    </div>
+                  ))}
+                </dd>
+              </div>
+            )}
+            {order.notes && (
+              <div>
+                <dt>Kitchen note</dt>
+                <dd>“{order.notes}”</dd>
+              </div>
+            )}
+          </dl>
         </div>
       )}
 
-      {/* Key-value Delivery Details card (Image 2 style) */}
-      <div className="cg-kv-card">
-        <div className="cg-kv-head">
-          <Bike size={15} className="text-primary" />
-          <span>Delivery details</span>
-        </div>
-        <dl className="cg-kv-list">
-          <div>
-            <dt>Kitchen</dt>
-            <dd>{order.vendorName}</dd>
-          </div>
-          {order.assignedCourierName && (
-            <div>
-              <dt>Courier</dt>
-              <dd className="flex flex-col items-end gap-1">
-                <div className="inline-flex items-center justify-end gap-1.5">
-                  <span>{order.assignedCourierName}</span>
-                  {(order.assignedCourierRatingCount ?? 0) > 0 &&
-                  order.assignedCourierRating != null ? (
-                    <span className="courier-rating-inline tabular-nums">
-                      <Star size={11} fill="currentColor" />
-                      {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount})
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-normal text-muted-foreground">
-                      Verified rider
-                    </span>
-                  )}
-                </div>
-                {(courierPhoneClean || whatsappPhone) && (
-                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    {courierPhoneClean && (
-                      <a
-                        href={`tel:${courierPhoneClean}`}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
-                      >
-                        <Phone size={11} />
-                        {order.assignedCourierPhone}
-                      </a>
-                    )}
-                    {whatsappPhone && (
-                      <a
-                        href={`https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
-                          `Hi ${order.assignedCourierName}, checking on Chopify order ${order.orderNumber}.`,
-                        )}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300"
-                      >
-                        <MessageCircle size={11} />
-                        WhatsApp
-                      </a>
-                    )}
-                  </div>
-                )}
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Drop point</dt>
-            <dd>{order.dropPoint || PILOT_SITE}</dd>
-          </div>
-          <div>
-            <dt>Window</dt>
-            <dd>
-              {order.deliveryWindow === "outside_break"
-                ? `${order.requestedDeliveryTime || "Outside break"} (Outside break)`
-                : `${order.requestedDeliveryTime || "12:30 PM"} lunch break`}
-            </dd>
-          </div>
-          <div>
-            <dt>Items</dt>
-            <dd>{itemSummary}</dd>
-          </div>
-          <div>
-            <dt>Total</dt>
-            <dd className="tabular-nums">
-              {money(totalPesewas)} (
-              {order.paymentProvider === "korapay"
-                ? order.momoConfirmed
-                  ? "Moolre verified + cash delivery"
-                  : "Moolre pending + cash delivery"
-                : order.paymentMode === "momo"
-                  ? "MoMo + cash delivery"
-                  : "Cash at delivery"}
-              )
-            </dd>
-          </div>
-          {order.status === "delivered" && order.deliveryProofMethod && (
-            <div>
-              <dt>Proof of delivery</dt>
-              <dd className="flex flex-col items-end gap-1">
-                <ProofOfDeliveryBadge
-                  method={order.deliveryProofMethod}
-                  photoUrl={order.deliveryProofPhotoUrl}
-                  note={order.deliveryProofNote}
-                  orderNumber={order.orderNumber}
-                />
-                {order.deliveryProofNote?.trim() && order.deliveryProofMethod === "photo" && (
-                  <span className="text-[11px] font-normal text-muted-foreground">
-                    “{order.deliveryProofNote.trim()}”
-                  </span>
-                )}
-              </dd>
-            </div>
-          )}
-          {order.customQuoteBreakdown && order.customQuoteBreakdown.length > 0 && (
-            <div>
-              <dt>Itemized kitchen price</dt>
-              <dd className="space-y-0.5 text-right">
-                {order.customQuoteBreakdown.map((item, idx) => (
-                  <div key={`${item.name}-${idx}`} className="text-xs tabular-nums">
-                    {item.name}: <strong>{money(item.pricePesewas)}</strong>
-                  </div>
-                ))}
-              </dd>
-            </div>
-          )}
-          {order.notes && (
-            <div>
-              <dt>Kitchen note</dt>
-              <dd>“{order.notes}”</dd>
-            </div>
-          )}
-        </dl>
-      </div>
-
-      {/* Vertical Timestamped Activity Feed (Image 2 style) */}
-      <div className="cg-timeline-card">
-        {timeline.map((entry, index) => (
-          <div
-            key={entry.key}
-            className={`cg-timeline-row ${entry.done ? "done" : ""} ${
-              index === timeline.length - 1 ? "last" : ""
-            }`}
-          >
-            <div className="cg-timeline-time">
-              <strong className="tabular-nums">{entry.time}</strong>
-              <span>{entry.date}</span>
-            </div>
-            <div className="cg-timeline-rail" aria-hidden="true">
-              <span className="cg-timeline-dot">
-                {entry.done ? <CheckCircle2 size={14} /> : <Clock3 size={12} />}
-              </span>
-              {index < timeline.length - 1 && <span className="cg-timeline-line" />}
-            </div>
-            <p className="cg-timeline-text">{entry.text}</p>
-          </div>
-        ))}
-      </div>
-
-      {extraActions && <div className="space-y-3">{extraActions}</div>}
+      {!isCancelled && extraActions && <div className="space-y-3">{extraActions}</div>}
     </div>
   );
 }

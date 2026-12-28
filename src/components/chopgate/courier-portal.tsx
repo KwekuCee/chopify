@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
+  BadgeCheck,
   Bike,
   Wallet,
   KeyRound,
@@ -1030,6 +1031,8 @@ export function CourierPortal() {
       <DashboardHero
         tone="courier"
         icon={Bike}
+        avatarUrl={profilePhotoUrl || null}
+        avatarAlt={account?.fullName || fullName || "Courier profile"}
         eyebrow="COURIER DISPATCH · PARLIAMENT HOUSE"
         title={
           courierTab === "runs"
@@ -1038,17 +1041,53 @@ export function CourierPortal() {
               ? "Mobile SMS alert inbox"
               : courierTab === "wallet"
                 ? "Courier Credit & Bond"
-                : "My Profile"
+                : account?.fullName || fullName || "Registered Courier"
         }
-        description={`${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)}/drop · ${money(serviceChargePerDrop)} fee`}
+        badge={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isCourierVerifiedBadge && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white">
+                <BadgeCheck size={11} className="shrink-0 text-[var(--dashboard-gold)]" />
+                Verified
+              </span>
+            )}
+            {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white tabular-nums"
+                aria-label="Your courier rating"
+              >
+                <Star
+                  size={11}
+                  fill="currentColor"
+                  className="shrink-0 text-[var(--dashboard-gold)]"
+                />
+                {courierData.ratingAverage.toFixed(1)} ({courierData.ratingCount})
+              </span>
+            )}
+            <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/90 tabular-nums">
+              {probationGraduated
+                ? "Probation graduated"
+                : `${probationCompletedDrops}/${probationLimitDrops} probation drops`}
+            </span>
+            {(account?.courierProfile?.vehicleType || vehicleType) && (
+              <span className="text-[10px] font-medium capitalize text-white/80">
+                {[
+                  account?.courierProfile?.vehicleType || vehicleType,
+                  account?.courierProfile?.plateNumber || plateNumber,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
+          </div>
+        }
+        description={
+          courierTab === "profile"
+            ? undefined
+            : `${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)}/drop · ${money(serviceChargePerDrop)} fee`
+        }
       >
         <div className="ops-controls">
-          {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
-            <span className="status-pill tabular-nums" aria-label="Your courier rating">
-              <Star size={14} fill="currentColor" />
-              {courierData.ratingAverage.toFixed(1)} ({courierData.ratingCount})
-            </span>
-          )}
           <button
             type="button"
             className="outline-button"
@@ -1121,15 +1160,19 @@ export function CourierPortal() {
         </div>
       )}
 
-      {isCourierAccount && courierStatus === "active" && bondSatisfied && !probationGraduated && (
-        <div className="checkout-info my-3" role="status">
-          <Award size={18} className="text-primary shrink-0" />
-          <strong>
-            Probation Cap Active ({probationCompletedDrops}/{probationLimitDrops} drops) ·{" "}
-            {effectiveMaxActiveRuns} run(s) · {money(effectiveCodCapPesewas)} COD cap
-          </strong>
-        </div>
-      )}
+      {courierTab !== "profile" &&
+        isCourierAccount &&
+        courierStatus === "active" &&
+        bondSatisfied &&
+        !probationGraduated && (
+          <div className="checkout-info my-3" role="status">
+            <Award size={18} className="text-primary shrink-0" />
+            <strong>
+              Probation Cap Active ({probationCompletedDrops}/{probationLimitDrops} drops) ·{" "}
+              {effectiveMaxActiveRuns} run(s) · {money(effectiveCodCapPesewas)} COD cap
+            </strong>
+          </div>
+        )}
 
       {isSuspendedCourier && (
         <div className="preview-alert border-destructive/50" role="alert">

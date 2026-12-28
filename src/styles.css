@@ -3501,6 +3501,11 @@ a.role-pill:hover {
   color: var(--dashboard-ink);
   box-shadow: 0 8px 20px -12px color-mix(in oklch, var(--dashboard-gold) 70%, transparent);
 }
+.dashboard-courier .dashboard-hero-icon:has(img) {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+}
 .dashboard-hero h1 {
   color: var(--dashboard-hero-foreground);
   font-size: clamp(28px, 3vw, 38px);
