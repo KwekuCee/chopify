@@ -134,7 +134,11 @@ import type {
 } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
-import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import {
+  DashboardHero,
+  DashboardMetric,
+  DashboardPageHeader,
+} from "@/components/chopgate/dashboard";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 
 import {
@@ -1422,73 +1426,150 @@ function VendorPortal() {
         submitting={savingSurvey}
         onSubmit={(score) => void handleSaveTechSurvey(score)}
       />
-      <DashboardHero
-        tone="vendor"
-        icon={Store}
-        identityName={kitchenTitle}
-        verified={vendorIsActive}
-        verifiedLabel="Verified kitchen"
-      >
-        <div className="ops-controls">
-          {(vendorPortalData?.ratingCount ?? 0) > 0 && vendorPortalData?.ratingAverage != null && (
-            <span className="status-pill tabular-nums" title="Verified customer rating average">
-              <Star size={14} fill="currentColor" />
-              {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
-            </span>
-          )}
-          <button type="button" className="outline-button" onClick={() => void toggleSound()}>
-            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            {soundEnabled ? "Order alarm: ON" : "Order alarm: Muted"}
-          </button>
-          <button
-            type="button"
-            className={vendorIsActive ? "outline-button" : "primary-button"}
-            disabled={vendorIsPending}
-            onClick={async () => {
-              if (vendorIsPending) {
-                toast.info(
-                  "Your kitchen is awaiting Admin approval before going live to customers.",
-                );
-                return;
-              }
-              try {
-                const res = await toggleVendorOwnOpenStatusFn({
-                  data: { vendorId, active: !vendorIsActive },
-                });
-                await Promise.all([
-                  queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                  queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                  queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                ]);
-                toast.success(
-                  res.status === "active"
-                    ? "Kitchen is now OPEN to customers."
-                    : "Kitchen paused for today's slot.",
-                );
-              } catch (err) {
-                toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
-              }
-            }}
-          >
-            {vendorIsPending ? (
-              <>
-                <Clock3 size={15} />
-                Pending approval
-              </>
-            ) : vendorIsActive ? (
-              <>
-                <PauseCircle size={15} />
-                Pause kitchen
-              </>
-            ) : (
-              <>
-                <PlayCircle size={15} />
-                Open kitchen
-              </>
-            )}
-          </button>
-        </div>
-      </DashboardHero>
+      {tab === "profile" ? (
+        <DashboardHero
+          tone="vendor"
+          icon={Store}
+          identityName={kitchenTitle}
+          verified={vendorIsActive}
+          verifiedLabel="Verified kitchen"
+        >
+          <div className="ops-controls">
+            {(vendorPortalData?.ratingCount ?? 0) > 0 &&
+              vendorPortalData?.ratingAverage != null && (
+                <span className="status-pill tabular-nums" title="Verified customer rating average">
+                  <Star size={14} fill="currentColor" />
+                  {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
+                </span>
+              )}
+            <button type="button" className="outline-button" onClick={() => void toggleSound()}>
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              {soundEnabled ? "Order alarm: ON" : "Order alarm: Muted"}
+            </button>
+            <button
+              type="button"
+              className={vendorIsActive ? "outline-button" : "primary-button"}
+              disabled={vendorIsPending}
+              onClick={async () => {
+                if (vendorIsPending) {
+                  toast.info(
+                    "Your kitchen is awaiting Admin approval before going live to customers.",
+                  );
+                  return;
+                }
+                try {
+                  const res = await toggleVendorOwnOpenStatusFn({
+                    data: { vendorId, active: !vendorIsActive },
+                  });
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                    queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                    queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                  ]);
+                  toast.success(
+                    res.status === "active"
+                      ? "Kitchen is now OPEN to customers."
+                      : "Kitchen paused for today's slot.",
+                  );
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
+                }
+              }}
+            >
+              {vendorIsPending ? (
+                <>
+                  <Clock3 size={15} />
+                  Pending approval
+                </>
+              ) : vendorIsActive ? (
+                <>
+                  <PauseCircle size={15} />
+                  Pause kitchen
+                </>
+              ) : (
+                <>
+                  <PlayCircle size={15} />
+                  Open kitchen
+                </>
+              )}
+            </button>
+          </div>
+        </DashboardHero>
+      ) : (
+        <DashboardPageHeader
+          title={
+            tab === "orders"
+              ? "Live orders"
+              : tab === "menu"
+                ? "Menu & dishes"
+                : tab === "statements"
+                  ? "Payouts & statements"
+                  : "Audit log"
+          }
+          description={kitchenTitle}
+        >
+          <div className="ops-controls">
+            {(vendorPortalData?.ratingCount ?? 0) > 0 &&
+              vendorPortalData?.ratingAverage != null && (
+                <span className="status-pill tabular-nums" title="Verified customer rating average">
+                  <Star size={14} fill="currentColor" />
+                  {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
+                </span>
+              )}
+            <button type="button" className="outline-button" onClick={() => void toggleSound()}>
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              {soundEnabled ? "Order alarm: ON" : "Order alarm: Muted"}
+            </button>
+            <button
+              type="button"
+              className={vendorIsActive ? "outline-button" : "primary-button"}
+              disabled={vendorIsPending}
+              onClick={async () => {
+                if (vendorIsPending) {
+                  toast.info(
+                    "Your kitchen is awaiting Admin approval before going live to customers.",
+                  );
+                  return;
+                }
+                try {
+                  const res = await toggleVendorOwnOpenStatusFn({
+                    data: { vendorId, active: !vendorIsActive },
+                  });
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                    queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                    queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                  ]);
+                  toast.success(
+                    res.status === "active"
+                      ? "Kitchen is now OPEN to customers."
+                      : "Kitchen paused for today's slot.",
+                  );
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
+                }
+              }}
+            >
+              {vendorIsPending ? (
+                <>
+                  <Clock3 size={15} />
+                  Pending approval
+                </>
+              ) : vendorIsActive ? (
+                <>
+                  <PauseCircle size={15} />
+                  Pause kitchen
+                </>
+              ) : (
+                <>
+                  <PlayCircle size={15} />
+                  Open kitchen
+                </>
+              )}
+            </button>
+          </div>
+        </DashboardPageHeader>
+      )}
 
       {vendorIsPending && (
         <div className="preview-alert border-amber-500/50 bg-amber-50/70" role="status">

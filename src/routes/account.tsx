@@ -110,6 +110,7 @@ function Account() {
   const activeOfficeAddress = activeDeliveryOffice
     ? formatSavedOfficeAddress(activeDeliveryOffice)
     : (account?.customerPreferences?.savedOfficeAddress ?? "");
+  const customerDepartment = activeDeliveryOffice?.department?.trim() || "";
 
   const [consent, setConsent] = useState(false);
 
@@ -216,14 +217,13 @@ function Account() {
       <DashboardHero
         tone="account"
         icon={UserRound}
-        avatarUrl={isSignedIn ? profilePhotoUrl || undefined : undefined}
-        avatarAlt={account?.fullName || "Profile photo"}
-        identityName={isSignedIn && account?.fullName ? `Hello, ${account.fullName}` : "MyChopify"}
+        hideLeadingVisual={true}
+        identityName={isSignedIn && account?.fullName ? account.fullName : "MyChopify"}
         verified={isSignedIn}
         verifiedLabel="Verified"
         badge={
-          isSignedIn && account?.phone ? (
-            <span className="text-[10.5px] font-medium text-white/80">{account.phone}</span>
+          isSignedIn && customerDepartment ? (
+            <span className="text-[12px] font-medium text-white/90">{customerDepartment}</span>
           ) : undefined
         }
       >

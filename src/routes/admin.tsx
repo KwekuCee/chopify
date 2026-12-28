@@ -53,7 +53,11 @@ import {
 } from "@/lib/money";
 import { SUBDOMAIN_ROUTES } from "@/lib/portal";
 import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
-import { DashboardHero, DashboardMetric } from "@/components/chopgate/dashboard";
+import {
+  DashboardHero,
+  DashboardMetric,
+  DashboardPageHeader,
+} from "@/components/chopgate/dashboard";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 import { AdminGrowthControls } from "@/components/chopgate/admin-growth-controls";
 import { AdminMarketingPanel } from "@/components/chopgate/admin-marketing-panel";
@@ -892,10 +896,7 @@ function AdminDashboard() {
 
   return (
     <div className="simple-page dashboard-page dashboard-admin">
-      <DashboardHero
-        tone="admin"
-        icon={ShieldCheck}
-        eyebrow="COORDINATOR CONSOLE · SECURE 2FA SESSION"
+      <DashboardPageHeader
         title={
           adminTab === "board"
             ? "Run board & ongoing orders"
@@ -925,7 +926,7 @@ function AdminDashboard() {
         <div className="ops-controls">
           <button
             type="button"
-            className="outline-button min-h-[40px] whitespace-nowrap text-xs"
+            className="outline-button min-h-[36px] whitespace-nowrap text-xs"
             onClick={() => setCmdOpen(true)}
             aria-label="Open global command search (Ctrl or Cmd plus K)"
           >
@@ -936,7 +937,7 @@ function AdminDashboard() {
             </kbd>
           </button>
           <span className="status-pill">
-            <LayoutDashboard size={14} />
+            <LayoutDashboard size={13} />
             {settings.maintenanceMode
               ? "Maintenance Mode ON"
               : settings.slotOpen
@@ -947,7 +948,7 @@ function AdminDashboard() {
             {notifyConfigured ? "MNOTIFY BMS LIVE" : "MNOTIFY PREVIEW QUEUE"}
           </span>
         </div>
-      </DashboardHero>
+      </DashboardPageHeader>
 
       <AdminCommandPalette
         open={cmdOpen}

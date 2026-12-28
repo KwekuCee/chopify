@@ -14,6 +14,7 @@ type DashboardHeroProps = {
   icon: LucideIcon;
   avatarUrl?: string | null;
   avatarAlt?: string;
+  hideLeadingVisual?: boolean;
   badge?: ReactNode;
   tone?: "account" | "vendor" | "courier" | "admin";
   children?: ReactNode;
@@ -29,6 +30,7 @@ export function DashboardHero({
   icon: Icon,
   avatarUrl,
   avatarAlt,
+  hideLeadingVisual = false,
   badge,
   tone = "account",
   children,
@@ -37,29 +39,35 @@ export function DashboardHero({
   return (
     <section className={`dashboard-hero dashboard-hero-${tone}`}>
       <div className="dashboard-hero-main">
-        <div className={`dashboard-hero-kicker ${showIdentity ? "is-identity" : ""}`}>
-          <span
-            className={`dashboard-hero-icon ${
-              avatarUrl ? "overflow-hidden ring-2 ring-white/30" : ""
-            }`}
-          >
-            {avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt={avatarAlt || identityName || title || "Profile"}
-                className="h-full w-full object-cover"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <Icon size={21} strokeWidth={1.8} />
-            )}
-          </span>
+        <div
+          className={`dashboard-hero-kicker ${showIdentity ? "is-identity" : ""} ${
+            hideLeadingVisual ? "no-visual" : ""
+          }`}
+        >
+          {!hideLeadingVisual && (
+            <span
+              className={`dashboard-hero-icon ${
+                avatarUrl ? "overflow-hidden ring-2 ring-white/30" : ""
+              }`}
+            >
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={avatarAlt || identityName || title || "Profile"}
+                  className="h-full w-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <Icon size={21} strokeWidth={1.8} />
+              )}
+            </span>
+          )}
           {showIdentity ? (
             <span className="dashboard-hero-identity">
               <strong className="dashboard-hero-identity-name">{identityName}</strong>
               {verified ? (
                 <BadgeCheck
-                  size={17}
+                  size={19}
                   className="shrink-0 text-[var(--dashboard-gold)]"
                   aria-label={verifiedLabel || "Verified"}
                 />
@@ -75,11 +83,29 @@ export function DashboardHero({
             <span>.</span>
           </h1>
         ) : null}
-        {badge ? <div className="mt-2.5">{badge}</div> : null}
+        {badge ? <div className="mt-2">{badge}</div> : null}
         {description ? <p>{description}</p> : null}
       </div>
       {children ? <div className="dashboard-hero-side">{children}</div> : null}
     </section>
+  );
+}
+
+type DashboardPageHeaderProps = {
+  title: string;
+  description?: string;
+  children?: ReactNode;
+};
+
+export function DashboardPageHeader({ title, description, children }: DashboardPageHeaderProps) {
+  return (
+    <header className="dashboard-page-header">
+      <div className="dashboard-page-header-main">
+        <h1>{title}</h1>
+        {description ? <p>{description}</p> : null}
+      </div>
+      {children ? <div className="dashboard-page-header-side">{children}</div> : null}
+    </header>
   );
 }
 

@@ -75,7 +75,7 @@ import {
 import type { DeliveryProofMethod, OrderPaymentProvider } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
-import { DashboardHero } from "@/components/chopgate/dashboard";
+import { DashboardHero, DashboardPageHeader } from "@/components/chopgate/dashboard";
 import {
   CourierProfileHub,
   type CourierAuditTab,
@@ -1027,96 +1027,130 @@ export function CourierPortal() {
 
   return (
     <div className="simple-page dashboard-page dashboard-courier">
-      <DashboardHero
-        tone="courier"
-        icon={Bike}
-        avatarUrl={profilePhotoUrl || null}
-        avatarAlt={account?.fullName || fullName || "Courier profile"}
-        identityName={account?.fullName || fullName || "Registered Courier"}
-        verified={isCourierVerifiedBadge}
-        verifiedLabel="Verified courier"
-        title={
-          courierTab === "runs"
-            ? "Live alerts & delivery runs"
-            : courierTab === "alerts"
-              ? "Mobile SMS alert inbox"
-              : courierTab === "wallet"
-                ? "Courier Credit & Bond"
-                : undefined
-        }
-        badge={
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
-              <span
-                className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white tabular-nums"
-                aria-label="Your courier rating"
-              >
-                <Star
-                  size={11}
-                  fill="currentColor"
-                  className="shrink-0 text-[var(--dashboard-gold)]"
-                />
-                {courierData.ratingAverage.toFixed(1)} ({courierData.ratingCount})
+      {courierTab === "profile" ? (
+        <DashboardHero
+          tone="courier"
+          icon={Bike}
+          avatarUrl={profilePhotoUrl || null}
+          avatarAlt={account?.fullName || fullName || "Courier profile"}
+          identityName={account?.fullName || fullName || "Registered Courier"}
+          verified={isCourierVerifiedBadge}
+          verifiedLabel="Verified courier"
+          badge={
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(courierData?.ratingCount ?? 0) > 0 && courierData?.ratingAverage != null && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/12 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white tabular-nums"
+                  aria-label="Your courier rating"
+                >
+                  <Star
+                    size={11}
+                    fill="currentColor"
+                    className="shrink-0 text-[var(--dashboard-gold)]"
+                  />
+                  {courierData.ratingAverage.toFixed(1)} ({courierData.ratingCount})
+                </span>
+              )}
+              <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/90 tabular-nums">
+                {probationGraduated
+                  ? "Probation graduated"
+                  : `${probationCompletedDrops}/${probationLimitDrops} probation drops`}
               </span>
-            )}
-            <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/90 tabular-nums">
-              {probationGraduated
-                ? "Probation graduated"
-                : `${probationCompletedDrops}/${probationLimitDrops} probation drops`}
-            </span>
-            {(account?.courierProfile?.vehicleType || vehicleType) && (
-              <span className="text-[10px] font-medium capitalize text-white/80">
-                {[
-                  account?.courierProfile?.vehicleType || vehicleType,
-                  account?.courierProfile?.plateNumber || plateNumber,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            )}
+              {(account?.courierProfile?.vehicleType || vehicleType) && (
+                <span className="text-[10px] font-medium capitalize text-white/80">
+                  {[
+                    account?.courierProfile?.vehicleType || vehicleType,
+                    account?.courierProfile?.plateNumber || plateNumber,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              )}
+            </div>
+          }
+        >
+          <div className="ops-controls">
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => openSupportModal("courier")}
+            >
+              <Headphones size={15} />
+              Contact Support
+            </button>
+            <button
+              type="button"
+              className={online && runsUnlocked ? "primary-button" : "outline-button"}
+              disabled={
+                togglingOnline ||
+                !canGoOnline ||
+                !runsUnlocked ||
+                isPendingApproval ||
+                isSuspendedCourier ||
+                !bondSatisfied
+              }
+              onClick={() => void handleToggleOnline()}
+            >
+              <Bike size={17} />
+              {togglingOnline
+                ? "Updating..."
+                : isSuspendedCourier
+                  ? "Account suspended"
+                  : !runsUnlocked
+                    ? "Verification required"
+                    : online
+                      ? "Online · Taking runs"
+                      : "Go Online"}
+            </button>
           </div>
-        }
-        description={
-          courierTab === "profile"
-            ? undefined
-            : `${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)}/drop · ${money(serviceChargePerDrop)} fee`
-        }
-      >
-        <div className="ops-controls">
-          <button
-            type="button"
-            className="outline-button"
-            onClick={() => openSupportModal("courier")}
-          >
-            <Headphones size={15} />
-            Contact Support
-          </button>
-          <button
-            type="button"
-            className={online && runsUnlocked ? "primary-button" : "outline-button"}
-            disabled={
-              togglingOnline ||
-              !canGoOnline ||
-              !runsUnlocked ||
-              isPendingApproval ||
-              isSuspendedCourier ||
-              !bondSatisfied
-            }
-            onClick={() => void handleToggleOnline()}
-          >
-            <Bike size={17} />
-            {togglingOnline
-              ? "Updating..."
-              : isSuspendedCourier
-                ? "Account suspended"
-                : !runsUnlocked
-                  ? "Verification required"
-                  : online
-                    ? "Online · Taking runs"
-                    : "Go Online"}
-          </button>
-        </div>
-      </DashboardHero>
+        </DashboardHero>
+      ) : (
+        <DashboardPageHeader
+          title={
+            courierTab === "runs"
+              ? "Live alerts & delivery runs"
+              : courierTab === "alerts"
+                ? "Mobile SMS alert inbox"
+                : "Courier Credit & Bond"
+          }
+          description={`${money(courierData?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS)}/drop · ${money(serviceChargePerDrop)} fee`}
+        >
+          <div className="ops-controls">
+            <button
+              type="button"
+              className="outline-button"
+              onClick={() => openSupportModal("courier")}
+            >
+              <Headphones size={15} />
+              Contact Support
+            </button>
+            <button
+              type="button"
+              className={online && runsUnlocked ? "primary-button" : "outline-button"}
+              disabled={
+                togglingOnline ||
+                !canGoOnline ||
+                !runsUnlocked ||
+                isPendingApproval ||
+                isSuspendedCourier ||
+                !bondSatisfied
+              }
+              onClick={() => void handleToggleOnline()}
+            >
+              <Bike size={17} />
+              {togglingOnline
+                ? "Updating..."
+                : isSuspendedCourier
+                  ? "Account suspended"
+                  : !runsUnlocked
+                    ? "Verification required"
+                    : online
+                      ? "Online · Taking runs"
+                      : "Go Online"}
+            </button>
+          </div>
+        </DashboardPageHeader>
+      )}
 
       {needsOnboarding && (
         <div className="preview-alert">

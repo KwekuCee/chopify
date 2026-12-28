@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { Bike, Star, Store, UserRound } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
-import { DashboardHero } from "@/components/chopgate/dashboard";
+import { DashboardHero, DashboardPageHeader } from "@/components/chopgate/dashboard";
 import { CourierProfileHub } from "@/components/chopgate/courier-profile-hub";
 import type { AccountProfile } from "@/lib/auth-types";
 
@@ -27,7 +27,7 @@ const mockAccount: AccountProfile = {
 };
 
 describe("Inline identity & verified checkmark on red hero cards", () => {
-  it("places courier photo, name, and verified checkmark inline with no eyebrow or separate Verified pill", () => {
+  it("keeps courier photo, full name, and verified checkmark inline with no eyebrow or separate Verified pill", () => {
     const { container, getByAltText, getByLabelText, getByText, queryByText } = render(
       <DashboardHero
         tone="courier"
@@ -60,23 +60,44 @@ describe("Inline identity & verified checkmark on red hero cards", () => {
     expect(container.querySelector("h1")).toBeNull();
   });
 
-  it("places customer greeting and verified checkmark inline with no MyChopify eyebrow or Chopify Verified pill", () => {
+  it("hides avatar and icon on MyChopify red card and renders full name, verified checkmark, and department underneath", () => {
     const { container, getByLabelText, getByText, queryByText } = render(
       <DashboardHero
         tone="account"
         icon={UserRound}
-        identityName="Hello, Steve Ampofo"
+        hideLeadingVisual={true}
+        identityName="James Machon"
         verified={true}
         verifiedLabel="Verified"
+        badge={<span>ICT department</span>}
       />,
     );
 
-    expect(container.querySelector(".dashboard-hero-kicker.is-identity")).toBeTruthy();
-    expect(getByText("Hello, Steve Ampofo")).toBeTruthy();
+    expect(container.querySelector(".dashboard-hero-icon")).toBeNull();
+    expect(container.querySelector(".dashboard-hero-kicker.is-identity.no-visual")).toBeTruthy();
+    expect(getByText("James Machon")).toBeTruthy();
     expect(getByLabelText("Verified")).toBeTruthy();
+    expect(getByText("ICT department")).toBeTruthy();
+    expect(queryByText(/Hello,/)).toBeNull();
     expect(queryByText("MY CHOPIFY · LUNCH, YOUR WAY")).toBeNull();
     expect(queryByText("Chopify Verified")).toBeNull();
     expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("renders DashboardPageHeader with a bold heading and no red hero card on operational tabs", () => {
+    const { container, getByRole, getByText } = render(
+      <DashboardPageHeader
+        title="Live alerts & delivery runs"
+        description="GH¢8.00/drop · GH¢1.50 fee"
+      >
+        <button type="button">Go Online</button>
+      </DashboardPageHeader>,
+    );
+
+    expect(container.querySelector(".dashboard-hero")).toBeNull();
+    expect(getByRole("heading", { level: 1, name: "Live alerts & delivery runs" })).toBeTruthy();
+    expect(getByText("GH¢8.00/drop · GH¢1.50 fee")).toBeTruthy();
+    expect(getByRole("button", { name: "Go Online" })).toBeTruthy();
   });
 
   it("places vendor kitchen name and verified checkmark inline with no workspace eyebrow", () => {
