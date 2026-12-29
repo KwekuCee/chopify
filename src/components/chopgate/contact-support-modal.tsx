@@ -2,10 +2,31 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Headphones, Mail, MessageCircle, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { clearFormDraft, loadFormDraft, saveFormDraft } from "@/lib/form-draft";
+import { useIdempotencyKey } from "@/lib/idempotency";
 import { submitSupportTicketFn } from "@/lib/ops.functions";
 import type { SupportTicketCategory } from "@/lib/ops-types";
+import { reportAndFormatError } from "@/lib/user-errors";
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { useChopGate } from "./provider";
+
+const SUPPORT_MODAL_DRAFT_ID = "support_modal_v1";
+
+type SupportModalDraft = {
+  category?: SupportTicketCategory;
+  senderName?: string;
+  senderPhone?: string;
+  senderEmail?: string;
+  orderNumber?: string;
+  subject?: string;
+  message?: string;
+};
+
+type SupportFieldErrors = {
+  senderEmail?: string;
+  subject?: string;
+  message?: string;
+};
 
 const QUICK_TOPICS: Array<{ label: string; subject: string; category?: SupportTicketCategory }> = [
   { label: "Order Issue", subject: "Help with an active lunch order", category: "customer" },
@@ -49,22 +70,58 @@ export function ContactSupportModal() {
   const [orderNumber, setOrderNumber] = useState("");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<SupportFieldErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState<{
     ticketNumber: string;
     targetInbox: string;
   } | null>(null);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const { getKey, rotateKey } = useIdempotencyKey("support_modal");
 
   useEffect(() => {
     if (supportOpen) {
-      setCategory(resolvedDefaultCategory);
-      setSenderName(account?.fullName || "");
-      setSenderPhone(account?.phone || "");
-      setSenderEmail(account?.email || user?.email || "");
-      setOrderNumber(supportDefaultOrderNumber || "");
+      const saved = loadFormDraft<SupportModalDraft>(SUPPORT_MODAL_DRAFT_ID);
+      setCategory(saved?.category ?? resolvedDefaultCategory);
+      setSenderName(saved?.senderName || account?.fullName || "");
+      setSenderPhone(saved?.senderPhone || account?.phone || "");
+      setSenderEmail(saved?.senderEmail || account?.email || user?.email || "");
+      setOrderNumber(supportDefaultOrderNumber || saved?.orderNumber || "");
+      setSubject(saved?.subject || "");
+      setMessage(saved?.message || "");
+      setFieldErrors({});
+      setSubmitError(null);
       setSubmittedTicket(null);
+      setDraftHydrated(true);
+    } else {
+      setDraftHydrated(false);
     }
   }, [supportOpen, resolvedDefaultCategory, account, user, supportDefaultOrderNumber]);
+
+  useEffect(() => {
+    if (!supportOpen || !draftHydrated || submittedTicket) return;
+    saveFormDraft(SUPPORT_MODAL_DRAFT_ID, {
+      category,
+      senderName,
+      senderPhone,
+      senderEmail,
+      orderNumber,
+      subject,
+      message,
+    });
+  }, [
+    supportOpen,
+    draftHydrated,
+    submittedTicket,
+    category,
+    senderName,
+    senderPhone,
+    senderEmail,
+    orderNumber,
+    subject,
+    message,
+  ]);
 
   const targetInbox = departmentEmailForCategory(category);
   const whatsappSupportUrl = buildSupportWhatsappUrl(
@@ -75,20 +132,28 @@ export function ContactSupportModal() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     const cleanEmail = senderEmail.trim();
+    const nextErrors: SupportFieldErrors = {};
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      toast.error("Enter a valid email address so we can reply to your ticket.");
-      return;
+      nextErrors.senderEmail = "Enter a valid email address so we can reply to your ticket.";
     }
     if (subject.trim().length < 3) {
-      toast.error("Enter a short subject line.");
-      return;
+      nextErrors.subject = "Enter a short subject line (at least 3 characters).";
     }
     if (message.trim().length < 10) {
-      toast.error("Please include at least 10 characters explaining how we can help.");
+      nextErrors.message = "Include at least 10 characters explaining how we can help.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setSubmitError(null);
       return;
     }
 
+    setFieldErrors({});
+    setSubmitError(null);
     setSubmitting(true);
     try {
       const res = await submitSupportTicketFn({
@@ -100,8 +165,11 @@ export function ContactSupportModal() {
           subject: subject.trim(),
           message: message.trim(),
           ...(orderNumber.trim() ? { orderNumber: orderNumber.trim() } : {}),
+          idempotencyKey: getKey(),
         },
       });
+      rotateKey();
+      clearFormDraft(SUPPORT_MODAL_DRAFT_ID);
       setSubmittedTicket({
         ticketNumber: res.ticket.ticketNumber,
         targetInbox: res.ticket.targetInbox,
@@ -110,7 +178,13 @@ export function ContactSupportModal() {
       setMessage("");
       toast.success(res.message);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not send support ticket.");
+      const friendly = reportAndFormatError(
+        "contact-support-modal",
+        error,
+        "We couldn't send your support ticket right now. Check your connection and try again, or tap WhatsApp Support above.",
+        "support",
+      );
+      setSubmitError(friendly);
     } finally {
       setSubmitting(false);
     }
@@ -178,7 +252,14 @@ export function ContactSupportModal() {
             </div>
           </div>
         ) : (
-          <form className="space-y-3.5" onSubmit={(e) => void handleSubmit(e)}>
+          <form className="space-y-3.5" noValidate onSubmit={(e) => void handleSubmit(e)}>
+            {submitError && (
+              <div className="preview-alert my-0" role="alert">
+                <strong>Could not send ticket</strong>
+                <p>{submitError}</p>
+              </div>
+            )}
+
             <div>
               <span className="auth-phone-label block mb-1.5">Quick topics</span>
               <div className="flex flex-wrap gap-2">
@@ -189,6 +270,7 @@ export function ContactSupportModal() {
                     className="outline-button text-xs py-1.5 px-3"
                     onClick={() => {
                       setSubject(topic.subject);
+                      setFieldErrors((prev) => ({ ...prev, subject: undefined }));
                       if (topic.category && !supportDefaultCategory) {
                         setCategory(topic.category);
                       }
@@ -267,11 +349,23 @@ export function ContactSupportModal() {
                 id="support-email"
                 type="email"
                 required
+                aria-invalid={Boolean(fieldErrors.senderEmail)}
+                aria-describedby={fieldErrors.senderEmail ? "support-email-error" : undefined}
                 className="auth-text-input mt-1"
                 placeholder="you@example.com"
                 value={senderEmail}
-                onChange={(e) => setSenderEmail(e.target.value)}
+                onChange={(e) => {
+                  setSenderEmail(e.target.value);
+                  if (fieldErrors.senderEmail) {
+                    setFieldErrors((prev) => ({ ...prev, senderEmail: undefined }));
+                  }
+                }}
               />
+              {fieldErrors.senderEmail && (
+                <p id="support-email-error" className="cg-field-error" role="alert">
+                  {fieldErrors.senderEmail}
+                </p>
+              )}
             </div>
 
             <div>
@@ -281,11 +375,23 @@ export function ContactSupportModal() {
               <input
                 id="support-subject"
                 required
+                aria-invalid={Boolean(fieldErrors.subject)}
+                aria-describedby={fieldErrors.subject ? "support-subject-error" : undefined}
                 className="auth-text-input mt-1"
                 placeholder="Briefly summarize your request"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  if (fieldErrors.subject) {
+                    setFieldErrors((prev) => ({ ...prev, subject: undefined }));
+                  }
+                }}
               />
+              {fieldErrors.subject && (
+                <p id="support-subject-error" className="cg-field-error" role="alert">
+                  {fieldErrors.subject}
+                </p>
+              )}
             </div>
 
             <div>
@@ -297,11 +403,23 @@ export function ContactSupportModal() {
                 required
                 rows={4}
                 maxLength={2000}
+                aria-invalid={Boolean(fieldErrors.message)}
+                aria-describedby={fieldErrors.message ? "support-message-error" : undefined}
                 className="mt-1 w-full rounded-xl border border-border bg-background p-3 text-sm"
                 placeholder="Tell us what happened, any order reference, or what update you need..."
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  if (fieldErrors.message) {
+                    setFieldErrors((prev) => ({ ...prev, message: undefined }));
+                  }
+                }}
               />
+              {fieldErrors.message && (
+                <p id="support-message-error" className="cg-field-error" role="alert">
+                  {fieldErrors.message}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

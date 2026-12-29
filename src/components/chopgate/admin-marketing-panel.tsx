@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Mail, Megaphone, Send, Smartphone, Sparkles, Store, Users } from "lucide-react";
+import { ChevronDown, Megaphone, Send, Store } from "lucide-react";
 import { toast } from "sonner";
 import { buildVendorSpotlightCopy } from "@/lib/growth";
 import { broadcastVendorMarketingCampaignFn } from "@/lib/ops.functions";
+import { reportAndFormatError } from "@/lib/user-errors";
 import type { AdminDashboardData, RegisteredVendorSummary } from "@/lib/ops-types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -33,6 +34,7 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
     () => defaultForVendor(selectedVendor).description,
   );
   const [sending, setSending] = useState(false);
+  const [expandedCampId, setExpandedCampId] = useState<string | null>(null);
 
   const customerEmails = new Set(
     data.customers.map((c) => c.email.trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)),
@@ -48,20 +50,10 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
     setDescription(nextCopy.description);
   };
 
-  const previewCopy = selectedVendor
-    ? buildVendorSpotlightCopy({
-        vendorId: selectedVendor.id,
-        vendorName: selectedVendor.name,
-        cuisine: selectedVendor.cuisine,
-        headline,
-        description,
-      })
-    : null;
-
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVendor) {
-      toast.error("Select a vendor to promote first.");
+      toast.error("Select a vendor first.");
       return;
     }
     setSending(true);
@@ -80,10 +72,17 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
         queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
       ]);
       toast.success(
-        `Spotlight sent for ${res.campaign.vendorName}: ${res.campaign.emailRecipientCount} email(s) & ${res.campaign.smsRecipientCount} SMS queued.`,
+        `Sent: ${res.campaign.emailRecipientCount} email · ${res.campaign.smsRecipientCount} SMS.`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not send vendor spotlight.");
+      toast.error(
+        reportAndFormatError(
+          "admin.marketing-broadcast",
+          err,
+          "Could not send campaign.",
+          "general",
+        ),
+      );
     } finally {
       setSending(false);
     }
@@ -92,90 +91,53 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
   const campaigns = data.marketingCampaigns ?? [];
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="metric-card">
-          <span>
-            <Users size={15} className="inline mr-1 text-primary" />
-            Registered Customers
-          </span>
-          <b className="tabular-nums">{data.customers.length}</b>
+    <div className="admin-shell-stack">
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="admin-panel py-3">
+          <span className="admin-hint block">Customers</span>
+          <strong className="cg-mono-num text-lg font-extrabold text-foreground">
+            {data.customers.length}
+          </strong>
         </div>
-        <div className="metric-card">
-          <span>
-            <Mail size={15} className="inline mr-1 text-primary" />
-            Email Reach (Resend)
-          </span>
-          <b className="tabular-nums">{customerEmails.size}</b>
+        <div className="admin-panel py-3">
+          <span className="admin-hint block">Email reach</span>
+          <strong className="cg-mono-num text-lg font-extrabold text-foreground">
+            {customerEmails.size}
+          </strong>
         </div>
-        <div className="metric-card">
-          <span>
-            <Smartphone size={15} className="inline mr-1 text-primary" />
-            SMS Reach (mNotify BMS)
-          </span>
-          <b className="tabular-nums">{customerPhones.size}</b>
+        <div className="admin-panel py-3">
+          <span className="admin-hint block">SMS reach</span>
+          <strong className="cg-mono-num text-lg font-extrabold text-foreground">
+            {customerPhones.size}
+          </strong>
         </div>
       </div>
 
-      <section className="checkout-section space-y-4">
-        <div className="section-heading">
-          <div>
-            <h2>
-              <Megaphone size={18} className="inline mr-2 text-primary" />
-              Promote a New or Featured Kitchen
-            </h2>
-          </div>
-          <span className="subtle-tag">EMAIL + SMS TOGETHER</span>
+      <section className="admin-panel space-y-3">
+        <div className="admin-panel-head mb-0">
+          <h2 className="admin-panel-title flex items-center gap-1.5">
+            <Megaphone size={15} className="text-primary" />
+            Promote kitchen
+          </h2>
+          <span className="admin-hint">
+            {customerEmails.size} email · {customerPhones.size} SMS
+          </span>
         </div>
 
-        <div className="space-y-2">
-          <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-            Quick-pick a kitchen ({vendors.length})
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {vendors.map((v) => {
-              const isSelected = selectedVendor?.id === v.id;
-              return (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => handleSelectVendor(v)}
-                  className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-left transition ${
-                    isSelected
-                      ? "border-primary bg-primary/10 text-foreground"
-                      : "border-border bg-card text-foreground hover:bg-muted/60"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-bold text-sm truncate">
-                      <Store size={14} className="shrink-0 text-primary" />
-                      <span className="truncate">{v.name}</span>
-                    </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground truncate">
-                      {v.cuisine} · {v.status.toUpperCase()}
-                    </div>
-                  </div>
-                  {v.source === "signup" && <span className="subtle-tag shrink-0">NEW SIGNUP</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <form
-          className="space-y-3 border-t border-border pt-4"
-          onSubmit={(e) => void handleBroadcast(e)}
-        >
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="block space-y-1 text-xs font-semibold text-foreground">
-              Selected kitchen
+        <form className="space-y-3" onSubmit={(e) => void handleBroadcast(e)}>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div>
+              <label className="admin-hint block mb-1" htmlFor="mkt-vendor">
+                Kitchen
+              </label>
               <select
+                id="mkt-vendor"
                 value={selectedVendor?.id ?? ""}
                 onChange={(e) => {
                   const found = vendors.find((v) => v.id === e.target.value);
                   if (found) handleSelectVendor(found);
                 }}
-                className="auth-text-input w-full text-sm"
+                className="admin-input"
               >
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -183,101 +145,102 @@ export function AdminMarketingPanel({ data }: { data: AdminDashboardData }) {
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="block space-y-1 text-xs font-semibold text-foreground">
-              Campaign headline
+            </div>
+            <div>
+              <label className="admin-hint block mb-1" htmlFor="mkt-headline">
+                Headline
+              </label>
               <input
+                id="mkt-headline"
                 type="text"
                 maxLength={120}
                 value={headline}
                 onChange={(e) => setHeadline(e.target.value)}
-                placeholder="New Kitchen on Chopify!"
-                className="auth-text-input w-full text-sm"
+                placeholder="New kitchen on Chopify"
+                className="admin-input"
                 required
               />
-            </label>
+            </div>
           </div>
 
-          <label className="block space-y-1 text-xs font-semibold text-foreground">
-            Short description of this kitchen (included in Email &amp; SMS)
+          <div>
+            <label className="admin-hint block mb-1" htmlFor="mkt-desc">
+              Message
+            </label>
             <textarea
-              rows={3}
+              id="mkt-desc"
+              rows={2}
               maxLength={320}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe signature dishes, portion sizes, or special lunch items so customers explore their menu."
-              className="auth-text-input w-full text-sm"
+              placeholder="Short pitch sent via Email and SMS..."
+              className="admin-input min-h-[68px]"
               required
             />
-          </label>
+          </div>
 
-          {previewCopy && (
-            <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs space-y-1.5">
-              <div className="flex items-center gap-1.5 font-bold text-foreground">
-                <Sparkles size={14} className="text-primary" />
-                Live SMS &amp; Email preview
-              </div>
-              <p className="text-muted-foreground">
-                <strong className="text-foreground">SMS:</strong> {previewCopy.smsMessage}
-              </p>
-              <p className="text-muted-foreground">
-                <strong className="text-foreground">Email Subject:</strong>{" "}
-                {previewCopy.emailSubject}
-              </p>
-              <p className="text-muted-foreground">
-                <strong className="text-foreground">Menu Link:</strong> {previewCopy.menuUrl}
-              </p>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <span className="text-xs text-muted-foreground">
-              Will notify <strong>{customerEmails.size}</strong> email subscriber(s) and{" "}
-              <strong>{customerPhones.size}</strong> SMS customer number(s) together.
-            </span>
+          <div className="flex justify-end">
             <button
               type="submit"
               disabled={sending || !selectedVendor}
-              className="primary-button min-h-[46px]"
+              className="admin-icon-btn admin-icon-btn--primary"
             >
-              <Send size={16} />
-              {sending ? "Sending Email & SMS…" : "Send Email & SMS to All Customers"}
+              <Send size={13} />
+              {sending ? "Sending…" : "Send campaign"}
             </button>
           </div>
         </form>
       </section>
 
-      <section className="checkout-section space-y-3">
-        <div className="section-heading">
-          <h2>Sent Marketing Spotlights ({campaigns.length})</h2>
-          <span className="subtle-tag">CAMPAIGN LOG</span>
-        </div>
-        {campaigns.length === 0 ? null : (
-          <div className="space-y-2.5">
-            {campaigns.map((camp) => (
-              <article key={camp.id} className="ops-order space-y-1.5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <strong className="text-sm text-foreground">{camp.headline}</strong>
-                    <div className="text-xs text-muted-foreground">
-                      {camp.vendorName} · {new Date(camp.createdAt).toLocaleString("en-GB")}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                    <span className="subtle-tag">
-                      Email: {camp.emailRecipientCount} ({camp.emailChannel})
-                    </span>
-                    <span className="subtle-tag">
-                      SMS: {camp.smsRecipientCount} ({camp.smsChannel})
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-muted-foreground">{camp.description}</p>
-              </article>
-            ))}
+      {campaigns.length > 0 && (
+        <section className="admin-panel space-y-2.5">
+          <div className="admin-panel-head mb-0">
+            <h2 className="admin-panel-title flex items-center gap-1.5">
+              <Store size={14} className="text-primary" />
+              Sent ({campaigns.length})
+            </h2>
           </div>
-        )}
-      </section>
+          <div className="admin-list">
+            {campaigns.map((camp) => {
+              const isOpen = expandedCampId === camp.id;
+              return (
+                <div key={camp.id} className="admin-row">
+                  <button
+                    type="button"
+                    className="admin-row-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => setExpandedCampId(isOpen ? null : camp.id)}
+                  >
+                    <div className="flex min-w-0 items-center gap-2 text-xs">
+                      <strong className="truncate text-foreground">{camp.headline}</strong>
+                      <span className="admin-hint shrink-0">{camp.vendorName}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3 text-xs">
+                      <span className="admin-hint tabular-nums">
+                        {camp.emailRecipientCount}E · {camp.smsRecipientCount}S
+                      </span>
+                      <ChevronDown
+                        size={14}
+                        className={`text-muted-foreground transition-transform ${
+                          isOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </div>
+                  </button>
+                  {isOpen && (
+                    <div className="admin-row-body space-y-1 text-xs">
+                      <p className="text-foreground">{camp.description}</p>
+                      <span className="admin-hint block">
+                        {new Date(camp.createdAt).toLocaleString("en-GB")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

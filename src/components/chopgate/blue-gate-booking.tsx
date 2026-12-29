@@ -1,6 +1,15 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bike, CreditCard, MapPin, PackageCheck, Phone, Smartphone, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  Bike,
+  CreditCard,
+  MapPin,
+  PackageCheck,
+  Phone,
+  Smartphone,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
@@ -12,6 +21,36 @@ import {
   listMyBlueGatePickupsFn,
 } from "@/lib/ops.functions";
 import type { BlueGateItemPaymentStatus } from "@/lib/ops-types";
+import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
+import { useIdempotencyKey } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
+
+const BLUE_GATE_DRAFT_ID = "blue_gate_draft_v1";
+
+type BlueGateDraft = {
+  outsideVendorName: string;
+  outsideRiderName: string;
+  outsideRiderPhone: string;
+  itemDescription: string;
+  itemCostGhs: string;
+  itemPaymentStatus: BlueGateItemPaymentStatus;
+  deliveryDestination: string;
+  customerPhone: string;
+  feePaymentMode: "cash_on_delivery" | "korapay";
+  notes: string;
+  outsideRiderEtaMinutes: number;
+};
+
+type BlueGateFieldErrors = Partial<
+  Record<
+    | "outsideRiderName"
+    | "outsideRiderPhone"
+    | "itemDescription"
+    | "customerPhone"
+    | "deliveryDestination",
+    string
+  >
+>;
 
 const STATUS_LABEL: Record<string, string> = {
   open: "Waiting for courier",
@@ -38,21 +77,79 @@ export function BlueGateBookingSection({
 }) {
   const queryClient = useQueryClient();
   const { account } = useChopGate();
-  const [outsideVendorName, setOutsideVendorName] = useState("");
-  const [outsideRiderName, setOutsideRiderName] = useState("");
-  const [outsideRiderPhone, setOutsideRiderPhone] = useState("");
-  const [itemDescription, setItemDescription] = useState("");
-  const [itemCostGhs, setItemCostGhs] = useState("");
-  const [itemPaymentStatus, setItemPaymentStatus] = useState<BlueGateItemPaymentStatus>("prepaid");
-  const [deliveryDestination, setDeliveryDestination] = useState(defaultDestination ?? "");
-  const [customerPhone, setCustomerPhone] = useState(defaultPhone ?? "");
+  const initialDraft = useMemo(() => loadFormDraft<BlueGateDraft>(BLUE_GATE_DRAFT_ID), []);
+  const [outsideVendorName, setOutsideVendorName] = useState(initialDraft?.outsideVendorName ?? "");
+  const [outsideRiderName, setOutsideRiderName] = useState(initialDraft?.outsideRiderName ?? "");
+  const [outsideRiderPhone, setOutsideRiderPhone] = useState(initialDraft?.outsideRiderPhone ?? "");
+  const [itemDescription, setItemDescription] = useState(initialDraft?.itemDescription ?? "");
+  const [itemCostGhs, setItemCostGhs] = useState(initialDraft?.itemCostGhs ?? "");
+  const [itemPaymentStatus, setItemPaymentStatus] = useState<BlueGateItemPaymentStatus>(
+    initialDraft?.itemPaymentStatus ?? "prepaid",
+  );
+  const [deliveryDestination, setDeliveryDestination] = useState(
+    initialDraft?.deliveryDestination || defaultDestination || "",
+  );
+  const [customerPhone, setCustomerPhone] = useState(
+    initialDraft?.customerPhone || defaultPhone || "",
+  );
   const [feePaymentMode, setFeePaymentMode] = useState<"cash_on_delivery" | "korapay">(
-    "cash_on_delivery",
+    initialDraft?.feePaymentMode ?? "cash_on_delivery",
   );
   const [payingPickupId, setPayingPickupId] = useState<string | null>(null);
+  const [cancellingPickupId, setCancellingPickupId] = useState<string | null>(null);
   const [openStkPickupId, setOpenStkPickupId] = useState<string | null>(null);
-  const [notes, setNotes] = useState("");
-  const [outsideRiderEtaMinutes, setOutsideRiderEtaMinutes] = useState(15);
+  const [notes, setNotes] = useState(initialDraft?.notes ?? "");
+  const [outsideRiderEtaMinutes, setOutsideRiderEtaMinutes] = useState(
+    typeof initialDraft?.outsideRiderEtaMinutes === "number"
+      ? initialDraft.outsideRiderEtaMinutes
+      : 15,
+  );
+  const [fieldErrors, setFieldErrors] = useState<BlueGateFieldErrors>({});
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [paymentErrors, setPaymentErrors] = useState<Record<string, string>>({});
+  const bookingIdempotency = useIdempotencyKey("blue_gate_pickup");
+
+  const draftPayload = useMemo<BlueGateDraft>(
+    () => ({
+      outsideVendorName,
+      outsideRiderName,
+      outsideRiderPhone,
+      itemDescription,
+      itemCostGhs,
+      itemPaymentStatus,
+      deliveryDestination,
+      customerPhone,
+      feePaymentMode,
+      notes,
+      outsideRiderEtaMinutes,
+    }),
+    [
+      outsideVendorName,
+      outsideRiderName,
+      outsideRiderPhone,
+      itemDescription,
+      itemCostGhs,
+      itemPaymentStatus,
+      deliveryDestination,
+      customerPhone,
+      feePaymentMode,
+      notes,
+      outsideRiderEtaMinutes,
+    ],
+  );
+  useFormDraftPersistence(BLUE_GATE_DRAFT_ID, draftPayload, true);
+
+  useEffect(() => {
+    if (!deliveryDestination && defaultDestination) {
+      setDeliveryDestination(defaultDestination);
+    }
+  }, [defaultDestination, deliveryDestination]);
+
+  useEffect(() => {
+    if (!customerPhone && defaultPhone) {
+      setCustomerPhone(defaultPhone);
+    }
+  }, [defaultPhone, customerPhone]);
 
   const { data: bookings = [] } = useQuery({
     queryKey: ["my-blue-gate-pickups", accountId],
@@ -78,10 +175,15 @@ export function BlueGateBookingSection({
           notes: notes.trim(),
           feePaymentMode,
           outsideRiderEtaMinutes,
+          idempotencyKey: bookingIdempotency.getKey(),
         },
       });
     },
     onSuccess: (created) => {
+      bookingIdempotency.rotateKey();
+      clearFormDraft(BLUE_GATE_DRAFT_ID);
+      setFieldErrors({});
+      setBookingError(null);
       toast.success(
         `Blue Gate courier booked (${created.bookingNumber}). Share handover PIN ${created.handoverCode} upon delivery.`,
       );
@@ -94,20 +196,68 @@ export function BlueGateBookingSection({
       void queryClient.invalidateQueries({ queryKey: ["my-blue-gate-pickups", accountId] });
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not book Blue Gate pickup.");
+      const msg = reportAndFormatError(
+        "blue-gate.book",
+        err,
+        "We couldn't book your Blue Gate courier right now. Check the details and try again.",
+        "order",
+      );
+      setBookingError(msg);
+      toast.error(msg);
     },
   });
 
   const cancelMutation = useMutation({
-    mutationFn: (pickupId: string) => cancelBlueGatePickupFn({ data: { pickupId } }),
+    mutationFn: (pickupId: string) => {
+      setCancellingPickupId(pickupId);
+      return cancelBlueGatePickupFn({ data: { pickupId } });
+    },
     onSuccess: () => {
       toast.success("Blue Gate pickup cancelled.");
       void queryClient.invalidateQueries({ queryKey: ["my-blue-gate-pickups", accountId] });
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not cancel booking.");
+      toast.error(
+        reportAndFormatError(
+          "blue-gate.cancel",
+          err,
+          "We couldn't cancel this booking right now. Please try again.",
+          "order",
+        ),
+      );
+    },
+    onSettled: () => {
+      setCancellingPickupId(null);
     },
   });
+
+  const handleBookSubmit = () => {
+    if (bookMutation.isPending) return;
+    const nextErrors: BlueGateFieldErrors = {};
+    if (outsideRiderName.trim().length < 2) {
+      nextErrors.outsideRiderName = "Enter the outside rider's name.";
+    }
+    if (outsideRiderPhone.replace(/\D/g, "").length < 9) {
+      nextErrors.outsideRiderPhone = "Enter a valid phone number for the outside rider.";
+    }
+    if (itemDescription.trim().length < 3) {
+      nextErrors.itemDescription = "Briefly describe what is being delivered.";
+    }
+    if (customerPhone.replace(/\D/g, "").length < 9) {
+      nextErrors.customerPhone = "Enter a phone number our courier can reach you on.";
+    }
+    if (deliveryDestination.trim().length < 3) {
+      nextErrors.deliveryDestination = "Enter your building, floor, or room number.";
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setBookingError(null);
+      return;
+    }
+    setFieldErrors({});
+    setBookingError(null);
+    bookMutation.mutate();
+  };
 
   return (
     <section
@@ -133,10 +283,11 @@ export function BlueGateBookingSection({
       </div>
 
       <form
+        noValidate
         className="grid gap-3 sm:grid-cols-2"
         onSubmit={(e) => {
           e.preventDefault();
-          bookMutation.mutate();
+          handleBookSubmit();
         }}
       >
         <label className="text-xs font-semibold text-foreground">
@@ -146,18 +297,41 @@ export function BlueGateBookingSection({
             className="auth-text-input mt-1"
             placeholder="e.g. Kwame Boateng"
             value={outsideRiderName}
-            onChange={(e) => setOutsideRiderName(e.target.value)}
+            aria-invalid={Boolean(fieldErrors.outsideRiderName)}
+            onChange={(e) => {
+              setOutsideRiderName(e.target.value);
+              setFieldErrors((prev) =>
+                prev.outsideRiderName ? { ...prev, outsideRiderName: undefined } : prev,
+              );
+            }}
           />
+          {fieldErrors.outsideRiderName && (
+            <p className="cg-field-error" role="alert">
+              {fieldErrors.outsideRiderName}
+            </p>
+          )}
         </label>
         <label className="text-xs font-semibold text-foreground">
           Outside rider&apos;s phone *
           <input
             required
+            inputMode="tel"
             className="auth-text-input mt-1"
             placeholder="024 000 0000"
             value={outsideRiderPhone}
-            onChange={(e) => setOutsideRiderPhone(e.target.value)}
+            aria-invalid={Boolean(fieldErrors.outsideRiderPhone)}
+            onChange={(e) => {
+              setOutsideRiderPhone(e.target.value);
+              setFieldErrors((prev) =>
+                prev.outsideRiderPhone ? { ...prev, outsideRiderPhone: undefined } : prev,
+              );
+            }}
           />
+          {fieldErrors.outsideRiderPhone && (
+            <p className="cg-field-error" role="alert">
+              {fieldErrors.outsideRiderPhone}
+            </p>
+          )}
         </label>
         <label className="text-xs font-semibold text-foreground">
           Outside vendor / restaurant (optional)
@@ -187,8 +361,19 @@ export function BlueGateBookingSection({
             className="auth-text-input mt-1"
             placeholder="e.g. 2 packs fried rice and grilled chicken in a brown bag"
             value={itemDescription}
-            onChange={(e) => setItemDescription(e.target.value)}
+            aria-invalid={Boolean(fieldErrors.itemDescription)}
+            onChange={(e) => {
+              setItemDescription(e.target.value);
+              setFieldErrors((prev) =>
+                prev.itemDescription ? { ...prev, itemDescription: undefined } : prev,
+              );
+            }}
           />
+          {fieldErrors.itemDescription && (
+            <p className="cg-field-error" role="alert">
+              {fieldErrors.itemDescription}
+            </p>
+          )}
         </label>
         <label className="text-xs font-semibold text-foreground">
           Item payment status
@@ -206,11 +391,23 @@ export function BlueGateBookingSection({
           Your contact phone *
           <input
             required
+            inputMode="tel"
             className="auth-text-input mt-1"
             placeholder="024 000 0000"
             value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
+            aria-invalid={Boolean(fieldErrors.customerPhone)}
+            onChange={(e) => {
+              setCustomerPhone(e.target.value);
+              setFieldErrors((prev) =>
+                prev.customerPhone ? { ...prev, customerPhone: undefined } : prev,
+              );
+            }}
           />
+          {fieldErrors.customerPhone && (
+            <p className="cg-field-error" role="alert">
+              {fieldErrors.customerPhone}
+            </p>
+          )}
         </label>
         <label className="text-xs font-semibold text-foreground sm:col-span-2">
           Deliver to (office building, floor, room) *
@@ -219,8 +416,19 @@ export function BlueGateBookingSection({
             className="auth-text-input mt-1"
             placeholder="e.g. Job 600, 4th Floor, Room 408"
             value={deliveryDestination}
-            onChange={(e) => setDeliveryDestination(e.target.value)}
+            aria-invalid={Boolean(fieldErrors.deliveryDestination)}
+            onChange={(e) => {
+              setDeliveryDestination(e.target.value);
+              setFieldErrors((prev) =>
+                prev.deliveryDestination ? { ...prev, deliveryDestination: undefined } : prev,
+              );
+            }}
           />
+          {fieldErrors.deliveryDestination && (
+            <p className="cg-field-error" role="alert">
+              {fieldErrors.deliveryDestination}
+            </p>
+          )}
         </label>
         <label className="text-xs font-semibold text-foreground sm:col-span-2">
           Extra notes (optional)
@@ -260,6 +468,15 @@ export function BlueGateBookingSection({
             <option value="korapay">Prepay GH¢7.00 online via Moolre (MoMo / Card)</option>
           </select>
         </label>
+        {bookingError && (
+          <div className="sm:col-span-2 cg-payment-error-banner" role="alert">
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <div>
+              <strong>Booking could not be submitted</strong>
+              <p className="mt-0.5">{bookingError}</p>
+            </div>
+          </div>
+        )}
         <div className="sm:col-span-2 flex flex-wrap items-center justify-end gap-3 pt-1">
           <button
             type="submit"
@@ -392,18 +609,27 @@ export function BlueGateBookingSection({
                         className="primary-button min-h-[42px] text-xs"
                         disabled={payingPickupId === booking.id}
                         onClick={async () => {
+                          if (payingPickupId === booking.id) return;
                           setPayingPickupId(booking.id);
+                          setPaymentErrors((prev) => {
+                            if (!prev[booking.id]) return prev;
+                            const next = { ...prev };
+                            delete next[booking.id];
+                            return next;
+                          });
                           try {
                             const res = await beginBlueGateFeeKorapayFn({
                               data: { pickupId: booking.id },
                             });
                             window.location.assign(res.checkoutUrl);
                           } catch (err) {
-                            toast.error(
-                              err instanceof Error
-                                ? err.message
-                                : "Could not start Moolre checkout.",
+                            const msg = reportAndFormatError(
+                              "blue-gate.moolre-checkout",
+                              err,
+                              "We couldn't open Moolre checkout right now. Try again or use the MoMo PIN prompt.",
+                              "payment",
                             );
+                            setPaymentErrors((prev) => ({ ...prev, [booking.id]: msg }));
                             setPayingPickupId(null);
                           }
                         }}
@@ -417,13 +643,23 @@ export function BlueGateBookingSection({
                   <button
                     type="button"
                     className="outline-button min-h-[42px] text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
-                    disabled={cancelMutation.isPending}
+                    disabled={cancellingPickupId === booking.id || cancelMutation.isPending}
                     onClick={() => cancelMutation.mutate(booking.id)}
                   >
-                    <Trash2 size={13} /> Cancel booking
+                    <Trash2 size={13} />
+                    {cancellingPickupId === booking.id ? "Cancelling…" : "Cancel booking"}
                   </button>
                 )}
               </div>
+              {paymentErrors[booking.id] && (
+                <div className="cg-payment-error-banner mt-2" role="alert">
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <strong>Payment didn&apos;t start</strong>
+                    <p className="mt-0.5">{paymentErrors[booking.id]}</p>
+                  </div>
+                </div>
+              )}
               {openStkPickupId === booking.id &&
                 booking.status !== "cancelled" &&
                 booking.status !== "delivered" &&
@@ -438,8 +674,16 @@ export function BlueGateBookingSection({
                     showEmailInput={!account?.email}
                     fallbackPending={payingPickupId === booking.id}
                     fallbackLabel="Pay GH¢7.00 on Moolre page"
+                    korapayError={paymentErrors[booking.id] ?? null}
                     onFallbackCheckout={async (email) => {
+                      if (payingPickupId === booking.id) return;
                       setPayingPickupId(booking.id);
+                      setPaymentErrors((prev) => {
+                        if (!prev[booking.id]) return prev;
+                        const next = { ...prev };
+                        delete next[booking.id];
+                        return next;
+                      });
                       try {
                         const res = await beginBlueGateFeeKorapayFn({
                           data: {
@@ -449,14 +693,24 @@ export function BlueGateBookingSection({
                         });
                         window.location.assign(res.checkoutUrl);
                       } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not start Moolre checkout.",
+                        const msg = reportAndFormatError(
+                          "blue-gate.moolre-fallback",
+                          err,
+                          "We couldn't open Moolre checkout right now. Please try again.",
+                          "payment",
                         );
+                        setPaymentErrors((prev) => ({ ...prev, [booking.id]: msg }));
                         setPayingPickupId(null);
                       }
                     }}
                     onSettled={async () => {
                       setOpenStkPickupId(null);
+                      setPaymentErrors((prev) => {
+                        if (!prev[booking.id]) return prev;
+                        const next = { ...prev };
+                        delete next[booking.id];
+                        return next;
+                      });
                       await queryClient.invalidateQueries({
                         queryKey: ["my-blue-gate-pickups", accountId],
                       });

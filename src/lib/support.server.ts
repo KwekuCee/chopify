@@ -465,3 +465,41 @@ export async function updateSupportTicketAdmin(
 
   throw new Error("Support ticket not found.");
 }
+
+export async function deleteSupportTicketAdmin(
+  token: string | null | undefined,
+  ticketId: string,
+): Promise<{ ok: true; deletedTicketNumber: string }> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role !== "admin") {
+    throw new Error("Admin authentication required.");
+  }
+
+  const cleanId = ticketId.trim();
+  if (!cleanId) {
+    throw new Error("Ticket ID is required.");
+  }
+
+  let deletedNumber = cleanId;
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    const { data } = await supabase
+      .from("support_tickets")
+      .select("ticket_number")
+      .eq("id", cleanId)
+      .maybeSingle();
+    if (data && typeof (data as Record<string, unknown>)["ticket_number"] === "string") {
+      deletedNumber = String((data as Record<string, unknown>)["ticket_number"]);
+    }
+    await supabase.from("support_tickets").delete().eq("id", cleanId);
+  }
+
+  const local = readLocalTickets();
+  const matched = local.find((item) => item.id === cleanId);
+  if (matched) {
+    deletedNumber = matched.ticketNumber;
+    writeLocalTickets(local.filter((item) => item.id !== cleanId));
+  }
+
+  return { ok: true, deletedTicketNumber: deletedNumber };
+}

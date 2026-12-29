@@ -3,17 +3,23 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   BellRing,
+  Check,
   Download,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Plus,
   Tag,
+  Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { buildCsvDocument, downloadCsvFile, pesewasToCsvGhs } from "@/lib/csv-export";
 import { findOverdueUnacceptedOrders } from "@/lib/growth";
 import { money } from "@/lib/money";
 import {
+  adminDeletePromoCodeFn,
+  adminEditPromoCodeFn,
   checkVendorOrderSlaAdminFn,
   createPromoCodeAdminFn,
   sendMorningLunchReminderAdminFn,
@@ -21,6 +27,8 @@ import {
   updateMorningReminderSettingAdminFn,
 } from "@/lib/ops.functions";
 import type { AdminDashboardData } from "@/lib/ops-types";
+import { useIdempotencyKey } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
 
 export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
   const queryClient = useQueryClient();
@@ -29,7 +37,12 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
   const [discountValue, setDiscountValue] = useState("5");
   const [minOrderGhs, setMinOrderGhs] = useState("20");
   const [maxUses, setMaxUses] = useState("50");
-  const [description, setDescription] = useState("");
+  const [editingPromoId, setEditingPromoId] = useState<string | null>(null);
+  const [editType, setEditType] = useState<"flat" | "percent">("flat");
+  const [editValue, setEditValue] = useState("");
+  const [editMinGhs, setEditMinGhs] = useState("");
+  const [editMaxUses, setEditMaxUses] = useState("");
+  const promoIdempotency = useIdempotencyKey("admin_promo");
 
   const overdueOrders = findOverdueUnacceptedOrders(data.orders);
   const morningEnabled = Boolean(data.settings.morningReminderEnabled ?? true);
@@ -40,15 +53,15 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
       if (res.escalatedCount > 0) {
-        toast.warning(
-          `Escalated ${res.escalatedCount} overdue order(s): ${res.orderNumbers.join(", ")}`,
-        );
+        toast.warning(`Escalated ${res.escalatedCount}: ${res.orderNumbers.join(", ")}`);
       } else {
-        toast.success("All incoming orders are within the 3-minute kitchen SLA.");
+        toast.success("No overdue orders.");
       }
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not check overdue orders.");
+      toast.error(
+        reportAndFormatError("admin.sla-check", err, "Could not check overdue orders.", "general"),
+      );
     },
   });
 
@@ -64,18 +77,60 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
           value,
           minOrderPesewas,
           maxUses: Math.max(0, Math.round(Number(maxUses || 0))),
-          ...(description.trim() ? { description: description.trim() } : {}),
+          idempotencyKey: promoIdempotency.getKey(),
         },
       });
     },
     onSuccess: () => {
-      toast.success(`Promo code ${promoCode.toUpperCase()} created.`);
+      promoIdempotency.rotateKey();
+      toast.success(`Promo ${promoCode.toUpperCase()} added.`);
       setPromoCode("");
-      setDescription("");
       void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not create promo code.");
+      toast.error(
+        reportAndFormatError("admin.create-promo", err, "Could not create promo code.", "general"),
+      );
+    },
+  });
+
+  const editPromoMutation = useMutation({
+    mutationFn: (id: string) => {
+      const rawVal = Number(editValue);
+      const value = editType === "flat" ? Math.round(rawVal * 100) : Math.round(rawVal);
+      const minOrderPesewas = Math.max(0, Math.round(Number(editMinGhs || 0) * 100));
+      return adminEditPromoCodeFn({
+        data: {
+          id,
+          discountType: editType,
+          value,
+          minOrderPesewas,
+          maxUses: Math.max(0, Math.round(Number(editMaxUses || 0))),
+        },
+      });
+    },
+    onSuccess: () => {
+      setEditingPromoId(null);
+      toast.success("Promo updated.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
+    },
+    onError: (err) => {
+      toast.error(
+        reportAndFormatError("admin.edit-promo", err, "Could not update promo code.", "general"),
+      );
+    },
+  });
+
+  const deletePromoMutation = useMutation({
+    mutationFn: (id: string) => adminDeletePromoCodeFn({ data: { id } }),
+    onSuccess: () => {
+      toast.success("Promo deleted.");
+      void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
+    },
+    onError: (err) => {
+      toast.error(
+        reportAndFormatError("admin.delete-promo", err, "Could not delete promo code.", "general"),
+      );
     },
   });
 
@@ -85,7 +140,9 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
       void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not update promo code.");
+      toast.error(
+        reportAndFormatError("admin.toggle-promo", err, "Could not update promo code.", "general"),
+      );
     },
   });
 
@@ -94,13 +151,18 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
     onSuccess: (settings) => {
       void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
       toast.success(
-        settings.morningReminderEnabled
-          ? "Daily morning lunch reminder enabled (08:30–11:05 GMT weekdays)."
-          : "Daily morning lunch reminder paused.",
+        settings.morningReminderEnabled ? "Morning reminder active." : "Reminder paused.",
       );
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not update reminder setting.");
+      toast.error(
+        reportAndFormatError(
+          "admin.reminder-setting",
+          err,
+          "Could not update reminder setting.",
+          "general",
+        ),
+      );
     },
   });
 
@@ -108,43 +170,52 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
     mutationFn: () => sendMorningLunchReminderAdminFn(),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] });
-      toast.success(`Sent morning lunch reminder to ${res.sentCount ?? 0} subscribed device(s).`);
+      toast.success(`Sent to ${res.sentCount ?? 0} device(s).`);
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not send reminder.");
+      toast.error(
+        reportAndFormatError("admin.send-reminder", err, "Could not send reminder.", "general"),
+      );
     },
   });
 
   return (
-    <section className="space-y-4" aria-label="Growth, SLA escalation, and CSV exports">
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="checkout-section space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
-                <AlertTriangle size={17} className="text-primary" /> Kitchen 3-min SLA Monitor
-              </h3>
-            </div>
-            <span className="status-pill tabular-nums">{overdueOrders.length} overdue</span>
+    <section className="space-y-4" aria-label="Operations tools and promo codes">
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="admin-panel space-y-2.5">
+          <div className="admin-panel-head mb-0">
+            <h3 className="admin-panel-title flex items-center gap-1.5">
+              <AlertTriangle size={14} className="text-primary" />
+              Kitchen SLA &amp; exports
+            </h3>
+            <span
+              className={`admin-status-text tabular-nums ${
+                overdueOrders.length > 0
+                  ? "admin-status-text--danger"
+                  : "admin-status-text--neutral"
+              }`}
+            >
+              {overdueOrders.length} overdue
+            </span>
           </div>
           {overdueOrders.length > 0 && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs font-medium text-destructive">
-              Overdue right now: {overdueOrders.map((o) => o.orderNumber).join(", ")}
+            <div className="rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-xs font-medium text-destructive">
+              {overdueOrders.map((o) => o.orderNumber).join(", ")}
             </div>
           )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="primary-button min-h-[42px] text-xs"
+              className="admin-icon-btn admin-icon-btn--primary"
               disabled={slaMutation.isPending}
               onClick={() => slaMutation.mutate()}
             >
-              <AlertTriangle size={14} />
-              {slaMutation.isPending ? "Checking…" : "Check overdue orders & alert"}
+              <AlertTriangle size={13} />
+              {slaMutation.isPending ? "Checking…" : "Check SLA"}
             </button>
             <button
               type="button"
-              className="outline-button min-h-[42px] text-xs"
+              className="admin-icon-btn"
               onClick={() => {
                 const csv = buildCsvDocument(
                   [
@@ -180,11 +251,11 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
                 toast.success("Orders CSV exported.");
               }}
             >
-              <Download size={14} /> Export Orders CSV
+              <Download size={13} /> Orders CSV
             </button>
             <button
               type="button"
-              className="outline-button min-h-[42px] text-xs"
+              className="admin-icon-btn"
               onClick={() => {
                 const csv = buildCsvDocument(
                   [
@@ -217,49 +288,57 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
                 toast.success("Payouts CSV exported.");
               }}
             >
-              <Download size={14} /> Export Payouts CSV
+              <Download size={13} /> Payouts CSV
             </button>
           </div>
         </div>
 
-        <div className="checkout-section space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
-                <BellRing size={17} className="text-primary" /> Daily Morning Lunch Reminder
-              </h3>
-            </div>
-            <span className="status-pill">{morningEnabled ? "Active" : "Paused"}</span>
+        <div className="admin-panel space-y-2.5">
+          <div className="admin-panel-head mb-0">
+            <h3 className="admin-panel-title flex items-center gap-1.5">
+              <BellRing size={14} className="text-primary" />
+              Morning reminder
+            </h3>
+            <span
+              className={`admin-status-text ${
+                morningEnabled ? "admin-status-text--success" : "admin-status-text--neutral"
+              }`}
+            >
+              {morningEnabled ? "Active" : "Paused"}
+            </span>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="outline-button min-h-[42px] text-xs"
+              className="admin-icon-btn"
               disabled={reminderToggleMutation.isPending}
               onClick={() => reminderToggleMutation.mutate(!morningEnabled)}
             >
-              {morningEnabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
-              {morningEnabled ? "Pause daily reminder" : "Enable daily reminder"}
+              {morningEnabled ? <PauseCircle size={13} /> : <PlayCircle size={13} />}
+              {morningEnabled ? "Pause" : "Enable"}
             </button>
             <button
               type="button"
-              className="primary-button min-h-[42px] text-xs"
+              className="admin-icon-btn admin-icon-btn--primary"
               disabled={sendReminderNowMutation.isPending}
               onClick={() => sendReminderNowMutation.mutate()}
             >
-              <BellRing size={14} />
-              {sendReminderNowMutation.isPending ? "Sending…" : "Send reminder now"}
+              <BellRing size={13} />
+              {sendReminderNowMutation.isPending ? "Sending…" : "Send now"}
             </button>
           </div>
         </div>
       </div>
 
-      <div className="checkout-section space-y-3">
-        <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
-          <Tag size={17} className="text-primary" /> Promo Codes
-        </h3>
+      <div className="admin-panel space-y-3">
+        <div className="admin-panel-head mb-0">
+          <h3 className="admin-panel-title flex items-center gap-1.5">
+            <Tag size={14} className="text-primary" />
+            Promo codes ({promoCodes.length})
+          </h3>
+        </div>
         <form
-          className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6"
+          className="grid gap-2 sm:grid-cols-2 lg:grid-cols-6"
           onSubmit={(e) => {
             e.preventDefault();
             createPromoMutation.mutate();
@@ -267,89 +346,186 @@ export function AdminGrowthControls({ data }: { data: AdminDashboardData }) {
         >
           <input
             required
-            className="auth-text-input uppercase text-xs"
-            placeholder="Code (e.g. LUNCH5)"
+            className="admin-input uppercase"
+            placeholder="Code"
             value={promoCode}
             onChange={(e) => setPromoCode(e.target.value)}
           />
           <select
-            className="auth-text-input text-xs"
+            className="admin-input"
             value={discountType}
             onChange={(e) => setDiscountType(e.target.value === "percent" ? "percent" : "flat")}
           >
-            <option value="flat">Flat (GH¢ off)</option>
-            <option value="percent">Percent (% off)</option>
+            <option value="flat">Flat (GH¢)</option>
+            <option value="percent">Percent (%)</option>
           </select>
           <input
             required
             type="number"
             min={1}
             step="0.5"
-            className="auth-text-input tabular-nums text-xs"
-            placeholder={discountType === "flat" ? "GH¢ off" : "% off (1-50)"}
+            className="admin-input tabular-nums"
+            placeholder={discountType === "flat" ? "GH¢ off" : "% off"}
             value={discountValue}
             onChange={(e) => setDiscountValue(e.target.value)}
           />
           <input
             type="number"
             min={0}
-            className="auth-text-input tabular-nums text-xs"
-            placeholder="Min order (GH¢)"
+            className="admin-input tabular-nums"
+            placeholder="Min GH¢"
             value={minOrderGhs}
             onChange={(e) => setMinOrderGhs(e.target.value)}
           />
           <input
             type="number"
             min={0}
-            className="auth-text-input tabular-nums text-xs"
-            placeholder="Max uses (0=∞)"
+            className="admin-input tabular-nums"
+            placeholder="Max uses"
             value={maxUses}
             onChange={(e) => setMaxUses(e.target.value)}
           />
           <button
             type="submit"
-            className="primary-button min-h-[42px] text-xs"
+            className="admin-icon-btn admin-icon-btn--primary"
             disabled={createPromoMutation.isPending}
           >
-            <Plus size={14} /> Add code
+            <Plus size={13} /> Add
           </button>
         </form>
 
         {promoCodes.length > 0 && (
-          <div className="divide-y divide-border rounded-xl border border-border bg-background">
-            {promoCodes.map((promo) => (
-              <div
-                key={promo.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
-              >
-                <div>
-                  <strong className="text-foreground">{promo.code}</strong>{" "}
-                  <span className="text-muted-foreground tabular-nums">
-                    ·{" "}
-                    {promo.discountType === "flat"
-                      ? `${money(promo.value)} off`
-                      : `${promo.value}% off`}
-                    {promo.minOrderPesewas > 0 ? ` · min ${money(promo.minOrderPesewas)}` : ""} ·{" "}
-                    {promo.usesCount}
-                    {promo.maxUses > 0 ? `/${promo.maxUses}` : ""} used
-                  </span>
+          <div className="admin-list">
+            {promoCodes.map((promo) => {
+              const isEditing = editingPromoId === promo.id;
+              return (
+                <div key={promo.id} className="admin-row px-3.5 py-2.5 text-xs">
+                  {isEditing ? (
+                    <div className="grid gap-2 sm:grid-cols-5 items-center">
+                      <strong className="font-mono">{promo.code}</strong>
+                      <select
+                        className="admin-input"
+                        value={editType}
+                        onChange={(e) =>
+                          setEditType(e.target.value === "percent" ? "percent" : "flat")
+                        }
+                      >
+                        <option value="flat">Flat (GH¢)</option>
+                        <option value="percent">Percent (%)</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        step="0.5"
+                        className="admin-input tabular-nums"
+                        value={editValue}
+                        onChange={(e) => setEditValue(e.target.value)}
+                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          className="admin-input tabular-nums"
+                          placeholder="Min"
+                          value={editMinGhs}
+                          onChange={(e) => setEditMinGhs(e.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          className="admin-input tabular-nums"
+                          placeholder="Cap"
+                          value={editMaxUses}
+                          onChange={(e) => setEditMaxUses(e.target.value)}
+                        />
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          className="admin-icon-btn admin-icon-btn--primary"
+                          disabled={editPromoMutation.isPending}
+                          onClick={() => editPromoMutation.mutate(promo.id)}
+                        >
+                          <Check size={13} /> Save
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-icon-btn"
+                          onClick={() => setEditingPromoId(null)}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <strong className="font-mono text-foreground">{promo.code}</strong>{" "}
+                        <span className="admin-hint tabular-nums">
+                          ·{" "}
+                          {promo.discountType === "flat"
+                            ? `${money(promo.value)} off`
+                            : `${promo.value}% off`}
+                          {promo.minOrderPesewas > 0
+                            ? ` · min ${money(promo.minOrderPesewas)}`
+                            : ""}{" "}
+                          · {promo.usesCount}
+                          {promo.maxUses > 0 ? `/${promo.maxUses}` : ""} used
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`admin-status-text mr-1 ${
+                            promo.active
+                              ? "admin-status-text--success"
+                              : "admin-status-text--neutral"
+                          }`}
+                        >
+                          {promo.active ? "Active" : "Paused"}
+                        </span>
+                        <button
+                          type="button"
+                          className="admin-icon-btn"
+                          aria-label={`Edit ${promo.code}`}
+                          onClick={() => {
+                            setEditingPromoId(promo.id);
+                            setEditType(promo.discountType);
+                            setEditValue(
+                              promo.discountType === "flat"
+                                ? String(promo.value / 100)
+                                : String(promo.value),
+                            );
+                            setEditMinGhs(String(promo.minOrderPesewas / 100));
+                            setEditMaxUses(String(promo.maxUses));
+                          }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-icon-btn"
+                          disabled={togglePromoMutation.isPending}
+                          onClick={() =>
+                            togglePromoMutation.mutate({ id: promo.id, active: !promo.active })
+                          }
+                        >
+                          {promo.active ? "Pause" : "Resume"}
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-icon-btn admin-icon-btn--danger"
+                          aria-label={`Delete ${promo.code}`}
+                          disabled={deletePromoMutation.isPending}
+                          onClick={() => deletePromoMutation.mutate(promo.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className={
-                    promo.active
-                      ? "outline-button min-h-[34px] px-3 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
-                      : "outline-button min-h-[34px] px-3 text-xs"
-                  }
-                  disabled={togglePromoMutation.isPending}
-                  onClick={() =>
-                    togglePromoMutation.mutate({ id: promo.id, active: !promo.active })
-                  }
-                >
-                  {promo.active ? "Pause" : "Activate"}
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

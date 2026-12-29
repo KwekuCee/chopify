@@ -7,6 +7,7 @@ import {
 } from "@vis.gl/react-google-maps";
 import { MapPin, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
+import { reportAndFormatError } from "@/lib/user-errors";
 
 export type VendorLocationValue = {
   address: string;
@@ -107,10 +108,15 @@ function useAutocompleteSuggestions(inputString: string, includedRegionCodes: st
         .catch((err: unknown) => {
           if (cancelled) return;
           completed = true;
-          const errText = err instanceof Error ? err.message : String(err);
+          const safeMsg = reportAndFormatError(
+            "location-picker.autocomplete",
+            err,
+            "We couldn't load location suggestions right now. Type your address manually or retry.",
+            "general",
+          );
           setSuggestions([]);
           setIsLoading(false);
-          setError(err instanceof Error ? err : new Error(errText));
+          setError(new Error(safeMsg));
         });
     }, 250);
 

@@ -6,6 +6,7 @@ import { supabase as publicSupabase } from "@/lib/supabase-client";
 import type { Database, Json } from "@/integrations/supabase/types";
 import type { AccountProfile } from "./auth-types";
 import {
+  adminUpdateAccountInStore,
   buildEmailLogoHeaderHtml,
   deidentifyAccountInStore,
   getAccountFromToken,
@@ -29,8 +30,13 @@ import {
   setVendorAccountTechSurvey,
   verifySessionToken,
 } from "./auth.server";
+import { validateAdminOrderUpdate } from "./admin-order-rules";
 import { mergeSavedDeliverySpots, normalizeSavedSpotField } from "./delivery-office";
-import { listSupportTicketsForAdmin, updateSupportTicketAdmin } from "./support.server";
+import {
+  deleteSupportTicketAdmin,
+  listSupportTicketsForAdmin,
+  updateSupportTicketAdmin,
+} from "./support.server";
 import {
   getAccountPushStatus,
   getWebPushDiagnostics,
@@ -7001,6 +7007,9 @@ export async function updateAdminOrder(
     status?: ConnectedOrderStatus;
     momoConfirmed?: boolean;
     assignedCourierId?: string | null;
+    dropPoint?: string;
+    deliveryContactPhone?: string;
+    notes?: string;
     reason?: string;
   },
 ): Promise<ConnectedOrder> {
@@ -7010,11 +7019,32 @@ export async function updateAdminOrder(
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Order not found.");
 
+  const guard = validateAdminOrderUpdate(order.status, {
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.momoConfirmed !== undefined ? { momoConfirmed: input.momoConfirmed } : {}),
+  });
+  if (!guard.ok) {
+    throw new Error(guard.reason);
+  }
+  if (order.status === "cancelled") {
+    throw new Error("Cancelled orders are final and cannot be edited.");
+  }
+
   const previousStatus = order.status;
   const previousUpdatedAt = order.updatedAt ?? order.createdAt;
   const markDelivered = input.status === "delivered" && previousStatus !== "delivered";
   const accounts = await listRegisteredAccountsInternal();
   await syncCourierStateFromSupabase(db, accounts);
+
+  if (typeof input.dropPoint === "string" && input.dropPoint.trim().length >= 2) {
+    order.dropPoint = input.dropPoint.trim().slice(0, 180);
+  }
+  if (typeof input.deliveryContactPhone === "string") {
+    order.deliveryContactPhone = input.deliveryContactPhone.trim().slice(0, 32);
+  }
+  if (typeof input.notes === "string") {
+    order.notes = input.notes.trim().slice(0, 400);
+  }
 
   if (typeof input.momoConfirmed === "boolean") {
     if (
@@ -12796,4 +12826,382 @@ export async function toggleVendorSoldOutItem(
   db.vendorKitchenControls[caller.account.id] = updated;
   writeOpsDb(db);
   return updated;
+}
+
+export async function adminEditVendor(
+  token: string | null | undefined,
+  input: {
+    vendorId: string;
+    shopName?: string;
+    ownerName?: string;
+    phone?: string;
+    cuisine?: string;
+    shopAddress?: string;
+    momoNumber?: string;
+    momoNetwork?: MomoNetwork;
+    commissionBps?: number;
+    payoutMode?: VendorPayoutMode;
+    status?: "active" | "paused" | "pending";
+  },
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const cleanId = input.vendorId.trim();
+  if (!cleanId) throw new Error("Vendor ID is required.");
+
+  const db = readOpsDb();
+  if (
+    typeof input.commissionBps === "number" &&
+    input.commissionBps >= 800 &&
+    input.commissionBps <= 1500
+  ) {
+    db.vendorRatesBps[cleanId] = input.commissionBps;
+  }
+  if (input.payoutMode) {
+    db.vendorPayoutModes[cleanId] = normalizeVendorPayoutMode(input.payoutMode);
+  }
+  if (input.status) {
+    db.partnerStatuses[cleanId] = input.status;
+  }
+
+  await adminUpdateAccountInStore(cleanId, {
+    ...(input.ownerName !== undefined ? { fullName: input.ownerName } : {}),
+    ...(input.phone !== undefined ? { phone: input.phone } : {}),
+    vendorProfile: {
+      ...(input.shopName !== undefined ? { shopName: input.shopName.trim().slice(0, 120) } : {}),
+      ...(input.cuisine !== undefined ? { cuisine: input.cuisine.trim().slice(0, 80) } : {}),
+      ...(input.shopAddress !== undefined
+        ? { shopAddress: input.shopAddress.trim().slice(0, 220) }
+        : {}),
+      ...(input.momoNumber !== undefined
+        ? { momoNumber: input.momoNumber.trim().slice(0, 32) }
+        : {}),
+      ...(input.momoNetwork ? { momoNetwork: input.momoNetwork } : {}),
+      ...(input.payoutMode ? { payoutMode: normalizeVendorPayoutMode(input.payoutMode) } : {}),
+    },
+  });
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    const vendorPatch: Record<string, unknown> = {};
+    if (input.shopName?.trim()) vendorPatch["name"] = input.shopName.trim().slice(0, 120);
+    if (input.cuisine?.trim()) vendorPatch["cuisine"] = input.cuisine.trim().slice(0, 80);
+    if (
+      typeof input.commissionBps === "number" &&
+      input.commissionBps >= 800 &&
+      input.commissionBps <= 1500
+    ) {
+      vendorPatch["commission_bps"] = input.commissionBps;
+    }
+    if (input.status) vendorPatch["is_open"] = input.status === "active";
+    if (Object.keys(vendorPatch).length > 0) {
+      await supabase.from("vendors").update(vendorPatch).eq("id", cleanId);
+    }
+  }
+
+  appendAudit(
+    db,
+    "Admin",
+    cleanId,
+    "Vendor edited",
+    `Updated vendor profile${input.shopName ? ` (${input.shopName.trim()})` : ""}.`,
+  );
+  writeOpsDb(db);
+  return { ok: true };
+}
+
+export async function adminEditCourier(
+  token: string | null | undefined,
+  input: {
+    courierId: string;
+    fullName?: string;
+    phone?: string;
+    preferredZone?: string;
+    vehicleType?: "bicycle" | "motorbike" | "walking";
+    plateNumber?: string;
+    status?: "active" | "pending" | "suspended";
+  },
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const cleanId = input.courierId.trim();
+  if (!cleanId) throw new Error("Courier ID is required.");
+
+  const db = readOpsDb();
+  const cleanPhone = input.phone?.trim()
+    ? normalizeGhanaPhone(input.phone.trim())
+    : input.phone !== undefined
+      ? ""
+      : undefined;
+
+  const extra = db.extraCouriers.find((c) => c.id === cleanId);
+  if (extra) {
+    if (input.fullName?.trim()) extra.fullName = input.fullName.trim().slice(0, 120);
+    if (cleanPhone !== undefined) extra.phone = cleanPhone;
+    if (input.preferredZone?.trim()) extra.preferredZone = input.preferredZone.trim().slice(0, 120);
+    if (input.vehicleType) extra.vehicleType = input.vehicleType;
+    if (input.plateNumber !== undefined) extra.plateNumber = input.plateNumber.trim().slice(0, 40);
+    if (input.status) extra.status = input.status;
+    extra.updatedAt = new Date().toISOString();
+  } else {
+    await adminUpdateAccountInStore(cleanId, {
+      ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+      ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
+      courierProfile: {
+        ...(input.preferredZone !== undefined
+          ? { preferredZone: input.preferredZone.trim().slice(0, 120) }
+          : {}),
+        ...(input.vehicleType ? { vehicleType: input.vehicleType } : {}),
+        ...(input.plateNumber !== undefined
+          ? { plateNumber: input.plateNumber.trim().slice(0, 40) }
+          : {}),
+      },
+    });
+  }
+
+  if (input.status) {
+    db.partnerStatuses[cleanId] = input.status;
+  }
+
+  appendAudit(
+    db,
+    "Admin",
+    cleanId,
+    "Courier edited",
+    `Updated courier details${input.fullName ? ` (${input.fullName.trim()})` : ""}.`,
+  );
+  writeOpsDb(db);
+  return { ok: true };
+}
+
+export async function adminDeleteCourier(
+  token: string | null | undefined,
+  courierId: string,
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const cleanId = courierId.trim();
+  if (!cleanId) throw new Error("Courier ID is required.");
+
+  const db = readOpsDb();
+  db.extraCouriers = db.extraCouriers.filter((c) => c.id !== cleanId);
+  db.partnerStatuses[cleanId] = "suspended";
+  if (db.settings.backupCourierId === cleanId) {
+    db.settings.backupCourierId = "";
+    db.settings.backupCourierName = "";
+    db.settings.backupCourierPhone = "";
+  }
+  await deidentifyAccountInStore(cleanId);
+  appendAudit(db, "Admin", cleanId, "Courier removed", "Removed courier from dispatch roster.");
+  writeOpsDb(db);
+  return { ok: true };
+}
+
+export async function adminEditCustomer(
+  token: string | null | undefined,
+  input: {
+    customerId: string;
+    fullName?: string;
+    phone?: string;
+    email?: string;
+    defaultDropPoint?: string;
+  },
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const cleanId = input.customerId.trim();
+  if (!cleanId) throw new Error("Customer ID is required.");
+
+  const cleanPhone = input.phone?.trim()
+    ? normalizeGhanaPhone(input.phone.trim())
+    : input.phone !== undefined
+      ? ""
+      : undefined;
+
+  const updated = await adminUpdateAccountInStore(cleanId, {
+    ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+    ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
+    ...(input.email !== undefined ? { email: input.email } : {}),
+    ...(input.defaultDropPoint !== undefined
+      ? {
+          customerPreferences: {
+            defaultDropPoint: input.defaultDropPoint.trim().slice(0, 160),
+          },
+        }
+      : {}),
+  });
+  if (!updated) throw new Error("Customer account not found.");
+
+  const db = readOpsDb();
+  appendAudit(db, "Admin", cleanId, "Customer edited", `Updated ${updated.fullName}.`);
+  writeOpsDb(db);
+  return { ok: true };
+}
+
+export async function adminDeleteCustomer(
+  token: string | null | undefined,
+  customerId: string,
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const cleanId = customerId.trim();
+  if (!cleanId) throw new Error("Customer ID is required.");
+  const removed = await deidentifyAccountInStore(cleanId);
+  if (!removed) throw new Error("Customer account not found.");
+  const db = readOpsDb();
+  appendAudit(db, "Admin", cleanId, "Customer removed", "Account de-identified by Admin.");
+  writeOpsDb(db);
+  return { ok: true };
+}
+
+export function adminEditPromoCode(
+  token: string | null | undefined,
+  input: {
+    id: string;
+    discountType?: "flat" | "percent";
+    value?: number;
+    minOrderPesewas?: number;
+    maxUses?: number;
+    active?: boolean;
+  },
+): PromoCodeRecord[] {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const target = db.promoCodes.find((p) => p.id === input.id);
+  if (!target) throw new Error("Promo code not found.");
+  if (input.discountType === "flat" || input.discountType === "percent") {
+    target.discountType = input.discountType;
+  }
+  if (typeof input.value === "number" && Number.isFinite(input.value) && input.value > 0) {
+    target.value =
+      target.discountType === "percent"
+        ? Math.min(80, Math.max(1, Math.round(input.value)))
+        : Math.max(50, Math.round(input.value));
+  }
+  if (
+    typeof input.minOrderPesewas === "number" &&
+    Number.isFinite(input.minOrderPesewas) &&
+    input.minOrderPesewas >= 0
+  ) {
+    target.minOrderPesewas = Math.round(input.minOrderPesewas);
+  }
+  if (typeof input.maxUses === "number" && Number.isFinite(input.maxUses) && input.maxUses >= 0) {
+    target.maxUses = Math.round(input.maxUses);
+  }
+  if (typeof input.active === "boolean") {
+    target.active = input.active;
+  }
+  appendAudit(db, "Admin", target.code, "Promo edited", `Updated ${target.code}.`);
+  writeOpsDb(db);
+  return db.promoCodes;
+}
+
+export function adminDeletePromoCode(
+  token: string | null | undefined,
+  id: string,
+): PromoCodeRecord[] {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const target = db.promoCodes.find((p) => p.id === id);
+  if (!target) throw new Error("Promo code not found.");
+  db.promoCodes = db.promoCodes.filter((p) => p.id !== id);
+  appendAudit(db, "Admin", target.code, "Promo deleted", `Deleted promo ${target.code}.`);
+  writeOpsDb(db);
+  return db.promoCodes;
+}
+
+export function adminDeleteIncident(
+  token: string | null | undefined,
+  incidentId: string,
+): OpsIncident[] {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const target = db.incidents.find((i) => i.id === incidentId);
+  if (!target) throw new Error("Incident not found.");
+  db.incidents = db.incidents.filter((i) => i.id !== incidentId);
+  appendAudit(db, "Admin", target.ticket, "Incident deleted", target.summary);
+  writeOpsDb(db);
+  return db.incidents;
+}
+
+export async function adminDeleteSupportTicket(
+  token: string | null | undefined,
+  ticketId: string,
+): Promise<{ ok: true; deletedTicketNumber: string }> {
+  requireAdmin(token);
+  const res = await deleteSupportTicketAdmin(token, ticketId);
+  const db = readOpsDb();
+  appendAudit(db, "Admin", res.deletedTicketNumber, "Support ticket deleted", "Removed by Admin.");
+  writeOpsDb(db);
+  return res;
+}
+
+export function adminDeleteFinancialAdjustment(
+  token: string | null | undefined,
+  adjustmentId: string,
+): FinancialAdjustment[] {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const target = db.financialAdjustments.find((a) => a.id === adjustmentId);
+  if (!target) throw new Error("Adjustment not found.");
+  db.financialAdjustments = db.financialAdjustments.filter((a) => a.id !== adjustmentId);
+  appendAudit(
+    db,
+    "Admin",
+    target.targetName,
+    "Adjustment deleted",
+    `${target.kind} ${target.amountPesewas}p removed.`,
+  );
+  writeOpsDb(db);
+  return db.financialAdjustments;
+}
+
+export async function adminManageBlueGatePickup(
+  token: string | null | undefined,
+  input: {
+    pickupId: string;
+    action: "update" | "delete";
+    status?: BlueGatePickupStatus;
+    assignedCourierId?: string | null;
+    deliveryDestination?: string;
+    itemDescription?: string;
+  },
+): Promise<{ ok: true }> {
+  requireAdmin(token);
+  const db = readOpsDb();
+  const pickup = db.blueGatePickups.find((p) => p.id === input.pickupId);
+  if (!pickup) throw new Error("Blue Gate booking not found.");
+
+  if (input.action === "delete") {
+    db.blueGatePickups = db.blueGatePickups.filter((p) => p.id !== input.pickupId);
+    appendAudit(db, "Admin", pickup.bookingNumber, "Blue Gate deleted", pickup.itemDescription);
+    writeOpsDb(db);
+    return { ok: true };
+  }
+
+  if (pickup.status === "cancelled" && input.status && input.status !== "cancelled") {
+    throw new Error("Cancelled bookings are final and cannot be reopened.");
+  }
+
+  if (input.status) pickup.status = input.status;
+  if (input.deliveryDestination?.trim()) {
+    pickup.deliveryDestination = input.deliveryDestination.trim().slice(0, 160);
+  }
+  if (input.itemDescription?.trim()) {
+    pickup.itemDescription = input.itemDescription.trim().slice(0, 160);
+  }
+  if (input.assignedCourierId !== undefined) {
+    if (!input.assignedCourierId) {
+      pickup.assignedCourierId = null;
+      pickup.assignedCourierName = null;
+      pickup.assignedCourierPhone = null;
+    } else {
+      const accounts = await listRegisteredAccountsInternal();
+      const courier = getMergedCouriers(db, accounts).find((c) => c.id === input.assignedCourierId);
+      if (courier) {
+        pickup.assignedCourierId = courier.id;
+        pickup.assignedCourierName = courier.fullName;
+        pickup.assignedCourierPhone = courier.phone;
+      }
+    }
+  }
+  pickup.updatedAt = new Date().toISOString();
+  appendAudit(db, "Admin", pickup.bookingNumber, "Blue Gate updated", `Status: ${pickup.status}`);
+  writeOpsDb(db);
+  return { ok: true };
 }

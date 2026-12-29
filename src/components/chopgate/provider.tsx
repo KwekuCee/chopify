@@ -24,6 +24,7 @@ import { getMyAccountFn, requestGoogleEmailOtpFn, signOutSessionFn } from "@/lib
 import { syncExistingWebPushSubscription } from "@/hooks/use-web-push";
 import type { SupportTicketCategory } from "@/lib/ops-types";
 import { addCartItem, changeCartItemQty, getCartLineKey, removeCartItem } from "@/lib/cart-utils";
+import { clearAllFormDrafts } from "@/lib/form-draft";
 import { isGoogleOAuthUser, parseOAuthCallbackError } from "@/lib/google-oauth";
 
 export type { PortalRole, UserPortalRole } from "@/lib/auth-types";
@@ -228,6 +229,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore storage errors
     }
+    clearAllFormDrafts();
     await supabase.auth.signOut();
   };
 

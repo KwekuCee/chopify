@@ -23,6 +23,7 @@ import { CourierLiveAlertProvider } from "@/components/chopgate/courier-live-ale
 import logoUrl from "@/assets/chopify-full-logo.webp";
 import { BRAND_NAME } from "@/lib/catalog";
 import { isChunkLoadErrorMessage, performHardAppRefresh } from "@/lib/app-update";
+import { useKeyboardViewport } from "@/lib/keyboard-viewport";
 import { MOBILE_BOOT_SPLASH_SESSION_KEY, MOBILE_WELCOME_MAX_WIDTH } from "@/lib/mobile-welcome";
 
 function NotFoundComponent() {
@@ -148,7 +149,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       {
         name: "viewport",
         content:
-          "width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover",
+          "width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content",
       },
       { title: `${BRAND_NAME} · Accra Lunch Delivery` },
       {
@@ -254,6 +255,7 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useKeyboardViewport();
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;

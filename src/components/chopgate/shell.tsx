@@ -84,36 +84,36 @@ const ADMIN_NAV_GROUPS: Array<{
   {
     title: "Operations",
     items: [
-      { key: "board", label: "Run board & slots", icon: LayoutDashboard },
-      { key: "dispatch", label: "Orders & SMS alerts", icon: BellRing },
-      { key: "handover", label: "Handover points", icon: MapPin },
+      { key: "board", label: "Overview", icon: LayoutDashboard },
+      { key: "dispatch", label: "Orders", icon: BellRing },
+      { key: "handover", label: "Handover", icon: MapPin },
     ],
   },
   {
     title: "Partners",
     items: [
-      { key: "vendors", label: "Vendors & kitchens", icon: Store },
-      { key: "couriers", label: "Couriers & fleet", icon: Bike },
-      { key: "approvals", label: "Approvals & incidents", icon: ClipboardCheck },
+      { key: "vendors", label: "Vendors", icon: Store },
+      { key: "couriers", label: "Couriers", icon: Bike },
+      { key: "approvals", label: "Approvals", icon: ClipboardCheck },
     ],
   },
   {
     title: "Finance",
-    items: [{ key: "ledger", label: "Finances & ledger", icon: ReceiptText }],
+    items: [{ key: "ledger", label: "Finances", icon: ReceiptText }],
   },
   {
-    title: "Support & Safety",
+    title: "Support",
     items: [
-      { key: "tickets", label: "Support Tickets", icon: MessageSquareText },
-      { key: "deletions", label: "Account Deletions", icon: UserX },
-      { key: "audit", label: "Audit trail & KPI", icon: FileSpreadsheet },
+      { key: "tickets", label: "Tickets", icon: MessageSquareText },
+      { key: "deletions", label: "Deletions", icon: UserX },
+      { key: "audit", label: "Audit", icon: FileSpreadsheet },
     ],
   },
   {
-    title: "Growth & System",
+    title: "System",
     items: [
-      { key: "marketing", label: "Marketing & Ads", icon: Megaphone },
-      { key: "settings", label: "Maintenance & SMS", icon: SlidersHorizontal },
+      { key: "marketing", label: "Marketing", icon: Megaphone },
+      { key: "settings", label: "Settings", icon: SlidersHorizontal },
     ],
   },
 ];
@@ -300,10 +300,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
     ledger: adminPendingPayoutsCount,
   };
 
-  const activeHandoverPoints = publicOps?.handoverPoints ?? [];
-  const allowOfficeDelivery = publicOps?.settings.allowOfficeDelivery ?? true;
-  const slotOpen = publicOps?.settings.slotOpen ?? true;
-
   const metadataFullName =
     typeof user?.user_metadata?.["full_name"] === "string"
       ? user.user_metadata["full_name"]
@@ -448,9 +444,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <BrandLogo className="brand-logo" />
               </div>
               <div className="topbar-actions">
-                <span className="subtle-tag">
-                  <Lock size={12} className="inline mr-1" />
-                  ADMIN 2FA GATE
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                  <Lock size={13} />
+                  Admin
                 </span>
               </div>
             </header>
@@ -497,7 +493,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <div className="brand">
                 <BrandLogo className="brand-logo" />
               </div>
-              <div className="sidebar-label">COORDINATOR OPS CONSOLE</div>
+              <div className="sidebar-label">ADMIN</div>
               <nav className="main-nav" aria-label="Admin navigation">
                 {ADMIN_NAV_GROUPS.map((group) => (
                   <div key={group.title} className="space-y-1">
@@ -512,7 +508,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                           className={adminTab === item.key ? "active" : ""}
                           onClick={() => setAdminTab(item.key)}
                         >
-                          <Icon size={18} />
+                          <Icon size={17} />
                           <span className="flex-1 text-left">{item.label}</span>
                           {actionCount > 0 && (
                             <span className="cg-admin-nav-count">{actionCount}</span>
@@ -525,20 +521,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </nav>
 
               <div className="sidebar-bottom">
-                <div className="lunch-note mb-3">
-                  <span className="note-icon">
-                    <MapPin size={20} />
-                  </span>
-                  <h3>
-                    {activeHandoverPoints.length} handover point
-                    {activeHandoverPoints.length === 1 ? "" : "s"}
-                  </h3>
-                  <p>
-                    {slotOpen ? "Sitting day slot OPEN" : "Recess · Slots CLOSED"}
-                    <br />
-                    {allowOfficeDelivery ? "Office delivery active" : "Gate-only handover"}
-                  </p>
-                </div>
                 <button
                   type="button"
                   className="outline-button w-full"
@@ -548,7 +530,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   }}
                 >
                   <LogOut size={15} />
-                  Lock admin session
+                  Lock session
                 </button>
                 <div className="sidebar-legal-links">
                   <Link to="/privacy">Privacy</Link>
@@ -879,17 +861,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       <div className="location-wrap">
                         <div className="location-button">
                           <span className="location-icon">
-                            <ShieldCheck size={20} />
+                            <ShieldCheck size={18} />
                           </span>
                           <span>
-                            <small>OPERATIONS CONTROL</small>
-                            <strong>
-                              {slotOpen ? "Sitting day active" : "Recess / Closed"}{" "}
-                              <span>
-                                · {activeHandoverPoints.length} handover point
-                                {activeHandoverPoints.length === 1 ? "" : "s"}
-                              </span>
-                            </strong>
+                            <strong>Admin</strong>
                           </span>
                         </div>
                       </div>
@@ -969,8 +944,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="topbar-actions">
-              {!isCourierPath && !isVendorPath && (
-                <span className="pilot-tag">{isAdminPath ? "ADMIN 2FA" : "PILOT PREVIEW"}</span>
+              {!isCourierPath && !isVendorPath && !isAdminPath && (
+                <span className="pilot-tag">PILOT PREVIEW</span>
               )}
 
               {isCustomerPath && (
@@ -1142,9 +1117,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
               )}
 
               {isAdminPath ? (
-                <span className="avatar" aria-label="Admin signed in">
-                  A
-                </span>
+                <button
+                  type="button"
+                  className="topbar-icon-button"
+                  aria-label="Lock admin session"
+                  title="Lock session"
+                  onClick={async () => {
+                    await signOutSession();
+                    toast.success("Admin session locked.");
+                  }}
+                >
+                  <LogOut size={17} />
+                </button>
               ) : !isCustomerPath && !isSignedInCourier && !isSignedInVendor ? (
                 renderAuthTrigger("end")
               ) : null}
@@ -1239,19 +1223,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
               [
                 {
                   key: "board" as AdminTab,
-                  label: "Board",
+                  label: "Overview",
                   icon: LayoutDashboard,
                   badge: adminPendingCount,
                 },
                 {
                   key: "dispatch" as AdminTab,
-                  label: "Alerts",
+                  label: "Orders",
                   icon: BellRing,
                   badge: adminOverdueAlertsCount,
                 },
-                { key: "handover" as AdminTab, label: "Points", icon: MapPin, badge: 0 },
-                { key: "marketing" as AdminTab, label: "Ads", icon: Megaphone, badge: 0 },
-                { key: "ledger" as AdminTab, label: "Ledger", icon: ReceiptText, badge: 0 },
+                { key: "handover" as AdminTab, label: "Handover", icon: MapPin, badge: 0 },
+                { key: "vendors" as AdminTab, label: "Vendors", icon: Store, badge: 0 },
+                { key: "ledger" as AdminTab, label: "Finances", icon: ReceiptText, badge: 0 },
                 {
                   key: "settings" as AdminTab,
                   label: "Settings",

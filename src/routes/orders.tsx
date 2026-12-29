@@ -58,6 +58,8 @@ import {
   RecentDeliveryCard,
   type TrackingOrderView,
 } from "@/components/chopgate/delivery-tracker";
+import { createClientIdempotencyKey, useActionLock } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -116,6 +118,9 @@ function Orders() {
   const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
   const [korapayEmailDrafts, setKorapayEmailDrafts] = useState<Record<string, string>>({});
   const [verifyingMoolreOrderId, setVerifyingMoolreOrderId] = useState<string | null>(null);
+  const [paymentErrors, setPaymentErrors] = useState<Record<string, string>>({});
+  const [tipErrors, setTipErrors] = useState<Record<string, string>>({});
+  const actionLock = useActionLock();
   const lastMoolreVerifyAtRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
@@ -499,7 +504,14 @@ function Orders() {
       ]);
       toast.success(`Thanks — ${stars}-star courier rating saved.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save courier rating.");
+      toast.error(
+        reportAndFormatError(
+          "orders.rate-courier",
+          err,
+          "We couldn't save your courier rating right now. Please try again.",
+          "order",
+        ),
+      );
     } finally {
       setSubmittingCourierRatingId(null);
     }
@@ -536,7 +548,14 @@ function Orders() {
       ]);
       toast.success(`Thanks — ${stars}-star kitchen rating saved.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save kitchen rating.");
+      toast.error(
+        reportAndFormatError(
+          "orders.rate-vendor",
+          err,
+          "We couldn't save your kitchen rating right now. Please try again.",
+          "order",
+        ),
+      );
     } finally {
       setSubmittingVendorRatingId(null);
     }
@@ -548,16 +567,33 @@ function Orders() {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
         throw new Error("Enter a valid receipt email address to pay via Moolre.");
       }
+      setPaymentErrors((prev) => {
+        if (!prev[input.orderId]) return prev;
+        const next = { ...prev };
+        delete next[input.orderId];
+        return next;
+      });
       return beginCustomerOrderKorapayFn({
-        data: { orderId: input.orderId, customerEmail: resolvedEmail },
+        data: {
+          orderId: input.orderId,
+          customerEmail: resolvedEmail,
+          idempotencyKey: createClientIdempotencyKey("order_moolre"),
+        },
       });
     },
     onSuccess: (checkout) => {
       toast.success("Redirecting to Moolre checkout…");
       window.location.assign(checkout.checkoutUrl);
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not start Moolre checkout."),
+    onError: (error, variables) => {
+      const msg = reportAndFormatError(
+        "orders.moolre-checkout",
+        error,
+        "We couldn't open Moolre checkout right now. Try again or use the MoMo PIN prompt.",
+        "payment",
+      );
+      setPaymentErrors((prev) => ({ ...prev, [variables.orderId]: msg }));
+    },
   });
 
   const momoReferenceMutation = useMutation({
@@ -574,7 +610,14 @@ function Orders() {
       toast.success("Marked as paid. The vendor will confirm receipt and process your order.");
     },
     onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not mark order as paid."),
+      toast.error(
+        reportAndFormatError(
+          "orders.momo-reference",
+          error,
+          "We couldn't save your MoMo reference right now. Please try again.",
+          "payment",
+        ),
+      ),
   });
 
   return (
@@ -1046,7 +1089,101 @@ function Orders() {
                                           <button
                                             type="button"
                                             className="outline-button min-h-[44px] w-full text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
-                                            onClick={async () => {
+                                            disabled={actionLock.isBusy(
+                                              `quote:${focusedConnected.id}`,
+                                            )}
+                                            onClick={() =>
+                                              void actionLock.runLocked(
+                                                `quote:${focusedConnected.id}`,
+                                                async () => {
+                                                  try {
+                                                    await respondToCustomOrderQuoteFn({
+                                                      data: {
+                                                        orderId: focusedConnected.id,
+                                                        action: "decline",
+                                                      },
+                                                    });
+                                                    await queryClient.invalidateQueries({
+                                                      queryKey: ["connected-orders"],
+                                                    });
+                                                    toast.success(
+                                                      "Quote declined and order cancelled.",
+                                                    );
+                                                  } catch (err) {
+                                                    toast.error(
+                                                      reportAndFormatError(
+                                                        "orders.decline-quote",
+                                                        err,
+                                                        "We couldn't decline this quote right now. Please try again.",
+                                                        "order",
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                              )
+                                            }
+                                          >
+                                            {actionLock.isBusy(`quote:${focusedConnected.id}`)
+                                              ? "Declining…"
+                                              : "Decline & cancel"}
+                                          </button>
+                                        </div>
+                                      );
+                                    })()
+                                  ) : (
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        className="primary-button min-h-[44px] flex-1 text-xs"
+                                        disabled={actionLock.isBusy(`quote:${focusedConnected.id}`)}
+                                        onClick={() =>
+                                          void actionLock.runLocked(
+                                            `quote:${focusedConnected.id}`,
+                                            async () => {
+                                              try {
+                                                await respondToCustomOrderQuoteFn({
+                                                  data: {
+                                                    orderId: focusedConnected.id,
+                                                    action: "approve",
+                                                  },
+                                                });
+                                                await queryClient.invalidateQueries({
+                                                  queryKey: ["connected-orders"],
+                                                });
+                                                toast.success(
+                                                  focusedConnected.paymentMode === "cash"
+                                                    ? "Price approved! Kitchen has been alerted to start cooking."
+                                                    : "Price approved! Send MoMo below to complete payment.",
+                                                );
+                                              } catch (err) {
+                                                toast.error(
+                                                  reportAndFormatError(
+                                                    "orders.approve-quote",
+                                                    err,
+                                                    "We couldn't approve this quote right now. Please try again.",
+                                                    "order",
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                          )
+                                        }
+                                      >
+                                        <CheckCircle2 size={15} />
+                                        {actionLock.isBusy(`quote:${focusedConnected.id}`)
+                                          ? "Saving…"
+                                          : focusedConnected.paymentMode === "cash"
+                                            ? `Approve ${money(focusedConnected.customQuotePesewas)} (Cash on delivery)`
+                                            : `Approve ${money(focusedConnected.customQuotePesewas)} & pay MoMo below`}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="outline-button min-h-[44px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+                                        disabled={actionLock.isBusy(`quote:${focusedConnected.id}`)}
+                                        onClick={() =>
+                                          void actionLock.runLocked(
+                                            `quote:${focusedConnected.id}`,
+                                            async () => {
                                               try {
                                                 await respondToCustomOrderQuoteFn({
                                                   data: {
@@ -1062,78 +1199,21 @@ function Orders() {
                                                 );
                                               } catch (err) {
                                                 toast.error(
-                                                  err instanceof Error
-                                                    ? err.message
-                                                    : "Could not decline quote.",
+                                                  reportAndFormatError(
+                                                    "orders.decline-quote",
+                                                    err,
+                                                    "We couldn't decline this quote right now. Please try again.",
+                                                    "order",
+                                                  ),
                                                 );
                                               }
-                                            }}
-                                          >
-                                            Decline &amp; cancel
-                                          </button>
-                                        </div>
-                                      );
-                                    })()
-                                  ) : (
-                                    <div className="flex flex-wrap gap-2">
-                                      <button
-                                        type="button"
-                                        className="primary-button min-h-[44px] flex-1 text-xs"
-                                        onClick={async () => {
-                                          try {
-                                            await respondToCustomOrderQuoteFn({
-                                              data: {
-                                                orderId: focusedConnected.id,
-                                                action: "approve",
-                                              },
-                                            });
-                                            await queryClient.invalidateQueries({
-                                              queryKey: ["connected-orders"],
-                                            });
-                                            toast.success(
-                                              focusedConnected.paymentMode === "cash"
-                                                ? "Price approved! Kitchen has been alerted to start cooking."
-                                                : "Price approved! Send MoMo below to complete payment.",
-                                            );
-                                          } catch (err) {
-                                            toast.error(
-                                              err instanceof Error
-                                                ? err.message
-                                                : "Could not approve price quote.",
-                                            );
-                                          }
-                                        }}
+                                            },
+                                          )
+                                        }
                                       >
-                                        <CheckCircle2 size={15} />
-                                        {focusedConnected.paymentMode === "cash"
-                                          ? `Approve ${money(focusedConnected.customQuotePesewas)} (Cash on delivery)`
-                                          : `Approve ${money(focusedConnected.customQuotePesewas)} & pay MoMo below`}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="outline-button min-h-[44px] flex-1 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
-                                        onClick={async () => {
-                                          try {
-                                            await respondToCustomOrderQuoteFn({
-                                              data: {
-                                                orderId: focusedConnected.id,
-                                                action: "decline",
-                                              },
-                                            });
-                                            await queryClient.invalidateQueries({
-                                              queryKey: ["connected-orders"],
-                                            });
-                                            toast.success("Quote declined and order cancelled.");
-                                          } catch (err) {
-                                            toast.error(
-                                              err instanceof Error
-                                                ? err.message
-                                                : "Could not decline quote.",
-                                            );
-                                          }
-                                        }}
-                                      >
-                                        Decline &amp; cancel
+                                        {actionLock.isBusy(`quote:${focusedConnected.id}`)
+                                          ? "Working…"
+                                          : "Decline & cancel"}
                                       </button>
                                     </div>
                                   )}
@@ -1276,9 +1356,12 @@ function Orders() {
                                               );
                                             } catch (err) {
                                               toast.error(
-                                                err instanceof Error
-                                                  ? err.message
-                                                  : "Could not upload screenshot.",
+                                                reportAndFormatError(
+                                                  "orders.upload-receipt",
+                                                  err,
+                                                  "We couldn't upload your screenshot. Try a smaller JPG or PNG image.",
+                                                  "upload",
+                                                ),
                                               );
                                             } finally {
                                               setUploadingReceiptId(null);
@@ -1384,6 +1467,7 @@ function Orders() {
                                       }
                                       fallbackPending={payKorapayMutation.isPending}
                                       fallbackLabel={`Pay ${money(payablePesewas)} on Moolre page`}
+                                      korapayError={paymentErrors[focusedConnected.id] ?? null}
                                       onFallbackCheckout={(email) =>
                                         payKorapayMutation.mutate({
                                           orderId: focusedConnected.id,
@@ -1391,6 +1475,12 @@ function Orders() {
                                         })
                                       }
                                       onSettled={async () => {
+                                        setPaymentErrors((prev) => {
+                                          if (!prev[focusedConnected.id]) return prev;
+                                          const next = { ...prev };
+                                          delete next[focusedConnected.id];
+                                          return next;
+                                        });
                                         await Promise.all([
                                           queryClient.invalidateQueries({
                                             queryKey: ["connected-orders"],
@@ -1417,46 +1507,58 @@ function Orders() {
                               <button
                                 type="button"
                                 className="outline-button w-full"
-                                onClick={async () => {
-                                  try {
-                                    await cancelCustomerConnectedOrderFn({
-                                      data: {
-                                        orderId: focusedConnected?.id ?? focusedOrder.id,
-                                        orderNumber: focusedOrder.orderNumber,
-                                      },
-                                    });
-                                    if (user) {
-                                      await supabase
-                                        .from("preview_orders")
-                                        .update({ status: "cancelled" })
-                                        .eq("id", focusedOrder.id);
-                                    }
-                                    await Promise.all([
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["connected-orders"],
-                                      }),
-                                      queryClient.invalidateQueries({ queryKey: ["orders"] }),
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["admin-dashboard-data"],
-                                      }),
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["vendor-portal-data"],
-                                      }),
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["courier-portal-data"],
-                                      }),
-                                    ]);
-                                    toast.success(`${focusedOrder.orderNumber} cancelled.`);
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not cancel order.",
-                                    );
-                                  }
-                                }}
+                                disabled={actionLock.isBusy(`cancel:${focusedOrder.id}`)}
+                                onClick={() =>
+                                  void actionLock.runLocked(
+                                    `cancel:${focusedOrder.id}`,
+                                    async () => {
+                                      try {
+                                        await cancelCustomerConnectedOrderFn({
+                                          data: {
+                                            orderId: focusedConnected?.id ?? focusedOrder.id,
+                                            orderNumber: focusedOrder.orderNumber,
+                                          },
+                                        });
+                                        if (user) {
+                                          await supabase
+                                            .from("preview_orders")
+                                            .update({ status: "cancelled" })
+                                            .eq("id", focusedOrder.id);
+                                        }
+                                        await Promise.all([
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["connected-orders"],
+                                          }),
+                                          queryClient.invalidateQueries({ queryKey: ["orders"] }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["admin-dashboard-data"],
+                                          }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["vendor-portal-data"],
+                                          }),
+                                          queryClient.invalidateQueries({
+                                            queryKey: ["courier-portal-data"],
+                                          }),
+                                        ]);
+                                        toast.success(`${focusedOrder.orderNumber} cancelled.`);
+                                      } catch (err) {
+                                        toast.error(
+                                          reportAndFormatError(
+                                            "orders.cancel",
+                                            err,
+                                            "We couldn't cancel this order right now. Please try again.",
+                                            "order",
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  )
+                                }
                               >
-                                <XCircle size={15} /> Cancel order
+                                <XCircle size={15} />
+                                {actionLock.isBusy(`cancel:${focusedOrder.id}`)
+                                  ? "Cancelling…"
+                                  : "Cancel order"}
                               </button>
                             )}
 
@@ -1674,14 +1776,24 @@ function Orders() {
                                       className="primary-button shrink-0"
                                       disabled={tippingOrderId === focusedConnected.id}
                                       onClick={async () => {
+                                        if (tippingOrderId === focusedConnected.id) return;
                                         const raw = Number(tipDraftGhs[focusedConnected.id] ?? "5");
                                         const checked = validateCourierTipPesewas(
                                           Math.round(raw * 100),
                                         );
                                         if (!checked.ok) {
-                                          toast.error(checked.reason);
+                                          setTipErrors((prev) => ({
+                                            ...prev,
+                                            [focusedConnected.id]: checked.reason,
+                                          }));
                                           return;
                                         }
+                                        setTipErrors((prev) => {
+                                          if (!prev[focusedConnected.id]) return prev;
+                                          const next = { ...prev };
+                                          delete next[focusedConnected.id];
+                                          return next;
+                                        });
                                         setTippingOrderId(focusedConnected.id);
                                         try {
                                           const res = await beginCourierTipKorapayFn({
@@ -1691,15 +1803,22 @@ function Orders() {
                                               ...(account?.email
                                                 ? { customerEmail: account.email }
                                                 : {}),
+                                              idempotencyKey:
+                                                createClientIdempotencyKey("tip_moolre"),
                                             },
                                           });
                                           window.location.href = res.checkoutUrl;
                                         } catch (err) {
-                                          toast.error(
-                                            err instanceof Error
-                                              ? err.message
-                                              : "Could not start Moolre tip checkout.",
+                                          const msg = reportAndFormatError(
+                                            "orders.tip-moolre",
+                                            err,
+                                            "We couldn't start your tip payment right now. Try again or use the MoMo PIN prompt.",
+                                            "payment",
                                           );
+                                          setTipErrors((prev) => ({
+                                            ...prev,
+                                            [focusedConnected.id]: msg,
+                                          }));
                                         } finally {
                                           setTippingOrderId(null);
                                         }
@@ -1711,6 +1830,15 @@ function Orders() {
                                         : "Send tip"}
                                     </button>
                                   </div>
+                                  {tipErrors[focusedConnected.id] && (
+                                    <div className="cg-payment-error-banner" role="alert">
+                                      <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                                      <div>
+                                        <strong>Tip payment didn&apos;t start</strong>
+                                        <p className="mt-0.5">{tipErrors[focusedConnected.id]}</p>
+                                      </div>
+                                    </div>
+                                  )}
                                   <button
                                     type="button"
                                     className="outline-button min-h-[38px] w-full text-xs"
@@ -1762,7 +1890,15 @@ function Orders() {
                                           }
                                           fallbackPending={tippingOrderId === focusedConnected.id}
                                           fallbackLabel={`Send ${money(tipPesewas)} tip on Moolre page`}
+                                          korapayError={tipErrors[focusedConnected.id] ?? null}
                                           onFallbackCheckout={async (email) => {
+                                            if (tippingOrderId === focusedConnected.id) return;
+                                            setTipErrors((prev) => {
+                                              if (!prev[focusedConnected.id]) return prev;
+                                              const next = { ...prev };
+                                              delete next[focusedConnected.id];
+                                              return next;
+                                            });
                                             setTippingOrderId(focusedConnected.id);
                                             try {
                                               const res = await beginCourierTipKorapayFn({
@@ -1770,21 +1906,34 @@ function Orders() {
                                                   orderId: focusedConnected.id,
                                                   amountPesewas: tipPesewas,
                                                   ...(email ? { customerEmail: email } : {}),
+                                                  idempotencyKey:
+                                                    createClientIdempotencyKey("tip_moolre_fb"),
                                                 },
                                               });
                                               window.location.href = res.checkoutUrl;
                                             } catch (err) {
-                                              toast.error(
-                                                err instanceof Error
-                                                  ? err.message
-                                                  : "Could not start Moolre tip checkout.",
+                                              const msg = reportAndFormatError(
+                                                "orders.tip-moolre-fallback",
+                                                err,
+                                                "We couldn't start your tip payment right now. Please try again.",
+                                                "payment",
                                               );
+                                              setTipErrors((prev) => ({
+                                                ...prev,
+                                                [focusedConnected.id]: msg,
+                                              }));
                                             } finally {
                                               setTippingOrderId(null);
                                             }
                                           }}
                                           onSettled={async () => {
                                             setOpenTipStkOrderId(null);
+                                            setTipErrors((prev) => {
+                                              if (!prev[focusedConnected.id]) return prev;
+                                              const next = { ...prev };
+                                              delete next[focusedConnected.id];
+                                              return next;
+                                            });
                                             await Promise.all([
                                               queryClient.invalidateQueries({
                                                 queryKey: ["connected-orders"],

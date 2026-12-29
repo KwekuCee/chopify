@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bike, LogIn, Store, UserPlus, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { BrandLogo } from "./brand-logo";
@@ -8,6 +8,8 @@ import { PasswordInput } from "./password-input";
 import { GoogleEmailOtpPanel } from "./google-email-otp-panel";
 import { useChopGate, type AuthDialogMode, type UserPortalRole } from "./provider";
 import { passwordSignInFn, requestSmsOtpFn, verifySmsOtpFn } from "@/lib/auth.functions";
+import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
+import { reportAndFormatError } from "@/lib/user-errors";
 import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import {
@@ -26,6 +28,17 @@ import {
   promptNativeGoogleAccountPicker,
 } from "@/lib/google-oauth";
 import courierHeroPhoto from "@/assets/images/chopify_courier_hero_realistic_1798455082139.jpg";
+
+const MOBILE_AUTH_DRAFT_ID = "mobile_auth_draft_v1";
+
+type MobileAuthDraft = {
+  selectedRole: UserPortalRole;
+  mode: AuthDialogMode;
+  fullName: string;
+  phone: string;
+  identifier: string;
+  referralCode: string;
+};
 
 type IntroStage = "hidden" | "splash" | "welcome" | "auth";
 
@@ -103,20 +116,36 @@ export function MobileSplashScreen() {
   const [splashElapsed, setSplashElapsed] = useState(false);
   const [imageError, setImageError] = useState(false);
 
-  // Mobile dedicated auth form state
-  const [selectedRole, setSelectedRole] = useState<UserPortalRole>("customer");
-  const [mode, setMode] = useState<AuthDialogMode>("register");
+  // Mobile dedicated auth form state (non-sensitive fields persisted; password & OTP NEVER persisted)
+  const initialDraft = useMemo(() => loadFormDraft<MobileAuthDraft>(MOBILE_AUTH_DRAFT_ID), []);
+  const [selectedRole, setSelectedRole] = useState<UserPortalRole>(
+    initialDraft?.selectedRole ?? "customer",
+  );
+  const [mode, setMode] = useState<AuthDialogMode>(initialDraft?.mode ?? "register");
   const [busy, setBusy] = useState(false);
-  const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [fullName, setFullName] = useState(initialDraft?.fullName ?? "");
+  const [phone, setPhone] = useState(initialDraft?.phone ?? "");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
-  const [referralCode, setReferralCode] = useState("");
+  const [referralCode, setReferralCode] = useState(initialDraft?.referralCode ?? "");
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [identifier, setIdentifier] = useState("");
+  const [identifier, setIdentifier] = useState(initialDraft?.identifier ?? "");
   const [password, setPassword] = useState("");
+
+  const draftPayload = useMemo<MobileAuthDraft>(
+    () => ({
+      selectedRole,
+      mode,
+      fullName,
+      phone,
+      identifier,
+      referralCode,
+    }),
+    [selectedRole, mode, fullName, phone, identifier, referralCode],
+  );
+  useFormDraftPersistence(MOBILE_AUTH_DRAFT_ID, draftPayload, !isAuthenticated);
 
   const initializedRef = useRef(false);
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
@@ -124,7 +153,6 @@ export function MobileSplashScreen() {
   const resetOtpFlow = useCallback(() => {
     setOtpSent(false);
     setOtp(["", "", "", "", "", ""]);
-    setReferralCode("");
     setPreviewOtpCode(null);
     setResendSeconds(0);
     setFormError(null);
@@ -319,7 +347,6 @@ export function MobileSplashScreen() {
     setFormError(null);
     resetOtpFlow();
     setMode(nextMode);
-    setSelectedRole("customer");
     setStage("auth");
   };
 
@@ -399,6 +426,7 @@ export function MobileSplashScreen() {
     session: Awaited<ReturnType<typeof verifySmsOtpFn>>,
     successMessage: string,
   ) => {
+    clearFormDraft(MOBILE_AUTH_DRAFT_ID);
     applyAuthSession(session);
     markMobileWelcomeSeen();
     setForcePreview(false);
@@ -410,6 +438,8 @@ export function MobileSplashScreen() {
       });
     }
     toast.success(successMessage);
+    setReferralCode("");
+    setPassword("");
     resetOtpFlow();
 
     if (session.role === "vendor") {
@@ -464,7 +494,12 @@ export function MobileSplashScreen() {
         );
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Could not send verification code.";
+      const msg = reportAndFormatError(
+        "mobile-auth.send-otp",
+        error,
+        "We couldn't send your verification code right now. Check your phone number and try again.",
+        "auth",
+      );
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -473,6 +508,7 @@ export function MobileSplashScreen() {
   };
 
   const handleVerifyOtp = async () => {
+    if (busy) return;
     setFormError(null);
     const code = otp.join("");
     if (code.length !== 6) return;
@@ -496,7 +532,12 @@ export function MobileSplashScreen() {
           : `Signed in as ${currentRole.label}.`,
       );
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Invalid SMS code.";
+      const msg = reportAndFormatError(
+        "mobile-auth.verify-otp",
+        error,
+        "That verification code didn't work. Check the 6 digits or request a new code.",
+        "auth",
+      );
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -505,6 +546,7 @@ export function MobileSplashScreen() {
   };
 
   const handlePasswordSignIn = async () => {
+    if (busy) return;
     setFormError(null);
     if (!identifier.trim() || !password) {
       const msg = "Enter your phone number or email and password.";
@@ -524,7 +566,12 @@ export function MobileSplashScreen() {
       await completeSession(session, `Signed in as ${currentRole.label}.`);
       setPassword("");
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Sign-in failed.";
+      const msg = reportAndFormatError(
+        "mobile-auth.password-signin",
+        error,
+        "We couldn't sign you in. Check your phone/email and password and try again.",
+        "auth",
+      );
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -850,323 +897,331 @@ export function MobileSplashScreen() {
                       setStage("welcome");
                     }}
                   >
-                    <ArrowLeft size={16} />
+                    <ArrowLeft size={17} />
                   </button>
-                  <BrandLogo className="cg-mobile-auth-logo" />
-                  <span className="w-9 shrink-0" aria-hidden="true" />
                 </div>
 
                 <div className="cg-mobile-auth-scroll">
-                  <div className="cg-mobile-auth-card">
-                    <div className="cg-mobile-auth-heading">
-                      <h1>{currentRole.title}</h1>
-                      <p>{currentRole.subtitle}</p>
-                    </div>
+                  <div className="cg-mobile-auth-center">
+                    <BrandLogo className="cg-mobile-auth-logo" />
+                    <div className="cg-mobile-auth-card">
+                      <div className="cg-mobile-auth-heading">
+                        <h1>{currentRole.title}</h1>
+                        <p>{currentRole.subtitle}</p>
+                      </div>
 
-                    {/* Interactive Role Picker — Customer, Vendor, Courier */}
-                    <div
-                      className="cg-mobile-role-grid"
-                      role="group"
-                      aria-label="Choose account type"
-                    >
-                      {MOBILE_ROLE_OPTIONS.map((option) => {
-                        const Icon = option.icon;
-                        const active = selectedRole === option.role;
-                        return (
-                          <button
-                            key={option.role}
-                            type="button"
-                            aria-pressed={active}
-                            disabled={Boolean(pendingGoogleOtp)}
-                            className={`cg-mobile-role-btn ${active ? "selected" : ""}`}
-                            onClick={() => {
-                              setSelectedRole(option.role);
-                              setFormError(null);
-                              resetOtpFlow();
-                            }}
-                          >
-                            <Icon size={13} />
-                            <span>{option.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {pendingGoogleOtp ? (
-                      <GoogleEmailOtpPanel />
-                    ) : (
-                      <>
-                        <div
-                          className="auth-mode-switch"
-                          role="tablist"
-                          aria-label="Choose Sign in or Register"
-                        >
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={mode === "register"}
-                            className={mode === "register" ? "selected" : ""}
-                            onClick={() => {
-                              setFormError(null);
-                              setMode("register");
-                            }}
-                          >
-                            <UserPlus size={13} />
-                            Register
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={mode === "signin"}
-                            className={mode === "signin" ? "selected" : ""}
-                            onClick={() => {
-                              setFormError(null);
-                              setMode("signin");
-                            }}
-                          >
-                            <LogIn size={13} />
-                            Sign in
-                          </button>
-                        </div>
-
-                        {formError && (
-                          <div className="preview-alert my-0" role="alert">
-                            <strong>
-                              {mode === "signin" ? "Sign-in issue" : "Registration issue"}
-                            </strong>
-                            <p>{formError}</p>
-                          </div>
-                        )}
-
-                        {mode === "signin" ? (
-                          <form
-                            className="grid gap-3"
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void handlePasswordSignIn();
-                            }}
-                          >
-                            <div>
-                              <label className="auth-phone-label" htmlFor="mobile-auth-identifier">
-                                Phone number or email
-                              </label>
-                              <input
-                                id="mobile-auth-identifier"
-                                className="auth-text-input mt-1.5"
-                                type="text"
-                                autoComplete="username"
-                                placeholder="024 123 4567 or you@example.com"
-                                value={identifier}
-                                onChange={(e) => setIdentifier(e.target.value)}
-                              />
-                            </div>
-                            <div>
-                              <label className="auth-phone-label" htmlFor="mobile-auth-password">
-                                Password
-                              </label>
-                              <PasswordInput
-                                id="mobile-auth-password"
-                                wrapperClassName="mt-1.5"
-                                className="auth-text-input"
-                                autoComplete="current-password"
-                                placeholder="Enter your password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                              />
-                            </div>
+                      {/* Interactive Role Picker — Customer, Vendor, Courier */}
+                      <div
+                        className="cg-mobile-role-grid"
+                        role="group"
+                        aria-label="Choose account type"
+                      >
+                        {MOBILE_ROLE_OPTIONS.map((option) => {
+                          const Icon = option.icon;
+                          const active = selectedRole === option.role;
+                          return (
                             <button
-                              type="submit"
-                              className="cg-welcome-btn-primary mt-1"
-                              disabled={busy || !identifier.trim() || !password}
+                              key={option.role}
+                              type="button"
+                              aria-pressed={active}
+                              disabled={Boolean(pendingGoogleOtp)}
+                              className={`cg-mobile-role-btn ${active ? "selected" : ""}`}
+                              onClick={() => {
+                                setSelectedRole(option.role);
+                                setFormError(null);
+                                resetOtpFlow();
+                              }}
                             >
-                              {busy ? "Signing in..." : "Sign in"}
+                              <Icon size={13} />
+                              <span>{option.label}</span>
                             </button>
-                          </form>
-                        ) : (
-                          <div className="grid gap-3">
-                            <div>
-                              <label className="auth-phone-label" htmlFor="mobile-auth-full-name">
-                                Full name
-                              </label>
-                              <input
-                                id="mobile-auth-full-name"
-                                className="auth-text-input mt-1.5"
-                                type="text"
-                                autoComplete="name"
-                                placeholder="e.g. Kwame Mensah"
-                                value={fullName}
-                                disabled={otpSent}
-                                onChange={(e) => setFullName(e.target.value)}
-                              />
-                            </div>
+                          );
+                        })}
+                      </div>
 
-                            <div>
-                              <label className="auth-phone-label" htmlFor="mobile-auth-phone">
-                                Ghana phone number
-                              </label>
-                              <div className="auth-phone mt-1.5">
-                                <span>+233</span>
+                      {pendingGoogleOtp ? (
+                        <GoogleEmailOtpPanel />
+                      ) : (
+                        <>
+                          <div
+                            className="auth-mode-switch"
+                            role="tablist"
+                            aria-label="Choose Sign in or Register"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={mode === "register"}
+                              className={mode === "register" ? "selected" : ""}
+                              onClick={() => {
+                                setFormError(null);
+                                setMode("register");
+                              }}
+                            >
+                              <UserPlus size={13} />
+                              Register
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={mode === "signin"}
+                              className={mode === "signin" ? "selected" : ""}
+                              onClick={() => {
+                                setFormError(null);
+                                setMode("signin");
+                              }}
+                            >
+                              <LogIn size={13} />
+                              Sign in
+                            </button>
+                          </div>
+
+                          {formError && (
+                            <div className="preview-alert my-0" role="alert">
+                              <strong>
+                                {mode === "signin" ? "Sign-in issue" : "Registration issue"}
+                              </strong>
+                              <p>{formError}</p>
+                            </div>
+                          )}
+
+                          {mode === "signin" ? (
+                            <form
+                              className="grid gap-3"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void handlePasswordSignIn();
+                              }}
+                            >
+                              <div>
+                                <label
+                                  className="auth-phone-label"
+                                  htmlFor="mobile-auth-identifier"
+                                >
+                                  Phone number or email
+                                </label>
                                 <input
-                                  id="mobile-auth-phone"
-                                  inputMode="tel"
-                                  autoComplete="tel"
-                                  placeholder="24 123 4567"
-                                  value={phone}
-                                  disabled={otpSent}
-                                  onChange={(e) => setPhone(e.target.value.replace(/[^0-9 ]/g, ""))}
+                                  id="mobile-auth-identifier"
+                                  className="auth-text-input mt-1.5"
+                                  type="text"
+                                  autoComplete="username"
+                                  placeholder="024 123 4567 or you@example.com"
+                                  value={identifier}
+                                  onChange={(e) => setIdentifier(e.target.value)}
                                 />
                               </div>
-                            </div>
-
-                            {otpSent && (
-                              <form
-                                className="grid gap-3"
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  void handleVerifyOtp();
-                                }}
-                              >
-                                <label className="auth-phone-label" htmlFor="mobile-otp-0">
-                                  Enter or paste the 6-digit verification code
+                              <div>
+                                <label className="auth-phone-label" htmlFor="mobile-auth-password">
+                                  Password
                                 </label>
-                                {previewOtpCode && (
-                                  <p className="small muted">
-                                    Preview code (provider key not set):{" "}
-                                    <strong>{previewOtpCode}</strong>
-                                  </p>
-                                )}
-                                <div className="otp-grid">
-                                  {otp.map((digit, index) => (
-                                    <input
-                                      key={index}
-                                      id={`mobile-otp-${index}`}
-                                      ref={(el) => {
-                                        otpInputRefs.current[index] = el;
-                                      }}
-                                      aria-label={`OTP digit ${index + 1}`}
-                                      type="text"
-                                      inputMode="numeric"
-                                      pattern="[0-9]*"
-                                      autoComplete={index === 0 ? "one-time-code" : "off"}
-                                      value={digit}
-                                      onFocus={(e) => e.target.select()}
-                                      onChange={(e) => handleOtpChange(index, e.target.value)}
-                                      onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                                      onPaste={(e) => handleOtpPaste(index, e)}
-                                    />
-                                  ))}
-                                </div>
-                                {selectedRole === "customer" && (
-                                  <div>
-                                    <label
-                                      className="auth-phone-label"
-                                      htmlFor="mobile-auth-referral"
-                                    >
-                                      Colleague referral code (optional)
-                                    </label>
-                                    <input
-                                      id="mobile-auth-referral"
-                                      className="auth-text-input mt-1.5 uppercase placeholder:normal-case"
-                                      type="text"
-                                      autoComplete="off"
-                                      placeholder="e.g. CHOP-KWAM-1234"
-                                      value={referralCode}
-                                      onChange={(e) =>
-                                        setReferralCode(e.target.value.toUpperCase().slice(0, 24))
-                                      }
-                                    />
-                                  </div>
-                                )}
-                                <button
-                                  type="submit"
-                                  className="cg-welcome-btn-primary"
-                                  disabled={busy || otp.join("").length !== 6}
-                                >
-                                  {busy ? "Verifying..." : "Verify & continue"}
-                                </button>
-                              </form>
-                            )}
-
-                            {!otpSent ? (
-                              <button
-                                type="button"
-                                className="cg-welcome-btn-primary mt-1"
-                                disabled={
-                                  busy ||
-                                  fullName.trim().length < 2 ||
-                                  phone.replace(/\D/g, "").length < 9
-                                }
-                                onClick={() => void handleSendOtp()}
-                              >
-                                {busy ? "Sending code..." : "Send verification code"}
-                              </button>
-                            ) : resendSeconds > 0 ? (
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="small muted">Resend available in {resendSeconds}s</p>
-                                <button
-                                  type="button"
-                                  className="text-button"
-                                  onClick={resetOtpFlow}
-                                >
-                                  Change details
-                                </button>
+                                <PasswordInput
+                                  id="mobile-auth-password"
+                                  wrapperClassName="mt-1.5"
+                                  className="auth-text-input"
+                                  autoComplete="current-password"
+                                  placeholder="Enter your password"
+                                  value={password}
+                                  onChange={(e) => setPassword(e.target.value)}
+                                />
                               </div>
-                            ) : (
-                              <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="submit"
+                                className="cg-welcome-btn-primary mt-1"
+                                disabled={busy || !identifier.trim() || !password}
+                              >
+                                {busy ? "Signing in..." : "Sign in"}
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="grid gap-3">
+                              <div>
+                                <label className="auth-phone-label" htmlFor="mobile-auth-full-name">
+                                  Full name
+                                </label>
+                                <input
+                                  id="mobile-auth-full-name"
+                                  className="auth-text-input mt-1.5"
+                                  type="text"
+                                  autoComplete="name"
+                                  placeholder="e.g. Kwame Mensah"
+                                  value={fullName}
+                                  disabled={otpSent}
+                                  onChange={(e) => setFullName(e.target.value)}
+                                />
+                              </div>
+
+                              <div>
+                                <label className="auth-phone-label" htmlFor="mobile-auth-phone">
+                                  Ghana phone number
+                                </label>
+                                <div className="auth-phone mt-1.5">
+                                  <span>+233</span>
+                                  <input
+                                    id="mobile-auth-phone"
+                                    inputMode="tel"
+                                    autoComplete="tel"
+                                    placeholder="24 123 4567"
+                                    value={phone}
+                                    disabled={otpSent}
+                                    onChange={(e) =>
+                                      setPhone(e.target.value.replace(/[^0-9 ]/g, ""))
+                                    }
+                                  />
+                                </div>
+                              </div>
+
+                              {otpSent && (
+                                <form
+                                  className="grid gap-3"
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    void handleVerifyOtp();
+                                  }}
+                                >
+                                  <label className="auth-phone-label" htmlFor="mobile-otp-0">
+                                    Enter or paste the 6-digit verification code
+                                  </label>
+                                  {previewOtpCode && (
+                                    <p className="small muted">
+                                      Preview code (provider key not set):{" "}
+                                      <strong>{previewOtpCode}</strong>
+                                    </p>
+                                  )}
+                                  <div className="otp-grid">
+                                    {otp.map((digit, index) => (
+                                      <input
+                                        key={index}
+                                        id={`mobile-otp-${index}`}
+                                        ref={(el) => {
+                                          otpInputRefs.current[index] = el;
+                                        }}
+                                        aria-label={`OTP digit ${index + 1}`}
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        autoComplete={index === 0 ? "one-time-code" : "off"}
+                                        value={digit}
+                                        onFocus={(e) => e.target.select()}
+                                        onChange={(e) => handleOtpChange(index, e.target.value)}
+                                        onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                                        onPaste={(e) => handleOtpPaste(index, e)}
+                                      />
+                                    ))}
+                                  </div>
+                                  {selectedRole === "customer" && (
+                                    <div>
+                                      <label
+                                        className="auth-phone-label"
+                                        htmlFor="mobile-auth-referral"
+                                      >
+                                        Colleague referral code (optional)
+                                      </label>
+                                      <input
+                                        id="mobile-auth-referral"
+                                        className="auth-text-input mt-1.5 uppercase placeholder:normal-case"
+                                        type="text"
+                                        autoComplete="off"
+                                        placeholder="e.g. CHOP-KWAM-1234"
+                                        value={referralCode}
+                                        onChange={(e) =>
+                                          setReferralCode(e.target.value.toUpperCase().slice(0, 24))
+                                        }
+                                      />
+                                    </div>
+                                  )}
+                                  <button
+                                    type="submit"
+                                    className="cg-welcome-btn-primary"
+                                    disabled={busy || otp.join("").length !== 6}
+                                  >
+                                    {busy ? "Verifying..." : "Verify & continue"}
+                                  </button>
+                                </form>
+                              )}
+
+                              {!otpSent ? (
                                 <button
                                   type="button"
-                                  className="text-button"
-                                  disabled={busy}
+                                  className="cg-welcome-btn-primary mt-1"
+                                  disabled={
+                                    busy ||
+                                    fullName.trim().length < 2 ||
+                                    phone.replace(/\D/g, "").length < 9
+                                  }
                                   onClick={() => void handleSendOtp()}
                                 >
-                                  Resend verification code
+                                  {busy ? "Sending code..." : "Send verification code"}
                                 </button>
-                                <button
-                                  type="button"
-                                  className="text-button"
-                                  onClick={resetOtpFlow}
-                                >
-                                  Change details
-                                </button>
-                              </div>
-                            )}
+                              ) : resendSeconds > 0 ? (
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="small muted">
+                                    Resend available in {resendSeconds}s
+                                  </p>
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={resetOtpFlow}
+                                  >
+                                    Change details
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    disabled={busy}
+                                    onClick={() => void handleSendOtp()}
+                                  >
+                                    Resend verification code
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={resetOtpFlow}
+                                  >
+                                    Change details
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="cg-mobile-auth-divider" aria-hidden="true">
+                            <span />
+                            <em>or</em>
+                            <span />
                           </div>
-                        )}
 
-                        <div className="cg-mobile-auth-divider" aria-hidden="true">
-                          <span />
-                          <em>or</em>
-                          <span />
-                        </div>
-
-                        <button
-                          type="button"
-                          className="google-button rounded-full"
-                          disabled={busy}
-                          onClick={() => void handleGoogleSignIn()}
-                        >
-                          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
-                            <path
-                              fill="#4285F4"
-                              d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                            />
-                            <path
-                              fill="#34A853"
-                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                            />
-                            <path
-                              fill="#FBBC05"
-                              d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                            />
-                            <path
-                              fill="#EA4335"
-                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                            />
-                          </svg>
-                          Continue with Google
-                        </button>
-                      </>
-                    )}
+                          <button
+                            type="button"
+                            className="google-button rounded-full"
+                            disabled={busy}
+                            onClick={() => void handleGoogleSignIn()}
+                          >
+                            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24">
+                              <path
+                                fill="#4285F4"
+                                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                              />
+                              <path
+                                fill="#34A853"
+                                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                              />
+                              <path
+                                fill="#FBBC05"
+                                d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                              />
+                              <path
+                                fill="#EA4335"
+                                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                              />
+                            </svg>
+                            Continue with Google
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               </motion.div>

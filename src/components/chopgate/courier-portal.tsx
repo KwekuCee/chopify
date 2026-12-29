@@ -100,6 +100,8 @@ import {
   CourierRunOpsTools,
 } from "@/components/chopgate/courier-earnings-and-ops-panels";
 import { recordCourierCashSettlementFn } from "@/lib/ops.functions";
+import { createClientIdempotencyKey, useActionLock } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
 
 import { lazyWithRetry } from "@/lib/lazy-with-retry";
 
@@ -157,6 +159,7 @@ export function CourierPortal() {
   } = useChopGate();
   const queryClient = useQueryClient();
   const courierAlert = useCourierLiveAlert();
+  const actionLock = useActionLock();
   const [ledger] = useState<RiderLedgerEntry[]>([]);
   const [online, setOnline] = useState(false);
   const [shiftMode, setShiftMode] = useState<CourierShiftMode>("offline");
@@ -742,13 +745,21 @@ export function CourierPortal() {
         }
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save courier profile.");
+      toast.error(
+        reportAndFormatError(
+          "courier.save-profile",
+          error,
+          "We couldn't save your courier profile right now. Please try again.",
+          "profile",
+        ),
+      );
     } finally {
       setSavingProfile(false);
     }
   };
 
   const handleTopUp = async (amountPesewas: number) => {
+    if (submittingTopup) return;
     if (amountPesewas < RIDER_MIN_TOPUP_PESEWAS) {
       toast.error(`Minimum top-up is ${money(RIDER_MIN_TOPUP_PESEWAS)}.`);
       return;
@@ -759,28 +770,47 @@ export function CourierPortal() {
     }
     setSubmittingTopup(true);
     try {
-      const checkout = await beginCourierCreditTopupFn({ data: { amountPesewas } });
+      const checkout = await beginCourierCreditTopupFn({
+        data: {
+          amountPesewas,
+          idempotencyKey: createClientIdempotencyKey("courier_topup"),
+        },
+      });
       window.location.assign(checkout.checkoutUrl);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Could not start Courier Credit top-up.",
+        reportAndFormatError(
+          "courier.credit-topup",
+          error,
+          "We couldn't start your Courier Credit top-up right now. Please try again.",
+          "payment",
+        ),
       );
       setSubmittingTopup(false);
     }
   };
 
   const handleClaimRun = async (order: CourierDropOrder) => {
-    try {
-      await claimCourierOrderFn({ data: { orderId: order.id } });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
-        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-      ]);
-      toast.success(`Accepted ${order.orderNumber}! Head to ${order.vendorName} for pickup.`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not accept run.");
-    }
+    await actionLock.runLocked(`claim-run:${order.id}`, async () => {
+      try {
+        await claimCourierOrderFn({ data: { orderId: order.id } });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+        ]);
+        toast.success(`Accepted ${order.orderNumber}! Head to ${order.vendorName} for pickup.`);
+      } catch (err) {
+        toast.error(
+          reportAndFormatError(
+            "courier.claim-run",
+            err,
+            "We couldn't claim this delivery run right now. Refresh and try again.",
+            "order",
+          ),
+        );
+      }
+    });
   };
 
   const handleUploadProfilePhoto = async (file: File) => {
@@ -1784,25 +1814,36 @@ export function CourierPortal() {
                               <button
                                 type="button"
                                 className="primary-button min-h-[42px]"
-                                onClick={async () => {
-                                  try {
-                                    await claimBlueGatePickupFn({ data: { pickupId: pickup.id } });
-                                    await queryClient.invalidateQueries({
-                                      queryKey: ["courier-portal-data"],
-                                    });
-                                    toast.success(
-                                      `Claimed Blue Gate pickup ${pickup.bookingNumber}.`,
-                                    );
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not claim Blue Gate pickup.",
-                                    );
-                                  }
-                                }}
+                                disabled={actionLock.isBusy(`bg-claim:${pickup.id}`)}
+                                onClick={() =>
+                                  void actionLock.runLocked(`bg-claim:${pickup.id}`, async () => {
+                                    try {
+                                      await claimBlueGatePickupFn({
+                                        data: { pickupId: pickup.id },
+                                      });
+                                      await queryClient.invalidateQueries({
+                                        queryKey: ["courier-portal-data"],
+                                      });
+                                      toast.success(
+                                        `Claimed Blue Gate pickup ${pickup.bookingNumber}.`,
+                                      );
+                                    } catch (err) {
+                                      toast.error(
+                                        reportAndFormatError(
+                                          "courier.bg-claim",
+                                          err,
+                                          "We couldn't claim this Blue Gate pickup right now. Please try again.",
+                                          "order",
+                                        ),
+                                      );
+                                    }
+                                  })
+                                }
                               >
-                                <Bike size={15} /> Claim Blue Gate pickup · GH¢7.00
+                                <Bike size={15} />
+                                {actionLock.isBusy(`bg-claim:${pickup.id}`)
+                                  ? "Claiming…"
+                                  : "Claim Blue Gate pickup · GH¢7.00"}
                               </button>
                               {!isOnSiteToday && (
                                 <span className="text-xs font-medium text-amber-700">
@@ -1814,126 +1855,161 @@ export function CourierPortal() {
                           {isMine && pickup.status === "accepted" && (
                             <div className="flex flex-wrap items-center gap-2">
                               <label className="outline-button min-h-[42px] cursor-pointer text-xs">
-                                <Camera size={14} /> Upload pickup photo &amp; mark picked up
+                                <Camera size={14} />
+                                {actionLock.isBusy(`bg-proof:${pickup.id}`)
+                                  ? "Uploading photo…"
+                                  : "Upload pickup photo & mark picked up"}
                                 <input
                                   type="file"
                                   accept="image/*"
                                   capture="environment"
                                   className="sr-only"
-                                  onChange={async (e) => {
+                                  disabled={actionLock.isBusy(`bg-proof:${pickup.id}`)}
+                                  onChange={(e) => {
                                     const file = e.target.files?.[0];
+                                    e.target.value = "";
                                     if (!file) return;
-                                    try {
-                                      const prepared = await prepareLowDataWebpUpload(file, {
-                                        maxDimension: 900,
-                                        quality: 0.72,
-                                      });
-                                      await updateBlueGatePickupStatusFn({
-                                        data: {
-                                          pickupId: pickup.id,
-                                          status: "picked_up",
-                                          pickupProofPhotoUrl: prepared.base64Data,
-                                        },
-                                      });
-                                      await queryClient.invalidateQueries({
-                                        queryKey: ["courier-portal-data"],
-                                      });
-                                      toast.success("Pickup proof uploaded and marked picked up!");
-                                    } catch (err) {
-                                      toast.error(
-                                        err instanceof Error
-                                          ? err.message
-                                          : "Could not upload pickup photo.",
-                                      );
-                                    } finally {
-                                      e.target.value = "";
-                                    }
+                                    void actionLock.runLocked(`bg-proof:${pickup.id}`, async () => {
+                                      try {
+                                        const prepared = await prepareLowDataWebpUpload(file, {
+                                          maxDimension: 900,
+                                          quality: 0.72,
+                                        });
+                                        await updateBlueGatePickupStatusFn({
+                                          data: {
+                                            pickupId: pickup.id,
+                                            status: "picked_up",
+                                            pickupProofPhotoUrl: prepared.base64Data,
+                                          },
+                                        });
+                                        await queryClient.invalidateQueries({
+                                          queryKey: ["courier-portal-data"],
+                                        });
+                                        toast.success(
+                                          "Pickup proof uploaded and marked picked up!",
+                                        );
+                                      } catch (err) {
+                                        toast.error(
+                                          reportAndFormatError(
+                                            "courier.bg-upload-proof",
+                                            err,
+                                            "We couldn't upload the pickup photo. Try a smaller image.",
+                                            "upload",
+                                          ),
+                                        );
+                                      }
+                                    });
                                   }}
                                 />
                               </label>
                               <button
                                 type="button"
                                 className="primary-button min-h-[42px]"
-                                onClick={async () => {
-                                  try {
-                                    await updateBlueGatePickupStatusFn({
-                                      data: { pickupId: pickup.id, status: "picked_up" },
-                                    });
-                                    await queryClient.invalidateQueries({
-                                      queryKey: ["courier-portal-data"],
-                                    });
-                                    toast.success("Marked picked up from Blue Gate.");
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not update pickup.",
-                                    );
-                                  }
-                                }}
+                                disabled={actionLock.isBusy(`bg-picked:${pickup.id}`)}
+                                onClick={() =>
+                                  void actionLock.runLocked(`bg-picked:${pickup.id}`, async () => {
+                                    try {
+                                      await updateBlueGatePickupStatusFn({
+                                        data: { pickupId: pickup.id, status: "picked_up" },
+                                      });
+                                      await queryClient.invalidateQueries({
+                                        queryKey: ["courier-portal-data"],
+                                      });
+                                      toast.success("Marked picked up from Blue Gate.");
+                                    } catch (err) {
+                                      toast.error(
+                                        reportAndFormatError(
+                                          "courier.bg-picked",
+                                          err,
+                                          "We couldn't update this pickup right now. Please try again.",
+                                          "order",
+                                        ),
+                                      );
+                                    }
+                                  })
+                                }
                               >
-                                <PackageCheck size={15} /> Mark picked up (no photo)
+                                <PackageCheck size={15} />
+                                {actionLock.isBusy(`bg-picked:${pickup.id}`)
+                                  ? "Updating…"
+                                  : "Mark picked up (no photo)"}
                               </button>
                               <button
                                 type="button"
                                 className="outline-button min-h-[42px] text-xs"
-                                onClick={async () => {
-                                  try {
-                                    await releaseBlueGatePickupFn({
-                                      data: { pickupId: pickup.id },
-                                    });
-                                    await Promise.all([
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["courier-portal-data"],
-                                      }),
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["admin-dashboard-data"],
-                                      }),
-                                    ]);
-                                    toast.success(
-                                      `Released ${pickup.bookingNumber} back to on-site couriers.`,
-                                    );
-                                  } catch (err) {
-                                    toast.error(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not hand back pickup.",
-                                    );
-                                  }
-                                }}
+                                disabled={actionLock.isBusy(`bg-release:${pickup.id}`)}
+                                onClick={() =>
+                                  void actionLock.runLocked(`bg-release:${pickup.id}`, async () => {
+                                    try {
+                                      await releaseBlueGatePickupFn({
+                                        data: { pickupId: pickup.id },
+                                      });
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["courier-portal-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["admin-dashboard-data"],
+                                        }),
+                                      ]);
+                                      toast.success(
+                                        `Released ${pickup.bookingNumber} back to on-site couriers.`,
+                                      );
+                                    } catch (err) {
+                                      toast.error(
+                                        reportAndFormatError(
+                                          "courier.bg-release",
+                                          err,
+                                          "We couldn't hand back this pickup right now. Please try again.",
+                                          "order",
+                                        ),
+                                      );
+                                    }
+                                  })
+                                }
                               >
-                                <RotateCcw size={14} /> Hand back
+                                <RotateCcw size={14} />
+                                {actionLock.isBusy(`bg-release:${pickup.id}`)
+                                  ? "Releasing…"
+                                  : "Hand back"}
                               </button>
                             </div>
                           )}
                           {isMine && pickup.status === "picked_up" && (
                             <form
                               className="flex flex-wrap items-center gap-2"
-                              onSubmit={async (e) => {
+                              onSubmit={(e) => {
                                 e.preventDefault();
                                 const formData = new FormData(e.currentTarget);
-                                const code = String(formData.get("handoverCode") ?? "");
-                                try {
-                                  await updateBlueGatePickupStatusFn({
-                                    data: {
-                                      pickupId: pickup.id,
-                                      status: "delivered",
-                                      handoverCode: code,
-                                    },
-                                  });
-                                  await queryClient.invalidateQueries({
-                                    queryKey: ["courier-portal-data"],
-                                  });
-                                  toast.success(
-                                    pickup.feePaymentStatus === "paid"
-                                      ? "Blue Gate delivery completed! Fee was prepaid online."
-                                      : "Blue Gate delivery completed! Collect GH¢7.00.",
-                                  );
-                                } catch (err) {
-                                  toast.error(
-                                    err instanceof Error ? err.message : "Invalid handover PIN.",
-                                  );
-                                }
+                                const code = String(formData.get("handoverCode") ?? "").trim();
+                                void actionLock.runLocked(`bg-deliver:${pickup.id}`, async () => {
+                                  try {
+                                    await updateBlueGatePickupStatusFn({
+                                      data: {
+                                        pickupId: pickup.id,
+                                        status: "delivered",
+                                        handoverCode: code,
+                                      },
+                                    });
+                                    await queryClient.invalidateQueries({
+                                      queryKey: ["courier-portal-data"],
+                                    });
+                                    toast.success(
+                                      pickup.feePaymentStatus === "paid"
+                                        ? "Blue Gate delivery completed! Fee was prepaid online."
+                                        : "Blue Gate delivery completed! Collect GH¢7.00.",
+                                    );
+                                  } catch (err) {
+                                    toast.error(
+                                      reportAndFormatError(
+                                        "courier.bg-deliver",
+                                        err,
+                                        "Invalid handover PIN. Ask the customer for their 4-digit code and try again.",
+                                        "order",
+                                      ),
+                                    );
+                                  }
+                                });
                               }}
                             >
                               <input
@@ -1944,8 +2020,15 @@ export function CourierPortal() {
                                 className="auth-text-input w-32 tabular-nums"
                                 required
                               />
-                              <button type="submit" className="primary-button min-h-[42px]">
-                                <CheckCircle2 size={15} /> Complete delivery
+                              <button
+                                type="submit"
+                                className="primary-button min-h-[42px]"
+                                disabled={actionLock.isBusy(`bg-deliver:${pickup.id}`)}
+                              >
+                                <CheckCircle2 size={15} />
+                                {actionLock.isBusy(`bg-deliver:${pickup.id}`)
+                                  ? "Verifying…"
+                                  : "Complete delivery"}
                               </button>
                             </form>
                           )}
@@ -2602,24 +2685,39 @@ export function CourierPortal() {
                   <button
                     type="button"
                     className="primary-button"
-                    onClick={async () => {
-                      try {
-                        const rec = await recordCourierCashSettlementFn({
-                          data: { note: "Settled vendor food cash from active run panel." },
-                        });
-                        setCashSettledWithVendors(true);
-                        await qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
-                        toast.success(
-                          `Logged settlement ${rec.reference}: ${money(rec.amountPesewas)} vendor food cash.`,
-                        );
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not record cash settlement.",
-                        );
-                      }
-                    }}
+                    disabled={actionLock.isBusy("courier-cash-settlement")}
+                    onClick={() =>
+                      void actionLock.runLocked("courier-cash-settlement", async () => {
+                        try {
+                          const rec = await recordCourierCashSettlementFn({
+                            data: {
+                              note: "Settled vendor food cash from active run panel.",
+                              idempotencyKey: createClientIdempotencyKey("cash_settle"),
+                            },
+                          });
+                          setCashSettledWithVendors(true);
+                          await queryClient.invalidateQueries({
+                            queryKey: ["courier-portal-data"],
+                          });
+                          toast.success(
+                            `Logged settlement ${rec.reference}: ${money(rec.amountPesewas)} vendor food cash.`,
+                          );
+                        } catch (err) {
+                          toast.error(
+                            reportAndFormatError(
+                              "courier.cash-settlement",
+                              err,
+                              "We couldn't record this cash settlement right now. Please try again.",
+                              "payment",
+                            ),
+                          );
+                        }
+                      })
+                    }
                   >
-                    Settle {money(vendorFoodCashCollected)} food cash with vendors
+                    {actionLock.isBusy("courier-cash-settlement")
+                      ? "Logging settlement…"
+                      : `Settle ${money(vendorFoodCashCollected)} food cash with vendors`}
                   </button>
                 </div>
               )}

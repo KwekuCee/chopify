@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Copy, CreditCard, KeyRound, RefreshCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
+import { clearFormDraft, loadFormDraft, saveFormDraft } from "@/lib/form-draft";
+import { useIdempotencyKey } from "@/lib/idempotency";
 import { money } from "@/lib/money";
 import {
   checkKorapayOrderPaymentStatusFn,
   initiateDirectMomoStkChargeFn,
 } from "@/lib/ops.functions";
 import type { MomoNetwork } from "@/lib/ops-types";
+import { reportAndFormatError, toUserErrorMessage } from "@/lib/user-errors";
+
+type StkDraft = {
+  customerName?: string;
+  momoPhone?: string;
+  momoNetwork?: MomoNetwork;
+  emailInput?: string;
+};
 
 type DirectMomoStkBoxProps = {
   purpose?: "customer_order" | "courier_tip" | "blue_gate_fee";
@@ -53,6 +63,7 @@ export function DirectMomoStkBox({
   fallbackPending = false,
   fallbackLabel,
 }: DirectMomoStkBoxProps) {
+  const draftId = `direct_momo_${purpose}`;
   const [customerName, setCustomerName] = useState(defaultName);
   const [momoPhone, setMomoPhone] = useState(defaultPhone);
   const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("mtn");
@@ -60,6 +71,10 @@ export function DirectMomoStkBox({
   const [otpInput, setOtpInput] = useState("");
   const [sendingPrompt, setSendingPrompt] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [draftLoaded, setDraftLoaded] = useState(false);
   const [stkInfo, setStkInfo] = useState<{
     reference: string;
     message: string;
@@ -69,11 +84,38 @@ export function DirectMomoStkBox({
   const settledRef = useRef(false);
   const onSettledRef = useRef(onSettled);
   onSettledRef.current = onSettled;
+  const { getKey, rotateKey } = useIdempotencyKey(`stk_${purpose}`);
+
+  useEffect(() => {
+    const saved = loadFormDraft<StkDraft>(draftId);
+    if (saved) {
+      if (saved.customerName && !defaultName) setCustomerName(saved.customerName);
+      if (saved.momoPhone) setMomoPhone(saved.momoPhone);
+      if (saved.momoNetwork) setMomoNetwork(saved.momoNetwork);
+      if (saved.emailInput && !defaultEmail) {
+        setEmailInput(saved.emailInput);
+        onEmailChange?.(saved.emailInput);
+      }
+    }
+    setDraftLoaded(true);
+  }, [draftId, defaultName, defaultEmail, onEmailChange]);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
+    saveFormDraft(draftId, {
+      customerName,
+      momoPhone,
+      momoNetwork,
+      emailInput,
+    });
+  }, [draftLoaded, draftId, customerName, momoPhone, momoNetwork, emailInput]);
 
   const resolvedEmail = (showEmailInput ? emailInput : defaultEmail || emailInput).trim();
   const isOrderPayment = purpose === "customer_order";
   const hasVendorDetails = Boolean(isOrderPayment && (vendorName || vendorMomoNumber));
   const activeReference = (stkInfo?.reference || existingReference || "").trim();
+  const persistentPaymentError =
+    paymentError || (korapayError ? toUserErrorMessage(korapayError, undefined, "payment") : null);
 
   // Auto-poll Moolre status after a USSD prompt is sent so payment confirms automatically without extra taps.
   useEffect(() => {
@@ -133,14 +175,19 @@ export function DirectMomoStkBox({
   }, [stkInfo, orderIdForStatusCheck, isInstantVendorPayout]);
 
   const handleSendPrompt = async (submitOtp = false) => {
-    if (!momoPhone.trim()) {
-      toast.error("Enter your 10-digit Ghana Mobile Money number.");
+    if (sendingPrompt) return;
+    const digits = momoPhone.replace(/\D/g, "");
+    if (digits.length < 9) {
+      setPhoneError("Enter a valid 10-digit Ghana Mobile Money number (e.g. 024 000 0000).");
       return;
     }
+    setPhoneError(null);
     if (submitOtp && !/^\d{4,8}$/.test(otpInput.replace(/\D/g, ""))) {
-      toast.error("Enter the numeric OTP code sent by Moolre via SMS.");
+      setOtpError("Enter the 4–8 digit verification code sent by Moolre via SMS.");
       return;
     }
+    setOtpError(null);
+    setPaymentError(null);
 
     setSendingPrompt(true);
     try {
@@ -160,10 +207,13 @@ export function DirectMomoStkBox({
                 ...(stkInfo.sessionId ? { sessionId: stkInfo.sessionId } : {}),
               }
             : {}),
+          idempotencyKey: submitOtp ? `${getKey()}-otp` : getKey(),
         },
       });
       if (res.settled) {
         settledRef.current = true;
+        rotateKey();
+        clearFormDraft(draftId);
         toast.success(res.message || "Payment confirmed to vendor!");
         await onSettled();
         return;
@@ -180,6 +230,7 @@ export function DirectMomoStkBox({
         toast.info("Enter the SMS verification code from Moolre below.");
         return;
       }
+      rotateKey();
       setOtpInput("");
       setStkInfo({
         reference: res.reference,
@@ -190,14 +241,22 @@ export function DirectMomoStkBox({
       });
       toast.success("MoMo USSD PIN prompt sent to your phone!");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not send MoMo PIN prompt.");
+      const friendly = reportAndFormatError(
+        "direct-momo-stk",
+        err,
+        "We couldn't send the MoMo PIN prompt right now. Check your number and network, or tap Open Moolre checkout below.",
+        "payment",
+      );
+      setPaymentError(friendly);
     } finally {
       setSendingPrompt(false);
     }
   };
 
   const handleCheckStatus = async () => {
+    if (checkingPayment) return;
     setCheckingPayment(true);
+    setPaymentError(null);
     try {
       const res = await checkKorapayOrderPaymentStatusFn({
         data: {
@@ -207,6 +266,7 @@ export function DirectMomoStkBox({
       });
       if (res.settled) {
         settledRef.current = true;
+        clearFormDraft(draftId);
         toast.success(
           res.message ||
             (isInstantVendorPayout
@@ -221,7 +281,13 @@ export function DirectMomoStkBox({
           "Still waiting for your MoMo PIN confirmation. Enter your PIN on your phone and tap confirm again.",
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not confirm payment status yet.");
+      const friendly = reportAndFormatError(
+        "direct-momo-status",
+        err,
+        "We couldn't confirm your payment status yet. Wait a few seconds and tap Confirm payment received again.",
+        "payment",
+      );
+      setPaymentError(friendly);
     } finally {
       setCheckingPayment(false);
     }
@@ -284,9 +350,10 @@ export function DirectMomoStkBox({
         </div>
       )}
 
-      {korapayError && (
-        <div className="preview-alert my-0 w-full max-w-full min-w-0 text-left">
-          <p className="m-0 break-words text-xs">{korapayError}</p>
+      {persistentPaymentError && (
+        <div className="cg-payment-error-banner w-full max-w-full min-w-0" role="alert">
+          <strong>Payment did not go through</strong>
+          <p className="break-words">{persistentPaymentError}</p>
         </div>
       )}
 
@@ -296,11 +363,21 @@ export function DirectMomoStkBox({
           <input
             type="tel"
             inputMode="tel"
+            aria-invalid={Boolean(phoneError)}
+            aria-describedby={phoneError ? "momo-phone-error" : undefined}
             className="auth-text-input mt-1 tabular-nums"
             placeholder="024 000 0000"
             value={momoPhone}
-            onChange={(e) => setMomoPhone(e.target.value)}
+            onChange={(e) => {
+              setMomoPhone(e.target.value);
+              if (phoneError) setPhoneError(null);
+            }}
           />
+          {phoneError && (
+            <p id="momo-phone-error" className="cg-field-error" role="alert">
+              {phoneError}
+            </p>
+          )}
         </label>
         <label className="min-w-0 text-xs font-semibold text-foreground">
           Your MoMo network
@@ -363,10 +440,15 @@ export function DirectMomoStkBox({
               type="text"
               inputMode="numeric"
               maxLength={8}
+              aria-invalid={Boolean(otpError)}
+              aria-describedby={otpError ? "momo-otp-error" : undefined}
               className="auth-text-input min-w-0 w-full flex-1 tabular-nums sm:w-auto"
               placeholder="Enter Moolre SMS OTP"
               value={otpInput}
-              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 8))}
+              onChange={(e) => {
+                setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 8));
+                if (otpError) setOtpError(null);
+              }}
             />
             <button
               type="button"
@@ -377,6 +459,11 @@ export function DirectMomoStkBox({
               {sendingPrompt ? "Verifying OTP…" : "Verify OTP & Send PIN Prompt"}
             </button>
           </div>
+          {otpError && (
+            <p id="momo-otp-error" className="cg-field-error" role="alert">
+              {otpError}
+            </p>
+          )}
         </div>
       )}
 

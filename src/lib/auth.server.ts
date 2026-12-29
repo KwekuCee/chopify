@@ -3045,6 +3045,108 @@ export async function deidentifyAccountInStore(accountId: string): Promise<boole
   return true;
 }
 
+export async function adminUpdateAccountInStore(
+  accountId: string,
+  patch: {
+    fullName?: string;
+    phone?: string;
+    email?: string;
+    vendorProfile?: Partial<NonNullable<AccountProfile["vendorProfile"]>>;
+    courierProfile?: Partial<NonNullable<AccountProfile["courierProfile"]>>;
+    customerPreferences?: Partial<NonNullable<AccountProfile["customerPreferences"]>>;
+  },
+): Promise<AccountProfile | null> {
+  const existing = await findAccountByIdInStore(accountId);
+  if (!existing || String(existing.role) === "admin") {
+    return null;
+  }
+  const nowIso = new Date().toISOString();
+  const nextFullName =
+    patch.fullName !== undefined && patch.fullName.trim()
+      ? patch.fullName.trim().slice(0, 120)
+      : existing.fullName;
+  const nextPhone = patch.phone !== undefined ? patch.phone.trim().slice(0, 32) : existing.phone;
+  const nextEmail = patch.email !== undefined ? patch.email.trim().slice(0, 160) : existing.email;
+
+  const updated: StoredAccount = {
+    ...existing,
+    fullName: nextFullName,
+    phone: nextPhone,
+    email: nextEmail,
+    ...(patch.vendorProfile
+      ? {
+          vendorProfile: {
+            ...(existing.vendorProfile ?? {}),
+            ...patch.vendorProfile,
+          } as NonNullable<AccountProfile["vendorProfile"]>,
+        }
+      : {}),
+    ...(patch.courierProfile
+      ? {
+          courierProfile: {
+            ...(existing.courierProfile ?? {}),
+            ...patch.courierProfile,
+          } as NonNullable<AccountProfile["courierProfile"]>,
+        }
+      : {}),
+    ...(patch.customerPreferences
+      ? {
+          customerPreferences: {
+            ...(existing.customerPreferences ?? {}),
+            ...patch.customerPreferences,
+          } as NonNullable<AccountProfile["customerPreferences"]>,
+        }
+      : {}),
+    updatedAt: nowIso,
+  };
+
+  await saveAccountToStore(updated);
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    if (existing.role === "vendor" && patch.vendorProfile) {
+      try {
+        await supabase
+          .from("vendors")
+          .update({
+            ...(patch.vendorProfile.shopName ? { name: patch.vendorProfile.shopName } : {}),
+            ...(patch.vendorProfile.cuisine ? { cuisine: patch.vendorProfile.cuisine } : {}),
+            updated_at: nowIso,
+          })
+          .eq("id", accountId);
+      } catch {
+        // Optional sync
+      }
+    }
+    if (existing.role === "courier") {
+      try {
+        await supabase
+          .from("couriers")
+          .update({
+            full_name: nextFullName,
+            phone: nextPhone,
+            email: nextEmail,
+            ...(patch.courierProfile?.vehicleType
+              ? { vehicle_type: patch.courierProfile.vehicleType }
+              : {}),
+            ...(patch.courierProfile?.plateNumber !== undefined
+              ? { plate_number: patch.courierProfile.plateNumber }
+              : {}),
+            ...(patch.courierProfile?.preferredZone
+              ? { preferred_zone: patch.courierProfile.preferredZone }
+              : {}),
+            updated_at: nowIso,
+          })
+          .eq("account_id", accountId);
+      } catch {
+        // Optional sync
+      }
+    }
+  }
+
+  return toPublicAccount(updated);
+}
+
 export async function sendTransactionalEmail(input: {
   to: string | string[];
   subject: string;

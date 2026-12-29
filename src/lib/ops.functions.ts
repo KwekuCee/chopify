@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { AUTH_SESSION_COOKIE_NAME } from "./auth-types";
 import type { VendorMenuMode, WeekdayKey } from "./catalog";
+import { getServerIdempotencyStore } from "./idempotency";
 import type {
   BlueGateItemPaymentStatus,
   ConnectedOrderStatus,
@@ -58,11 +59,16 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       handoverCode?: string;
       promoCode?: string;
       applyReferralCredit?: boolean;
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { placeConnectedOrderAndNotify } = await import("./ops.server");
-    return placeConnectedOrderAndNotify(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("place_order", idempotencyKey, async () => {
+      const { placeConnectedOrderAndNotify } = await import("./ops.server");
+      return placeConnectedOrderAndNotify(token, payload);
+    });
   });
 
 export const getMyConnectedOrdersFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -111,10 +117,16 @@ export const rateOrderVendorFn = createServerFn({ method: "POST" })
   });
 
 export const beginCustomerOrderKorapayFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { orderId: string; customerEmail?: string }) => data)
+  .inputValidator(
+    (data: { orderId: string; customerEmail?: string; idempotencyKey?: string }) => data,
+  )
   .handler(async ({ data }) => {
-    const { beginCustomerOrderKorapay } = await import("./ops.server");
-    return beginCustomerOrderKorapay(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("order_moolre_checkout", idempotencyKey, async () => {
+      const { beginCustomerOrderKorapay } = await import("./ops.server");
+      return beginCustomerOrderKorapay(token, payload);
+    });
   });
 
 export const submitCustomerMomoReferenceFn = createServerFn({ method: "POST" })
@@ -209,10 +221,14 @@ export const submitCourierBondDepositFn = createServerFn({ method: "POST" })
   });
 
 export const beginCourierBondPaymentFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { amountPesewas: number }) => data)
+  .inputValidator((data: { amountPesewas: number; idempotencyKey?: string }) => data)
   .handler(async ({ data }) => {
-    const { beginCourierBondPayment } = await import("./ops.server");
-    return beginCourierBondPayment(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("courier_bond_payment", idempotencyKey, async () => {
+      const { beginCourierBondPayment } = await import("./ops.server");
+      return beginCourierBondPayment(token, payload);
+    });
   });
 
 export const verifyCourierBondPaymentFn = createServerFn({ method: "POST" })
@@ -223,10 +239,14 @@ export const verifyCourierBondPaymentFn = createServerFn({ method: "POST" })
   });
 
 export const beginCourierCreditTopupFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { amountPesewas: number }) => data)
+  .inputValidator((data: { amountPesewas: number; idempotencyKey?: string }) => data)
   .handler(async ({ data }) => {
-    const { beginCourierCreditTopup } = await import("./ops.server");
-    return beginCourierCreditTopup(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("courier_credit_topup", idempotencyKey, async () => {
+      const { beginCourierCreditTopup } = await import("./ops.server");
+      return beginCourierCreditTopup(token, payload);
+    });
   });
 
 export const manageCourierSecurityFn = createServerFn({ method: "POST" })
@@ -281,11 +301,16 @@ export const requestVendorPayoutFn = createServerFn({ method: "POST" })
       momoNetwork: MomoNetwork;
       period?: "daily" | "weekly" | "all";
       withdrawAll?: boolean;
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { requestVendorPayout } = await import("./ops.server");
-    return requestVendorPayout(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("vendor_payout", idempotencyKey, async () => {
+      const { requestVendorPayout } = await import("./ops.server");
+      return requestVendorPayout(token, payload);
+    });
   });
 
 export const updateVendorConnectedOrderFn = createServerFn({ method: "POST" })
@@ -319,11 +344,16 @@ export const createVendorMenuItemFn = createServerFn({ method: "POST" })
       category?: string;
       imageKey?: string;
       availableDays?: WeekdayKey[];
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { createVendorMenuItem } = await import("./ops.server");
-    return createVendorMenuItem(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("create_menu_item", idempotencyKey, async () => {
+      const { createVendorMenuItem } = await import("./ops.server");
+      return createVendorMenuItem(token, payload);
+    });
   });
 
 export const updateVendorMenuItemFn = createServerFn({ method: "POST" })
@@ -416,6 +446,9 @@ export const updateAdminOrderFn = createServerFn({ method: "POST" })
       status?: ConnectedOrderStatus;
       momoConfirmed?: boolean;
       assignedCourierId?: string | null;
+      dropPoint?: string;
+      deliveryContactPhone?: string;
+      notes?: string;
       reason?: string;
     }) => data,
   )
@@ -614,11 +647,16 @@ export const submitSupportTicketFn = createServerFn({ method: "POST" })
       message: string;
       orderNumber?: string | undefined;
       orderId?: string | undefined;
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { submitSupportTicket } = await import("./support.server");
-    return submitSupportTicket(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("support_ticket", idempotencyKey, async () => {
+      const { submitSupportTicket } = await import("./support.server");
+      return submitSupportTicket(token, payload);
+    });
   });
 
 export const updateAdminSupportTicketFn = createServerFn({ method: "POST" })
@@ -640,11 +678,20 @@ export const uploadOrderPaymentScreenshotFn = createServerFn({ method: "POST" })
 
 export const beginCourierTipKorapayFn = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { orderId: string; amountPesewas: number; customerEmail?: string }) => data,
+    (data: {
+      orderId: string;
+      amountPesewas: number;
+      customerEmail?: string;
+      idempotencyKey?: string;
+    }) => data,
   )
   .handler(async ({ data }) => {
-    const { beginCourierTipKorapay } = await import("./ops.server");
-    return beginCourierTipKorapay(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("courier_tip_checkout", idempotencyKey, async () => {
+      const { beginCourierTipKorapay } = await import("./ops.server");
+      return beginCourierTipKorapay(token, payload);
+    });
   });
 
 export const createBlueGatePickupFn = createServerFn({ method: "POST" })
@@ -661,11 +708,16 @@ export const createBlueGatePickupFn = createServerFn({ method: "POST" })
       notes?: string;
       feePaymentMode?: "cash_on_delivery" | "korapay";
       outsideRiderEtaMinutes?: number;
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { createBlueGatePickup } = await import("./ops.server");
-    return createBlueGatePickup(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("blue_gate_pickup", idempotencyKey, async () => {
+      const { createBlueGatePickup } = await import("./ops.server");
+      return createBlueGatePickup(token, payload);
+    });
   });
 
 export const listMyBlueGatePickupsFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -849,11 +901,16 @@ export const createPromoCodeAdminFn = createServerFn({ method: "POST" })
       maxUses?: number;
       expiresAt?: string;
       description?: string;
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { createPromoCodeAdmin } = await import("./ops.server");
-    return createPromoCodeAdmin(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("create_promo_code", idempotencyKey, async () => {
+      const { createPromoCodeAdmin } = await import("./ops.server");
+      return createPromoCodeAdmin(token, payload);
+    });
   });
 
 export const togglePromoCodeAdminFn = createServerFn({ method: "POST" })
@@ -902,11 +959,16 @@ export const initiateDirectMomoStkChargeFn = createServerFn({ method: "POST" })
       otpCode?: string;
       existingReference?: string;
       sessionId?: string;
+      idempotencyKey?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
-    const { initiateDirectMomoStkCharge } = await import("./ops.server");
-    return initiateDirectMomoStkCharge(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("direct_momo_stk", idempotencyKey, async () => {
+      const { initiateDirectMomoStkCharge } = await import("./ops.server");
+      return initiateDirectMomoStkCharge(token, payload);
+    });
   });
 
 export const checkKorapayOrderPaymentStatusFn = createServerFn({ method: "POST" })
@@ -952,10 +1014,17 @@ export const sendCourierQuickTemplateFn = createServerFn({ method: "POST" })
   });
 
 export const recordCourierCashSettlementFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { vendorId?: string; vendorName?: string; note?: string }) => data)
+  .inputValidator(
+    (data: { vendorId?: string; vendorName?: string; note?: string; idempotencyKey?: string }) =>
+      data,
+  )
   .handler(async ({ data }) => {
-    const { recordCourierCashSettlement } = await import("./ops.server");
-    return recordCourierCashSettlement(extractBearerToken(), data);
+    const token = extractBearerToken();
+    const { idempotencyKey, ...payload } = data;
+    return getServerIdempotencyStore().run("courier_cash_settlement", idempotencyKey, async () => {
+      const { recordCourierCashSettlement } = await import("./ops.server");
+      return recordCourierCashSettlement(token, payload);
+    });
   });
 
 export const updateVendorKitchenControlsFn = createServerFn({ method: "POST" })
@@ -977,4 +1046,131 @@ export const toggleVendorSoldOutItemFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { toggleVendorSoldOutItem } = await import("./ops.server");
     return toggleVendorSoldOutItem(extractBearerToken(), data);
+  });
+
+export const adminEditVendorFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      vendorId: string;
+      shopName?: string;
+      ownerName?: string;
+      phone?: string;
+      cuisine?: string;
+      shopAddress?: string;
+      momoNumber?: string;
+      momoNetwork?: MomoNetwork;
+      commissionBps?: number;
+      payoutMode?: VendorPayoutMode;
+      status?: "active" | "paused" | "pending";
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { adminEditVendor } = await import("./ops.server");
+    return adminEditVendor(extractBearerToken(), data);
+  });
+
+export const adminEditCourierFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      courierId: string;
+      fullName?: string;
+      phone?: string;
+      preferredZone?: string;
+      vehicleType?: "bicycle" | "motorbike" | "walking";
+      plateNumber?: string;
+      status?: "active" | "pending" | "suspended";
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { adminEditCourier } = await import("./ops.server");
+    return adminEditCourier(extractBearerToken(), data);
+  });
+
+export const adminDeleteCourierFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { courierId: string }) => data)
+  .handler(async ({ data }) => {
+    const { adminDeleteCourier } = await import("./ops.server");
+    return adminDeleteCourier(extractBearerToken(), data.courierId);
+  });
+
+export const adminEditCustomerFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      customerId: string;
+      fullName?: string;
+      phone?: string;
+      email?: string;
+      defaultDropPoint?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { adminEditCustomer } = await import("./ops.server");
+    return adminEditCustomer(extractBearerToken(), data);
+  });
+
+export const adminDeleteCustomerFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { customerId: string }) => data)
+  .handler(async ({ data }) => {
+    const { adminDeleteCustomer } = await import("./ops.server");
+    return adminDeleteCustomer(extractBearerToken(), data.customerId);
+  });
+
+export const adminEditPromoCodeFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      id: string;
+      discountType?: "flat" | "percent";
+      value?: number;
+      minOrderPesewas?: number;
+      maxUses?: number;
+      active?: boolean;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { adminEditPromoCode } = await import("./ops.server");
+    return adminEditPromoCode(extractBearerToken(), data);
+  });
+
+export const adminDeletePromoCodeFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { id: string }) => data)
+  .handler(async ({ data }) => {
+    const { adminDeletePromoCode } = await import("./ops.server");
+    return adminDeletePromoCode(extractBearerToken(), data.id);
+  });
+
+export const adminDeleteIncidentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { incidentId: string }) => data)
+  .handler(async ({ data }) => {
+    const { adminDeleteIncident } = await import("./ops.server");
+    return adminDeleteIncident(extractBearerToken(), data.incidentId);
+  });
+
+export const adminDeleteSupportTicketFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { ticketId: string }) => data)
+  .handler(async ({ data }) => {
+    const { adminDeleteSupportTicket } = await import("./ops.server");
+    return adminDeleteSupportTicket(extractBearerToken(), data.ticketId);
+  });
+
+export const adminDeleteFinancialAdjustmentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { adjustmentId: string }) => data)
+  .handler(async ({ data }) => {
+    const { adminDeleteFinancialAdjustment } = await import("./ops.server");
+    return adminDeleteFinancialAdjustment(extractBearerToken(), data.adjustmentId);
+  });
+
+export const adminManageBlueGatePickupFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      pickupId: string;
+      action: "update" | "delete";
+      status?: "open" | "accepted" | "picked_up" | "delivered" | "cancelled";
+      assignedCourierId?: string | null;
+      deliveryDestination?: string;
+      itemDescription?: string;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { adminManageBlueGatePickup } = await import("./ops.server");
+    return adminManageBlueGatePickup(extractBearerToken(), data);
   });

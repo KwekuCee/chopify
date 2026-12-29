@@ -1,7 +1,10 @@
-import { Camera, CheckCircle2, CreditCard } from "lucide-react";
+import { useState } from "react";
+import { Camera, CheckCircle2, ChevronDown, CreditCard } from "lucide-react";
 import { toast } from "sonner";
 import { isCourierBondEligible, money } from "@/lib/money";
 import { manageCourierSecurityFn, updatePartnerManagementFn } from "@/lib/ops.functions";
+import { useActionLock } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
 import type {
   OpsSettings,
   RegisteredDispatchCourier,
@@ -26,182 +29,269 @@ export function AdminPartnerApprovalsPanel({
   ) => Promise<void>;
   onRefresh: () => Promise<void>;
 }) {
+  const actionLock = useActionLock();
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const pendingCouriers = couriers.filter((c) => c.status === "pending");
   const pendingVendors = vendors.filter((v) => v.status === "pending");
+  const totalPending = pendingCouriers.length + pendingVendors.length;
 
   return (
-    <section className="checkout-section">
-      <div className="section-heading">
-        <h2>Pending partner onboarding approvals</h2>
-        <span className="subtle-tag">
-          {pendingCouriers.length} COURIER · {pendingVendors.length} VENDOR
-        </span>
+    <section className="admin-panel space-y-3">
+      <div className="admin-panel-head mb-0">
+        <h2 className="admin-panel-title">Pending approvals ({totalPending})</h2>
       </div>
-      <div className="space-y-3 mt-3">
-        {pendingCouriers.map((c) => {
-          const isBusy = securityBusyCourierId === c.id;
-          const bondOk = isCourierBondEligible(
-            c.securityBondStatus,
-            c.securityBondPesewas,
-            settings.courierRequiredBondPesewas,
-            settings.serviceChargePesewas,
-          );
-          const idOk = Boolean(c.ghanaCardId);
-          const liveOk = c.livenessStatus === "verified";
-          return (
-            <div className="ops-order space-y-3" key={c.id}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <strong>
-                      Courier: {c.fullName} ({c.phone || "No phone"})
-                    </strong>
-                    <span className={idOk ? "status-pill tone-ready" : "subtle-tag"}>
-                      {idOk ? "ID OK" : "NO ID"}
-                    </span>
-                    <span className={liveOk ? "status-pill tone-ready" : "subtle-tag"}>
-                      {liveOk ? "LIVENESS OK" : "LIVENESS PENDING"}
-                    </span>
-                    <span className={bondOk ? "status-pill tone-ready" : "subtle-tag"}>
-                      {bondOk ? "BOND OK" : "BOND DUE"}
+
+      {totalPending === 0 ? (
+        <p className="admin-hint">No pending partner requests.</p>
+      ) : (
+        <div className="admin-list">
+          {pendingCouriers.map((c) => {
+            const isOpen = expandedId === `c:${c.id}`;
+            const isBusy = securityBusyCourierId === c.id;
+            const bondOk = isCourierBondEligible(
+              c.securityBondStatus,
+              c.securityBondPesewas,
+              settings.courierRequiredBondPesewas,
+              settings.serviceChargePesewas,
+            );
+            const liveOk = c.livenessStatus === "verified";
+            return (
+              <div className="admin-row" key={c.id}>
+                <button
+                  type="button"
+                  className="admin-row-trigger"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpandedId(isOpen ? null : `c:${c.id}`)}
+                >
+                  <div className="flex min-w-0 items-center gap-2 text-xs">
+                    <strong className="truncate text-foreground">{c.fullName}</strong>
+                    <span className="admin-hint shrink-0">Courier</span>
+                    <span className="admin-hint hidden truncate sm:inline">
+                      · {c.phone || "No phone"}
                     </span>
                   </div>
-                  <p className="small muted">
-                    {c.vehicleType} ({c.plateNumber || "No plate"}) · Ghana Card:{" "}
-                    <strong>{c.ghanaCardId || "—"}</strong> · {c.preferredZone}
-                  </p>
-                  <p className="small muted">
-                    Guarantor: {c.guarantorName || "—"} ({c.guarantorPhone || "—"}) · Bond:{" "}
-                    <strong>{money(c.securityBondPesewas)}</strong>
-                    {c.securityBondReference ? ` · Ref ${c.securityBondReference}` : ""}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {!liveOk && (
+                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                    <span
+                      className={`admin-status-text ${
+                        liveOk && bondOk
+                          ? "admin-status-text--success"
+                          : "admin-status-text--warning"
+                      }`}
+                    >
+                      {liveOk && bondOk ? "Ready" : !liveOk ? "ID pending" : "Bond due"}
+                    </span>
+                    <ChevronDown
+                      size={14}
+                      className={`text-muted-foreground transition-transform ${
+                        isOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {isOpen && (
+                  <div className="admin-row-body space-y-3 text-xs">
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <div>
+                        <span className="admin-hint block">Vehicle &amp; zone</span>
+                        <strong>{c.vehicleType}</strong> ({c.plateNumber || "—"}) ·{" "}
+                        {c.preferredZone}
+                      </div>
+                      <div>
+                        <span className="admin-hint block">Ghana Card &amp; Guarantor</span>
+                        <strong>{c.ghanaCardId || "—"}</strong> · {c.guarantorName || "—"} (
+                        {c.guarantorPhone || "—"})
+                      </div>
+                      <div>
+                        <span className="admin-hint block">Bond</span>
+                        <strong className="tabular-nums">
+                          {money(c.securityBondPesewas)}
+                        </strong> / {money(settings.courierRequiredBondPesewas)}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {!liveOk && (
+                        <button
+                          type="button"
+                          className="admin-icon-btn"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void onRunCourierSecurityAction(
+                              { courierId: c.id, action: "verify_liveness" },
+                              `${c.fullName} ID verified.`,
+                            )
+                          }
+                        >
+                          <Camera size={13} /> Verify ID
+                        </button>
+                      )}
+                      {!bondOk && (
+                        <button
+                          type="button"
+                          className="admin-icon-btn"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void onRunCourierSecurityAction(
+                              {
+                                courierId: c.id,
+                                action: "confirm_bond",
+                                amountPesewas: settings.courierRequiredBondPesewas,
+                                ...(c.securityBondReference
+                                  ? { reference: c.securityBondReference }
+                                  : {}),
+                              },
+                              `${c.fullName} bond confirmed.`,
+                            )
+                          }
+                        >
+                          <CreditCard size={13} /> Confirm{" "}
+                          {money(settings.courierRequiredBondPesewas)}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="admin-icon-btn admin-icon-btn--primary"
+                        disabled={!liveOk || !bondOk || actionLock.isBusy(`courier:${c.id}`)}
+                        onClick={() =>
+                          void actionLock.runLocked(`courier:${c.id}`, async () => {
+                            try {
+                              await updatePartnerManagementFn({
+                                data: {
+                                  partnerId: c.id,
+                                  partnerKind: "courier",
+                                  status: "active",
+                                },
+                              });
+                              await onRefresh();
+                              toast.success(`${c.fullName} approved.`);
+                            } catch (err) {
+                              toast.error(
+                                reportAndFormatError(
+                                  "admin.approve-courier",
+                                  err,
+                                  "Could not approve courier.",
+                                  "general",
+                                ),
+                              );
+                            }
+                          })
+                        }
+                      >
+                        <CheckCircle2 size={13} />
+                        {actionLock.isBusy(`courier:${c.id}`) ? "Approving…" : "Approve"}
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-icon-btn admin-icon-btn--danger"
+                        disabled={actionLock.isBusy(`courier:${c.id}`)}
+                        onClick={() =>
+                          void actionLock.runLocked(`courier:${c.id}`, async () => {
+                            try {
+                              await updatePartnerManagementFn({
+                                data: {
+                                  partnerId: c.id,
+                                  partnerKind: "courier",
+                                  status: "suspended",
+                                },
+                              });
+                              await onRefresh();
+                              toast.warning(`${c.fullName} suspended.`);
+                            } catch (err) {
+                              toast.error(
+                                reportAndFormatError(
+                                  "admin.reject-courier",
+                                  err,
+                                  "Could not update courier.",
+                                  "general",
+                                ),
+                              );
+                            }
+                          })
+                        }
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {pendingVendors.map((v) => {
+            const isOpen = expandedId === `v:${v.id}`;
+            return (
+              <div className="admin-row" key={v.id}>
+                <button
+                  type="button"
+                  className="admin-row-trigger"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpandedId(isOpen ? null : `v:${v.id}`)}
+                >
+                  <div className="flex min-w-0 items-center gap-2 text-xs">
+                    <strong className="truncate text-foreground">{v.name}</strong>
+                    <span className="admin-hint shrink-0">Vendor</span>
+                    <span className="admin-hint hidden truncate sm:inline">
+                      · {v.phone || "No phone"}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                    <span className="admin-status-text admin-status-text--warning">Pending</span>
+                    <ChevronDown
+                      size={14}
+                      className={`text-muted-foreground transition-transform ${
+                        isOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {isOpen && (
+                  <div className="admin-row-body flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div>
+                        <span className="admin-hint">Address:</span>{" "}
+                        {v.shopAddress || "Not provided"}
+                      </div>
+                      <div>
+                        <span className="admin-hint">Cert:</span> {v.hygieneCertNumber || "—"}
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      className="outline-button"
-                      disabled={isBusy}
+                      className="admin-icon-btn admin-icon-btn--primary"
+                      disabled={actionLock.isBusy(`vendor:${v.id}`)}
                       onClick={() =>
-                        void onRunCourierSecurityAction(
-                          { courierId: c.id, action: "verify_liveness" },
-                          `${c.fullName} live identity check verified.`,
-                        )
+                        void actionLock.runLocked(`vendor:${v.id}`, async () => {
+                          try {
+                            await updatePartnerManagementFn({
+                              data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
+                            });
+                            await onRefresh();
+                            toast.success(`${v.name} approved.`);
+                          } catch (err) {
+                            toast.error(
+                              reportAndFormatError(
+                                "admin.approve-vendor",
+                                err,
+                                "Could not approve vendor.",
+                                "general",
+                              ),
+                            );
+                          }
+                        })
                       }
                     >
-                      <Camera size={14} /> Verify ID
+                      <CheckCircle2 size={13} />
+                      {actionLock.isBusy(`vendor:${v.id}`) ? "Approving…" : "Approve"}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="outline-button"
-                    disabled={isBusy}
-                    onClick={() =>
-                      void onRunCourierSecurityAction(
-                        { courierId: c.id, action: "reject_liveness" },
-                        `${c.fullName} asked to repeat the identity check.`,
-                      )
-                    }
-                  >
-                    Recheck
-                  </button>
-                  {!bondOk && (
-                    <button
-                      type="button"
-                      className="outline-button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        void onRunCourierSecurityAction(
-                          {
-                            courierId: c.id,
-                            action: "confirm_bond",
-                            amountPesewas: settings.courierRequiredBondPesewas,
-                            ...(c.securityBondReference
-                              ? { reference: c.securityBondReference }
-                              : {}),
-                          },
-                          `${c.fullName} Security Bond confirmed.`,
-                        )
-                      }
-                    >
-                      <CreditCard size={14} /> Confirm {money(settings.courierRequiredBondPesewas)}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={!liveOk || !bondOk}
-                    onClick={async () => {
-                      await updatePartnerManagementFn({
-                        data: { partnerId: c.id, partnerKind: "courier", status: "active" },
-                      });
-                      await onRefresh();
-                      toast.success(`${c.fullName} approved.`);
-                    }}
-                  >
-                    <CheckCircle2 size={14} /> Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="outline-button text-destructive"
-                    onClick={async () => {
-                      await updatePartnerManagementFn({
-                        data: { partnerId: c.id, partnerKind: "courier", status: "suspended" },
-                      });
-                      await onRefresh();
-                      toast.warning(`${c.fullName} suspended.`);
-                    }}
-                  >
-                    Reject
-                  </button>
-                </div>
+                  </div>
+                )}
               </div>
-            </div>
-          );
-        })}
-
-        {pendingVendors.map((v) => {
-          const hasLoc = Boolean(v.shopAddress);
-          const hasCert = Boolean(v.hygieneCertNumber);
-          return (
-            <div className="ops-order flex flex-wrap items-center justify-between gap-3" key={v.id}>
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong>
-                    Vendor: {v.name} ({v.phone || "No phone"})
-                  </strong>
-                  <span className={hasLoc ? "status-pill tone-ready" : "subtle-tag"}>
-                    {hasLoc ? "LOC OK" : "NO LOC"}
-                  </span>
-                  <span className={hasCert ? "status-pill tone-ready" : "subtle-tag"}>
-                    {hasCert ? "CERT OK" : "NO CERT"}
-                  </span>
-                </div>
-                <p className="small muted">
-                  {v.shopAddress || "No shop address"} · Cert: {v.hygieneCertNumber || "—"}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="primary-button"
-                onClick={async () => {
-                  await updatePartnerManagementFn({
-                    data: { partnerId: v.id, partnerKind: "vendor", status: "active" },
-                  });
-                  await onRefresh();
-                  toast.success(`${v.name} approved and live!`);
-                }}
-              >
-                <CheckCircle2 size={14} /> Approve vendor
-              </button>
-            </div>
-          );
-        })}
-
-        {pendingCouriers.length === 0 && pendingVendors.length === 0 && (
-          <p className="small muted">No pending partner onboarding requests.</p>
-        )}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useChopGate, type UserPortalRole } from "./provider";
 import { passwordSignInFn, requestSmsOtpFn, verifySmsOtpFn } from "@/lib/auth.functions";
+import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
+import { reportAndFormatError } from "@/lib/user-errors";
 import { toast } from "sonner";
 import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 import { PasswordInput } from "./password-input";
@@ -16,6 +18,15 @@ import {
   promptNativeGoogleAccountPicker,
 } from "@/lib/google-oauth";
 import { isEligibleMobileWelcomeRoute, MOBILE_WELCOME_MAX_WIDTH } from "@/lib/mobile-welcome";
+
+const DESKTOP_AUTH_DRAFT_ID = "desktop_auth_draft_v1";
+
+type DesktopAuthDraft = {
+  fullName: string;
+  phone: string;
+  identifier: string;
+  referralCode: string;
+};
 
 const ROLE_OPTIONS: Array<{
   role: UserPortalRole;
@@ -72,18 +83,25 @@ export function AuthDialog() {
     setAuthRole,
     applyAuthSession,
   } = useChopGate();
+  const initialDraft = useMemo(() => loadFormDraft<DesktopAuthDraft>(DESKTOP_AUTH_DRAFT_ID), []);
   const [busy, setBusy] = useState(false);
-  const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [fullName, setFullName] = useState(initialDraft?.fullName ?? "");
+  const [phone, setPhone] = useState(initialDraft?.phone ?? "");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
-  const [referralCode, setReferralCode] = useState("");
+  const [referralCode, setReferralCode] = useState(initialDraft?.referralCode ?? "");
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [identifier, setIdentifier] = useState("");
+  const [identifier, setIdentifier] = useState(initialDraft?.identifier ?? "");
   const [password, setPassword] = useState("");
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  const draftPayload = useMemo<DesktopAuthDraft>(
+    () => ({ fullName, phone, identifier, referralCode }),
+    [fullName, phone, identifier, referralCode],
+  );
+  useFormDraftPersistence(DESKTOP_AUTH_DRAFT_ID, draftPayload, !account);
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
 
@@ -222,6 +240,7 @@ export function AuthDialog() {
     session: Awaited<ReturnType<typeof verifySmsOtpFn>>,
     successMessage: string,
   ) => {
+    clearFormDraft(DESKTOP_AUTH_DRAFT_ID);
     applyAuthSession(session);
     if (!hasSupabaseConfig()) {
       await supabase.auth.setSession({
@@ -230,6 +249,7 @@ export function AuthDialog() {
       });
     }
     toast.success(successMessage);
+    setPassword("");
     resetOtpFlow();
 
     if (session.role === "vendor") {
@@ -282,7 +302,12 @@ export function AuthDialog() {
         );
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Could not send verification code.";
+      const msg = reportAndFormatError(
+        "auth-dialog.send-otp",
+        error,
+        "We couldn't send your verification code right now. Check your phone number and try again.",
+        "auth",
+      );
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -291,6 +316,7 @@ export function AuthDialog() {
   };
 
   const handleVerifyOtp = async () => {
+    if (busy) return;
     setFormError(null);
     const code = otp.join("");
     if (code.length !== 6) return;
@@ -314,7 +340,12 @@ export function AuthDialog() {
           : `Signed in as ${currentRole.label}.`,
       );
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Invalid SMS code.";
+      const msg = reportAndFormatError(
+        "auth-dialog.verify-otp",
+        error,
+        "That verification code didn't work. Check the 6 digits or request a new code.",
+        "auth",
+      );
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -323,6 +354,7 @@ export function AuthDialog() {
   };
 
   const handlePasswordSignIn = async () => {
+    if (busy) return;
     setFormError(null);
     if (!identifier.trim() || !password) {
       const msg = "Enter your phone number or email and password.";
@@ -342,7 +374,12 @@ export function AuthDialog() {
       await completeSession(session, `Signed in as ${currentRole.label}.`);
       setPassword("");
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Sign-in failed.";
+      const msg = reportAndFormatError(
+        "auth-dialog.password-signin",
+        error,
+        "We couldn't sign you in. Check your phone/email and password and try again.",
+        "auth",
+      );
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -351,6 +388,7 @@ export function AuthDialog() {
   };
 
   const signInWithGoogle = async () => {
+    if (busy) return;
     setBusy(true);
     setFormError(null);
     try {
@@ -373,7 +411,7 @@ export function AuthDialog() {
       } catch {
         // Ignore storage write errors
       }
-      const nativePicker = await promptNativeGoogleAccountPicker({ mode });
+      const nativePicker = await promptNativeGoogleAccountPicker({ mode: authMode });
       if (nativePicker.status === "cancelled") {
         return;
       }

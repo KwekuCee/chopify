@@ -52,9 +52,24 @@ import {
   requestAccountDeletionFn,
   uploadCustomerProfilePhotoFn,
 } from "@/lib/ops.functions";
+import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
+import { reportAndFormatError } from "@/lib/user-errors";
 import { supabase } from "@/lib/supabase-client";
 import { toast } from "sonner";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+const ACCOUNT_PROFILE_DRAFT_ID = "account_profile_v1";
+const ACCOUNT_DELETION_DRAFT_ID = "account_deletion_v1";
+
+type AccountProfileDraft = {
+  fullName: string;
+  phone: string;
+  email: string;
+};
+
+type AccountDeletionDraft = {
+  deletionReason: string;
+};
 
 export const Route = createFileRoute("/account")({
   head: () =>
@@ -116,9 +131,22 @@ function Account() {
 
   const [consent, setConsent] = useState(false);
 
-  const [fullName, setFullName] = useState(account?.fullName ?? "");
-  const [phone, setPhone] = useState(account?.phone ?? "");
-  const [email, setEmail] = useState(account?.email ?? user?.email ?? "");
+  const initialProfileDraft = useMemo(
+    () => loadFormDraft<AccountProfileDraft>(ACCOUNT_PROFILE_DRAFT_ID),
+    [],
+  );
+  const initialDeletionDraft = useMemo(
+    () => loadFormDraft<AccountDeletionDraft>(ACCOUNT_DELETION_DRAFT_ID),
+    [],
+  );
+
+  const [fullName, setFullName] = useState(
+    initialProfileDraft?.fullName ?? account?.fullName ?? "",
+  );
+  const [phone, setPhone] = useState(initialProfileDraft?.phone ?? account?.phone ?? "");
+  const [email, setEmail] = useState(
+    initialProfileDraft?.email ?? account?.email ?? user?.email ?? "",
+  );
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [profilePhotoUrl, setProfilePhotoUrl] = useState(
@@ -127,42 +155,65 @@ function Account() {
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [deletionReason, setDeletionReason] = useState("");
+  const [exportingData, setExportingData] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [deletionReason, setDeletionReason] = useState(initialDeletionDraft?.deletionReason ?? "");
   const [deletionConfirmChecked, setDeletionConfirmChecked] = useState(false);
   const [submittingDeletion, setSubmittingDeletion] = useState(false);
+  const [deletionError, setDeletionError] = useState<string | null>(null);
+
+  const profileDraftPayload = useMemo<AccountProfileDraft>(
+    () => ({ fullName, phone, email }),
+    [fullName, phone, email],
+  );
+  useFormDraftPersistence(
+    ACCOUNT_PROFILE_DRAFT_ID,
+    profileDraftPayload,
+    Boolean(isSignedIn && account),
+  );
+
+  const deletionDraftPayload = useMemo<AccountDeletionDraft>(
+    () => ({ deletionReason }),
+    [deletionReason],
+  );
+  useFormDraftPersistence(ACCOUNT_DELETION_DRAFT_ID, deletionDraftPayload, canRequestDeletion);
 
   useEffect(() => {
+    const saved = loadFormDraft<AccountProfileDraft>(ACCOUNT_PROFILE_DRAFT_ID);
     if (account) {
-      setFullName(account.fullName);
-      setPhone(account.phone);
-      setEmail(account.email);
+      if (!saved?.fullName) setFullName(account.fullName);
+      if (!saved?.phone) setPhone(account.phone);
+      if (!saved?.email) setEmail(account.email);
       setProfilePhotoUrl(account.customerPreferences?.profilePhotoUrl ?? "");
-    } else if (user?.email) {
+    } else if (user?.email && !saved?.email) {
       setEmail(user.email);
     }
   }, [account, user]);
 
   const handleSaveProfile = async () => {
+    if (saving) return;
     if (!account) {
       toast.info("Register or sign in first to save your account credentials.");
       return;
     }
     if (fullName.trim().length < 2) {
-      toast.error("Please enter your full name.");
+      setProfileError("Please enter your full name (at least 2 characters).");
       return;
     }
-    if (!email.trim()) {
-      toast.error("Enter your email address to activate permanent access.");
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setProfileError("Enter a valid email address to activate permanent access.");
       return;
     }
     if (password && password !== confirmPassword) {
-      toast.error("Passwords do not match.");
+      setProfileError("Passwords do not match. Check both fields and try again.");
       return;
     }
     if (!account.passwordSet && !account.socialLoginEnabled && password.length < 8) {
-      toast.error("Set a password of at least 8 characters to finish temporary access.");
+      setProfileError("Set a password of at least 8 characters to finish temporary access.");
       return;
     }
+    setProfileError(null);
     setSaving(true);
     try {
       const res = await saveAccountOnboardingFn({
@@ -176,17 +227,26 @@ function Account() {
       if (res.account) {
         updateAccountProfile(res.account);
       }
+      clearFormDraft(ACCOUNT_PROFILE_DRAFT_ID);
       setPassword("");
       setConfirmPassword("");
       toast.success("Account settings saved.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save profile.");
+      const msg = reportAndFormatError(
+        "account.save-profile",
+        error,
+        "We couldn't save your account settings right now. Please try again.",
+        "profile",
+      );
+      setProfileError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
   };
 
   const handleUploadProfilePhoto = async (file: File) => {
+    if (uploadingPhoto) return;
     if (file.size > 10 * 1024 * 1024) {
       toast.error("Profile photo must be under 10 MB.");
       return;
@@ -208,7 +268,14 @@ function Account() {
       setCropFile(null);
       toast.success("Profile photo updated!");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not upload profile photo.");
+      toast.error(
+        reportAndFormatError(
+          "account.upload-photo",
+          error,
+          "We couldn't upload your profile photo. Try a smaller JPG or PNG image.",
+          "upload",
+        ),
+      );
     } finally {
       setUploadingPhoto(false);
     }
@@ -629,6 +696,13 @@ function Account() {
               passwordAlreadySet={account.passwordSet}
             />
 
+            {profileError && (
+              <div className="preview-alert mt-4 mb-0" role="alert">
+                <strong>Check your account details</strong>
+                <p>{profileError}</p>
+              </div>
+            )}
+
             <div className="ops-actions flex-wrap mt-5">
               <button
                 type="button"
@@ -707,45 +781,68 @@ function Account() {
                 <button
                   type="button"
                   className="outline-button"
+                  disabled={exportingData}
                   onClick={async () => {
-                    const connected = await getMyConnectedOrdersFn().catch(() => []);
-                    const supaRes = user
-                      ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
-                      : { data: [] };
-                    const blob = new Blob(
-                      [
-                        JSON.stringify(
-                          {
-                            account,
-                            connectedOrders: connected,
-                            previewOrders: supaRes.data ?? [],
-                          },
-                          null,
-                          2,
+                    if (exportingData) return;
+                    setExportingData(true);
+                    try {
+                      const connected = await getMyConnectedOrdersFn().catch(() => []);
+                      const supaRes = user
+                        ? await supabase.from("preview_orders").select("*").eq("user_id", user.id)
+                        : { data: [] };
+                      const blob = new Blob(
+                        [
+                          JSON.stringify(
+                            {
+                              account,
+                              connectedOrders: connected,
+                              previewOrders: supaRes.data ?? [],
+                            },
+                            null,
+                            2,
+                          ),
+                        ],
+                        { type: "application/json" },
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = "chopify-my-data.json";
+                      link.click();
+                      URL.revokeObjectURL(url);
+                      toast.success("Account and order history exported.");
+                    } catch (err) {
+                      toast.error(
+                        reportAndFormatError(
+                          "account.export-data",
+                          err,
+                          "We couldn't export your account data right now. Please try again.",
+                          "general",
                         ),
-                      ],
-                      { type: "application/json" },
-                    );
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = "chopify-my-data.json";
-                    link.click();
-                    URL.revokeObjectURL(url);
-                    toast.success("Account and order history exported.");
+                      );
+                    } finally {
+                      setExportingData(false);
+                    }
                   }}
                 >
-                  Export my data
+                  {exportingData ? "Exporting..." : "Export my data"}
                 </button>
                 <button
                   type="button"
                   className="outline-button"
+                  disabled={signingOut}
                   onClick={async () => {
-                    await signOutSession();
-                    toast.success("Signed out and session cleared.");
+                    if (signingOut) return;
+                    setSigningOut(true);
+                    try {
+                      await signOutSession();
+                      toast.success("Signed out and session cleared.");
+                    } finally {
+                      setSigningOut(false);
+                    }
                   }}
                 >
-                  Sign out &amp; revoke session
+                  {signingOut ? "Signing out..." : "Sign out & revoke session"}
                 </button>
               </div>
             </section>
@@ -785,7 +882,10 @@ function Account() {
                       className="w-full rounded-xl border border-border bg-background p-3 text-sm"
                       placeholder="Reason for deletion"
                       value={deletionReason}
-                      onChange={(e) => setDeletionReason(e.target.value)}
+                      onChange={(e) => {
+                        setDeletionReason(e.target.value);
+                        if (deletionError) setDeletionError(null);
+                      }}
                     />
                     <label className="consent-line mt-3">
                       <input
@@ -795,6 +895,11 @@ function Account() {
                       />
                       <span>I confirm permanent account removal.</span>
                     </label>
+                    {deletionError && (
+                      <p className="cg-field-error mt-2" role="alert">
+                        {deletionError}
+                      </p>
+                    )}
                     <div className="ops-actions mt-3 flex-wrap">
                       <button
                         type="button"
@@ -805,11 +910,14 @@ function Account() {
                           deletionReason.trim().length < 5
                         }
                         onClick={async () => {
+                          if (submittingDeletion) return;
+                          setDeletionError(null);
                           setSubmittingDeletion(true);
                           try {
                             await requestAccountDeletionFn({
                               data: { reason: deletionReason.trim() },
                             });
+                            clearFormDraft(ACCOUNT_DELETION_DRAFT_ID);
                             setDeletionReason("");
                             setDeletionConfirmChecked(false);
                             await refetchDeletion();
@@ -817,11 +925,14 @@ function Account() {
                               "Account deletion request submitted. Operations has been notified.",
                             );
                           } catch (err) {
-                            toast.error(
-                              err instanceof Error
-                                ? err.message
-                                : "Could not submit deletion request.",
+                            const msg = reportAndFormatError(
+                              "account.request-deletion",
+                              err,
+                              "We couldn't submit your deletion request right now. Please try again.",
+                              "profile",
                             );
+                            setDeletionError(msg);
+                            toast.error(msg);
                           } finally {
                             setSubmittingDeletion(false);
                           }

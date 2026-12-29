@@ -63,9 +63,27 @@ import {
   uploadOrderPaymentScreenshotFn,
 } from "@/lib/ops.functions";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
+import { clearFormDraft, loadFormDraft, saveFormDraft } from "@/lib/form-draft";
+import { useIdempotencyKey } from "@/lib/idempotency";
 import type { OrderPaymentProvider, SmsDispatchAlert } from "@/lib/ops-types";
+import { reportAndFormatError } from "@/lib/user-errors";
 import { toast } from "sonner";
 import { z } from "zod";
+
+const CHECKOUT_DRAFT_ID = "checkout_form_v1";
+
+type CheckoutDraft = {
+  deliveryWindow?: DeliveryWindow;
+  requestedDeliveryTime?: string;
+  deliveryType?: "handover_point" | "office";
+  selectedHandoverId?: string;
+  officeAddress?: string;
+  deliveryContactPhone?: string;
+  mode?: "momo" | "cash";
+  deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
+  korapayEmail?: string;
+  promoInput?: string;
+};
 
 const trackingItemsSchema = z.array(
   z.object({
@@ -186,8 +204,15 @@ function Checkout() {
     discountPesewas: number;
   } | null>(null);
   const [promoFeedback, setPromoFeedback] = useState<string | null>(null);
+  const [applyingPromo, setApplyingPromo] = useState(false);
   const [applyReferralCredit, setApplyReferralCredit] = useState(false);
   const [savingSpot, setSavingSpot] = useState(false);
+  const [officeAddressError, setOfficeAddressError] = useState<string | null>(null);
+  const [deliveryPhoneError, setDeliveryPhoneError] = useState<string | null>(null);
+  const [orderSubmitError, setOrderSubmitError] = useState<string | null>(null);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const orderIdempotency = useIdempotencyKey("place_order");
+  const korapayIdempotency = useIdempotencyKey("order_moolre");
   const qc = useQueryClient();
   const subtotal = foodSubtotal(cart);
   const vendorId = cart[0]?.vendor_id ?? "";
@@ -283,6 +308,58 @@ function Checkout() {
   ]);
 
   useEffect(() => {
+    const saved = loadFormDraft<CheckoutDraft>(CHECKOUT_DRAFT_ID);
+    if (saved) {
+      if (saved.deliveryWindow) setDeliveryWindow(saved.deliveryWindow);
+      if (saved.requestedDeliveryTime) setRequestedDeliveryTime(saved.requestedDeliveryTime);
+      if (saved.deliveryType) {
+        userEditedDestinationRef.current = true;
+        setDeliveryType(saved.deliveryType);
+      }
+      if (saved.selectedHandoverId) setSelectedHandoverId(saved.selectedHandoverId);
+      if (saved.officeAddress) {
+        userEditedDestinationRef.current = true;
+        setOfficeAddress(saved.officeAddress);
+      }
+      if (saved.deliveryContactPhone) setDeliveryContactPhone(saved.deliveryContactPhone);
+      if (saved.mode) setMode(saved.mode);
+      if (saved.deliveryFeePaymentMode) setDeliveryFeePaymentMode(saved.deliveryFeePaymentMode);
+      if (saved.korapayEmail) setKorapayEmail(saved.korapayEmail);
+      if (saved.promoInput) setPromoInput(saved.promoInput);
+    }
+    setDraftLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!draftLoaded || order) return;
+    saveFormDraft(CHECKOUT_DRAFT_ID, {
+      deliveryWindow,
+      requestedDeliveryTime,
+      deliveryType,
+      selectedHandoverId,
+      officeAddress,
+      deliveryContactPhone,
+      mode,
+      deliveryFeePaymentMode,
+      korapayEmail,
+      promoInput,
+    });
+  }, [
+    draftLoaded,
+    order,
+    deliveryWindow,
+    requestedDeliveryTime,
+    deliveryType,
+    selectedHandoverId,
+    officeAddress,
+    deliveryContactPhone,
+    mode,
+    deliveryFeePaymentMode,
+    korapayEmail,
+    promoInput,
+  ]);
+
+  useEffect(() => {
     if (account?.phone && !deliveryContactPhone) {
       setDeliveryContactPhone(account.phone);
     }
@@ -340,11 +417,25 @@ function Checkout() {
   const mutation = useMutation({
     mutationFn: async () => {
       if (deliveryType === "office") {
+        let hasFieldErr = false;
         if (officeAddress.trim().length < 4) {
-          throw new Error("Enter your office building, floor, and room (e.g. Job 600, 4th Floor).");
+          setOfficeAddressError(
+            "Enter your office building, floor, and room (e.g. Job 600, 4th Floor).",
+          );
+          hasFieldErr = true;
+        } else {
+          setOfficeAddressError(null);
         }
         if (deliveryContactPhone.replace(/\D/g, "").length < 9) {
-          throw new Error("Enter your delivery contact phone number so the courier can reach you.");
+          setDeliveryPhoneError(
+            "Enter your delivery contact phone number so the courier can reach you.",
+          );
+          hasFieldErr = true;
+        } else {
+          setDeliveryPhoneError(null);
+        }
+        if (hasFieldErr) {
+          throw new Error("Check the highlighted delivery details above and try again.");
         }
       }
       if (outsideBreakTimeInvalid) {
@@ -352,6 +443,8 @@ function Checkout() {
           "Selected time is inside the 12:00 PM – 1:00 PM break. Choose the standard break slot instead.",
         );
       }
+
+      setOrderSubmitError(null);
 
       const requestedProvider: OrderPaymentProvider =
         mode === "cash" ? "cash" : isInstantMomoVendor ? "manual_momo" : "korapay";
@@ -383,6 +476,7 @@ function Checkout() {
           customerName: account?.fullName || user?.email || "Customer",
           ...(chosenDiscount.kind === "promo" ? { promoCode: chosenDiscount.code } : {}),
           ...(chosenDiscount.kind === "referral_credit" ? { applyReferralCredit: true } : {}),
+          idempotencyKey: orderIdempotency.getKey(),
         },
       });
 
@@ -451,6 +545,9 @@ function Checkout() {
       setMomoRefInput("");
       setSmsDispatchInfo(smsAlert);
       setKorapayError(null);
+      setOrderSubmitError(null);
+      orderIdempotency.rotateKey();
+      clearFormDraft(CHECKOUT_DRAFT_ID);
       clear();
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["connected-orders"] });
@@ -488,8 +585,15 @@ function Checkout() {
         );
       }
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not place order."),
+    onError: (error) => {
+      const friendly = reportAndFormatError(
+        "checkout-place-order",
+        error,
+        "We couldn't place your order right now. Check your details and connection, then try again.",
+        "order",
+      );
+      setOrderSubmitError(friendly);
+    },
   });
 
   const retryKorapayMutation = useMutation({
@@ -506,10 +610,15 @@ function Checkout() {
         throw new Error("Enter a valid receipt email address to pay via Moolre.");
       }
       return beginCustomerOrderKorapayFn({
-        data: { orderId: order.id, customerEmail: resolvedEmail },
+        data: {
+          orderId: order.id,
+          customerEmail: resolvedEmail,
+          idempotencyKey: korapayIdempotency.getKey(),
+        },
       });
     },
     onSuccess: (checkout) => {
+      korapayIdempotency.rotateKey();
       setPlacedKorapayReference(checkout.reference);
       setKorapayError(null);
       setKorapayRedirecting(true);
@@ -517,10 +626,13 @@ function Checkout() {
       window.location.assign(checkout.checkoutUrl);
     },
     onError: (error) => {
-      const message =
-        error instanceof Error ? error.message : "Could not start Moolre checkout right now.";
+      const message = reportAndFormatError(
+        "checkout-moolre-start",
+        error,
+        "We couldn't open Moolre checkout right now. Check your internet connection and tap Open Moolre checkout to try again.",
+        "payment",
+      );
       setKorapayError(message);
-      toast.error(message);
     },
   });
 
@@ -538,8 +650,15 @@ function Checkout() {
       void qc.invalidateQueries({ queryKey: ["vendor-portal-data"] });
       toast.success("Marked as paid. The vendor will confirm receipt and start preparing.");
     },
-    onError: (err) =>
-      toast.error(err instanceof Error ? err.message : "Could not mark order as paid."),
+    onError: (err) => {
+      const friendly = reportAndFormatError(
+        "checkout-mark-momo-paid",
+        err,
+        "We couldn't record your payment confirmation yet. Check your connection and try again.",
+        "payment",
+      );
+      setKorapayError(friendly);
+    },
   });
 
   if (order) {
@@ -1069,6 +1188,8 @@ function Checkout() {
                   </label>
                   <input
                     id="checkout-office-address"
+                    aria-invalid={Boolean(officeAddressError)}
+                    aria-describedby={officeAddressError ? "checkout-office-error" : undefined}
                     className="auth-text-input mt-1.5"
                     placeholder="e.g. Job 600, Public Affairs Dept, 4th Floor, Room 412"
                     value={officeAddress}
@@ -1076,8 +1197,14 @@ function Checkout() {
                       userEditedDestinationRef.current = true;
                       setOfficeAddress(e.target.value);
                       setSelectedSavedSpot(null);
+                      if (officeAddressError) setOfficeAddressError(null);
                     }}
                   />
+                  {officeAddressError && (
+                    <p id="checkout-office-error" className="cg-field-error" role="alert">
+                      {officeAddressError}
+                    </p>
+                  )}
                   {selectedSavedSpot && selectedSavedSpot.deliveryType === "office" && (
                     <p className="mt-1.5 text-xs text-muted-foreground">
                       Courier destination:{" "}
@@ -1093,12 +1220,22 @@ function Checkout() {
                   </label>
                   <input
                     id="checkout-delivery-phone"
+                    aria-invalid={Boolean(deliveryPhoneError)}
+                    aria-describedby={deliveryPhoneError ? "checkout-phone-error" : undefined}
                     className="auth-text-input mt-1.5"
                     type="tel"
                     placeholder="024 000 0000"
                     value={deliveryContactPhone}
-                    onChange={(e) => setDeliveryContactPhone(e.target.value)}
+                    onChange={(e) => {
+                      setDeliveryContactPhone(e.target.value);
+                      if (deliveryPhoneError) setDeliveryPhoneError(null);
+                    }}
                   />
+                  {deliveryPhoneError && (
+                    <p id="checkout-phone-error" className="cg-field-error" role="alert">
+                      {deliveryPhoneError}
+                    </p>
+                  )}
                 </div>
                 {isSignedIn && officeAddress.trim().length >= 4 && (
                   <div className="md:col-span-2 flex justify-end">
@@ -1143,7 +1280,12 @@ function Checkout() {
                           toast.success("Office saved for 1-tap checkout!");
                         } catch (err) {
                           toast.error(
-                            err instanceof Error ? err.message : "Could not save office.",
+                            reportAndFormatError(
+                              "checkout-save-office",
+                              err,
+                              "We couldn't save that office right now. Try again in a moment.",
+                              "profile",
+                            ),
                           );
                         } finally {
                           setSavingSpot(false);
@@ -1332,7 +1474,10 @@ function Checkout() {
                   <button
                     type="button"
                     className="outline-button min-h-[44px]"
+                    disabled={applyingPromo || !promoInput.trim()}
                     onClick={async () => {
+                      if (applyingPromo) return;
+                      setApplyingPromo(true);
                       try {
                         const res = await previewPromoOrReferralFn({
                           data: { code: promoInput, foodTotalPesewas: subtotal },
@@ -1354,12 +1499,19 @@ function Checkout() {
                       } catch (err) {
                         setAppliedPromo(null);
                         setPromoFeedback(
-                          err instanceof Error ? err.message : "Could not check promo code.",
+                          reportAndFormatError(
+                            "checkout-apply-promo",
+                            err,
+                            "We couldn't check that promo code right now. Try again in a moment.",
+                            "order",
+                          ),
                         );
+                      } finally {
+                        setApplyingPromo(false);
                       }
                     }}
                   >
-                    Apply promo
+                    {applyingPromo ? "Checking…" : "Apply promo"}
                   </button>
                 )}
               </div>
@@ -1423,6 +1575,12 @@ function Checkout() {
           <div className="preview-alert">
             <strong>Maintenance in progress</strong>
             <p>{maintenanceBanner}</p>
+          </div>
+        )}
+        {orderSubmitError && (
+          <div className="cg-payment-error-banner mb-3" role="alert">
+            <strong>Could not place order</strong>
+            <p>{orderSubmitError}</p>
           </div>
         )}
         <button

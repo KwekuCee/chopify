@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { AlertTriangle, ChevronRight, FileText, ReceiptText, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { money, RIDER_CASH_CAP_PESEWAS, RIDER_CREDIT_CAP_PESEWAS, refundFee } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { beginCourierBondPaymentFn } from "@/lib/ops.functions";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
+import { createClientIdempotencyKey } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
 import type { CourierSecuritySnapshot } from "@/lib/ops-types";
 import type { AccountProfile } from "@/lib/auth-types";
 import type { User } from "@supabase/supabase-js";
@@ -98,6 +101,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     submittingTopup,
     onTopUp,
   } = props;
+  const [bondPaymentError, setBondPaymentError] = useState<string | null>(null);
 
   const vehicleSummary = [
     account?.courierProfile?.vehicleType || vehicleType,
@@ -238,18 +242,30 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                 aria-label="Security Bond amount in Ghana cedis"
                 placeholder={`Amount GH¢ (min ${money(bondSatisfied ? 100 : bondOutstandingPesewas)})`}
                 value={bondAmountCedis}
-                onChange={(e) => onBondAmountCedisChange(e.target.value)}
+                onChange={(e) => {
+                  onBondAmountCedisChange(e.target.value);
+                  if (bondPaymentError) setBondPaymentError(null);
+                }}
               />
               <button
                 type="button"
                 className="primary-button"
                 disabled={submittingBond || verifyingBondReturn}
                 onClick={async () => {
+                  if (submittingBond) return;
+                  const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
+                  if (!Number.isFinite(pesewas) || pesewas < 100) {
+                    setBondPaymentError("Enter a valid bond amount of at least GH¢1.00.");
+                    return;
+                  }
+                  setBondPaymentError(null);
                   onSubmittingBondChange(true);
                   try {
-                    const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
                     const checkout = await beginCourierBondPaymentFn({
-                      data: { amountPesewas: pesewas },
+                      data: {
+                        amountPesewas: pesewas,
+                        idempotencyKey: createClientIdempotencyKey("courier_bond"),
+                      },
                     });
                     try {
                       window.sessionStorage.setItem(
@@ -262,9 +278,13 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                     onPendingBondRefChange(checkout.reference);
                     window.location.assign(checkout.checkoutUrl);
                   } catch (err) {
-                    toast.error(
-                      err instanceof Error ? err.message : "Could not start Moolre bond payment.",
+                    const msg = reportAndFormatError(
+                      "courier-wallet.bond-payment",
+                      err,
+                      "We couldn't start your Moolre bond deposit right now. Please try again.",
+                      "payment",
                     );
+                    setBondPaymentError(msg);
                     onSubmittingBondChange(false);
                   }
                 }}
@@ -276,6 +296,15 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                     : "Pay Security Bond (Moolre)"}
               </button>
             </div>
+            {bondPaymentError && (
+              <div className="cg-payment-error-banner" role="alert">
+                <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                <div>
+                  <strong>Bond payment didn&apos;t start</strong>
+                  <p className="mt-0.5">{bondPaymentError}</p>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

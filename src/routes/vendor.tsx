@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock3,
   CheckCircle2,
@@ -141,6 +141,19 @@ import {
   DashboardPageHeader,
 } from "@/components/chopgate/dashboard";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
+import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
+import { createClientIdempotencyKey, useActionLock, useIdempotencyKey } from "@/lib/idempotency";
+import { reportAndFormatError } from "@/lib/user-errors";
+
+const VENDOR_NEW_DISH_DRAFT_ID = "vendor_new_dish_v1";
+
+type VendorNewDishDraft = {
+  name: string;
+  price: string;
+  category: string;
+  description: string;
+  days: WeekdayKey[];
+};
 
 import {
   resolveVendorOrderDisplayStatus,
@@ -289,16 +302,42 @@ function VendorPortal() {
   const [savingMenuMode, setSavingMenuMode] = useState(false);
   const [switchingDashboardMode, setSwitchingDashboardMode] = useState(false);
 
-  // Add dish state
-  const [newItemName, setNewItemName] = useState("");
-  const [newItemPrice, setNewItemPrice] = useState("");
-  const [newItemCategory, setNewItemCategory] = useState("Local dishes");
-  const [newItemDescription, setNewItemDescription] = useState("");
-  const [newItemDays, setNewItemDays] = useState<WeekdayKey[]>(WORKING_WEEKDAYS);
+  const actionLock = useActionLock();
+  const dishIdempotency = useIdempotencyKey("vendor_dish");
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+
+  // Add dish state (persisted locally until added or logged out)
+  const initialDishDraft = useMemo(
+    () => loadFormDraft<VendorNewDishDraft>(VENDOR_NEW_DISH_DRAFT_ID),
+    [],
+  );
+  const [newItemName, setNewItemName] = useState(initialDishDraft?.name ?? "");
+  const [newItemPrice, setNewItemPrice] = useState(initialDishDraft?.price ?? "");
+  const [newItemCategory, setNewItemCategory] = useState(
+    initialDishDraft?.category ?? "Local dishes",
+  );
+  const [newItemDescription, setNewItemDescription] = useState(initialDishDraft?.description ?? "");
+  const [newItemDays, setNewItemDays] = useState<WeekdayKey[]>(
+    Array.isArray(initialDishDraft?.days) && initialDishDraft.days.length > 0
+      ? initialDishDraft.days
+      : WORKING_WEEKDAYS,
+  );
   const [newItemImageUrl, setNewItemImageUrl] = useState("");
   const [newItemImageName, setNewItemImageName] = useState("");
   const [uploadingNewImage, setUploadingNewImage] = useState(false);
   const [creatingDish, setCreatingDish] = useState(false);
+
+  const newDishDraftPayload = useMemo<VendorNewDishDraft>(
+    () => ({
+      name: newItemName,
+      price: newItemPrice,
+      category: newItemCategory,
+      description: newItemDescription,
+      days: newItemDays,
+    }),
+    [newItemName, newItemPrice, newItemCategory, newItemDescription, newItemDays],
+  );
+  useFormDraftPersistence(VENDOR_NEW_DISH_DRAFT_ID, newDishDraftPayload, isSignedInVendor);
 
   // Per-dish edits
   const [slotCapacity, setSlotCapacity] = useState<Record<string, number>>({});
@@ -1464,34 +1503,48 @@ function VendorPortal() {
               <button
                 type="button"
                 className={vendorIsActive ? "outline-button" : "primary-button"}
-                disabled={vendorIsPending}
-                onClick={async () => {
+                disabled={vendorIsPending || actionLock.isBusy("vendor-toggle-open")}
+                onClick={() => {
                   if (vendorIsPending) {
                     toast.info(
                       "Your kitchen is awaiting Admin approval before going live to customers.",
                     );
                     return;
                   }
-                  try {
-                    const res = await toggleVendorOwnOpenStatusFn({
-                      data: { vendorId, active: !vendorIsActive },
-                    });
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                      queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                      queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                    ]);
-                    toast.success(
-                      res.status === "active"
-                        ? "Kitchen is now OPEN to customers."
-                        : "Kitchen paused for today's slot.",
-                    );
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
-                  }
+                  void actionLock.runLocked("vendor-toggle-open", async () => {
+                    try {
+                      const res = await toggleVendorOwnOpenStatusFn({
+                        data: { vendorId, active: !vendorIsActive },
+                      });
+                      await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                      ]);
+                      toast.success(
+                        res.status === "active"
+                          ? "Kitchen is now OPEN to customers."
+                          : "Kitchen paused for today's slot.",
+                      );
+                    } catch (err) {
+                      toast.error(
+                        reportAndFormatError(
+                          "vendor.toggle-kitchen",
+                          err,
+                          "We couldn't update your kitchen status right now. Please try again.",
+                          "general",
+                        ),
+                      );
+                    }
+                  });
                 }}
               >
-                {vendorIsPending ? (
+                {actionLock.isBusy("vendor-toggle-open") ? (
+                  <>
+                    <Clock3 size={15} />
+                    Updating…
+                  </>
+                ) : vendorIsPending ? (
                   <>
                     <Clock3 size={15} />
                     Pending approval
@@ -1541,34 +1594,48 @@ function VendorPortal() {
               <button
                 type="button"
                 className={vendorIsActive ? "outline-button" : "primary-button"}
-                disabled={vendorIsPending}
-                onClick={async () => {
+                disabled={vendorIsPending || actionLock.isBusy("vendor-toggle-open")}
+                onClick={() => {
                   if (vendorIsPending) {
                     toast.info(
                       "Your kitchen is awaiting Admin approval before going live to customers.",
                     );
                     return;
                   }
-                  try {
-                    const res = await toggleVendorOwnOpenStatusFn({
-                      data: { vendorId, active: !vendorIsActive },
-                    });
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                      queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                      queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                    ]);
-                    toast.success(
-                      res.status === "active"
-                        ? "Kitchen is now OPEN to customers."
-                        : "Kitchen paused for today's slot.",
-                    );
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
-                  }
+                  void actionLock.runLocked("vendor-toggle-open", async () => {
+                    try {
+                      const res = await toggleVendorOwnOpenStatusFn({
+                        data: { vendorId, active: !vendorIsActive },
+                      });
+                      await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                      ]);
+                      toast.success(
+                        res.status === "active"
+                          ? "Kitchen is now OPEN to customers."
+                          : "Kitchen paused for today's slot.",
+                      );
+                    } catch (err) {
+                      toast.error(
+                        reportAndFormatError(
+                          "vendor.toggle-kitchen",
+                          err,
+                          "We couldn't update your kitchen status right now. Please try again.",
+                          "general",
+                        ),
+                      );
+                    }
+                  });
                 }}
               >
-                {vendorIsPending ? (
+                {actionLock.isBusy("vendor-toggle-open") ? (
+                  <>
+                    <Clock3 size={15} />
+                    Updating…
+                  </>
+                ) : vendorIsPending ? (
                   <>
                     <Clock3 size={15} />
                     Pending approval
@@ -2744,6 +2811,7 @@ function VendorPortal() {
                     className="primary-button"
                     disabled={creatingDish || uploadingNewImage}
                     onClick={async () => {
+                      if (creatingDish) return;
                       const price = Math.round(Number(newItemPrice) * 100);
                       if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
                         toast.error("Enter a dish name and valid price.");
@@ -2765,8 +2833,11 @@ function VendorPortal() {
                             category: newItemCategory,
                             imageKey: newItemImageUrl || "jollof",
                             ...(menuMode === "weekly" ? { availableDays: newItemDays } : {}),
+                            idempotencyKey: dishIdempotency.getKey(),
                           },
                         });
+                        dishIdempotency.rotateKey();
+                        clearFormDraft(VENDOR_NEW_DISH_DRAFT_ID);
                         setNewItemName("");
                         setNewItemPrice("");
                         setNewItemDescription("");
@@ -2780,9 +2851,12 @@ function VendorPortal() {
                         toast.success("Dish added to the menu.");
                       } catch (error) {
                         toast.error(
-                          error instanceof Error
-                            ? error.message
-                            : "Could not add dish to the menu.",
+                          reportAndFormatError(
+                            "vendor.create-dish",
+                            error,
+                            "We couldn't add this dish right now. Check the details and try again.",
+                            "general",
+                          ),
                         );
                       } finally {
                         setCreatingDish(false);
@@ -2999,25 +3073,33 @@ function VendorPortal() {
                       <button
                         type="button"
                         className="outline-button"
-                        onClick={async () => {
+                        disabled={actionLock.isBusy(`slot:${item.id}`)}
+                        onClick={() => {
                           const stockLimit = slotCapacity[item.id];
                           if (stockLimit === undefined) return;
-                          try {
-                            await updateVendorMenuItemFn({
-                              data: { itemId: item.id, stockLimit },
-                            });
-                            await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-                            toast.success(`Daily slot capacity set to ${stockLimit}.`);
-                          } catch (error) {
-                            toast.error(
-                              error instanceof Error
-                                ? error.message
-                                : "Could not save daily slot capacity.",
-                            );
-                          }
+                          void actionLock.runLocked(`slot:${item.id}`, async () => {
+                            try {
+                              await updateVendorMenuItemFn({
+                                data: { itemId: item.id, stockLimit },
+                              });
+                              await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                              toast.success(`Daily slot capacity set to ${stockLimit}.`);
+                            } catch (error) {
+                              toast.error(
+                                reportAndFormatError(
+                                  "vendor.stock-limit",
+                                  error,
+                                  "We couldn't save the daily slot capacity right now. Please try again.",
+                                  "general",
+                                ),
+                              );
+                            }
+                          });
                         }}
                       >
-                        Save daily slot capacity
+                        {actionLock.isBusy(`slot:${item.id}`)
+                          ? "Saving…"
+                          : "Save daily slot capacity"}
                       </button>
                     </div>
                     {willWarnParity && (
@@ -3340,12 +3422,14 @@ function VendorPortal() {
                             className="primary-button w-full !bg-emerald-600 hover:!bg-emerald-700"
                             disabled={!canWithdrawNow || requestingPayout}
                             onClick={async () => {
+                              if (requestingPayout) return;
                               if (!canWithdrawNow) {
-                                toast.error(
+                                setPayoutError(
                                   "Minimum withdrawal is GH¢1.00 from verified Moolre orders.",
                                 );
                                 return;
                               }
+                              setPayoutError(null);
                               setRequestingPayout(true);
                               try {
                                 const payout = await requestVendorPayoutFn({
@@ -3354,6 +3438,7 @@ function VendorPortal() {
                                     momoNetwork: withdrawNetwork,
                                     period: withdrawPeriod,
                                     withdrawAll: true,
+                                    idempotencyKey: createClientIdempotencyKey("vendor_payout"),
                                   },
                                 });
                                 queryClient.setQueriesData<VendorPortalData>(
@@ -3398,11 +3483,14 @@ function VendorPortal() {
                                 await queryClient.invalidateQueries({
                                   queryKey: ["vendor-portal-data"],
                                 });
-                                toast.error(
-                                  err instanceof Error
-                                    ? err.message
-                                    : "Could not withdraw funds right now.",
+                                const msg = reportAndFormatError(
+                                  "vendor.request-payout",
+                                  err,
+                                  "We couldn't complete your withdrawal right now. Check your payout history before trying again.",
+                                  "payment",
                                 );
+                                setPayoutError(msg);
+                                toast.error(msg);
                               } finally {
                                 setRequestingPayout(false);
                               }
@@ -3419,6 +3507,15 @@ function VendorPortal() {
                           </button>
                         </div>
                       </div>
+                      {payoutError && (
+                        <div className="cg-payment-error-banner mt-3" role="alert">
+                          <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                          <div>
+                            <strong>Withdrawal didn&apos;t go through</strong>
+                            <p className="mt-0.5">{payoutError}</p>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
