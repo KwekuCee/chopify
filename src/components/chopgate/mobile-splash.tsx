@@ -20,7 +20,11 @@ import {
   shouldRunMobileBootSplash,
   shouldShowMobileWelcome,
 } from "@/lib/mobile-welcome";
-import { buildGoogleOAuthRedirectUrl, checkSupabaseGoogleProviderStatus } from "@/lib/google-oauth";
+import {
+  buildGoogleOAuthRedirectUrl,
+  checkSupabaseGoogleProviderStatus,
+  promptNativeGoogleAccountPicker,
+} from "@/lib/google-oauth";
 import courierHeroPhoto from "@/assets/images/chopify_courier_hero_realistic_1798455082139.jpg";
 
 type IntroStage = "hidden" | "splash" | "welcome" | "auth";
@@ -550,6 +554,30 @@ export function MobileSplashScreen() {
         window.localStorage.setItem("chopgate_portal_role", selectedRole);
       } catch {
         // Ignore storage errors
+      }
+      // Try native in-app Google Account Picker (FedCM / One Tap) first — zero
+      // website redirect and zero browser loading bar on supported mobile browsers.
+      const nativePicker = await promptNativeGoogleAccountPicker({ mode });
+      if (nativePicker.status === "cancelled") {
+        return;
+      }
+      if (nativePicker.status === "credential") {
+        const { error: idTokenError } = await supabase.auth.signInWithIdToken({
+          provider: "google",
+          token: nativePicker.idToken,
+          nonce: nativePicker.rawNonce,
+        });
+        if (!idTokenError) {
+          return;
+        }
+        const msg =
+          idTokenError.message?.toLowerCase().includes("provider is not enabled") ||
+          idTokenError.message?.toLowerCase().includes("unsupported provider")
+            ? "Google sign-in is temporarily unavailable while we finish connecting it. Please continue with your Ghana phone number."
+            : "Google sign-in did not finish. Please try again.";
+        setFormError(msg);
+        toast.error(msg);
+        return;
       }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",

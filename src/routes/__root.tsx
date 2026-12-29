@@ -145,7 +145,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      {
+        name: "viewport",
+        content:
+          "width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover",
+      },
       { title: `${BRAND_NAME} · Accra Lunch Delivery` },
       {
         name: "description",
@@ -250,6 +254,81 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+
+    const isTouchOrMobile = () =>
+      window.innerWidth <= MOBILE_WELCOME_MAX_WIDTH ||
+      window.matchMedia("(pointer: coarse)").matches;
+
+    const preventGestureZoom = (event: Event) => {
+      if (isTouchOrMobile()) {
+        event.preventDefault();
+      }
+    };
+
+    const preventPinchTouchMove = (event: TouchEvent) => {
+      if (isTouchOrMobile() && event.touches.length > 1) {
+        event.preventDefault();
+      }
+    };
+
+    let lastTouchEndAt = 0;
+    const preventDoubleTapZoom = (event: TouchEvent) => {
+      if (!isTouchOrMobile()) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        target?.closest(
+          "button, a, label, [role='button'], [role='tab'], input, textarea, select, [contenteditable='true']",
+        )
+      ) {
+        lastTouchEndAt = 0;
+        return;
+      }
+      const now = Date.now();
+      if (now - lastTouchEndAt <= 300) {
+        event.preventDefault();
+      }
+      lastTouchEndAt = now;
+    };
+
+    const preventImageContextMenu = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        target &&
+        (target.tagName === "IMG" ||
+          Boolean(target.closest("img, picture, svg, .menu-cover, .cg-welcome-hero")))
+      ) {
+        event.preventDefault();
+      }
+    };
+
+    const preventImageDrag = (event: DragEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.tagName === "IMG" || Boolean(target?.closest("img, picture"))) {
+        event.preventDefault();
+      }
+    };
+
+    document.addEventListener("gesturestart", preventGestureZoom, { passive: false });
+    document.addEventListener("gesturechange", preventGestureZoom, { passive: false });
+    document.addEventListener("gestureend", preventGestureZoom, { passive: false });
+    document.addEventListener("touchmove", preventPinchTouchMove, { passive: false });
+    document.addEventListener("touchend", preventDoubleTapZoom, { passive: false });
+    document.addEventListener("contextmenu", preventImageContextMenu);
+    document.addEventListener("dragstart", preventImageDrag);
+
+    return () => {
+      document.removeEventListener("gesturestart", preventGestureZoom);
+      document.removeEventListener("gesturechange", preventGestureZoom);
+      document.removeEventListener("gestureend", preventGestureZoom);
+      document.removeEventListener("touchmove", preventPinchTouchMove);
+      document.removeEventListener("touchend", preventDoubleTapZoom);
+      document.removeEventListener("contextmenu", preventImageContextMenu);
+      document.removeEventListener("dragstart", preventImageDrag);
+    };
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

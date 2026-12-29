@@ -10,7 +10,11 @@ import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
 import { PasswordInput } from "./password-input";
 import { BrandLogo } from "./brand-logo";
 import { GoogleEmailOtpPanel } from "./google-email-otp-panel";
-import { buildGoogleOAuthRedirectUrl, checkSupabaseGoogleProviderStatus } from "@/lib/google-oauth";
+import {
+  buildGoogleOAuthRedirectUrl,
+  checkSupabaseGoogleProviderStatus,
+  promptNativeGoogleAccountPicker,
+} from "@/lib/google-oauth";
 import { isEligibleMobileWelcomeRoute, MOBILE_WELCOME_MAX_WIDTH } from "@/lib/mobile-welcome";
 
 const ROLE_OPTIONS: Array<{
@@ -368,6 +372,28 @@ export function AuthDialog() {
         window.localStorage.setItem("chopgate_portal_role", currentRole.role);
       } catch {
         // Ignore storage write errors
+      }
+      const nativePicker = await promptNativeGoogleAccountPicker({ mode });
+      if (nativePicker.status === "cancelled") {
+        return;
+      }
+      if (nativePicker.status === "credential") {
+        const { error: idTokenError } = await supabase.auth.signInWithIdToken({
+          provider: "google",
+          token: nativePicker.idToken,
+          nonce: nativePicker.rawNonce,
+        });
+        if (!idTokenError) {
+          return;
+        }
+        const msg =
+          idTokenError.message?.toLowerCase().includes("provider is not enabled") ||
+          idTokenError.message?.toLowerCase().includes("unsupported provider")
+            ? "Google sign-in is temporarily unavailable while we finish connecting it. Please continue with your Ghana phone number."
+            : "Google sign-in did not finish. Please try again.";
+        setFormError(msg);
+        toast.error(msg);
+        return;
       }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",

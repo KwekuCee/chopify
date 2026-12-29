@@ -7,6 +7,7 @@ import {
   isGoogleOAuthUser,
   isGoogleProviderEnabledFromSettings,
   parseOAuthCallbackError,
+  shouldUseNativeGooglePicker,
 } from "./google-oauth";
 
 test("detects whether Google provider is enabled in Supabase auth settings payload", () => {
@@ -60,4 +61,31 @@ test("detects OAuth callback parameters in query or hash", () => {
   assert.equal(hasOAuthCallbackParams("?code=pkce_123", ""), true);
   assert.equal(hasOAuthCallbackParams("", "#access_token=tok"), true);
   assert.equal(hasOAuthCallbackParams("?welcome=1", ""), false);
+});
+
+test("enables native FedCM/One Tap Google picker only when client ID and WebCrypto are available", () => {
+  assert.equal(
+    shouldUseNativeGooglePicker({
+      clientId: "123456.apps.googleusercontent.com",
+      hasWindow: true,
+      hasSubtleCrypto: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldUseNativeGooglePicker({
+      clientId: "",
+      hasWindow: true,
+      hasSubtleCrypto: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldUseNativeGooglePicker({
+      clientId: "123456.apps.googleusercontent.com",
+      hasWindow: true,
+      hasSubtleCrypto: false,
+    }),
+    false,
+  );
 });

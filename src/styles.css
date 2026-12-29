@@ -78,6 +78,25 @@
   html,
   body {
     overscroll-behavior-y: none;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: pan-x pan-y;
+  }
+  @media (max-width: 767px) {
+    html,
+    body {
+      touch-action: pan-y;
+      -webkit-touch-callout: none;
+    }
+  }
+  img,
+  picture,
+  svg {
+    -webkit-touch-callout: none !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+    -webkit-user-drag: none !important;
   }
   body {
     margin: 0;
@@ -92,6 +111,14 @@
   select,
   textarea {
     font: inherit;
+    touch-action: manipulation;
+  }
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
   button,
   a,
@@ -103,6 +130,7 @@
   button,
   a {
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
   button {
     cursor: pointer;
@@ -3708,7 +3736,9 @@ textarea::placeholder {
   font-size: 14px;
   margin-bottom: 12px;
 }
-.dashboard-account .checkout-section label:not(.outline-button):not(.primary-button):not(.google-button) {
+.dashboard-account
+  .checkout-section
+  label:not(.outline-button):not(.primary-button):not(.google-button) {
   font-size: 11px;
 }
 .dashboard-page .metric-grid {
@@ -6426,16 +6456,15 @@ textarea::placeholder {
   flex: 1 1 auto;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 4px 18px max(26px, env(safe-area-inset-bottom, 26px));
+  padding: 16px 18px max(28px, env(safe-area-inset-bottom, 28px));
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
 }
 
 .cg-mobile-auth-card {
   width: 100%;
   max-width: 400px;
-  margin: 4px auto auto;
+  margin: auto;
   border-radius: 26px;
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid color-mix(in oklch, var(--primary) 10%, var(--border));
@@ -7172,7 +7201,9 @@ textarea::placeholder {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+      [type="color"]
+    ),
   select,
   textarea {
     font-size: 12px;
