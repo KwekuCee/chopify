@@ -1,31 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useEffect, useState } from "react";
-import {
-  ArrowRight,
-  Copy,
-  KeyRound,
-  Lock,
-  Megaphone,
-  RotateCcw,
-  Search,
-  ShieldCheck,
-  Wrench,
-} from "lucide-react";
+import { Copy, KeyRound, Lock, RotateCcw, ShieldCheck } from "lucide-react";
 import { catalogOptions, EMPTY_CATALOG, pageHead } from "@/lib/catalog";
-import { money } from "@/lib/money";
 import { useChopGate, type AdminTab } from "@/components/chopgate/provider";
-import { AdminGrowthControls } from "@/components/chopgate/admin-growth-controls";
 import { AdminMarketingPanel } from "@/components/chopgate/admin-marketing-panel";
 import {
   AdminCommandPalette,
   AdminSlaExceptionsFeed,
 } from "@/components/chopgate/admin-modern-panels";
 import {
-  AdminOrderRow,
   AdminOrdersSection,
   type OrderDeleteTarget,
 } from "@/components/chopgate/admin-orders-section";
+import { AdminOverviewBento } from "@/components/chopgate/admin-overview-bento";
 import {
   AdminCouriersSection,
   AdminCustomersSection,
@@ -63,7 +51,6 @@ import {
   getAdminDashboardDataFn,
   hardDeleteOrderFn,
   manageCourierSecurityFn,
-  updateAdminSettingsFn,
 } from "@/lib/ops.functions";
 import { reportAndFormatError } from "@/lib/user-errors";
 import type { AdminTotpStatus } from "@/lib/auth-types";
@@ -406,6 +393,13 @@ function AdminDashboard() {
   }, [setAdminTab]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOpenCmd = () => setCmdOpen(true);
+    window.addEventListener("chopify:open-admin-cmd", onOpenCmd);
+    return () => window.removeEventListener("chopify:open-admin-cmd", onOpenCmd);
+  }, []);
+
+  useEffect(() => {
     if (!adminData?.settings) return;
     setAnnouncementDraft(adminData.settings.announcementBanner);
     setBackupCourierDraft(adminData.settings.backupCourierId ?? "");
@@ -447,8 +441,17 @@ function AdminDashboard() {
 
   if (isLoading || !adminData) {
     return (
-      <div className="simple-page">
-        <p className="admin-hint">Loading…</p>
+      <div className="simple-page dashboard-page dashboard-admin space-y-4">
+        <div className="admin-card h-[190px] animate-pulse bg-white/80" />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="admin-card h-[240px] animate-pulse bg-white/80 lg:col-span-7" />
+          <div className="admin-card h-[240px] animate-pulse bg-white/80 lg:col-span-5" />
+        </div>
+        <div className="grid gap-4 md:grid-cols-3">
+          <div className="admin-card h-[180px] animate-pulse bg-white/80" />
+          <div className="admin-card h-[180px] animate-pulse bg-white/80" />
+          <div className="admin-card h-[180px] animate-pulse bg-white/80" />
+        </div>
       </div>
     );
   }
@@ -465,13 +468,7 @@ function AdminDashboard() {
     courierBondLedger,
     customers,
     vendorPayouts = [],
-    finances,
   } = adminData;
-
-  const pendingDeletions = accountDeletionRequests.filter((r) => r.status === "pending");
-  const pendingCouriers = couriers.filter((c) => c.status === "pending");
-  const activeCouriersCount = couriers.filter((c) => c.status === "active").length;
-  const recentOrders = orders.slice(0, 8);
 
   const runCourierSecurityAction = async (
     payload: Parameters<typeof manageCourierSecurityFn>[0]["data"],
@@ -557,24 +554,6 @@ function AdminDashboard() {
 
   return (
     <div className="simple-page dashboard-page dashboard-admin space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-extrabold tracking-tight text-foreground">
-          {TAB_TITLES[adminTab]}
-        </h1>
-        <button
-          type="button"
-          className="admin-icon-btn"
-          onClick={() => setCmdOpen(true)}
-          aria-label="Quick search"
-        >
-          <Search size={13} />
-          Search
-          <kbd className="cg-mono-num ml-1 rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-bold text-muted-foreground">
-            ⌘K
-          </kbd>
-        </button>
-      </div>
-
       <AdminCommandPalette
         open={cmdOpen}
         onOpenChange={setCmdOpen}
@@ -586,223 +565,33 @@ function AdminDashboard() {
         onFocusOrderSearch={(q) => setOrderSearch(q)}
       />
 
-      <AdminSlaExceptionsFeed
-        orders={orders}
-        payouts={vendorPayouts}
-        onInspect={(targetTab, ref) => {
-          setAdminTab(targetTab);
-          if (targetTab === "dispatch" || targetTab === "board") {
-            setOrderSearch(ref);
-          }
-        }}
-      />
+      {adminTab !== "board" && (
+        <AdminSlaExceptionsFeed
+          orders={orders}
+          payouts={vendorPayouts}
+          onInspect={(targetTab, ref) => {
+            setAdminTab(targetTab);
+            if (targetTab === "dispatch" || targetTab === "board") {
+              setOrderSearch(ref);
+            }
+          }}
+        />
+      )}
 
       {adminTab === "board" && (
-        <div className="admin-shell-stack">
-          <section className="admin-crimson-card space-y-4" aria-label="Live operations">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="admin-crimson-stats flex-1">
-                <div>
-                  <span className="admin-crimson-stat-label">Live orders</span>
-                  <span className="admin-crimson-stat-value">{finances.ongoingOrders}</span>
-                </div>
-                <div>
-                  <span className="admin-crimson-stat-label">Delivered</span>
-                  <span className="admin-crimson-stat-value">{finances.deliveredOrders}</span>
-                </div>
-                <div>
-                  <span className="admin-crimson-stat-label">GMV</span>
-                  <span className="admin-crimson-stat-value">
-                    {money(finances.totalGmvPesewas)}
-                  </span>
-                </div>
-                <div>
-                  <span className="admin-crimson-stat-label">Active couriers</span>
-                  <span className="admin-crimson-stat-value">{activeCouriersCount}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={
-                    settings.slotOpen
-                      ? "admin-crimson-btn admin-crimson-btn--gold"
-                      : "admin-crimson-btn"
-                  }
-                  onClick={async () => {
-                    const next = !settings.slotOpen;
-                    await updateAdminSettingsFn({ data: { slotOpen: next } });
-                    await refreshAll();
-                    toast.info(next ? "Slot open." : "Slot closed.");
-                  }}
-                >
-                  {settings.slotOpen ? "Slot open" : "Slot closed"}
-                </button>
-                <button
-                  type="button"
-                  className="admin-crimson-btn"
-                  onClick={async () => {
-                    const next = !settings.maintenanceMode;
-                    await updateAdminSettingsFn({ data: { maintenanceMode: next } });
-                    await refreshAll();
-                    toast.info(next ? "Maintenance ON." : "Maintenance OFF.");
-                  }}
-                >
-                  <Wrench size={13} />
-                  {settings.maintenanceMode ? "Maintenance ON" : "Maintenance"}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 text-xs">
-              <span className="opacity-80 tabular-nums">
-                {settings.cutoffLabel} → {settings.handoverLabel}
-              </span>
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="inline-flex items-center gap-1.5">
-                  <span className="opacity-75">Run cap</span>
-                  <button
-                    type="button"
-                    className="admin-crimson-btn min-h-[26px] px-2"
-                    onClick={async () => {
-                      await updateAdminSettingsFn({
-                        data: { maxOrdersPerRun: Math.max(5, settings.maxOrdersPerRun - 5) },
-                      });
-                      await refreshAll();
-                    }}
-                  >
-                    −
-                  </button>
-                  <strong className="cg-mono-num">{settings.maxOrdersPerRun}</strong>
-                  <button
-                    type="button"
-                    className="admin-crimson-btn min-h-[26px] px-2"
-                    onClick={async () => {
-                      await updateAdminSettingsFn({
-                        data: { maxOrdersPerRun: Math.min(40, settings.maxOrdersPerRun + 5) },
-                      });
-                      await refreshAll();
-                    }}
-                  >
-                    +
-                  </button>
-                </div>
-
-                <div className="inline-flex items-center gap-1.5">
-                  <span className="opacity-75">Slot cap</span>
-                  <button
-                    type="button"
-                    className="admin-crimson-btn min-h-[26px] px-2"
-                    onClick={async () => {
-                      await updateAdminSettingsFn({
-                        data: { maxOrdersPerSlot: Math.max(20, settings.maxOrdersPerSlot - 10) },
-                      });
-                      await refreshAll();
-                    }}
-                  >
-                    −
-                  </button>
-                  <strong className="cg-mono-num">{settings.maxOrdersPerSlot}</strong>
-                  <button
-                    type="button"
-                    className="admin-crimson-btn min-h-[26px] px-2"
-                    onClick={async () => {
-                      await updateAdminSettingsFn({
-                        data: { maxOrdersPerSlot: Math.min(120, settings.maxOrdersPerSlot + 10) },
-                      });
-                      await refreshAll();
-                    }}
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {(pendingCouriers.length > 0 || pendingDeletions.length > 0) && (
-            <div className="flex flex-wrap gap-2">
-              {pendingCouriers.length > 0 && (
-                <button
-                  type="button"
-                  className="admin-icon-btn"
-                  onClick={() => setAdminTab("approvals")}
-                >
-                  {pendingCouriers.length} pending courier(s) <ArrowRight size={12} />
-                </button>
-              )}
-              {pendingDeletions.length > 0 && (
-                <button
-                  type="button"
-                  className="admin-icon-btn admin-icon-btn--danger"
-                  onClick={() => setAdminTab("deletions")}
-                >
-                  {pendingDeletions.length} deletion request(s) <ArrowRight size={12} />
-                </button>
-              )}
-            </div>
-          )}
-
-          <section className="admin-panel">
-            <div className="flex flex-wrap gap-2">
-              <input
-                className="admin-input flex-1 min-w-[200px]"
-                value={announcementDraft}
-                onChange={(e) => setAnnouncementDraft(e.target.value)}
-                placeholder="Site-wide announcement banner..."
-                aria-label="Announcement banner"
-              />
-              <button
-                type="button"
-                className="admin-icon-btn"
-                onClick={async () => {
-                  await updateAdminSettingsFn({
-                    data: { announcementBanner: announcementDraft.trim() },
-                  });
-                  await refreshAll();
-                  toast.success(announcementDraft.trim() ? "Banner published." : "Banner cleared.");
-                }}
-              >
-                <Megaphone size={12} /> Publish
-              </button>
-            </div>
-          </section>
-
-          <section className="admin-panel space-y-3">
-            <div className="admin-panel-head mb-0">
-              <h2 className="admin-panel-title">Recent orders ({orders.length})</h2>
-              <button
-                type="button"
-                className="admin-icon-btn"
-                onClick={() => setAdminTab("dispatch")}
-              >
-                All orders <ArrowRight size={12} />
-              </button>
-            </div>
-            {recentOrders.length === 0 ? (
-              <p className="admin-hint">No orders yet.</p>
-            ) : (
-              <div className="admin-list">
-                {recentOrders.map((o) => (
-                  <AdminOrderRow
-                    key={o.id}
-                    order={o}
-                    couriers={couriers}
-                    expanded={expandedOverviewOrderId === o.id}
-                    onToggle={() =>
-                      setExpandedOverviewOrderId((prev) => (prev === o.id ? null : o.id))
-                    }
-                    onRefresh={refreshAll}
-                    onRequestDelete={setOrderToDelete}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <AdminGrowthControls data={adminData} />
-        </div>
+        <AdminOverviewBento
+          data={adminData}
+          announcementDraft={announcementDraft}
+          onAnnouncementDraftChange={setAnnouncementDraft}
+          expandedOverviewOrderId={expandedOverviewOrderId}
+          onToggleOverviewOrder={(id) =>
+            setExpandedOverviewOrderId((prev) => (prev === id ? null : id))
+          }
+          onNavigateTab={(tab) => setAdminTab(tab)}
+          onFocusOrderSearch={(q) => setOrderSearch(q)}
+          onRefresh={refreshAll}
+          onRequestDeleteOrder={setOrderToDelete}
+        />
       )}
 
       {adminTab === "dispatch" && (

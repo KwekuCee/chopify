@@ -219,17 +219,13 @@ export function AdminTicketsSection({
     <section className="admin-panel space-y-3">
       <div className="admin-panel-head mb-0">
         <h2 className="admin-panel-title">Tickets ({filtered.length})</h2>
-        <div className="flex flex-wrap gap-1">
+        <div className="admin-seg-group">
           {(["all", "customer", "vendor", "courier", "payment", "general"] as const).map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setFilter(cat)}
-              className={`min-h-[28px] rounded-lg px-2.5 text-xs font-semibold capitalize ${
-                filter === cat
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted text-muted-foreground hover:text-foreground"
-              }`}
+              className={`admin-seg-btn capitalize ${filter === cat ? "admin-seg-btn--active" : ""}`}
             >
               {cat}
             </button>

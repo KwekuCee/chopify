@@ -543,7 +543,7 @@ export function AdminOrdersSection({
 
       <section className="admin-panel space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1">
+          <div className="admin-seg-group">
             {[
               { id: "all" as const, label: `All (${orders.length})` },
               { id: "live" as const, label: `Live (${finances.ongoingOrders})` },
@@ -557,11 +557,7 @@ export function AdminOrdersSection({
                 key={chip.id}
                 type="button"
                 onClick={() => setFilter(chip.id)}
-                className={`min-h-[30px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
-                  filter === chip.id
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground hover:text-foreground"
-                }`}
+                className={`admin-seg-btn ${filter === chip.id ? "admin-seg-btn--active" : ""}`}
               >
                 {chip.label}
               </button>

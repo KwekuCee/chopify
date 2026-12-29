@@ -36,6 +36,8 @@ import {
   UserX,
   Megaphone,
   BadgeCheck,
+  Search,
+  Plus,
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
@@ -118,6 +120,21 @@ const ADMIN_NAV_GROUPS: Array<{
     ],
   },
 ];
+
+const ADMIN_TAB_HEADINGS: Record<AdminTab, { eyebrow: string; title: string }> = {
+  board: { eyebrow: "Admin Dashboard", title: "Operations Overview" },
+  dispatch: { eyebrow: "Operations", title: "Orders & Dispatch" },
+  handover: { eyebrow: "Operations", title: "Handover Points" },
+  vendors: { eyebrow: "Partners", title: "Partner Kitchens" },
+  couriers: { eyebrow: "Partners", title: "Courier Fleet" },
+  approvals: { eyebrow: "Partners", title: "Approvals & Incidents" },
+  ledger: { eyebrow: "Finance", title: "Finances & Payouts" },
+  tickets: { eyebrow: "Support", title: "Support Tickets" },
+  deletions: { eyebrow: "Support", title: "Account Deletions" },
+  audit: { eyebrow: "Support", title: "Audit Trail" },
+  marketing: { eyebrow: "System", title: "Marketing Campaigns" },
+  settings: { eyebrow: "System", title: "Platform Settings" },
+};
 
 const COURIER_NAV_ITEMS: Array<{
   key: CourierTab;
@@ -493,28 +510,50 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {showSidebar &&
           (isAdminPath ? (
             <aside className="sidebar sidebar-admin">
-              <div className="brand">
-                <BrandLogo className="brand-logo" />
+              <div className="admin-sidebar-profile">
+                <div className="brand mb-3">
+                  <BrandLogo className="brand-logo" />
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="admin-sidebar-avatar" aria-hidden="true">
+                    <ShieldCheck size={20} />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-[11px] font-medium text-muted-foreground">
+                      Hello,
+                    </span>
+                    <strong className="block truncate text-sm font-extrabold tracking-tight text-foreground">
+                      Admin
+                    </strong>
+                  </div>
+                </div>
               </div>
-              <div className="sidebar-label">ADMIN</div>
-              <nav className="main-nav" aria-label="Admin navigation">
+
+              <nav className="main-nav admin-side-nav" aria-label="Admin navigation">
                 {ADMIN_NAV_GROUPS.map((group) => (
-                  <div key={group.title} className="space-y-1">
+                  <div key={group.title} className="space-y-0.5">
                     <div className="sidebar-group-title">{group.title}</div>
                     {group.items.map((item) => {
                       const Icon = item.icon;
                       const actionCount = adminTabActionCounts[item.key] ?? 0;
+                      const isActive = adminTab === item.key;
                       return (
                         <button
                           key={item.key}
                           type="button"
-                          className={adminTab === item.key ? "active" : ""}
+                          className={isActive ? "active" : ""}
                           onClick={() => setAdminTab(item.key)}
                         >
-                          <Icon size={17} />
-                          <span className="flex-1 text-left">{item.label}</span>
+                          <Icon size={16} strokeWidth={isActive ? 2.2 : 1.9} />
+                          <span className="flex-1 truncate text-left">{item.label}</span>
                           {actionCount > 0 && (
-                            <span className="cg-admin-nav-count">{actionCount}</span>
+                            <span
+                              className={`cg-admin-nav-count tabular-nums ${
+                                isActive ? "cg-admin-nav-count--active" : ""
+                              }`}
+                            >
+                              {actionCount}
+                            </span>
                           )}
                         </button>
                       );
@@ -523,16 +562,59 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 ))}
               </nav>
 
-              <div className="sidebar-bottom">
+              <div className="sidebar-bottom space-y-3">
+                {adminNavData && (
+                  <div className="admin-sidebar-pulse" aria-label="Live daily summary">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">Today’s pulse</span>
+                      <button
+                        type="button"
+                        className="text-[11px] font-medium text-white/85 hover:text-white hover:underline cursor-pointer"
+                        onClick={() => setAdminTab("dispatch")}
+                      >
+                        View all
+                      </button>
+                    </div>
+                    <div className="mt-2.5 space-y-2 border-t border-white/18 pt-2.5 text-white">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11px] text-white/80">Live orders</span>
+                        <strong className="text-sm font-extrabold tabular-nums">
+                          {adminNavData.finances.ongoingOrders}
+                        </strong>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11px] text-white/80">Delivered</span>
+                        <strong className="text-sm font-extrabold tabular-nums">
+                          {adminNavData.finances.deliveredOrders}
+                        </strong>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11px] text-white/80">Active couriers</span>
+                        <strong className="text-sm font-extrabold tabular-nums">
+                          {adminNavData.couriers.filter((c) => c.status === "active").length}
+                        </strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="admin-sidebar-pulse-cta mt-3"
+                      onClick={() => setAdminTab("dispatch")}
+                    >
+                      <span>Orders board</span>
+                      <Plus size={14} />
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  className="outline-button w-full"
+                  className="outline-button w-full min-h-[38px] rounded-xl text-xs"
                   onClick={async () => {
                     await signOutSession();
                     toast.success("Admin session locked.");
                   }}
                 >
-                  <LogOut size={15} />
+                  <LogOut size={14} />
                   Lock session
                 </button>
                 <div className="sidebar-legal-links">
@@ -861,15 +943,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       </Link>
                     )}
                     {isAdminPath ? (
-                      <div className="location-wrap">
-                        <div className="location-button">
-                          <span className="location-icon">
-                            <ShieldCheck size={18} />
-                          </span>
-                          <span>
-                            <strong>Admin</strong>
-                          </span>
-                        </div>
+                      <div className="min-w-0">
+                        <span className="block text-[11px] font-medium text-muted-foreground">
+                          {ADMIN_TAB_HEADINGS[adminTab].eyebrow}
+                        </span>
+                        <h1 className="truncate text-lg font-extrabold tracking-tight text-foreground sm:text-xl">
+                          {ADMIN_TAB_HEADINGS[adminTab].title}
+                        </h1>
                       </div>
                     ) : isCourierPath ? (
                       <div className="location-wrap">
@@ -1120,18 +1200,122 @@ export function Shell({ children }: { children: React.ReactNode }) {
               )}
 
               {isAdminPath ? (
-                <button
-                  type="button"
-                  className="topbar-icon-button"
-                  aria-label="Lock admin session"
-                  title="Lock session"
-                  onClick={async () => {
-                    await signOutSession();
-                    toast.success("Admin session locked.");
-                  }}
-                >
-                  <LogOut size={17} />
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    className="admin-topbar-search"
+                    aria-label="Search orders, vendors, couriers"
+                    onClick={() => {
+                      window.dispatchEvent(new CustomEvent("chopify:open-admin-cmd"));
+                    }}
+                  >
+                    <span className="truncate text-xs text-muted-foreground">Search…</span>
+                    <span className="flex items-center gap-1.5">
+                      <kbd className="cg-mono-num hidden rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-bold text-muted-foreground sm:inline">
+                        ⌘K
+                      </kbd>
+                      <Search size={15} className="text-foreground" />
+                    </span>
+                  </button>
+
+                  {(() => {
+                    const totalAdminAlerts =
+                      adminOverdueAlertsCount +
+                      adminPendingCouriersCount +
+                      adminOpenIncidentsCount +
+                      adminOpenTicketsCount +
+                      adminPendingDeletionsCount +
+                      adminPendingPayoutsCount;
+                    return (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="admin-topbar-bell"
+                            aria-label={
+                              totalAdminAlerts > 0
+                                ? `Admin alerts, ${totalAdminAlerts} items need attention`
+                                : "Admin alerts"
+                            }
+                          >
+                            <Bell size={18} />
+                            {totalAdminAlerts > 0 && (
+                              <span className="admin-topbar-bell-badge tabular-nums">
+                                {totalAdminAlerts > 99 ? "99+" : totalAdminAlerts}
+                              </span>
+                            )}
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-72 rounded-2xl p-1.5">
+                          <DropdownMenuLabel className="flex items-center justify-between py-2">
+                            <span className="text-xs font-bold">Action queue</span>
+                            <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
+                              {totalAdminAlerts} open
+                            </span>
+                          </DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <div className="space-y-0.5 py-1">
+                            {[
+                              {
+                                label: "Overdue SLA orders",
+                                count: adminOverdueAlertsCount,
+                                tab: "dispatch" as AdminTab,
+                              },
+                              {
+                                label: "Partner approvals & incidents",
+                                count: adminPendingCouriersCount + adminOpenIncidentsCount,
+                                tab: "approvals" as AdminTab,
+                              },
+                              {
+                                label: "Open support tickets",
+                                count: adminOpenTicketsCount,
+                                tab: "tickets" as AdminTab,
+                              },
+                              {
+                                label: "Pending vendor payouts",
+                                count: adminPendingPayoutsCount,
+                                tab: "ledger" as AdminTab,
+                              },
+                              {
+                                label: "Account deletion requests",
+                                count: adminPendingDeletionsCount,
+                                tab: "deletions" as AdminTab,
+                              },
+                            ].map((row) => (
+                              <DropdownMenuItem
+                                key={row.label}
+                                className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-xs"
+                                onSelect={() => setAdminTab(row.tab)}
+                              >
+                                <span className="font-medium text-foreground">{row.label}</span>
+                                <span
+                                  className={`tabular-nums font-bold ${
+                                    row.count > 0 ? "text-primary" : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {row.count}
+                                </span>
+                              </DropdownMenuItem>
+                            ))}
+                          </div>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    );
+                  })()}
+
+                  <button
+                    type="button"
+                    className="admin-topbar-bell"
+                    aria-label="Lock admin session"
+                    title="Lock session"
+                    onClick={async () => {
+                      await signOutSession();
+                      toast.success("Admin session locked.");
+                    }}
+                  >
+                    <LogOut size={16} />
+                  </button>
+                </div>
               ) : !isCustomerPath && !isSignedInCourier && !isSignedInVendor ? (
                 renderAuthTrigger("end")
               ) : null}

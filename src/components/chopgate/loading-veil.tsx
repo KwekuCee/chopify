@@ -78,15 +78,15 @@ export function KitchenMenuBlurPlaceholder() {
 export function HomeKitchensBlurPlaceholder() {
   return (
     <div className="vendor-grid" aria-hidden="true">
-      {[0, 1, 2].map((idx) => (
+      {[0, 1, 2, 3].map((idx) => (
         <div key={idx} className="vendor-card overflow-hidden">
-          <div className="cg-blur-block h-44 w-full" />
-          <div className="p-4 space-y-2.5">
-            <div className="cg-blur-block h-4 w-40 rounded" />
-            <div className="cg-blur-block h-3.5 w-28 rounded" />
+          <div className="cg-blur-block h-36 sm:h-40 w-full" />
+          <div className="p-3 space-y-2">
+            <div className="cg-blur-block h-3.5 w-3/4 rounded" />
+            <div className="cg-blur-block h-3 w-1/2 rounded" />
             <div className="flex items-center justify-between pt-1">
-              <div className="cg-blur-block h-3.5 w-24 rounded" />
-              <div className="cg-blur-block h-7 w-16 rounded-lg" />
+              <div className="cg-blur-block h-3 w-16 rounded" />
+              <div className="cg-blur-block h-3 w-10 rounded" />
             </div>
           </div>
         </div>

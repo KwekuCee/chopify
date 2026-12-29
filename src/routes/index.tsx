@@ -301,15 +301,7 @@ function Home() {
             {catalogPending && openVendors.length === 0 ? (
               <HomeKitchensBlurPlaceholder />
             ) : (
-              <MotionStagger
-                className={
-                  filtered.length <= 1
-                    ? "vendor-grid vendor-grid-single"
-                    : "vendor-grid vendor-grid-multi"
-                }
-                inView
-                stagger={0.03}
-              >
+              <MotionStagger className="vendor-grid" inView stagger={0.03}>
                 {filtered.map((v) => {
                   const items = getVendorTodayItems(v.id);
                   const min = items.length ? Math.min(...items.map((i) => i.price_pesewas)) : 3000;
