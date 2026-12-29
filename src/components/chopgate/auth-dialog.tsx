@@ -4,11 +4,16 @@ import { supabase } from "@/lib/supabase-client";
 import { hasSupabaseConfig } from "@/integrations/supabase/mock-client";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useChopGate, type UserPortalRole } from "./provider";
-import { passwordSignInFn, requestSmsOtpFn, verifySmsOtpFn } from "@/lib/auth.functions";
+import {
+  passwordSignInFn,
+  requestPasswordResetFn,
+  requestSmsOtpFn,
+  verifySmsOtpFn,
+} from "@/lib/auth.functions";
 import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { toast } from "sonner";
-import { Store, Bike, UserRound, LogIn, UserPlus } from "lucide-react";
+import { Store, Bike, UserRound, LogIn, UserPlus, ArrowRight, CheckCircle2 } from "lucide-react";
 import { PasswordInput } from "./password-input";
 import { BrandLogo } from "./brand-logo";
 import { GoogleEmailOtpPanel } from "./google-email-otp-panel";
@@ -95,6 +100,10 @@ export function AuthDialog() {
   const [formError, setFormError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState(initialDraft?.identifier ?? "");
   const [password, setPassword] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetSent, setResetSent] = useState<{ message: string; previewResetUrl?: string } | null>(
+    null,
+  );
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   const draftPayload = useMemo<DesktopAuthDraft>(
@@ -121,6 +130,8 @@ export function AuthDialog() {
   useEffect(() => {
     if (!authOpen) {
       setFormError(null);
+      setForgotMode(false);
+      setResetSent(null);
       return;
     }
     setAuthRole(lockedPortalRole);
@@ -387,6 +398,39 @@ export function AuthDialog() {
     }
   };
 
+  const handleRequestPasswordReset = async () => {
+    if (busy) return;
+    setFormError(null);
+    const clean = identifier.trim();
+    if (clean.length < 4) {
+      const msg = "Enter the email address or phone number on your account.";
+      setFormError(msg);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await requestPasswordResetFn({
+        data: { identifier: clean, role: currentRole.role },
+      });
+      setResetSent({
+        message: res.message,
+        ...(res.previewResetUrl ? { previewResetUrl: res.previewResetUrl } : {}),
+      });
+      toast.success("Password reset link sent if an email is on file.");
+    } catch (error) {
+      const msg = reportAndFormatError(
+        "auth-dialog.request-password-reset",
+        error,
+        "We couldn't send a password reset email right now. Please try again.",
+        "auth",
+      );
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const signInWithGoogle = async () => {
     if (busy) return;
     setBusy(true);
@@ -523,6 +567,8 @@ export function AuthDialog() {
                 className={authMode === "signin" ? "selected" : ""}
                 onClick={() => {
                   setFormError(null);
+                  setForgotMode(false);
+                  setResetSent(null);
                   setAuthMode("signin");
                 }}
               >
@@ -536,6 +582,8 @@ export function AuthDialog() {
                 className={authMode === "register" ? "selected" : ""}
                 onClick={() => {
                   setFormError(null);
+                  setForgotMode(false);
+                  setResetSent(null);
                   setAuthMode("register");
                 }}
               >
@@ -546,68 +594,163 @@ export function AuthDialog() {
 
             {formError && (
               <div className="preview-alert my-0" role="alert">
-                <strong>{authMode === "signin" ? "Sign-in issue" : "Registration issue"}</strong>
+                <strong>
+                  {forgotMode
+                    ? "Password reset"
+                    : authMode === "signin"
+                      ? "Sign-in issue"
+                      : "Registration issue"}
+                </strong>
                 <p>{formError}</p>
               </div>
             )}
 
             {authMode === "signin" ? (
-              <form
-                className="grid gap-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handlePasswordSignIn();
-                }}
-              >
-                <div>
-                  <label className="auth-phone-label" htmlFor="auth-identifier">
-                    Phone number or email
-                  </label>
-                  <input
-                    id="auth-identifier"
-                    className="auth-text-input mt-1.5"
-                    type="text"
-                    autoComplete="username"
-                    placeholder="024 123 4567 or you@example.com"
-                    value={identifier}
-                    onChange={(event) => setIdentifier(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="auth-phone-label" htmlFor="auth-password">
-                    Password
-                  </label>
-                  <PasswordInput
-                    id="auth-password"
-                    wrapperClassName="mt-1.5"
-                    className="auth-text-input"
-                    autoComplete="current-password"
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="primary-button"
-                  disabled={busy || !identifier.trim() || !password}
+              forgotMode ? (
+                <form
+                  className="grid gap-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleRequestPasswordReset();
+                  }}
                 >
-                  {busy ? "Signing in..." : "Sign in"}
-                </button>
-                <p className="small muted text-center">
-                  New here?{" "}
+                  <p className="small muted">
+                    Enter your registered email address or Ghana phone number. We’ll email a reset
+                    link that opens directly on chopify.shop.
+                  </p>
+                  <div>
+                    <label className="auth-phone-label" htmlFor="auth-reset-identifier">
+                      Email address or phone number
+                    </label>
+                    <input
+                      id="auth-reset-identifier"
+                      className="auth-text-input mt-1.5"
+                      type="text"
+                      autoComplete="username"
+                      placeholder="you@example.com or 024 123 4567"
+                      value={identifier}
+                      onChange={(event) => setIdentifier(event.target.value)}
+                    />
+                  </div>
                   <button
-                    type="button"
-                    className="text-button py-0"
-                    onClick={() => {
-                      setFormError(null);
-                      setAuthMode("register");
-                    }}
+                    type="submit"
+                    className="primary-button"
+                    disabled={busy || identifier.trim().length < 4}
                   >
-                    Register with name &amp; phone
+                    {busy ? "Sending link..." : "Email reset link"}
                   </button>
-                </p>
-              </form>
+                  {resetSent && (
+                    <div
+                      className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 space-y-1.5"
+                      role="status"
+                    >
+                      <div className="flex items-start gap-2">
+                        <CheckCircle2 size={14} className="text-emerald-700 shrink-0 mt-0.5" />
+                        <span>{resetSent.message}</span>
+                      </div>
+                      {resetSent.previewResetUrl && (
+                        <div className="pl-5">
+                          <Link
+                            to="/reset-password"
+                            search={{
+                              token:
+                                new URL(resetSent.previewResetUrl).searchParams.get("token") ?? "",
+                            }}
+                            onClick={() => setAuthOpen(false)}
+                            className="inline-flex items-center gap-1 font-semibold text-primary underline underline-offset-2"
+                          >
+                            Open reset link (dev preview)
+                            <ArrowRight size={12} />
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <p className="small muted text-center">
+                    <button
+                      type="button"
+                      className="text-button py-0"
+                      onClick={() => {
+                        setFormError(null);
+                        setForgotMode(false);
+                        setResetSent(null);
+                      }}
+                    >
+                      Back to sign in
+                    </button>
+                  </p>
+                </form>
+              ) : (
+                <form
+                  className="grid gap-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handlePasswordSignIn();
+                  }}
+                >
+                  <div>
+                    <label className="auth-phone-label" htmlFor="auth-identifier">
+                      Phone number or email
+                    </label>
+                    <input
+                      id="auth-identifier"
+                      className="auth-text-input mt-1.5"
+                      type="text"
+                      autoComplete="username"
+                      placeholder="024 123 4567 or you@example.com"
+                      value={identifier}
+                      onChange={(event) => setIdentifier(event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="auth-phone-label" htmlFor="auth-password">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        className="text-[11px] font-semibold text-primary hover:underline"
+                        onClick={() => {
+                          setFormError(null);
+                          setResetSent(null);
+                          setForgotMode(true);
+                        }}
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <PasswordInput
+                      id="auth-password"
+                      wrapperClassName="mt-1.5"
+                      className="auth-text-input"
+                      autoComplete="current-password"
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={busy || !identifier.trim() || !password}
+                  >
+                    {busy ? "Signing in..." : "Sign in"}
+                  </button>
+                  <p className="small muted text-center">
+                    New here?{" "}
+                    <button
+                      type="button"
+                      className="text-button py-0"
+                      onClick={() => {
+                        setFormError(null);
+                        setAuthMode("register");
+                      }}
+                    >
+                      Register with name &amp; phone
+                    </button>
+                  </p>
+                </form>
+              )
             ) : (
               <div className="grid gap-3">
                 <div>

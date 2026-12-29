@@ -12,6 +12,7 @@ import {
   shouldTriggerRefresh,
   type PullToRefreshPhase,
 } from "@/lib/pull-to-refresh";
+import { useChopGate } from "./provider";
 
 const RING_RADIUS = 21;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -61,6 +62,7 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 export function BrandedPullToRefresh() {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const { refreshAccountSession } = useChopGate();
 
   const [pullPx, setPullPx] = useState(0);
   const [phase, setPhase] = useState<PullToRefreshPhase>("idle");
@@ -84,7 +86,11 @@ export function BrandedPullToRefresh() {
 
     const startedAt = Date.now();
     try {
-      await Promise.allSettled([queryClient.invalidateQueries(), router.invalidate()]);
+      await Promise.allSettled([
+        refreshAccountSession({ force: true }),
+        queryClient.invalidateQueries(),
+        router.invalidate(),
+      ]);
     } catch {
       // Errors are surfaced by route/query boundaries; never show native reload chrome.
     }
@@ -99,7 +105,7 @@ export function BrandedPullToRefresh() {
     activePullRef.current = 0;
     setPullPx(0);
     setPhase("idle");
-  }, [queryClient, router]);
+  }, [queryClient, refreshAccountSession, router]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

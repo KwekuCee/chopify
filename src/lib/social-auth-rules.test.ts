@@ -67,3 +67,13 @@ test("temporary SMS accounts require setting a password before password login or
   }
   assert.equal(requiresPasswordForProfileSave(tempAccount), true);
 });
+
+test("Google accounts that explicitly set a password can sign in with password", () => {
+  const hybridAccount = {
+    authProvider: "google" as const,
+    socialLoginEnabled: true,
+    passwordSet: true,
+  };
+  assert.equal(canUsePasswordSignIn(hybridAccount).allowed, true);
+  assert.equal(canUseGoogleSignIn(hybridAccount).allowed, true);
+});

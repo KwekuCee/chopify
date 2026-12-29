@@ -13,12 +13,12 @@ export type GoogleSignInEligibility =
   { allowed: true } | { allowed: false; reason: "social_login_disabled"; message: string };
 
 export function canUsePasswordSignIn(account: SocialAuthAccountFlags): PasswordSignInEligibility {
-  if (account.socialLoginEnabled) {
+  if (account.socialLoginEnabled && !account.passwordSet) {
     return {
       allowed: false,
       reason: "social_login_active",
       message:
-        "This account uses Google sign-in. Use Continue with Google to log in, or disable Google sign-in in Account Settings to set a password.",
+        "This account uses Google sign-in. Use Continue with Google to log in, or set a password in Account Settings.",
     };
   }
   if (!account.passwordSet) {

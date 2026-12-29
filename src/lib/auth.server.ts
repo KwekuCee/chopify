@@ -47,9 +47,41 @@ import {
   sendWasenderWhatsappMessage,
 } from "./whatsapp.server";
 
+import {
+  buildPasswordResetUrl,
+  formatSessionLocation,
+  maskClientIp,
+  maskEmailAddress,
+  parseDeviceInfoFromUserAgent,
+  PASSWORD_RESET_TTL_MS,
+  sortDeviceSessions,
+  validateNewPasswordInput,
+  type DeviceSessionRecord,
+} from "./account-sync";
+
+export type RequestDeviceMeta = {
+  userAgent?: string | null;
+  ip?: string | null;
+  city?: string | null;
+  region?: string | null;
+  country?: string | null;
+};
+
+type StoredPasswordResetToken = {
+  id: string;
+  accountId: string;
+  email: string;
+  tokenHash: string;
+  expiresAt: string;
+  usedAt: string | null;
+  createdAt: string;
+};
+
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
   authUserId?: string | null;
+  deviceSessions?: DeviceSessionRecord[];
+  passwordResets?: StoredPasswordResetToken[];
 };
 
 type OtpChallenge = {
@@ -87,6 +119,7 @@ type TokenClaims = {
   sub: string;
   role: PortalRole;
   temporary: boolean;
+  sid?: string;
   exp: number;
 };
 
@@ -104,10 +137,16 @@ const globalAuthStore = globalThis as typeof globalThis & {
     string,
     { lastRequestedAt: number; windowStartAt: number; count: number }
   >;
+  __chopifyResetRateMap?: Map<
+    string,
+    { lastRequestedAt: number; windowStartAt: number; count: number }
+  >;
 };
 const otpRequestRateMap =
   globalAuthStore.__chopifyOtpRequestRateMap ??
   (globalAuthStore.__chopifyOtpRequestRateMap = new Map());
+const passwordResetRateMap =
+  globalAuthStore.__chopifyResetRateMap ?? (globalAuthStore.__chopifyResetRateMap = new Map());
 
 function cleanEnvSecret(raw: string | undefined): string {
   if (!raw) return "";
@@ -432,6 +471,25 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
       ? authMetaRaw["googleEmailVerified"]
       : undefined;
 
+  const rawDeviceSessions =
+    prefsRaw && Array.isArray(prefsRaw["__deviceSessions"])
+      ? (prefsRaw["__deviceSessions"] as unknown[]).filter(
+          (item): item is DeviceSessionRecord =>
+            isRecord(item) &&
+            typeof item["id"] === "string" &&
+            typeof item["accountId"] === "string",
+        )
+      : undefined;
+  const rawPasswordResets =
+    prefsRaw && Array.isArray(prefsRaw["__passwordResets"])
+      ? (prefsRaw["__passwordResets"] as unknown[]).filter(
+          (item): item is StoredPasswordResetToken =>
+            isRecord(item) &&
+            typeof item["tokenHash"] === "string" &&
+            typeof item["expiresAt"] === "string",
+        )
+      : undefined;
+
   return {
     id: row.id,
     authUserId: row.auth_user_id,
@@ -454,6 +512,12 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
       : {}),
     ...(vendorProfile ? { vendorProfile } : {}),
     ...(courierProfile ? { courierProfile } : {}),
+    ...(rawDeviceSessions && rawDeviceSessions.length > 0
+      ? { deviceSessions: rawDeviceSessions }
+      : {}),
+    ...(rawPasswordResets && rawPasswordResets.length > 0
+      ? { passwordResets: rawPasswordResets }
+      : {}),
     updatedAt: row.updated_at,
   };
 }
@@ -475,6 +539,12 @@ function mapStoredAccountToRow(
   const mergedCustomerPreferences: Record<string, unknown> = {
     ...(account.customerPreferences ?? {}),
     ...(Object.keys(authMeta).length > 0 ? { __authMeta: authMeta } : {}),
+    ...(account.deviceSessions && account.deviceSessions.length > 0
+      ? { __deviceSessions: account.deviceSessions.slice(0, 20) }
+      : {}),
+    ...(account.passwordResets && account.passwordResets.length > 0
+      ? { __passwordResets: account.passwordResets.slice(0, 6) }
+      : {}),
   };
 
   return {
@@ -1260,14 +1330,29 @@ export function verifySessionToken(token: string | null | undefined): TokenClaim
   }
 }
 
-export function refreshSessionToken(token: string | null | undefined): string | null {
+export function refreshSessionToken(
+  token: string | null | undefined,
+  overrideSid?: string,
+): string | null {
   const claims = verifySessionToken(token);
   if (!claims) return null;
-  return signToken({ sub: claims.sub, role: claims.role });
+  const sid = overrideSid || claims.sid;
+  return signToken({
+    sub: claims.sub,
+    role: claims.role,
+    temporary: claims.temporary,
+    ...(sid ? { sid } : {}),
+  });
 }
 
 function toPublicAccount(account: StoredAccount): AccountProfile {
-  const { passwordHash: _ignored, authUserId: _ignoredAuthId, ...rest } = account;
+  const {
+    passwordHash: _ignored,
+    authUserId: _ignoredAuthId,
+    deviceSessions: _ignoredSessions,
+    passwordResets: _ignoredResets,
+    ...rest
+  } = account;
   return rest;
 }
 
@@ -1807,13 +1892,16 @@ export async function sendNotifySmsBatch(input: {
   };
 }
 
-export async function verifySmsOtp(input: {
-  role: UserPortalRole;
-  fullName: string;
-  phone: string;
-  code: string;
-  referralCode?: string | undefined;
-}): Promise<AuthSessionPayload> {
+export async function verifySmsOtp(
+  input: {
+    role: UserPortalRole;
+    fullName: string;
+    phone: string;
+    code: string;
+    referralCode?: string | undefined;
+  },
+  deviceMeta?: RequestDeviceMeta,
+): Promise<AuthSessionPayload> {
   const normalizedPhone = normalizeGhanaPhone(input.phone);
   const cleanCode = input.code.replace(/\D/g, "");
   if (!normalizedPhone || cleanCode.length !== 6) {
@@ -1896,10 +1984,12 @@ export async function verifySmsOtp(input: {
     });
   }
 
+  const sid = await recordDeviceSession(account, deviceMeta);
   const token = signToken({
     sub: account.id,
     role: account.role,
     temporary: !account.passwordSet || !account.profileCompleted,
+    sid,
   });
 
   return {
@@ -1921,11 +2011,14 @@ function formatRolePortalPath(role: UserPortalRole): string {
   return "/account";
 }
 
-export async function signInWithPassword(input: {
-  role: UserPortalRole;
-  identifier: string;
-  password: string;
-}): Promise<AuthSessionPayload> {
+export async function signInWithPassword(
+  input: {
+    role: UserPortalRole;
+    identifier: string;
+    password: string;
+  },
+  deviceMeta?: RequestDeviceMeta,
+): Promise<AuthSessionPayload> {
   const idClean = input.identifier.trim();
   if (!idClean || !input.password) {
     throw new Error("Enter your phone number or email and password.");
@@ -1972,7 +2065,10 @@ export async function signInWithPassword(input: {
     (candidate) => !candidate.phone.startsWith("DEL_") && candidate.fullName !== "Deleted Account",
   );
 
-  if (activeCandidates.length > 0 && activeCandidates.every((c) => Boolean(c.socialLoginEnabled))) {
+  if (
+    activeCandidates.length > 0 &&
+    activeCandidates.every((c) => Boolean(c.socialLoginEnabled) && !c.passwordSet)
+  ) {
     const check = canUsePasswordSignIn(activeCandidates[0]!);
     if (!check.allowed) {
       throw new Error(check.message);
@@ -1981,30 +2077,33 @@ export async function signInWithPassword(input: {
 
   const verifiedAccount = activeCandidates.find(
     (candidate) =>
-      !candidate.socialLoginEnabled &&
-      Boolean(candidate.passwordHash) &&
+      Boolean(candidate.passwordSet && candidate.passwordHash) &&
       verifySecret(input.password, candidate.passwordHash!),
   );
 
   if (!verifiedAccount) {
-    const anySocialOnly = activeCandidates.some((c) => Boolean(c.socialLoginEnabled));
+    const anySocialOnly = activeCandidates.some(
+      (c) => Boolean(c.socialLoginEnabled) && !c.passwordSet,
+    );
     if (anySocialOnly) {
-      const check = canUsePasswordSignIn({ socialLoginEnabled: true });
+      const check = canUsePasswordSignIn({ socialLoginEnabled: true, passwordSet: false });
       if (!check.allowed) throw new Error(check.message);
     }
     const anyWithoutPassword = activeCandidates.some((c) => !c.passwordSet || !c.passwordHash);
     if (anyWithoutPassword) {
       throw new Error(
-        "Your temporary account does not have a password yet. Register with SMS OTP or set a password in My account.",
+        "Your account does not have a password yet. Sign in with SMS/Google or set a password in Account Settings.",
       );
     }
     throw new Error("Incorrect password for this account. Check your password and try again.");
   }
 
+  const sid = await recordDeviceSession(verifiedAccount, deviceMeta);
   const token = signToken({
     sub: verifiedAccount.id,
     role: verifiedAccount.role,
     temporary: !verifiedAccount.profileCompleted,
+    sid,
   });
 
   return {
@@ -2181,11 +2280,14 @@ export async function requestGoogleEmailOtp(input: {
   };
 }
 
-export async function verifyGoogleEmailOtp(input: {
-  role: UserPortalRole;
-  accessToken: string;
-  code: string;
-}): Promise<AuthSessionPayload> {
+export async function verifyGoogleEmailOtp(
+  input: {
+    role: UserPortalRole;
+    accessToken: string;
+    code: string;
+  },
+  deviceMeta?: RequestDeviceMeta,
+): Promise<AuthSessionPayload> {
   const role = asUserPortalRole(input.role);
   const cleanCode = (input.code ?? "").replace(/\D/g, "");
   if (cleanCode.length !== 6) {
@@ -2284,10 +2386,12 @@ export async function verifyGoogleEmailOtp(input: {
     }
   }
 
+  const sid = await recordDeviceSession(account, deviceMeta);
   const token = signToken({
     sub: account.id,
     role: account.role,
     temporary: !account.profileCompleted,
+    sid,
   });
 
   return {
@@ -2297,10 +2401,13 @@ export async function verifyGoogleEmailOtp(input: {
   };
 }
 
-export async function bridgeGoogleAccount(input: {
-  role: UserPortalRole;
-  accessToken: string;
-}): Promise<AuthSessionPayload> {
+export async function bridgeGoogleAccount(
+  input: {
+    role: UserPortalRole;
+    accessToken: string;
+  },
+  deviceMeta?: RequestDeviceMeta,
+): Promise<AuthSessionPayload> {
   const googleUser = await resolveVerifiedGoogleUser(input.accessToken);
   let account = await findAccountByRoleAndEmailInStore(input.role, googleUser.email);
   const googleCheck = canUseGoogleSignIn(account);
@@ -2354,10 +2461,12 @@ export async function bridgeGoogleAccount(input: {
     }
   }
 
+  const sid = await recordDeviceSession(account, deviceMeta);
   const token = signToken({
     sub: account.id,
     role: account.role,
     temporary: !account.profileCompleted,
+    sid,
   });
 
   return {
@@ -2367,10 +2476,14 @@ export async function bridgeGoogleAccount(input: {
   };
 }
 
-export async function getAccountFromToken(token: string | null | undefined): Promise<{
+export async function getAccountFromToken(
+  token: string | null | undefined,
+  deviceMeta?: RequestDeviceMeta,
+): Promise<{
   role: PortalRole;
   account?: AccountProfile;
   adminUsername?: string;
+  sessionId?: string;
 } | null> {
   const claims = verifySessionToken(token);
   if (!claims) return null;
@@ -2386,7 +2499,15 @@ export async function getAccountFromToken(token: string | null | undefined): Pro
   ) {
     return null;
   }
-  return { role: account.role, account: toPublicAccount(account) };
+  const sessionCheck = await touchOrValidateDeviceSession(account, claims.sid, deviceMeta);
+  if (!sessionCheck.valid) {
+    return null;
+  }
+  return {
+    role: account.role,
+    account: toPublicAccount(account),
+    ...(sessionCheck.sessionId ? { sessionId: sessionCheck.sessionId } : {}),
+  };
 }
 
 function escapeHtml(text: string): string {
@@ -3783,11 +3904,6 @@ export async function saveAccountOnboarding(
   let nextPasswordHash = account.passwordHash;
   let nextPasswordSet = account.passwordSet;
   if (input.newPassword && input.newPassword.length > 0) {
-    if (account.socialLoginEnabled) {
-      throw new Error(
-        "Disable Google sign-in first before setting an email & password for this account.",
-      );
-    }
     if (input.newPassword.length < 8) {
       throw new Error("Password must be at least 8 characters.");
     }
@@ -3920,6 +4036,7 @@ export async function saveAccountOnboarding(
     sub: updatedAccount.id,
     role: updatedAccount.role,
     temporary: false,
+    ...(claims.sid ? { sid: claims.sid } : {}),
   });
 
   return {
@@ -3993,6 +4110,7 @@ export async function disableSocialLogin(
     sub: updatedAccount.id,
     role: updatedAccount.role,
     temporary: !updatedAccount.profileCompleted,
+    ...(claims.sid ? { sid: claims.sid } : {}),
   });
 
   return {
@@ -4266,4 +4384,1001 @@ export async function setAdminRecoveryPasscode(
     recoveryPasscodeHash: hashSecret(clean),
   });
   return { ok: true };
+}
+
+// ============================================================================
+// Signed-in Device Sessions (Supabase portal_device_sessions + graceful fallback)
+// ============================================================================
+
+const DEVICE_SESSION_TOUCH_INTERVAL_MS = 60_000;
+const MAX_STORED_DEVICE_SESSIONS = 20;
+
+type PortalDeviceSessionRow = {
+  id: string;
+  account_id: string;
+  role: string;
+  device_name: string;
+  device_type: string;
+  browser: string;
+  os: string;
+  location_label: string;
+  ip_hint: string;
+  signed_in_at: string;
+  last_active_at: string;
+  revoked_at: string | null;
+};
+
+function isMissingSupabaseRelationError(
+  error: { code?: string; message?: string } | null,
+): boolean {
+  if (!error) return false;
+  const code = (error.code ?? "").toUpperCase();
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    msg.includes("does not exist") ||
+    msg.includes("could not find the table")
+  );
+}
+
+function mapSessionRowToRecord(row: PortalDeviceSessionRow): DeviceSessionRecord {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    role: asUserPortalRole(row.role),
+    deviceName: row.device_name || "Web browser",
+    deviceType:
+      row.device_type === "mobile" || row.device_type === "tablet" ? row.device_type : "desktop",
+    browser: row.browser || "Browser",
+    os: row.os || "Web",
+    locationLabel: row.location_label || "Web session",
+    ipHint: row.ip_hint || "",
+    signedInAt: row.signed_in_at,
+    lastActiveAt: row.last_active_at,
+    revokedAt: row.revoked_at ?? null,
+  };
+}
+
+function buildDeviceSessionRecord(
+  account: Pick<StoredAccount, "id" | "role">,
+  meta?: RequestDeviceMeta,
+  sessionId = randomUUID(),
+): DeviceSessionRecord {
+  const now = new Date().toISOString();
+  const parsed = parseDeviceInfoFromUserAgent(meta?.userAgent);
+  const locationLabel = formatSessionLocation({
+    city: meta?.city,
+    region: meta?.region,
+    country: meta?.country,
+  });
+  const ipHint = maskClientIp(meta?.ip);
+  return {
+    id: sessionId,
+    accountId: account.id,
+    role: account.role,
+    deviceName: parsed.deviceName,
+    deviceType: parsed.deviceType,
+    browser: parsed.browser,
+    os: parsed.os,
+    locationLabel,
+    ipHint,
+    signedInAt: now,
+    lastActiveAt: now,
+    revokedAt: null,
+  };
+}
+
+async function loadRawDeviceSessionsForAccount(
+  account: StoredAccount,
+): Promise<{ source: "table" | "fallback"; sessions: DeviceSessionRecord[] }> {
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from("portal_device_sessions")
+      .select("*")
+      .eq("account_id", account.id)
+      .order("last_active_at", { ascending: false })
+      .limit(MAX_STORED_DEVICE_SESSIONS);
+    if (!error && Array.isArray(data)) {
+      return {
+        source: "table",
+        sessions: (data as PortalDeviceSessionRow[]).map(mapSessionRowToRecord),
+      };
+    }
+    if (error && !isMissingSupabaseRelationError(error)) {
+      console.warn("[Chopify] Could not read portal_device_sessions:", error.message);
+    }
+  }
+  return {
+    source: "fallback",
+    sessions: Array.isArray(account.deviceSessions) ? account.deviceSessions : [],
+  };
+}
+
+async function saveFallbackDeviceSessions(
+  account: StoredAccount,
+  sessions: DeviceSessionRecord[],
+): Promise<void> {
+  const trimmed = [...sessions]
+    .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
+    .slice(0, MAX_STORED_DEVICE_SESSIONS);
+  await saveAccountToStore({
+    ...account,
+    deviceSessions: trimmed,
+  });
+}
+
+async function recordDeviceSession(
+  account: StoredAccount,
+  meta?: RequestDeviceMeta,
+): Promise<string> {
+  const record = buildDeviceSessionRecord(account, meta);
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any).from("portal_device_sessions").insert({
+      id: record.id,
+      account_id: record.accountId,
+      role: record.role,
+      device_name: record.deviceName,
+      device_type: record.deviceType,
+      browser: record.browser,
+      os: record.os,
+      location_label: record.locationLabel,
+      ip_hint: record.ipHint,
+      signed_in_at: record.signedInAt,
+      last_active_at: record.lastActiveAt,
+      revoked_at: null,
+    });
+    if (!error) {
+      return record.id;
+    }
+    if (!isMissingSupabaseRelationError(error)) {
+      console.warn("[Chopify] Could not insert portal_device_sessions:", error.message);
+    }
+  }
+
+  const latest = (await findAccountByIdInStore(account.id)) ?? account;
+  const existing = Array.isArray(latest.deviceSessions) ? latest.deviceSessions : [];
+  await saveFallbackDeviceSessions(latest, [record, ...existing]);
+  return record.id;
+}
+
+async function touchOrValidateDeviceSession(
+  account: StoredAccount,
+  sid: string | undefined,
+  meta?: RequestDeviceMeta,
+): Promise<{ valid: boolean; sessionId?: string }> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  // Legacy token without sid -> adopt a session ID silently so the current device shows up
+  if (!sid) {
+    if (!meta) return { valid: true };
+    try {
+      const adoptedSid = await recordDeviceSession(account, meta);
+      return { valid: true, sessionId: adoptedSid };
+    } catch {
+      return { valid: true };
+    }
+  }
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from("portal_device_sessions")
+      .select("id, last_active_at, revoked_at")
+      .eq("id", sid)
+      .eq("account_id", account.id)
+      .maybeSingle();
+
+    if (!error) {
+      const row = data as {
+        id: string;
+        last_active_at: string;
+        revoked_at: string | null;
+      } | null;
+      if (row) {
+        if (row.revoked_at) return { valid: false };
+        const lastMs = Date.parse(row.last_active_at);
+        if (!Number.isFinite(lastMs) || nowMs - lastMs >= DEVICE_SESSION_TOUCH_INTERVAL_MS) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          await (supabase as any)
+            .from("portal_device_sessions")
+            .update({ last_active_at: nowIso })
+            .eq("id", sid)
+            .eq("account_id", account.id);
+        }
+        return { valid: true, sessionId: sid };
+      }
+      // Session row not in table yet (e.g. token existed before SQL migration ran) -> adopt it
+      if (meta) {
+        const adopted = buildDeviceSessionRecord(account, meta, sid);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (supabase as any).from("portal_device_sessions").upsert({
+          id: adopted.id,
+          account_id: adopted.accountId,
+          role: adopted.role,
+          device_name: adopted.deviceName,
+          device_type: adopted.deviceType,
+          browser: adopted.browser,
+          os: adopted.os,
+          location_label: adopted.locationLabel,
+          ip_hint: adopted.ipHint,
+          signed_in_at: adopted.signedInAt,
+          last_active_at: adopted.lastActiveAt,
+          revoked_at: null,
+        });
+      }
+      return { valid: true, sessionId: sid };
+    }
+
+    if (!isMissingSupabaseRelationError(error)) {
+      console.warn("[Chopify] Could not verify portal_device_sessions:", error.message);
+      return { valid: true, sessionId: sid };
+    }
+  }
+
+  // Fallback inside portal_accounts.customer_preferences.__deviceSessions / local DB
+  const sessions = Array.isArray(account.deviceSessions) ? account.deviceSessions : [];
+  const found = sessions.find((s) => s.id === sid);
+  if (found) {
+    if (found.revokedAt) return { valid: false };
+    const lastMs = Date.parse(found.lastActiveAt);
+    if (!Number.isFinite(lastMs) || nowMs - lastMs >= DEVICE_SESSION_TOUCH_INTERVAL_MS) {
+      const next = sessions.map((s) => (s.id === sid ? { ...s, lastActiveAt: nowIso } : s));
+      await saveFallbackDeviceSessions(account, next);
+    }
+    return { valid: true, sessionId: sid };
+  }
+
+  if (meta) {
+    const adopted = buildDeviceSessionRecord(account, meta, sid);
+    await saveFallbackDeviceSessions(account, [adopted, ...sessions]);
+  }
+  return { valid: true, sessionId: sid };
+}
+
+export async function revokeCurrentSessionOnSignOut(
+  token: string | null | undefined,
+): Promise<void> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin" || !claims.sid) return;
+  const nowIso = new Date().toISOString();
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from("portal_device_sessions")
+      .update({ revoked_at: nowIso })
+      .eq("id", claims.sid)
+      .eq("account_id", claims.sub);
+    if (!error) return;
+    if (!isMissingSupabaseRelationError(error)) return;
+  }
+  const account = await findAccountByIdInStore(claims.sub);
+  if (!account || !account.deviceSessions) return;
+  const next = account.deviceSessions.map((s) =>
+    s.id === claims.sid ? { ...s, revokedAt: nowIso } : s,
+  );
+  await saveFallbackDeviceSessions(account, next);
+}
+
+export async function listAccountDeviceSessions(
+  token: string | null | undefined,
+  meta?: RequestDeviceMeta,
+): Promise<{ currentSessionId: string | null; sessions: DeviceSessionRecord[] }> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to view your signed-in devices.");
+  }
+  const account = await findAccountByIdInStore(claims.sub);
+  if (!account) {
+    throw new Error("Account session not found. Please sign in again.");
+  }
+  const check = await touchOrValidateDeviceSession(account, claims.sid, meta);
+  if (!check.valid) {
+    throw new Error("This device session has been signed out. Please sign in again.");
+  }
+  const refreshedAccount = (await findAccountByIdInStore(claims.sub)) ?? account;
+  const { sessions } = await loadRawDeviceSessionsForAccount(refreshedAccount);
+  const activeSid = check.sessionId ?? claims.sid ?? null;
+  return {
+    currentSessionId: activeSid,
+    sessions: sortDeviceSessions(sessions, activeSid),
+  };
+}
+
+export async function revokeAccountDeviceSession(
+  token: string | null | undefined,
+  sessionId: string,
+): Promise<{ ok: true; revokedSelf: boolean; sessions: DeviceSessionRecord[] }> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to manage your devices.");
+  }
+  const targetId = sessionId.trim();
+  if (!targetId) {
+    throw new Error("Choose a device session to sign out.");
+  }
+  const account = await findAccountByIdInStore(claims.sub);
+  if (!account) {
+    throw new Error("Account session not found.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const supabase = getSupabaseAdminClient();
+  let handledByTable = false;
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from("portal_device_sessions")
+      .update({ revoked_at: nowIso })
+      .eq("id", targetId)
+      .eq("account_id", account.id);
+    if (!error) {
+      handledByTable = true;
+    } else if (!isMissingSupabaseRelationError(error)) {
+      throw new Error("Could not sign out that device right now. Please try again.");
+    }
+  }
+
+  if (!handledByTable) {
+    const existing = Array.isArray(account.deviceSessions) ? account.deviceSessions : [];
+    const next = existing.map((s) => (s.id === targetId ? { ...s, revokedAt: nowIso } : s));
+    await saveFallbackDeviceSessions(account, next);
+  }
+
+  const latest = (await findAccountByIdInStore(account.id)) ?? account;
+  const { sessions } = await loadRawDeviceSessionsForAccount(latest);
+  return {
+    ok: true,
+    revokedSelf: Boolean(claims.sid && claims.sid === targetId),
+    sessions: sortDeviceSessions(sessions, claims.sid ?? null),
+  };
+}
+
+async function revokeAllDeviceSessionsForAccount(
+  account: StoredAccount,
+  exceptSessionId?: string | null,
+): Promise<number> {
+  const nowIso = new Date().toISOString();
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query = (supabase as any)
+      .from("portal_device_sessions")
+      .update({ revoked_at: nowIso })
+      .eq("account_id", account.id)
+      .is("revoked_at", null);
+    if (exceptSessionId) {
+      query = query.neq("id", exceptSessionId);
+    }
+    const { data, error } = await query.select("id");
+    if (!error) {
+      return Array.isArray(data) ? data.length : 0;
+    }
+    if (!isMissingSupabaseRelationError(error)) {
+      console.warn("[Chopify] Could not bulk-revoke portal_device_sessions:", error.message);
+    }
+  }
+
+  const existing = Array.isArray(account.deviceSessions) ? account.deviceSessions : [];
+  let revokedCount = 0;
+  const next = existing.map((s) => {
+    if (s.revokedAt) return s;
+    if (exceptSessionId && s.id === exceptSessionId) return s;
+    revokedCount += 1;
+    return { ...s, revokedAt: nowIso };
+  });
+  if (revokedCount > 0) {
+    await saveFallbackDeviceSessions(account, next);
+  }
+  return revokedCount;
+}
+
+export async function revokeOtherAccountDeviceSessions(
+  token: string | null | undefined,
+): Promise<{ ok: true; revokedCount: number; sessions: DeviceSessionRecord[] }> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to manage your devices.");
+  }
+  const account = await findAccountByIdInStore(claims.sub);
+  if (!account) {
+    throw new Error("Account session not found.");
+  }
+  const revokedCount = await revokeAllDeviceSessionsForAccount(account, claims.sid ?? null);
+  const latest = (await findAccountByIdInStore(account.id)) ?? account;
+  const { sessions } = await loadRawDeviceSessionsForAccount(latest);
+  return {
+    ok: true,
+    revokedCount,
+    sessions: sortDeviceSessions(sessions, claims.sid ?? null),
+  };
+}
+
+// ============================================================================
+// Password Change & Email Password Reset (chopify.shop)
+// ============================================================================
+
+function hashResetToken(rawToken: string): string {
+  return createHash("sha256").update(rawToken).digest("hex");
+}
+
+function resolvePasswordResetBaseUrl(requestOrigin?: string | null): string {
+  const configured = process.env["PUBLIC_APP_URL"]?.trim();
+  if (configured) {
+    return resolvePublicAppUrl();
+  }
+  if (process.env["NODE_ENV"] !== "production" && requestOrigin) {
+    try {
+      const parsed = new URL(requestOrigin);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host === "chopify.shop" ||
+        host === "www.chopify.shop" ||
+        host.endsWith(".run.app")
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to default production URL
+    }
+  }
+  return resolvePublicAppUrl();
+}
+
+function buildPasswordResetEmailHtml(input: {
+  fullName: string;
+  resetUrl: string;
+  role: UserPortalRole;
+}): { subject: string; html: string; text: string } {
+  const firstName = input.fullName.trim().split(/\s+/)[0] || "there";
+  const subject = "Reset your Chopify password";
+  const safeName = escapeHtml(firstName);
+  const safeUrl = escapeHtml(input.resetUrl);
+  const roleLabel = formatRoleLabel(input.role);
+
+  const html = `
+<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:0;background:#f8f5f2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1b1715;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#ffffff;border-radius:18px;border:1px solid #ebe4de;overflow:hidden;">
+            <tr>
+              <td style="padding:26px 28px 12px 28px;text-align:center;">
+                ${buildEmailLogoHeaderHtml("Password reset", true)}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:8px 28px 26px 28px;">
+                <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#1b1715;">Reset your password</h1>
+                <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#4a433e;">
+                  Hi ${safeName}, we received a request to set a new password for your Chopify ${escapeHtml(roleLabel)} account.
+                </p>
+                <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#4a433e;">
+                  Tap the button below to choose a new password. Once saved, your old password is automatically replaced and other devices will be signed out.
+                </p>
+                <div style="text-align:center;margin:24px 0;">
+                  <a href="${safeUrl}" style="display:inline-block;background:#9e2a2b;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:12px;">
+                    Reset my password
+                  </a>
+                </div>
+                <p style="margin:0 0 10px 0;font-size:12px;line-height:1.6;color:#736a64;">
+                  This link expires in 30 minutes and can only be used once. If you did not request a password reset, you can safely ignore this email.
+                </p>
+                <p style="margin:12px 0 0 0;font-size:11px;line-height:1.5;color:#8c827b;word-break:break-all;">
+                  Or copy this link into your browser:<br />
+                  <a href="${safeUrl}" style="color:#9e2a2b;">${safeUrl}</a>
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`.trim();
+
+  const text = `Hi ${firstName},\n\nWe received a request to reset the password for your Chopify ${roleLabel} account.\n\nOpen this link within 30 minutes to choose a new password:\n${input.resetUrl}\n\nOnce you set a new password, your old password is automatically replaced.\nIf you did not request this, you can safely ignore this email.`;
+
+  return { subject, html, text };
+}
+
+async function storePasswordResetToken(
+  account: StoredAccount,
+  tokenHash: string,
+  expiresAtIso: string,
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const record: StoredPasswordResetToken = {
+    id: randomUUID(),
+    accountId: account.id,
+    email: account.email.toLowerCase(),
+    tokenHash,
+    expiresAt: expiresAtIso,
+    usedAt: null,
+    createdAt: nowIso,
+  };
+
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // Invalidate older unused tokens for this account
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (supabase as any)
+      .from("password_reset_tokens")
+      .update({ used_at: nowIso })
+      .eq("account_id", account.id)
+      .is("used_at", null);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any).from("password_reset_tokens").insert({
+      id: record.id,
+      account_id: record.accountId,
+      email: record.email,
+      token_hash: record.tokenHash,
+      expires_at: record.expiresAt,
+      used_at: null,
+      created_at: record.createdAt,
+    });
+    if (!error) return;
+    if (!isMissingSupabaseRelationError(error)) {
+      console.warn("[Chopify] Could not insert password_reset_tokens:", error.message);
+    }
+  }
+
+  // Graceful fallback on portal_accounts.customer_preferences.__passwordResets
+  const latest = (await findAccountByIdInStore(account.id)) ?? account;
+  const invalidatedExisting = (latest.passwordResets ?? []).map((item) =>
+    item.usedAt ? item : { ...item, usedAt: nowIso },
+  );
+  await saveAccountToStore({
+    ...latest,
+    passwordResets: [record, ...invalidatedExisting].slice(0, 6),
+  });
+}
+
+async function findPasswordResetTokenByHash(tokenHash: string): Promise<{
+  source: "table" | "fallback";
+  tokenRecord: StoredPasswordResetToken;
+  account: StoredAccount;
+} | null> {
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from("password_reset_tokens")
+      .select("*")
+      .eq("token_hash", tokenHash)
+      .maybeSingle();
+
+    if (!error && data) {
+      const row = data as {
+        id: string;
+        account_id: string;
+        email: string;
+        token_hash: string;
+        expires_at: string;
+        used_at: string | null;
+        created_at: string;
+      };
+      const account = await findAccountByIdInStore(row.account_id);
+      if (!account) return null;
+      return {
+        source: "table",
+        tokenRecord: {
+          id: row.id,
+          accountId: row.account_id,
+          email: row.email,
+          tokenHash: row.token_hash,
+          expiresAt: row.expires_at,
+          usedAt: row.used_at ?? null,
+          createdAt: row.created_at,
+        },
+        account,
+      };
+    }
+
+    if (error && !isMissingSupabaseRelationError(error)) {
+      console.warn("[Chopify] Could not query password_reset_tokens:", error.message);
+    }
+
+    // Fallback scan of portal_accounts when migration table doesn't exist yet
+    if (isMissingSupabaseRelationError(error) || !data) {
+      const { data: rows } = await supabase
+        .from("portal_accounts")
+        .select("*")
+        .not("customer_preferences", "is", null)
+        .limit(500);
+      for (const rawRow of rows ?? []) {
+        const mapped = mapPortalRowToStoredAccount(rawRow);
+        const match = (mapped.passwordResets ?? []).find((t) => t.tokenHash === tokenHash);
+        if (match) {
+          return { source: "fallback", tokenRecord: match, account: mapped };
+        }
+      }
+    }
+    return null;
+  }
+
+  // Local dev file store
+  const db = readDb();
+  for (const acc of db.accounts) {
+    const match = (acc.passwordResets ?? []).find((t) => t.tokenHash === tokenHash);
+    if (match) {
+      return { source: "fallback", tokenRecord: match, account: acc };
+    }
+  }
+  return null;
+}
+
+async function markPasswordResetTokenUsed(
+  source: "table" | "fallback",
+  account: StoredAccount,
+  tokenHash: string,
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const supabase = getSupabaseAdminClient();
+  if (source === "table" && supabase) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (supabase as any)
+      .from("password_reset_tokens")
+      .update({ used_at: nowIso })
+      .eq("token_hash", tokenHash);
+    return;
+  }
+
+  const latest = (await findAccountByIdInStore(account.id)) ?? account;
+  const nextResets = (latest.passwordResets ?? []).map((item) =>
+    item.tokenHash === tokenHash || !item.usedAt ? { ...item, usedAt: nowIso } : item,
+  );
+  await saveAccountToStore({
+    ...latest,
+    passwordResets: nextResets,
+  });
+}
+
+export async function changeAccountPassword(
+  token: string | null | undefined,
+  input: {
+    currentPassword?: string | undefined;
+    newPassword: string;
+    confirmPassword: string;
+    signOutOtherDevices?: boolean | undefined;
+  },
+  deviceMeta?: RequestDeviceMeta,
+): Promise<AuthSessionPayload & { revokedOtherSessions: number }> {
+  const claims = verifySessionToken(token);
+  if (!claims || claims.role === "admin") {
+    throw new Error("Sign in first to update your password.");
+  }
+
+  const account = await findAccountByIdInStore(claims.sub);
+  if (!account) {
+    throw new Error("Account session not found. Please sign in again.");
+  }
+
+  const hasExistingPassword = Boolean(account.passwordSet && account.passwordHash);
+  const validation = validateNewPasswordInput({
+    currentPassword: input.currentPassword,
+    newPassword: input.newPassword,
+    confirmPassword: input.confirmPassword,
+    requireCurrentPassword: hasExistingPassword,
+  });
+  if (!validation.ok) {
+    throw new Error(validation.message);
+  }
+
+  if (hasExistingPassword) {
+    const matchesCurrent = verifySecret(input.currentPassword ?? "", account.passwordHash!);
+    if (!matchesCurrent) {
+      throw new Error(
+        "Your current password is incorrect. You can also send a password reset link to your email.",
+      );
+    }
+  }
+
+  let updatedAccount: StoredAccount = {
+    ...account,
+    passwordHash: hashSecret(input.newPassword),
+    passwordSet: true,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (updatedAccount.email) {
+    const authUserId = await ensureSupabaseAuthUser(updatedAccount, input.newPassword);
+    if (authUserId) {
+      updatedAccount = { ...updatedAccount, authUserId };
+    }
+  }
+
+  updatedAccount = await saveAccountToStore(updatedAccount);
+
+  const currentSid = claims.sid || (await recordDeviceSession(updatedAccount, deviceMeta));
+  let revokedOtherSessions = 0;
+  if (input.signOutOtherDevices !== false) {
+    revokedOtherSessions = await revokeAllDeviceSessionsForAccount(updatedAccount, currentSid);
+  }
+
+  const nextToken = signToken({
+    sub: updatedAccount.id,
+    role: updatedAccount.role,
+    temporary: !updatedAccount.profileCompleted,
+    sid: currentSid,
+  });
+
+  return {
+    token: nextToken,
+    role: updatedAccount.role,
+    account: toPublicAccount(updatedAccount),
+    revokedOtherSessions,
+  };
+}
+
+export async function requestPasswordResetEmail(input: {
+  token?: string | null | undefined;
+  identifier?: string | undefined;
+  role?: UserPortalRole | undefined;
+  requestOrigin?: string | null | undefined;
+}): Promise<{
+  ok: true;
+  sent: boolean;
+  channel: "resend" | "preview" | "neutral";
+  maskedEmail?: string;
+  message: string;
+  previewResetUrl?: string;
+}> {
+  let targetAccount: StoredAccount | null = null;
+  let isAuthenticatedRequest = false;
+
+  if (input.token) {
+    const claims = verifySessionToken(input.token);
+    if (claims && claims.role !== "admin") {
+      targetAccount = await findAccountByIdInStore(claims.sub);
+      isAuthenticatedRequest = Boolean(targetAccount);
+    }
+  }
+
+  if (!targetAccount) {
+    const rawId = (input.identifier ?? "").trim();
+    if (!rawId) {
+      throw new Error("Enter your registered email address or phone number.");
+    }
+    const isEmail = rawId.includes("@");
+    const emailLower = isEmail ? rawId.toLowerCase() : "";
+    const normalizedPhone = isEmail ? "" : normalizeGhanaPhone(rawId);
+    const role: UserPortalRole = input.role ?? "customer";
+
+    if (!isEmail && (!normalizedPhone || normalizedPhone.length < 13)) {
+      throw new Error("Enter a valid email address or Ghana phone number.");
+    }
+
+    const { matchingRole, otherRoles } = await findAccountsForLoginInStore({
+      role,
+      isEmail,
+      emailLower,
+      normalizedPhone,
+    });
+    const candidates = [...matchingRole, ...otherRoles].filter(
+      (a) => !a.phone.startsWith("DEL_") && a.fullName !== "Deleted Account" && Boolean(a.email),
+    );
+    targetAccount = candidates[0] ?? null;
+  }
+
+  if (!targetAccount) {
+    return {
+      ok: true,
+      sent: false,
+      channel: "neutral",
+      message:
+        "If an account with a registered email matches those details, a password reset link has been sent.",
+    };
+  }
+
+  if (!targetAccount.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetAccount.email)) {
+    if (isAuthenticatedRequest) {
+      throw new Error(
+        "Add and save a valid email address in Account Settings first so we can send your reset link.",
+      );
+    }
+    return {
+      ok: true,
+      sent: false,
+      channel: "neutral",
+      message:
+        "If an account with a registered email matches those details, a password reset link has been sent.",
+    };
+  }
+
+  const rateKey = targetAccount.id;
+  const nowMs = Date.now();
+  const prevRate = passwordResetRateMap.get(rateKey);
+  if (prevRate) {
+    const sinceLast = nowMs - prevRate.lastRequestedAt;
+    if (sinceLast < 60_000) {
+      const waitSec = Math.ceil((60_000 - sinceLast) / 1000);
+      throw new Error(`Please wait ${waitSec}s before requesting another password reset link.`);
+    }
+    if (nowMs - prevRate.windowStartAt < 3_600_000 && prevRate.count >= 5) {
+      throw new Error("Too many password reset requests. Please try again in an hour.");
+    }
+  }
+  const nextCount = prevRate && nowMs - prevRate.windowStartAt < 3_600_000 ? prevRate.count + 1 : 1;
+  passwordResetRateMap.set(rateKey, {
+    lastRequestedAt: nowMs,
+    windowStartAt:
+      prevRate && nowMs - prevRate.windowStartAt < 3_600_000 ? prevRate.windowStartAt : nowMs,
+    count: nextCount,
+  });
+
+  const rawToken = randomBytes(32).toString("base64url");
+  const tokenHash = hashResetToken(rawToken);
+  const expiresAtIso = new Date(nowMs + PASSWORD_RESET_TTL_MS).toISOString();
+  await storePasswordResetToken(targetAccount, tokenHash, expiresAtIso);
+
+  const baseUrl = resolvePasswordResetBaseUrl(input.requestOrigin);
+  const resetUrl = buildPasswordResetUrl(baseUrl, rawToken);
+  const emailContent = buildPasswordResetEmailHtml({
+    fullName: targetAccount.fullName,
+    resetUrl,
+    role: targetAccount.role,
+  });
+
+  const emailRes = await sendTransactionalEmail({
+    to: targetAccount.email,
+    subject: emailContent.subject,
+    html: emailContent.html,
+    text: emailContent.text,
+  });
+
+  const masked = maskEmailAddress(targetAccount.email);
+  if (emailRes.channel === "preview") {
+    return {
+      ok: true,
+      sent: true,
+      channel: "preview",
+      maskedEmail: masked,
+      message: `Password reset link prepared for ${masked}.`,
+      ...(process.env["NODE_ENV"] !== "production" ? { previewResetUrl: resetUrl } : {}),
+    };
+  }
+
+  return {
+    ok: true,
+    sent: true,
+    channel: "resend",
+    maskedEmail: masked,
+    message: `Password reset link sent to ${masked}. Check your inbox and spam folder.`,
+  };
+}
+
+export async function verifyPasswordResetToken(rawToken: string): Promise<
+  | {
+      valid: true;
+      maskedEmail: string;
+      fullName: string;
+      role: UserPortalRole;
+      expiresAt: string;
+    }
+  | {
+      valid: false;
+      reason: "missing" | "invalid" | "used" | "expired";
+      message: string;
+    }
+> {
+  const clean = (rawToken ?? "").trim();
+  if (!clean || clean.length < 20) {
+    return {
+      valid: false,
+      reason: "missing",
+      message: "This password reset link is incomplete or invalid. Request a fresh link below.",
+    };
+  }
+  const found = await findPasswordResetTokenByHash(hashResetToken(clean));
+  if (!found) {
+    return {
+      valid: false,
+      reason: "invalid",
+      message: "This password reset link is invalid or has already been replaced.",
+    };
+  }
+  if (found.tokenRecord.usedAt) {
+    return {
+      valid: false,
+      reason: "used",
+      message: "This password reset link has already been used. Request a new one if needed.",
+    };
+  }
+  if (Date.parse(found.tokenRecord.expiresAt) < Date.now()) {
+    return {
+      valid: false,
+      reason: "expired",
+      message:
+        "This password reset link has expired (links last 30 minutes). Request a new one below.",
+    };
+  }
+  return {
+    valid: true,
+    maskedEmail: maskEmailAddress(found.account.email),
+    fullName: found.account.fullName,
+    role: found.account.role,
+    expiresAt: found.tokenRecord.expiresAt,
+  };
+}
+
+export async function completePasswordReset(
+  input: {
+    token: string;
+    newPassword: string;
+    confirmPassword: string;
+  },
+  deviceMeta?: RequestDeviceMeta,
+): Promise<AuthSessionPayload> {
+  const cleanToken = (input.token ?? "").trim();
+  if (!cleanToken || cleanToken.length < 20) {
+    throw new Error("This password reset link is invalid. Please request a new reset email.");
+  }
+
+  const validation = validateNewPasswordInput({
+    newPassword: input.newPassword,
+    confirmPassword: input.confirmPassword,
+    requireCurrentPassword: false,
+  });
+  if (!validation.ok) {
+    throw new Error(validation.message);
+  }
+
+  const tokenHash = hashResetToken(cleanToken);
+  const found = await findPasswordResetTokenByHash(tokenHash);
+  if (!found) {
+    throw new Error("This password reset link is invalid or expired. Request a new one.");
+  }
+  if (found.tokenRecord.usedAt) {
+    throw new Error("This password reset link was already used. Request a new one if needed.");
+  }
+  if (Date.parse(found.tokenRecord.expiresAt) < Date.now()) {
+    throw new Error("This password reset link has expired. Request a fresh link below.");
+  }
+
+  let updatedAccount: StoredAccount = {
+    ...found.account,
+    passwordHash: hashSecret(input.newPassword),
+    passwordSet: true,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (updatedAccount.email) {
+    const authUserId = await ensureSupabaseAuthUser(updatedAccount, input.newPassword);
+    if (authUserId) {
+      updatedAccount = { ...updatedAccount, authUserId };
+    }
+  }
+
+  updatedAccount = await saveAccountToStore(updatedAccount);
+  await markPasswordResetTokenUsed(found.source, updatedAccount, tokenHash);
+
+  // Revoke all previous sessions on other devices, then issue a fresh session for this device
+  await revokeAllDeviceSessionsForAccount(updatedAccount, null);
+  const sid = await recordDeviceSession(updatedAccount, deviceMeta);
+
+  const sessionToken = signToken({
+    sub: updatedAccount.id,
+    role: updatedAccount.role,
+    temporary: !updatedAccount.profileCompleted,
+    sid,
+  });
+
+  return {
+    token: sessionToken,
+    role: updatedAccount.role,
+    account: toPublicAccount(updatedAccount),
+  };
 }

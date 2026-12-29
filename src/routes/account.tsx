@@ -22,6 +22,7 @@ import {
   Bell,
   Shield,
   HelpCircle,
+  Laptop,
 } from "lucide-react";
 import { BRAND_NAME, pageHead } from "@/lib/catalog";
 import {
@@ -52,6 +53,9 @@ import {
   requestAccountDeletionFn,
   uploadCustomerProfilePhotoFn,
 } from "@/lib/ops.functions";
+import { AccountPasswordPanel } from "@/components/chopgate/account-password-panel";
+import { AccountDevicesPanel } from "@/components/chopgate/account-devices-panel";
+import { withAvatarCacheKey } from "@/lib/account-sync";
 import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { supabase } from "@/lib/supabase-client";
@@ -84,7 +88,15 @@ export const Route = createFileRoute("/account")({
 });
 
 type AccountSection =
-  "hub" | "setup" | "reorder" | "checkout" | "pickup" | "referrals" | "notifications" | "privacy";
+  | "hub"
+  | "setup"
+  | "devices"
+  | "reorder"
+  | "checkout"
+  | "pickup"
+  | "referrals"
+  | "notifications"
+  | "privacy";
 
 function Account() {
   const [accountSection, setAccountSection] = useState<AccountSection>("hub");
@@ -140,6 +152,7 @@ function Account() {
     [],
   );
 
+  const [profileDirty, setProfileDirty] = useState(Boolean(initialProfileDraft));
   const [fullName, setFullName] = useState(
     initialProfileDraft?.fullName ?? account?.fullName ?? "",
   );
@@ -163,6 +176,15 @@ function Account() {
   const [submittingDeletion, setSubmittingDeletion] = useState(false);
   const [deletionError, setDeletionError] = useState<string | null>(null);
 
+  const resolvedPhotoUrl = useMemo(
+    () =>
+      withAvatarCacheKey(
+        profilePhotoUrl || account?.customerPreferences?.profilePhotoUrl || "",
+        account?.updatedAt,
+      ),
+    [profilePhotoUrl, account?.customerPreferences?.profilePhotoUrl, account?.updatedAt],
+  );
+
   const profileDraftPayload = useMemo<AccountProfileDraft>(
     () => ({ fullName, phone, email }),
     [fullName, phone, email],
@@ -170,7 +192,7 @@ function Account() {
   useFormDraftPersistence(
     ACCOUNT_PROFILE_DRAFT_ID,
     profileDraftPayload,
-    Boolean(isSignedIn && account),
+    Boolean(isSignedIn && account && profileDirty),
   );
 
   const deletionDraftPayload = useMemo<AccountDeletionDraft>(
@@ -180,16 +202,17 @@ function Account() {
   useFormDraftPersistence(ACCOUNT_DELETION_DRAFT_ID, deletionDraftPayload, canRequestDeletion);
 
   useEffect(() => {
-    const saved = loadFormDraft<AccountProfileDraft>(ACCOUNT_PROFILE_DRAFT_ID);
     if (account) {
-      if (!saved?.fullName) setFullName(account.fullName);
-      if (!saved?.phone) setPhone(account.phone);
-      if (!saved?.email) setEmail(account.email);
       setProfilePhotoUrl(account.customerPreferences?.profilePhotoUrl ?? "");
-    } else if (user?.email && !saved?.email) {
+      if (!profileDirty) {
+        setFullName(account.fullName);
+        setPhone(account.phone);
+        setEmail(account.email);
+      }
+    } else if (user?.email && !profileDirty) {
       setEmail(user.email);
     }
-  }, [account, user]);
+  }, [account, user, profileDirty]);
 
   const handleSaveProfile = async () => {
     if (saving) return;
@@ -228,6 +251,7 @@ function Account() {
         updateAccountProfile(res.account);
       }
       clearFormDraft(ACCOUNT_PROFILE_DRAFT_ID);
+      setProfileDirty(false);
       setPassword("");
       setConfirmPassword("");
       toast.success("Account settings saved.");
@@ -286,7 +310,9 @@ function Account() {
       <DashboardHero
         tone="account"
         icon={UserRound}
-        hideLeadingVisual={true}
+        hideLeadingVisual={!isSignedIn}
+        avatarUrl={resolvedPhotoUrl || null}
+        avatarAlt={account?.fullName || "Customer avatar"}
         identityName={isSignedIn && account?.fullName ? account.fullName : "MyChopify"}
         verified={isSignedIn}
         verifiedLabel="Verified"
@@ -404,9 +430,26 @@ function Account() {
                         ) : null}
                       </span>
                       <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                        {account.socialLoginEnabled
-                          ? "Profile photo, name, phone & Google sign-in"
-                          : "Profile photo, name, email & password"}
+                        Profile photo, name, email &amp; password
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAccountSection("devices")}
+                    className="flex w-full items-center gap-2.5 py-2 text-left transition-colors hover:bg-muted/40 px-1 rounded-lg"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                      <Laptop size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[12px] font-semibold text-foreground">
+                        Signed-in devices
+                      </strong>
+                      <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
+                        See active sessions &amp; sign out other devices
                       </span>
                     </span>
                     <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
@@ -620,101 +663,119 @@ function Account() {
         )}
 
         {account && account.role === "customer" && accountSection === "setup" && (
-          <section className="checkout-section">
-            <div className="section-heading">
-              <h2>Account Settings</h2>
-              <span className="subtle-tag">
-                {account.socialLoginEnabled
-                  ? "GOOGLE SIGN-IN"
-                  : account.passwordSet
-                    ? "PASSWORD SET"
-                    : "FINISH SETUP"}
-              </span>
-            </div>
-            {isTemporary && (
-              <div className="preview-alert mt-0 mb-4">
-                <strong>Temporary access active</strong>
+          <>
+            <section className="checkout-section">
+              <div className="section-heading">
+                <h2>Account Settings</h2>
+                <span className="subtle-tag">
+                  {account.socialLoginEnabled
+                    ? "GOOGLE SIGN-IN"
+                    : account.passwordSet
+                      ? "PASSWORD SET"
+                      : "FINISH SETUP"}
+                </span>
               </div>
-            )}
-            {account && (
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 p-3.5 sm:p-4">
-                <div className="flex min-w-0 sm:min-w-[160px] flex-1 items-center gap-3">
-                  <div className="h-12 w-12 sm:h-14 sm:w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
-                    {profilePhotoUrl ? (
-                      <img
-                        src={profilePhotoUrl}
-                        alt={account.fullName || "Customer avatar"}
-                        className="h-full w-full object-cover"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <UserRound size={22} className="text-primary" />
-                    )}
-                  </div>
-                  <strong className="text-sm font-semibold whitespace-nowrap">Profile photo</strong>
+              {isTemporary && (
+                <div className="preview-alert mt-0 mb-4">
+                  <strong>Temporary access active</strong>
                 </div>
-                <label className="outline-button cursor-pointer shrink-0 whitespace-nowrap">
-                  <Camera size={15} />
-                  {uploadingPhoto
-                    ? "Uploading..."
-                    : profilePhotoUrl
-                      ? "Change photo"
-                      : "Upload photo"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="sr-only"
-                    disabled={uploadingPhoto}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        if (file.size > 10 * 1024 * 1024) {
-                          toast.error("Profile photo must be under 10 MB.");
-                        } else {
-                          setCropFile(file);
+              )}
+              {account && (
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/35 p-3.5 sm:p-4">
+                  <div className="flex min-w-0 sm:min-w-[160px] flex-1 items-center gap-3">
+                    <div className="h-12 w-12 sm:h-14 sm:w-14 overflow-hidden rounded-full border-2 border-primary/30 bg-secondary flex items-center justify-center shrink-0">
+                      {resolvedPhotoUrl ? (
+                        <img
+                          src={resolvedPhotoUrl}
+                          alt={account.fullName || "Customer avatar"}
+                          className="h-full w-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <UserRound size={22} className="text-primary" />
+                      )}
+                    </div>
+                    <strong className="text-sm font-semibold whitespace-nowrap">
+                      Profile photo
+                    </strong>
+                  </div>
+                  <label className="outline-button cursor-pointer shrink-0 whitespace-nowrap">
+                    <Camera size={15} />
+                    {uploadingPhoto
+                      ? "Uploading..."
+                      : resolvedPhotoUrl
+                        ? "Change photo"
+                        : "Upload photo"}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="sr-only"
+                      disabled={uploadingPhoto}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          if (file.size > 10 * 1024 * 1024) {
+                            toast.error("Profile photo must be under 10 MB.");
+                          } else {
+                            setCropFile(file);
+                          }
                         }
-                      }
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <IdentityFields
+                fullName={fullName}
+                onFullNameChange={(val) => {
+                  setProfileDirty(true);
+                  setFullName(val);
+                }}
+                fullNameLocked={false}
+                phone={phone}
+                onPhoneChange={(val) => {
+                  setProfileDirty(true);
+                  setPhone(val);
+                }}
+                email={email}
+                onEmailChange={(val) => {
+                  setProfileDirty(true);
+                  setEmail(val);
+                }}
+                password={password}
+                onPasswordChange={setPassword}
+                confirmPassword={confirmPassword}
+                onConfirmPasswordChange={setConfirmPassword}
+                passwordAlreadySet={account.passwordSet}
+                hidePasswordFields={account.passwordSet || account.socialLoginEnabled}
+              />
+
+              {profileError && (
+                <div className="preview-alert mt-4 mb-0" role="alert">
+                  <strong>Check your account details</strong>
+                  <p>{profileError}</p>
+                </div>
+              )}
+
+              <div className="ops-actions flex-wrap mt-5">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={saving}
+                  onClick={handleSaveProfile}
+                >
+                  {saving ? "Saving..." : "Save account settings"}
+                </button>
               </div>
-            )}
+            </section>
 
-            <IdentityFields
-              fullName={fullName}
-              onFullNameChange={setFullName}
-              fullNameLocked={false}
-              phone={phone}
-              onPhoneChange={setPhone}
-              email={email}
-              onEmailChange={setEmail}
-              password={password}
-              onPasswordChange={setPassword}
-              confirmPassword={confirmPassword}
-              onConfirmPasswordChange={setConfirmPassword}
-              passwordAlreadySet={account.passwordSet}
-            />
-
-            {profileError && (
-              <div className="preview-alert mt-4 mb-0" role="alert">
-                <strong>Check your account details</strong>
-                <p>{profileError}</p>
-              </div>
-            )}
-
-            <div className="ops-actions flex-wrap mt-5">
-              <button
-                type="button"
-                className="primary-button"
-                disabled={saving}
-                onClick={handleSaveProfile}
-              >
-                {saving ? "Saving..." : "Save account settings"}
-              </button>
-            </div>
-          </section>
+            <AccountPasswordPanel />
+          </>
         )}
+
+        {isSignedIn && account && accountSection === "devices" && <AccountDevicesPanel />}
 
         <ProfilePhotoCropDialog
           file={cropFile}

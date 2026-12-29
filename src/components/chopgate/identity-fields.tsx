@@ -19,6 +19,7 @@ type IdentityFieldsProps = {
   onConfirmPasswordChange: (value: string) => void;
   passwordAlreadySet: boolean;
   socialLoginEnabled?: boolean;
+  hidePasswordFields?: boolean;
 };
 
 export function IdentityFields({
@@ -35,6 +36,7 @@ export function IdentityFields({
   onConfirmPasswordChange,
   passwordAlreadySet,
   socialLoginEnabled,
+  hidePasswordFields = false,
 }: IdentityFieldsProps) {
   const { account, applyAuthSession } = useChopGate();
   const isGoogleSocialActive = socialLoginEnabled ?? Boolean(account?.socialLoginEnabled);
@@ -147,7 +149,7 @@ export function IdentityFields({
           />
         </div>
 
-        {!isGoogleSocialActive && (
+        {!isGoogleSocialActive && !hidePasswordFields && (
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="auth-phone-label" htmlFor="onboarding-password">
@@ -190,8 +192,9 @@ export function IdentityFields({
                 <span>Google sign-in is active</span>
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                You sign in with your Google account ({email || account?.email}). Email &amp;
-                password sign-in is disabled until you turn off social login and set a password.
+                {passwordAlreadySet
+                  ? `You can sign in with Google (${email || account?.email}) or with your Chopify password.`
+                  : `You sign in with your Google account (${email || account?.email}). You can also set a Chopify password below anytime.`}
               </p>
             </div>
             {!showDisableForm && (

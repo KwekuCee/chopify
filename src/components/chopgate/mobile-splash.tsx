@@ -1,13 +1,27 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bike, LogIn, Store, UserPlus, UserRound } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bike,
+  CheckCircle2,
+  LogIn,
+  Store,
+  UserPlus,
+  UserRound,
+} from "lucide-react";
 import { toast } from "sonner";
 import { BrandLogo } from "./brand-logo";
 import { PasswordInput } from "./password-input";
 import { GoogleEmailOtpPanel } from "./google-email-otp-panel";
 import { useChopGate, type AuthDialogMode, type UserPortalRole } from "./provider";
-import { passwordSignInFn, requestSmsOtpFn, verifySmsOtpFn } from "@/lib/auth.functions";
+import {
+  passwordSignInFn,
+  requestPasswordResetFn,
+  requestSmsOtpFn,
+  verifySmsOtpFn,
+} from "@/lib/auth.functions";
 import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { supabase } from "@/lib/supabase-client";
@@ -133,6 +147,10 @@ export function MobileSplashScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState(initialDraft?.identifier ?? "");
   const [password, setPassword] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetSent, setResetSent] = useState<{ message: string; previewResetUrl?: string } | null>(
+    null,
+  );
 
   const draftPayload = useMemo<MobileAuthDraft>(
     () => ({
@@ -345,6 +363,8 @@ export function MobileSplashScreen() {
 
   const openMobileAuth = (nextMode: AuthDialogMode) => {
     setFormError(null);
+    setForgotMode(false);
+    setResetSent(null);
     resetOtpFlow();
     setMode(nextMode);
     setStage("auth");
@@ -570,6 +590,38 @@ export function MobileSplashScreen() {
         "mobile-auth.password-signin",
         error,
         "We couldn't sign you in. Check your phone/email and password and try again.",
+        "auth",
+      );
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRequestPasswordReset = async () => {
+    if (busy) return;
+    setFormError(null);
+    const clean = identifier.trim();
+    if (clean.length < 4) {
+      setFormError("Enter the email address or phone number on your account.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await requestPasswordResetFn({
+        data: { identifier: clean, role: selectedRole },
+      });
+      setResetSent({
+        message: res.message,
+        ...(res.previewResetUrl ? { previewResetUrl: res.previewResetUrl } : {}),
+      });
+      toast.success("Password reset link sent if an email is on file.");
+    } catch (error) {
+      const msg = reportAndFormatError(
+        "mobile-auth.request-password-reset",
+        error,
+        "We couldn't send a password reset email right now. Please try again.",
         "auth",
       );
       setFormError(msg);
@@ -955,6 +1007,8 @@ export function MobileSplashScreen() {
                               className={mode === "register" ? "selected" : ""}
                               onClick={() => {
                                 setFormError(null);
+                                setForgotMode(false);
+                                setResetSent(null);
                                 setMode("register");
                               }}
                             >
@@ -968,6 +1022,8 @@ export function MobileSplashScreen() {
                               className={mode === "signin" ? "selected" : ""}
                               onClick={() => {
                                 setFormError(null);
+                                setForgotMode(false);
+                                setResetSent(null);
                                 setMode("signin");
                               }}
                             >
@@ -979,59 +1035,164 @@ export function MobileSplashScreen() {
                           {formError && (
                             <div className="preview-alert my-0" role="alert">
                               <strong>
-                                {mode === "signin" ? "Sign-in issue" : "Registration issue"}
+                                {forgotMode
+                                  ? "Password reset"
+                                  : mode === "signin"
+                                    ? "Sign-in issue"
+                                    : "Registration issue"}
                               </strong>
                               <p>{formError}</p>
                             </div>
                           )}
 
                           {mode === "signin" ? (
-                            <form
-                              className="grid gap-3"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void handlePasswordSignIn();
-                              }}
-                            >
-                              <div>
-                                <label
-                                  className="auth-phone-label"
-                                  htmlFor="mobile-auth-identifier"
-                                >
-                                  Phone number or email
-                                </label>
-                                <input
-                                  id="mobile-auth-identifier"
-                                  className="auth-text-input mt-1.5"
-                                  type="text"
-                                  autoComplete="username"
-                                  placeholder="024 123 4567 or you@example.com"
-                                  value={identifier}
-                                  onChange={(e) => setIdentifier(e.target.value)}
-                                />
-                              </div>
-                              <div>
-                                <label className="auth-phone-label" htmlFor="mobile-auth-password">
-                                  Password
-                                </label>
-                                <PasswordInput
-                                  id="mobile-auth-password"
-                                  wrapperClassName="mt-1.5"
-                                  className="auth-text-input"
-                                  autoComplete="current-password"
-                                  placeholder="Enter your password"
-                                  value={password}
-                                  onChange={(e) => setPassword(e.target.value)}
-                                />
-                              </div>
-                              <button
-                                type="submit"
-                                className="cg-welcome-btn-primary mt-1"
-                                disabled={busy || !identifier.trim() || !password}
+                            forgotMode ? (
+                              <form
+                                className="grid gap-3"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void handleRequestPasswordReset();
+                                }}
                               >
-                                {busy ? "Signing in..." : "Sign in"}
-                              </button>
-                            </form>
+                                <p className="text-[12px] leading-relaxed text-muted-foreground m-0">
+                                  Enter your email or Ghana phone number. We’ll send a reset link
+                                  that opens directly on chopify.shop.
+                                </p>
+                                <div>
+                                  <label
+                                    className="auth-phone-label"
+                                    htmlFor="mobile-auth-reset-identifier"
+                                  >
+                                    Email address or phone number
+                                  </label>
+                                  <input
+                                    id="mobile-auth-reset-identifier"
+                                    className="auth-text-input mt-1.5"
+                                    type="text"
+                                    autoComplete="username"
+                                    placeholder="you@example.com or 024 123 4567"
+                                    value={identifier}
+                                    onChange={(e) => setIdentifier(e.target.value)}
+                                  />
+                                </div>
+                                <button
+                                  type="submit"
+                                  className="cg-welcome-btn-primary mt-1"
+                                  disabled={busy || identifier.trim().length < 4}
+                                >
+                                  {busy ? "Sending link..." : "Email reset link"}
+                                </button>
+                                {resetSent && (
+                                  <div
+                                    className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 space-y-1.5"
+                                    role="status"
+                                  >
+                                    <div className="flex items-start gap-2">
+                                      <CheckCircle2
+                                        size={14}
+                                        className="text-emerald-700 shrink-0 mt-0.5"
+                                      />
+                                      <span>{resetSent.message}</span>
+                                    </div>
+                                    {resetSent.previewResetUrl && (
+                                      <div className="pl-5">
+                                        <Link
+                                          to="/reset-password"
+                                          search={{
+                                            token:
+                                              new URL(resetSent.previewResetUrl).searchParams.get(
+                                                "token",
+                                              ) ?? "",
+                                          }}
+                                          onClick={() => {
+                                            setForcePreview(false);
+                                            setStage("hidden");
+                                          }}
+                                          className="inline-flex items-center gap-1 font-semibold text-primary underline underline-offset-2"
+                                        >
+                                          Open reset link (dev preview)
+                                          <ArrowRight size={12} />
+                                        </Link>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  className="text-button py-1 text-center"
+                                  onClick={() => {
+                                    setFormError(null);
+                                    setForgotMode(false);
+                                    setResetSent(null);
+                                  }}
+                                >
+                                  Back to sign in
+                                </button>
+                              </form>
+                            ) : (
+                              <form
+                                className="grid gap-3"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void handlePasswordSignIn();
+                                }}
+                              >
+                                <div>
+                                  <label
+                                    className="auth-phone-label"
+                                    htmlFor="mobile-auth-identifier"
+                                  >
+                                    Phone number or email
+                                  </label>
+                                  <input
+                                    id="mobile-auth-identifier"
+                                    className="auth-text-input mt-1.5"
+                                    type="text"
+                                    autoComplete="username"
+                                    placeholder="024 123 4567 or you@example.com"
+                                    value={identifier}
+                                    onChange={(e) => setIdentifier(e.target.value)}
+                                  />
+                                </div>
+                                <div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <label
+                                      className="auth-phone-label"
+                                      htmlFor="mobile-auth-password"
+                                    >
+                                      Password
+                                    </label>
+                                    <button
+                                      type="button"
+                                      className="text-[11px] font-semibold text-primary hover:underline"
+                                      onClick={() => {
+                                        setFormError(null);
+                                        setResetSent(null);
+                                        setForgotMode(true);
+                                      }}
+                                    >
+                                      Forgot password?
+                                    </button>
+                                  </div>
+                                  <PasswordInput
+                                    id="mobile-auth-password"
+                                    wrapperClassName="mt-1.5"
+                                    className="auth-text-input"
+                                    autoComplete="current-password"
+                                    placeholder="Enter your password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                  />
+                                </div>
+                                <button
+                                  type="submit"
+                                  className="cg-welcome-btn-primary mt-1"
+                                  disabled={busy || !identifier.trim() || !password}
+                                >
+                                  {busy ? "Signing in..." : "Sign in"}
+                                </button>
+                              </form>
+                            )
                           ) : (
                             <div className="grid gap-3">
                               <div>

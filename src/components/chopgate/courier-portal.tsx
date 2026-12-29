@@ -102,6 +102,7 @@ import {
 import { recordCourierCashSettlementFn } from "@/lib/ops.functions";
 import { createClientIdempotencyKey, useActionLock } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
+import { withAvatarCacheKey } from "@/lib/account-sync";
 
 import { lazyWithRetry } from "@/lib/lazy-with-retry";
 
@@ -1063,7 +1064,12 @@ export function CourierPortal() {
           <DashboardHero
             tone="courier"
             icon={Bike}
-            avatarUrl={profilePhotoUrl || null}
+            avatarUrl={
+              withAvatarCacheKey(
+                profilePhotoUrl || account?.courierProfile?.profilePhotoUrl || "",
+                account?.updatedAt,
+              ) || null
+            }
             avatarAlt={account?.fullName || fullName || "Courier profile"}
             identityName={account?.fullName || fullName || "Registered Courier"}
             verified={isCourierVerifiedBadge}
@@ -1287,7 +1293,10 @@ export function CourierPortal() {
               setGuarantorPhone={setGuarantorPhone}
               preferredZone={preferredZone}
               setPreferredZone={setPreferredZone}
-              profilePhotoUrl={profilePhotoUrl}
+              profilePhotoUrl={withAvatarCacheKey(
+                profilePhotoUrl || account?.courierProfile?.profilePhotoUrl || "",
+                account?.updatedAt,
+              )}
               uploadingPhoto={uploadingPhoto}
               onUploadPhoto={(file) => {
                 void handleUploadProfilePhoto(file);
@@ -1361,7 +1370,10 @@ export function CourierPortal() {
                 setPreferredZone={setPreferredZone}
                 orientationAccepted={orientationAccepted}
                 setOrientationAccepted={setOrientationAccepted}
-                profilePhotoUrl={profilePhotoUrl}
+                profilePhotoUrl={withAvatarCacheKey(
+                  profilePhotoUrl || account?.courierProfile?.profilePhotoUrl || "",
+                  account?.updatedAt,
+                )}
                 uploadingPhoto={uploadingPhoto}
                 onUploadPhoto={(file) => {
                   void handleUploadProfilePhoto(file);

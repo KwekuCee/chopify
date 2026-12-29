@@ -7,6 +7,7 @@ import type {
   VendorProfileData,
 } from "./auth-types";
 import { AUTH_COOKIE_MAX_AGE_SECONDS, AUTH_SESSION_COOKIE_NAME } from "./auth-types";
+import type { RequestDeviceMeta } from "./auth.server";
 
 function sessionCookieOptions() {
   return {
@@ -34,6 +35,44 @@ function extractBearerToken(): string | null {
   return sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
 }
 
+function extractRequestDeviceMeta(): RequestDeviceMeta {
+  const req = getRequest();
+  const headers = req?.headers;
+  return {
+    userAgent: headers?.get("user-agent") ?? null,
+    ip:
+      headers?.get("x-forwarded-for") ||
+      headers?.get("cf-connecting-ip") ||
+      headers?.get("x-real-ip") ||
+      null,
+    city:
+      headers?.get("x-vercel-ip-city") ||
+      headers?.get("cf-ipcity") ||
+      headers?.get("x-appengine-city") ||
+      null,
+    region: headers?.get("x-vercel-ip-country-region") || headers?.get("cf-region") || null,
+    country:
+      headers?.get("x-vercel-ip-country") ||
+      headers?.get("cf-ipcountry") ||
+      headers?.get("x-appengine-country") ||
+      null,
+  };
+}
+
+function extractRequestOrigin(): string | null {
+  const req = getRequest();
+  const origin = req?.headers?.get("origin");
+  if (origin) return origin;
+  if (req?.url) {
+    try {
+      return new URL(req.url).origin;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export const requestSmsOtpFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; fullName: string; phone: string }) => data)
   .handler(async ({ data }) => {
@@ -53,7 +92,7 @@ export const verifySmsOtpFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { verifySmsOtp } = await import("./auth.server");
-    const session = await verifySmsOtp(data);
+    const session = await verifySmsOtp(data, extractRequestDeviceMeta());
     setSessionCookie(session.token);
     return session;
   });
@@ -62,7 +101,7 @@ export const passwordSignInFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; identifier: string; password: string }) => data)
   .handler(async ({ data }) => {
     const { signInWithPassword } = await import("./auth.server");
-    const session = await signInWithPassword(data);
+    const session = await signInWithPassword(data, extractRequestDeviceMeta());
     setSessionCookie(session.token);
     return session;
   });
@@ -71,7 +110,7 @@ export const googleSessionBridgeFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; accessToken: string }) => data)
   .handler(async ({ data }) => {
     const { bridgeGoogleAccount } = await import("./auth.server");
-    const session = await bridgeGoogleAccount(data);
+    const session = await bridgeGoogleAccount(data, extractRequestDeviceMeta());
     setSessionCookie(session.token);
     return session;
   });
@@ -87,7 +126,7 @@ export const verifyGoogleEmailOtpFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; accessToken: string; code: string }) => data)
   .handler(async ({ data }) => {
     const { verifyGoogleEmailOtp } = await import("./auth.server");
-    const session = await verifyGoogleEmailOtp(data);
+    const session = await verifyGoogleEmailOtp(data, extractRequestDeviceMeta());
     setSessionCookie(session.token);
     return session;
   });
@@ -101,13 +140,17 @@ export const disableSocialLoginFn = createServerFn({ method: "POST" })
     return session;
   });
 
-export const getMyAccountFn = createServerFn({ method: "GET" }).handler(async () => {
+// POST guarantees zero browser/PWA/CDN GET caching so profile photos & changes
+// made on another device appear immediately on refresh.
+export const getMyAccountFn = createServerFn({ method: "POST" }).handler(async () => {
   const { getAccountFromToken, refreshSessionToken } = await import("./auth.server");
   const token = extractBearerToken();
-  const result = await getAccountFromToken(token);
+  const result = await getAccountFromToken(token, extractRequestDeviceMeta());
   if (result && token) {
-    const refreshed = refreshSessionToken(token);
+    const refreshed = refreshSessionToken(token, result.sessionId);
     if (refreshed) setSessionCookie(refreshed);
+  } else if (!result && token) {
+    deleteCookie(AUTH_SESSION_COOKIE_NAME, sessionCookieOptions());
   }
   return result;
 });
@@ -126,7 +169,82 @@ export const saveAccountOnboardingFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { saveAccountOnboarding } = await import("./auth.server");
-    return saveAccountOnboarding(extractBearerToken(), data);
+    const session = await saveAccountOnboarding(extractBearerToken(), data);
+    if (session.token) {
+      setSessionCookie(session.token);
+    }
+    return session;
+  });
+
+export const getMyDeviceSessionsFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { listAccountDeviceSessions } = await import("./auth.server");
+  return listAccountDeviceSessions(extractBearerToken(), extractRequestDeviceMeta());
+});
+
+export const revokeDeviceSessionFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { sessionId: string }) => data)
+  .handler(async ({ data }) => {
+    const { revokeAccountDeviceSession } = await import("./auth.server");
+    const res = await revokeAccountDeviceSession(extractBearerToken(), data.sessionId);
+    if (res.revokedSelf) {
+      deleteCookie(AUTH_SESSION_COOKIE_NAME, sessionCookieOptions());
+    }
+    return res;
+  });
+
+export const revokeOtherDeviceSessionsFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { revokeOtherAccountDeviceSessions } = await import("./auth.server");
+  return revokeOtherAccountDeviceSessions(extractBearerToken());
+});
+
+export const changeAccountPasswordFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      currentPassword?: string | undefined;
+      newPassword: string;
+      confirmPassword: string;
+      signOutOtherDevices?: boolean | undefined;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { changeAccountPassword } = await import("./auth.server");
+    const session = await changeAccountPassword(
+      extractBearerToken(),
+      data,
+      extractRequestDeviceMeta(),
+    );
+    setSessionCookie(session.token);
+    return session;
+  });
+
+export const requestPasswordResetFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { identifier?: string | undefined; role?: UserPortalRole | undefined }) => data,
+  )
+  .handler(async ({ data }) => {
+    const { requestPasswordResetEmail } = await import("./auth.server");
+    return requestPasswordResetEmail({
+      token: extractBearerToken(),
+      identifier: data.identifier,
+      role: data.role,
+      requestOrigin: extractRequestOrigin(),
+    });
+  });
+
+export const verifyPasswordResetTokenFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { token: string }) => data)
+  .handler(async ({ data }) => {
+    const { verifyPasswordResetToken } = await import("./auth.server");
+    return verifyPasswordResetToken(data.token);
+  });
+
+export const completePasswordResetFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { token: string; newPassword: string; confirmPassword: string }) => data)
+  .handler(async ({ data }) => {
+    const { completePasswordReset } = await import("./auth.server");
+    const session = await completePasswordReset(data, extractRequestDeviceMeta());
+    setSessionCookie(session.token);
+    return session;
   });
 
 export const getAdminTotpStatusFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -144,6 +262,8 @@ export const verifyAdminTotpFn = createServerFn({ method: "POST" })
   });
 
 export const signOutSessionFn = createServerFn({ method: "POST" }).handler(async () => {
+  const { revokeCurrentSessionOnSignOut } = await import("./auth.server");
+  await revokeCurrentSessionOnSignOut(extractBearerToken());
   deleteCookie(AUTH_SESSION_COOKIE_NAME, sessionCookieOptions());
   return { ok: true };
 });

@@ -103,6 +103,10 @@ type Store = {
   openAuthForRole: (role: UserPortalRole, mode?: AuthDialogMode) => void;
   applyAuthSession: (payload: AuthSessionPayload) => void;
   updateAccountProfile: (account: AccountProfile) => void;
+  refreshAccountSession: (options?: {
+    force?: boolean;
+    silent?: boolean;
+  }) => Promise<AccountProfile | null>;
   signOutSession: () => Promise<void>;
   adminTab: AdminTab;
   setAdminTab: (tab: AdminTab) => void;
@@ -146,6 +150,8 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
   const loaded = useRef(false);
   const googleChallengeInFlightRef = useRef<string | null>(null);
   const hasAuthenticatedSessionRef = useRef(false);
+  const lastAccountSyncAtRef = useRef(0);
+  const accountSyncInFlightRef = useRef<Promise<AccountProfile | null> | null>(null);
 
   useEffect(() => {
     hasAuthenticatedSessionRef.current = Boolean(account || adminAuthenticated);
@@ -198,10 +204,83 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     [setActiveRole],
   );
 
-  const updateAccountProfile = (nextAccount: AccountProfile) => {
-    setAccount(nextAccount);
-    setActiveRole(nextAccount.role);
-  };
+  const broadcastAccountSync = useCallback((updatedAt: string) => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem("chopify_account_sync_ping", `${Date.now()}:${updatedAt}`);
+    } catch {
+      // Ignore storage restrictions
+    }
+    try {
+      if ("BroadcastChannel" in window) {
+        const ch = new window.BroadcastChannel("chopify_account_sync");
+        ch.postMessage({ type: "ACCOUNT_UPDATED", updatedAt });
+        ch.close();
+      }
+    } catch {
+      // BroadcastChannel unsupported
+    }
+  }, []);
+
+  const updateAccountProfile = useCallback(
+    (nextAccount: AccountProfile) => {
+      setAccount(nextAccount);
+      setActiveRole(nextAccount.role);
+      lastAccountSyncAtRef.current = Date.now();
+      broadcastAccountSync(nextAccount.updatedAt);
+    },
+    [setActiveRole, broadcastAccountSync],
+  );
+
+  const refreshAccountSession = useCallback(
+    async (options?: { force?: boolean; silent?: boolean }): Promise<AccountProfile | null> => {
+      const now = Date.now();
+      if (!options?.force && now - lastAccountSyncAtRef.current < 8_000) {
+        return account;
+      }
+      if (accountSyncInFlightRef.current) {
+        return accountSyncInFlightRef.current;
+      }
+      const run = (async (): Promise<AccountProfile | null> => {
+        try {
+          const fresh = await getMyAccountFn();
+          lastAccountSyncAtRef.current = Date.now();
+          if (fresh?.role === "admin") {
+            hasAuthenticatedSessionRef.current = true;
+            setAdminAuthenticated(true);
+            return null;
+          }
+          if (fresh?.account) {
+            hasAuthenticatedSessionRef.current = true;
+            setAccount(fresh.account);
+            setActiveRoleState(fresh.account.role);
+            writeStoredRole(fresh.account.role);
+            return fresh.account;
+          }
+          // Server explicitly returned null -> session was revoked or signed out on another device
+          if (hasAuthenticatedSessionRef.current) {
+            hasAuthenticatedSessionRef.current = false;
+            setMemoryAuthToken(null);
+            setAccount(null);
+            setAdminAuthenticated(false);
+            setActiveRoleState("customer");
+            writeStoredRole("customer");
+            if (!options?.silent) {
+              toast.info("This device was signed out.");
+            }
+          }
+          return null;
+        } catch {
+          return account;
+        } finally {
+          accountSyncInFlightRef.current = null;
+        }
+      })();
+      accountSyncInFlightRef.current = run;
+      return run;
+    },
+    [account],
+  );
 
   const cancelPendingGoogleOtp = useCallback(async () => {
     setPendingGoogleOtp(null);
@@ -230,6 +309,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       // Ignore storage errors
     }
     clearAllFormDrafts();
+    broadcastAccountSync(`signedout-${Date.now()}`);
     await supabase.auth.signOut();
   };
 
@@ -347,6 +427,60 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       data.subscription.unsubscribe();
     };
   }, [applyAuthSession]);
+
+  // Cross-device & cross-tab account sync: refresh profile photo, name, phone,
+  // preferences, and active session status when returning to the app or on heartbeat.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!account && !adminAuthenticated) return;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      void refreshAccountSession();
+    };
+
+    const handleOnline = () => {
+      void refreshAccountSession({ force: true });
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "chopify_account_sync_ping") {
+        void refreshAccountSession({ force: true, silent: true });
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if ("BroadcastChannel" in window) {
+        channel = new window.BroadcastChannel("chopify_account_sync");
+        channel.onmessage = () => {
+          void refreshAccountSession({ force: true, silent: true });
+        };
+      }
+    } catch {
+      channel = null;
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("storage", handleStorage);
+
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshAccountSession();
+      }
+    }, 45_000);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("storage", handleStorage);
+      window.clearInterval(heartbeat);
+      channel?.close();
+    };
+  }, [account, adminAuthenticated, refreshAccountSession]);
 
   useEffect(() => {
     let clearedForToday = false;
@@ -516,6 +650,7 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
         openAuthForRole,
         applyAuthSession,
         updateAccountProfile,
+        refreshAccountSession,
         signOutSession,
         adminTab,
         setAdminTab,

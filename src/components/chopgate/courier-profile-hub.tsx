@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Upload,
   Wallet,
+  Laptop,
 } from "lucide-react";
 import type { AccountProfile } from "@/lib/auth-types";
 import type {
@@ -28,10 +29,13 @@ import { money, type RiderLedgerEntry } from "@/lib/money";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
+import { AccountPasswordPanel } from "@/components/chopgate/account-password-panel";
+import { AccountDevicesPanel } from "@/components/chopgate/account-devices-panel";
 import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 
-export type CourierProfileSection = "hub" | "edit" | "verification" | "notifications" | "audits";
+export type CourierProfileSection =
+  "hub" | "edit" | "devices" | "verification" | "notifications" | "audits";
 export type CourierAuditTab = "credit" | "orders" | "topups";
 
 export type CourierOrderAuditItem = {
@@ -204,6 +208,25 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
                 </strong>
                 <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
                   Photo, name, vehicle, Ghana Card, MoMo &amp; password
+                </span>
+              </span>
+              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection("devices")}
+              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+            >
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
+                <Laptop size={15} strokeWidth={1.9} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block text-[12px] font-semibold text-foreground">
+                  Signed-in devices
+                </strong>
+                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
+                  Active sessions &amp; sign out other devices
                 </span>
               </span>
               <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
@@ -469,6 +492,7 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
             confirmPassword={confirmPassword}
             onConfirmPasswordChange={setConfirmPassword}
             passwordAlreadySet={account.passwordSet}
+            hidePasswordFields={account.passwordSet || account.socialLoginEnabled}
           />
 
           <div className="grid gap-3 md:grid-cols-2">
@@ -580,6 +604,10 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
           </div>
         </section>
       )}
+
+      {section === "edit" && <AccountPasswordPanel />}
+
+      {section === "devices" && <AccountDevicesPanel />}
 
       {section === "verification" && (
         <section className="checkout-section space-y-4">

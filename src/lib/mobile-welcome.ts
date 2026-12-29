@@ -4,7 +4,13 @@ export const MOBILE_WELCOME_MAX_WIDTH = 767;
 export const MOBILE_SPLASH_HOLD_MS = 1400;
 export const MOBILE_SPLASH_REDUCED_HOLD_MS = 550;
 
-export const MOBILE_SPLASH_EXCLUDED_PREFIXES = ["/admin", "/privacy", "/terms", "/help"] as const;
+export const MOBILE_SPLASH_EXCLUDED_PREFIXES = [
+  "/admin",
+  "/privacy",
+  "/terms",
+  "/help",
+  "/reset-password",
+] as const;
 
 export type MobilePostSplashStage = "hidden" | "welcome" | "auth";
 

@@ -76,6 +76,7 @@ import {
   getUserInitial,
 } from "@/lib/ui-helpers";
 import { toast } from "sonner";
+import { withAvatarCacheKey } from "@/lib/account-sync";
 
 const ADMIN_NAV_GROUPS: Array<{
   title: string;
@@ -313,7 +314,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const resolvedCustomerEmail = account?.email || user?.email || "";
   const shortUserName = formatShortUserName(resolvedCustomerName, resolvedCustomerEmail);
   const signedInInitial = getUserInitial(resolvedCustomerName, resolvedCustomerEmail);
-  const customerPhotoUrl = account?.customerPreferences?.profilePhotoUrl || metadataAvatarUrl || "";
+  const rawCustomerPhotoUrl =
+    account?.customerPreferences?.profilePhotoUrl || metadataAvatarUrl || "";
+  const customerPhotoUrl = withAvatarCacheKey(rawCustomerPhotoUrl, account?.updatedAt);
 
   const orderNotifications = buildCustomerOrderNotifications(connectedOrders ?? []);
   const activeNotificationCount = orderNotifications.filter((item) => item.isActive).length;

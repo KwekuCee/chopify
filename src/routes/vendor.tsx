@@ -80,6 +80,8 @@ import { supabase } from "@/lib/supabase-client";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DataLoadGate, PageFieldsBlurPlaceholder } from "@/components/chopgate/loading-veil";
 import { VendorOnboardingWizard } from "@/components/chopgate/vendor-onboarding-wizard";
+import { AccountPasswordPanel } from "@/components/chopgate/account-password-panel";
+import { AccountDevicesPanel } from "@/components/chopgate/account-devices-panel";
 import type { VendorLocationValue } from "@/components/chopgate/vendor-location-picker";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
@@ -1729,136 +1731,141 @@ function VendorPortal() {
         )}
 
         {tab === "profile" ? (
-          <section className="checkout-section space-y-5">
-            <div className="section-heading">
-              <h2>
-                <Store size={18} className="inline mr-2 text-primary" />
-                Vendor onboarding &amp; shop details
-              </h2>
-              <span className="subtle-tag">
-                {vendorIsPending
-                  ? "PENDING APPROVAL"
-                  : account.profileCompleted
-                    ? "ACTIVE KITCHEN"
-                    : "ONBOARDING SETUP"}
-              </span>
-            </div>
-
-            <VendorOnboardingWizard
-              account={account}
-              fullName={fullName}
-              setFullName={setFullName}
-              phone={phone}
-              setPhone={setPhone}
-              email={email}
-              setEmail={setEmail}
-              password={password}
-              setPassword={setPassword}
-              confirmPassword={confirmPassword}
-              setConfirmPassword={setConfirmPassword}
-              shopName={shopName}
-              setShopName={setShopName}
-              cuisine={cuisine}
-              setCuisine={setCuisine}
-              shopDescription={shopDescription}
-              setShopDescription={setShopDescription}
-              shopMenuMode={shopMenuMode}
-              setShopMenuMode={setShopMenuMode}
-              dailyCapacity={dailyCapacity}
-              setDailyCapacity={setDailyCapacity}
-              openingHours={openingHours}
-              setOpeningHours={setOpeningHours}
-              momoNumber={momoNumber}
-              setMomoNumber={setMomoNumber}
-              momoAccountName={momoAccountName}
-              setMomoAccountName={setMomoAccountName}
-              momoNetwork={momoNetwork}
-              onMomoNetworkChange={(next) => {
-                setMomoNetwork(next);
-                if (next) setWithdrawNetwork(next);
-              }}
-              shopPayoutMode={shopPayoutMode}
-              setShopPayoutMode={setShopPayoutMode}
-              ghanaCardId={ghanaCardId}
-              setGhanaCardId={setGhanaCardId}
-              hygieneCertNumber={hygieneCertNumber}
-              setHygieneCertNumber={setHygieneCertNumber}
-              hygieneCertExpiry={hygieneCertExpiry}
-              setHygieneCertExpiry={setHygieneCertExpiry}
-              shopLocation={shopLocation}
-              setShopLocation={setShopLocation}
-              priceParityDeclared={priceParityDeclared}
-              setPriceParityDeclared={setPriceParityDeclared}
-              savingShop={savingShop}
-              onSave={handleSaveVendorShop}
-            />
-
-            <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
+          <div>
+            <section className="checkout-section space-y-5">
+              <div className="section-heading">
+                <h2>
+                  <Store size={18} className="inline mr-2 text-primary" />
+                  Vendor onboarding &amp; shop details
+                </h2>
+                <span className="subtle-tag">
+                  {vendorIsPending
+                    ? "PENDING APPROVAL"
+                    : account.profileCompleted
+                      ? "ACTIVE KITCHEN"
+                      : "ONBOARDING SETUP"}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="outline-button" onClick={() => void testChime()}>
-                  <BellRing size={15} />
-                  Test alert chime
-                </button>
-                {wakeLockSupported && (
-                  <button type="button" className="outline-button" onClick={toggleKeepAwake}>
-                    <Smartphone size={15} />
-                    {keepAwake
-                      ? wakeLockActive
-                        ? "Screen awake: Active"
-                        : "Keep awake: ON"
-                      : "Keep awake: OFF"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="outline-button"
-                  onClick={() => openSupportModal("vendor")}
-                >
-                  <Headphones size={15} />
-                  Contact Support
-                </button>
-              </div>
-            </div>
 
-            {(vendorPortalData?.recentReviews?.length ?? 0) > 0 && (
-              <div className="mt-6 border-t border-border pt-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold">Recent verified customer reviews</h3>
-                  {(vendorPortalData?.ratingCount ?? 0) > 0 &&
-                    vendorPortalData?.ratingAverage != null && (
-                      <span className="courier-rating-inline text-xs tabular-nums">
-                        <Star size={12} fill="currentColor" />
-                        {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount}{" "}
-                        {vendorPortalData.ratingCount === 1 ? "rating" : "ratings"})
-                      </span>
-                    )}
+              <VendorOnboardingWizard
+                account={account}
+                fullName={fullName}
+                setFullName={setFullName}
+                phone={phone}
+                setPhone={setPhone}
+                email={email}
+                setEmail={setEmail}
+                password={password}
+                setPassword={setPassword}
+                confirmPassword={confirmPassword}
+                setConfirmPassword={setConfirmPassword}
+                shopName={shopName}
+                setShopName={setShopName}
+                cuisine={cuisine}
+                setCuisine={setCuisine}
+                shopDescription={shopDescription}
+                setShopDescription={setShopDescription}
+                shopMenuMode={shopMenuMode}
+                setShopMenuMode={setShopMenuMode}
+                dailyCapacity={dailyCapacity}
+                setDailyCapacity={setDailyCapacity}
+                openingHours={openingHours}
+                setOpeningHours={setOpeningHours}
+                momoNumber={momoNumber}
+                setMomoNumber={setMomoNumber}
+                momoAccountName={momoAccountName}
+                setMomoAccountName={setMomoAccountName}
+                momoNetwork={momoNetwork}
+                onMomoNetworkChange={(next) => {
+                  setMomoNetwork(next);
+                  if (next) setWithdrawNetwork(next);
+                }}
+                shopPayoutMode={shopPayoutMode}
+                setShopPayoutMode={setShopPayoutMode}
+                ghanaCardId={ghanaCardId}
+                setGhanaCardId={setGhanaCardId}
+                hygieneCertNumber={hygieneCertNumber}
+                setHygieneCertNumber={setHygieneCertNumber}
+                hygieneCertExpiry={hygieneCertExpiry}
+                setHygieneCertExpiry={setHygieneCertExpiry}
+                shopLocation={shopLocation}
+                setShopLocation={setShopLocation}
+                priceParityDeclared={priceParityDeclared}
+                setPriceParityDeclared={setPriceParityDeclared}
+                savingShop={savingShop}
+                onSave={handleSaveVendorShop}
+              />
+
+              <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
                 </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  {(vendorPortalData?.recentReviews ?? []).map((review) => (
-                    <article key={review.id} className="cg-review-card">
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-sm">{review.customerName}</strong>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="outline-button" onClick={() => void testChime()}>
+                    <BellRing size={15} />
+                    Test alert chime
+                  </button>
+                  {wakeLockSupported && (
+                    <button type="button" className="outline-button" onClick={toggleKeepAwake}>
+                      <Smartphone size={15} />
+                      {keepAwake
+                        ? wakeLockActive
+                          ? "Screen awake: Active"
+                          : "Keep awake: ON"
+                        : "Keep awake: OFF"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => openSupportModal("vendor")}
+                  >
+                    <Headphones size={15} />
+                    Contact Support
+                  </button>
+                </div>
+              </div>
+
+              {(vendorPortalData?.recentReviews?.length ?? 0) > 0 && (
+                <div className="mt-6 border-t border-border pt-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold">Recent verified customer reviews</h3>
+                    {(vendorPortalData?.ratingCount ?? 0) > 0 &&
+                      vendorPortalData?.ratingAverage != null && (
                         <span className="courier-rating-inline text-xs tabular-nums">
                           <Star size={12} fill="currentColor" />
-                          {review.rating}.0
+                          {vendorPortalData.ratingAverage.toFixed(1)} (
+                          {vendorPortalData.ratingCount}{" "}
+                          {vendorPortalData.ratingCount === 1 ? "rating" : "ratings"})
                         </span>
-                      </div>
-                      {review.comment ? (
-                        <p className="mt-1 text-sm text-foreground/90">“{review.comment}”</p>
-                      ) : (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          Verified delivery rating
-                        </p>
                       )}
-                    </article>
-                  ))}
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {(vendorPortalData?.recentReviews ?? []).map((review) => (
+                      <article key={review.id} className="cg-review-card">
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-sm">{review.customerName}</strong>
+                          <span className="courier-rating-inline text-xs tabular-nums">
+                            <Star size={12} fill="currentColor" />
+                            {review.rating}.0
+                          </span>
+                        </div>
+                        {review.comment ? (
+                          <p className="mt-1 text-sm text-foreground/90">“{review.comment}”</p>
+                        ) : (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Verified delivery rating
+                          </p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-          </section>
+              )}
+            </section>
+            <AccountPasswordPanel />
+            <AccountDevicesPanel />
+          </div>
         ) : tab === "orders" ? (
           <div className="space-y-4">
             <VendorKitchenControlBar
