@@ -157,7 +157,7 @@ export function CourierMoolreWithdrawalCard({
 
       <div className="rounded-xl border border-border bg-background p-3 space-y-2 text-xs">
         <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>Gross (completed Moolre drops + tips)</span>
+          <span>Gross (completed deliveries + tips)</span>
           <strong className="tabular-nums text-foreground">
             {money(summary.grossWithdrawablePesewas)}
           </strong>
@@ -224,7 +224,7 @@ export function CourierMoolreWithdrawalCard({
           ? "Sending via Moolre MoMo…"
           : summary.canWithdraw
             ? `Withdraw ${money(summary.netWithdrawablePesewas)} to MoMo`
-            : "Nothing withdrawable yet (complete Moolre drops)"}
+            : "Nothing withdrawable yet"}
       </button>
 
       {payouts.length > 0 && (

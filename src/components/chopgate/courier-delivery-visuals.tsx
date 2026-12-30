@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   BellRing,
   Bike,
   Check,
@@ -25,6 +26,7 @@ import type { CourierLivenessStatus } from "@/lib/ops-types";
 
 export function CourierCurvedHeader({
   fullName,
+  headingMode = "greeting",
   avatarUrl,
   verified,
   zoneLabel,
@@ -47,6 +49,7 @@ export function CourierCurvedHeader({
   activeTabLabel,
 }: {
   fullName: string;
+  headingMode?: "greeting" | "full_name";
   avatarUrl: string | null;
   verified: boolean;
   zoneLabel: string;
@@ -68,8 +71,10 @@ export function CourierCurvedHeader({
   onOpenProfile: () => void;
   activeTabLabel?: string;
 }) {
-  const firstName = getCourierFirstName(fullName);
-  const initials = (fullName || "C")
+  const cleanFullName = (fullName || "Courier").trim() || "Courier";
+  const firstName = getCourierFirstName(cleanFullName);
+  const headingText = headingMode === "full_name" ? cleanFullName : `Hello, ${firstName}`;
+  const initials = cleanFullName
     .split(/\s+/)
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() ?? "")
@@ -88,7 +93,7 @@ export function CourierCurvedHeader({
             {avatarUrl ? (
               <img
                 src={avatarUrl}
-                alt={fullName || "Courier"}
+                alt={cleanFullName}
                 referrerPolicy="no-referrer"
                 className="h-full w-full rounded-full object-cover"
               />
@@ -105,7 +110,16 @@ export function CourierCurvedHeader({
             <span className="cg-courier-kicker">
               {activeTabLabel || "Chopify Courier"} · {zoneLabel || "Parliament House"}
             </span>
-            <strong className="cg-courier-greeting">Hello, {firstName}</strong>
+            <strong className="cg-courier-greeting inline-flex max-w-full items-center gap-1.5">
+              <span className="truncate">{headingText}</span>
+              {verified && (
+                <BadgeCheck
+                  size={18}
+                  className="shrink-0 text-[var(--dashboard-gold)]"
+                  aria-label="Verified courier"
+                />
+              )}
+            </strong>
             {vehicleLabel ? (
               <span className="cg-courier-submeta capitalize">{vehicleLabel}</span>
             ) : null}

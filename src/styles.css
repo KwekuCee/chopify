@@ -8501,8 +8501,11 @@ select[aria-invalid="true"] {
 }
 
 .cg-courier-greeting {
-  display: block;
-  font-size: 21px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 20px;
   line-height: 1.18;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -8658,9 +8661,17 @@ select[aria-invalid="true"] {
   padding: 16px 14px 20px;
 }
 
+.cg-courier-body.is-top-flush {
+  padding-top: calc(16px + env(safe-area-inset-top, 0px));
+}
+
 @media (min-width: 768px) {
   .cg-courier-body {
     padding: 18px 0 24px;
+  }
+
+  .cg-courier-body.is-top-flush {
+    padding-top: 4px;
   }
 }
 
@@ -8937,23 +8948,27 @@ select[aria-invalid="true"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 38px;
-  padding: 0 8px;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 6px;
   border: 0;
   border-radius: 12px;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: all 0.16s ease;
 }
 
 .cg-courier-seg-btn.is-active {
-  background: var(--card);
-  color: var(--primary);
-  box-shadow: 0 3px 10px rgba(24, 14, 12, 0.08);
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 4px 12px color-mix(in oklch, var(--primary) 28%, transparent);
 }
 
 /* Active delivery card (reference-inspired, Chopify Crimson/Gold tokens) */
@@ -9407,4 +9422,82 @@ select[aria-invalid="true"] {
   font-size: 14px;
   color: var(--foreground);
 }
+
+/* In-app Moolre Checkout modal (mobile sheet + desktop dialog) */
+.cg-moolre-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(20, 8, 8, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+@media (min-width: 640px) {
+  .cg-moolre-modal-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+.cg-moolre-modal-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: min(92dvh, 760px);
+  max-width: 520px;
+  overflow: hidden;
+  border-radius: 24px 24px 0 0;
+  background: var(--card);
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.28);
+}
+
+@media (min-width: 640px) {
+  .cg-moolre-modal-sheet {
+    height: min(86dvh, 740px);
+    border-radius: 24px;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.32);
+  }
+}
+
+.cg-moolre-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: linear-gradient(135deg, var(--dashboard-ink) 0%, var(--dashboard-ink-soft) 100%);
+  color: #ffffff;
+}
+
+.cg-moolre-modal-frame-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #ffffff;
+}
+
+.cg-moolre-modal-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--card);
+}
+
+.cg-moolre-modal-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+
 

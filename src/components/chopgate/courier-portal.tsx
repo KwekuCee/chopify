@@ -105,6 +105,10 @@ import {
   CourierRunRouteTrack,
   CourierVerificationStepper,
 } from "@/components/chopgate/courier-delivery-visuals";
+import {
+  CourierMoolreCheckoutDialog,
+  type CourierMoolreCheckoutSession,
+} from "@/components/chopgate/courier-moolre-checkout-dialog";
 
 import { lazyWithRetry } from "@/lib/lazy-with-retry";
 
@@ -234,6 +238,9 @@ export function CourierPortal() {
   });
   const [submittingTopup, setSubmittingTopup] = useState(false);
   const [activeBondReceipt, setActiveBondReceipt] = useState<CourierBondReceiptData | null>(null);
+  const [activeMoolreCheckout, setActiveMoolreCheckout] =
+    useState<CourierMoolreCheckoutSession | null>(null);
+  const [verifyingMoolreCheckout, setVerifyingMoolreCheckout] = useState(false);
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
   const verifiedBondRef = useRef<string | null>(null);
 
@@ -253,9 +260,9 @@ export function CourierPortal() {
   }, [courierData?.isOnline]);
 
   const verifyMoolreBondRef = useCallback(
-    async (reference: string) => {
+    async (reference: string): Promise<boolean> => {
       const cleanRef = reference.trim();
-      if (!cleanRef) return;
+      if (!cleanRef) return false;
       setVerifyingBondReturn(true);
       try {
         const res = await verifyCourierBondPaymentFn({
@@ -299,6 +306,7 @@ export function CourierPortal() {
               paymentProvider: "Moolre",
             });
           }
+          return true;
         } else if (res.status === "failed") {
           try {
             window.sessionStorage.removeItem("chopify_pending_moolre_bond_ref");
@@ -307,15 +315,18 @@ export function CourierPortal() {
           }
           setPendingBondRef(null);
           toast.error(res.message || "Moolre did not confirm this security bond deposit.");
+          return false;
         } else {
           setPendingBondRef(cleanRef);
           toast.info(res.message || "Your Moolre bond deposit is still confirming…");
+          return false;
         }
       } catch (err) {
         setPendingBondRef(cleanRef);
         toast.error(
           err instanceof Error ? err.message : "Could not verify your Moolre bond deposit yet.",
         );
+        return false;
       } finally {
         setVerifyingBondReturn(false);
       }
@@ -525,8 +536,9 @@ export function CourierPortal() {
     status: courierStatus,
     livenessStatus: sec?.livenessStatus,
   });
+  const isCourierApproved = courierStatus === "active" || isCourierVerifiedBadge;
   const needsBondGate = isCourierAccount && courierStatus === "active" && !bondSatisfied;
-  const runsUnlocked = !isCourierAccount || (isCourierVerifiedBadge && bondSatisfied);
+  const runsUnlocked = !isCourierAccount || (isCourierApproved && bondSatisfied);
   const probationCompletedDrops = sec?.probationCompletedDrops ?? 0;
   const probationLimitDrops =
     sec?.probationLimitDrops ??
@@ -765,7 +777,12 @@ export function CourierPortal() {
           idempotencyKey: createClientIdempotencyKey("courier_topup"),
         },
       });
-      window.location.assign(checkout.checkoutUrl);
+      setActiveMoolreCheckout({
+        kind: "credit",
+        amountPesewas,
+        reference: checkout.reference,
+        checkoutUrl: checkout.checkoutUrl,
+      });
     } catch (error) {
       toast.error(
         reportAndFormatError(
@@ -775,7 +792,30 @@ export function CourierPortal() {
           "payment",
         ),
       );
+    } finally {
       setSubmittingTopup(false);
+    }
+  };
+
+  const handleVerifyMoolreCheckout = async (session: CourierMoolreCheckoutSession) => {
+    if (verifyingMoolreCheckout) return;
+    setVerifyingMoolreCheckout(true);
+    try {
+      if (session.kind === "bond") {
+        const verified = await verifyMoolreBondRef(session.reference);
+        if (verified) {
+          setActiveMoolreCheckout(null);
+        }
+      } else {
+        await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
+        await queryClient.refetchQueries({ queryKey: ["courier-portal-data"] });
+        toast.success(
+          "Wallet refreshed. Once Moolre confirms your MoMo prompt, your credit updates automatically.",
+        );
+        setActiveMoolreCheckout(null);
+      }
+    } finally {
+      setVerifyingMoolreCheckout(false);
     }
   };
 
@@ -1048,55 +1088,54 @@ export function CourierPortal() {
       label="Loading live courier runs & wallet…"
     >
       <div className="simple-page dashboard-page dashboard-courier cg-courier-shell">
-        <CourierCurvedHeader
-          fullName={account?.fullName || fullName || "Courier"}
-          avatarUrl={
-            withAvatarCacheKey(
-              profilePhotoUrl || account?.courierProfile?.profilePhotoUrl || "",
-              account?.updatedAt,
-            ) || null
-          }
-          verified={isCourierVerifiedBadge}
-          zoneLabel={preferredZone || "Parliament House"}
-          vehicleLabel={[
-            account?.courierProfile?.vehicleType || vehicleType,
-            account?.courierProfile?.plateNumber || plateNumber,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          online={online}
-          togglingOnline={togglingOnline}
-          canToggleOnline={
-            canGoOnline &&
-            runsUnlocked &&
-            !isPendingApproval &&
-            !isSuspendedCourier &&
-            bondSatisfied
-          }
-          runsUnlocked={runsUnlocked}
-          isSuspended={isSuspendedCourier}
-          bondPostedPesewas={bondPostedPesewas}
-          unreadAlertCount={unclaimedConnectedOrders.length + smsAlerts.length}
-          searchQuery={runSearch}
-          onSearchChange={setRunSearch}
-          showSearch={courierTab === "runs"}
-          onToggleOnline={() => void handleToggleOnline()}
-          onOpenWallet={() => setCourierTab("wallet")}
-          onOpenAlerts={() => setCourierTab("alerts")}
-          onOpenSupport={() => openSupportModal("courier")}
-          onOpenProfile={() => setCourierTab("profile")}
-          activeTabLabel={
-            courierTab === "runs"
-              ? "Active Delivery"
-              : courierTab === "alerts"
-                ? "Dispatch Alerts"
-                : courierTab === "wallet"
-                  ? "Credits & Bond"
-                  : "Courier Profile"
-          }
-        />
+        {(courierTab === "runs" || courierTab === "profile") && (
+          <CourierCurvedHeader
+            fullName={account?.fullName || fullName || "Courier"}
+            headingMode={courierTab === "profile" ? "full_name" : "greeting"}
+            avatarUrl={
+              withAvatarCacheKey(
+                profilePhotoUrl || account?.courierProfile?.profilePhotoUrl || "",
+                account?.updatedAt,
+              ) || null
+            }
+            verified={isCourierApproved}
+            zoneLabel={preferredZone || "Parliament House"}
+            vehicleLabel={[
+              account?.courierProfile?.vehicleType || vehicleType,
+              account?.courierProfile?.plateNumber || plateNumber,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            online={online}
+            togglingOnline={togglingOnline}
+            canToggleOnline={
+              canGoOnline &&
+              runsUnlocked &&
+              !isPendingApproval &&
+              !isSuspendedCourier &&
+              bondSatisfied
+            }
+            runsUnlocked={runsUnlocked}
+            isSuspended={isSuspendedCourier}
+            bondPostedPesewas={bondPostedPesewas}
+            unreadAlertCount={unclaimedConnectedOrders.length + smsAlerts.length}
+            searchQuery={runSearch}
+            onSearchChange={setRunSearch}
+            showSearch={courierTab === "runs"}
+            onToggleOnline={() => void handleToggleOnline()}
+            onOpenWallet={() => setCourierTab("wallet")}
+            onOpenAlerts={() => setCourierTab("alerts")}
+            onOpenSupport={() => openSupportModal("courier")}
+            onOpenProfile={() => setCourierTab("profile")}
+            activeTabLabel={courierTab === "runs" ? "Active Delivery" : "Courier Profile"}
+          />
+        )}
 
-        <div className="cg-courier-body">
+        <div
+          className={`cg-courier-body ${
+            courierTab === "alerts" || courierTab === "wallet" ? "is-top-flush" : ""
+          }`}
+        >
           {isSuspendedCourier && (
             <div className="cg-courier-alert-banner is-danger mb-4" role="alert">
               <ShieldAlert size={16} className="shrink-0" />
@@ -1104,7 +1143,7 @@ export function CourierPortal() {
             </div>
           )}
 
-          {!isSuspendedCourier && (
+          {!isSuspendedCourier && courierTab === "runs" && (
             <CourierVerificationStepper
               profileCompleted={Boolean(account?.profileCompleted)}
               livenessStatus={sec?.livenessStatus}
@@ -1468,7 +1507,7 @@ export function CourierPortal() {
                     role="tab"
                     aria-selected={walletSubTab === "bond"}
                     onClick={() => setWalletSubTab("bond")}
-                    className={walletSubTab === "bond" ? "active" : ""}
+                    className={`cg-courier-seg-btn ${walletSubTab === "bond" ? "is-active" : ""}`}
                   >
                     Bond &amp; Credit
                   </button>
@@ -1477,7 +1516,7 @@ export function CourierPortal() {
                     role="tab"
                     aria-selected={walletSubTab === "withdraw"}
                     onClick={() => setWalletSubTab("withdraw")}
-                    className={walletSubTab === "withdraw" ? "active" : ""}
+                    className={`cg-courier-seg-btn ${walletSubTab === "withdraw" ? "is-active" : ""}`}
                   >
                     Withdraw
                   </button>
@@ -1486,7 +1525,7 @@ export function CourierPortal() {
                     role="tab"
                     aria-selected={walletSubTab === "cash"}
                     onClick={() => setWalletSubTab("cash")}
-                    className={walletSubTab === "cash" ? "active" : ""}
+                    className={`cg-courier-seg-btn ${walletSubTab === "cash" ? "is-active" : ""}`}
                   >
                     Vendor Cash
                     {vendorFoodCashCollected > 0 ? ` (${money(vendorFoodCashCollected)})` : ""}
@@ -1499,7 +1538,7 @@ export function CourierPortal() {
                     user={user}
                     sec={sec}
                     isCourierAccount={isCourierAccount}
-                    isApprovedCourier={courierStatus === "active"}
+                    isApprovedCourier={isCourierApproved}
                     fullName={fullName}
                     phone={phone}
                     email={email}
@@ -1521,12 +1560,15 @@ export function CourierPortal() {
                     effectiveCodCapPesewas={effectiveCodCapPesewas}
                     verifyingBondReturn={verifyingBondReturn}
                     pendingBondRef={pendingBondRef}
-                    onVerifyBondRef={verifyMoolreBondRef}
+                    onVerifyBondRef={async (ref) => {
+                      await verifyMoolreBondRef(ref);
+                    }}
                     bondAmountCedis={bondAmountCedis}
                     onBondAmountCedisChange={setBondAmountCedis}
                     submittingBond={submittingBond}
                     onSubmittingBondChange={setSubmittingBond}
                     onPendingBondRefChange={setPendingBondRef}
+                    onOpenMoolreCheckout={setActiveMoolreCheckout}
                     onOpenBondReceipt={setActiveBondReceipt}
                     onOpenAuditLogs={() => {
                       setProfileNavRequest({
@@ -1558,7 +1600,7 @@ export function CourierPortal() {
                     momoNetwork={courierData?.momoNetwork ?? ""}
                     onEditMomo={() => setCourierTab("profile")}
                     onMutated={() =>
-                      void qc.invalidateQueries({ queryKey: ["courier-portal-data"] })
+                      void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] })
                     }
                   />
                 )}
@@ -1568,7 +1610,7 @@ export function CourierPortal() {
                     unsettledCashPesewas={vendorFoodCashCollected}
                     settlements={courierData?.cashSettlements ?? []}
                     onMutated={() =>
-                      void qc.invalidateQueries({ queryKey: ["courier-portal-data"] })
+                      void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] })
                     }
                   />
                 )}
@@ -2232,7 +2274,7 @@ export function CourierPortal() {
                                     <CourierRunOpsTools
                                       order={fullConnectedOrder}
                                       onMutated={() =>
-                                        void qc.invalidateQueries({
+                                        void queryClient.invalidateQueries({
                                           queryKey: ["courier-portal-data"],
                                         })
                                       }
@@ -2633,6 +2675,13 @@ export function CourierPortal() {
         <CourierBondReceiptModal
           receipt={activeBondReceipt}
           onClose={() => setActiveBondReceipt(null)}
+        />
+
+        <CourierMoolreCheckoutDialog
+          session={activeMoolreCheckout}
+          verifying={verifyingMoolreCheckout}
+          onClose={() => setActiveMoolreCheckout(null)}
+          onVerifyPayment={handleVerifyMoolreCheckout}
         />
       </div>
     </DataLoadGate>

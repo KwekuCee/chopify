@@ -42,9 +42,19 @@ describe("courier-dashboard-ui helpers", () => {
     assert.equal(step3.steps[1]?.state, "done");
     assert.equal(step3.steps[2]?.state, "current");
 
+    const approvedWithoutLiveness = getCourierOnboardingSteps({
+      profileCompleted: true,
+      livenessStatus: "submitted",
+      courierStatus: "active",
+      bondSatisfied: false,
+    });
+    assert.equal(approvedWithoutLiveness.nextAction, "deposit_bond");
+    assert.equal(approvedWithoutLiveness.steps[1]?.state, "done");
+    assert.equal(approvedWithoutLiveness.steps[2]?.state, "current");
+
     const done = getCourierOnboardingSteps({
       profileCompleted: true,
-      livenessStatus: "verified",
+      livenessStatus: "submitted",
       courierStatus: "active",
       bondSatisfied: true,
     });

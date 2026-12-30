@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
   Award,
@@ -6,19 +6,27 @@ import {
   Clock,
   FileText,
   Lock,
+  Pencil,
   Plus,
   ReceiptText,
   ShieldCheck,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
-import { money, RIDER_CASH_CAP_PESEWAS, RIDER_CREDIT_CAP_PESEWAS, refundFee } from "@/lib/money";
+import {
+  money,
+  RIDER_CASH_CAP_PESEWAS,
+  RIDER_CREDIT_CAP_PESEWAS,
+  RIDER_MIN_TOPUP_PESEWAS,
+  refundFee,
+} from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
 import { beginCourierBondPaymentFn } from "@/lib/ops.functions";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 import { createClientIdempotencyKey } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { computeBondCoverage } from "@/lib/courier-dashboard-ui";
+import type { CourierMoolreCheckoutSession } from "./courier-moolre-checkout-dialog";
 import type { CourierSecuritySnapshot } from "@/lib/ops-types";
 import type { AccountProfile } from "@/lib/auth-types";
 import type { User } from "@supabase/supabase-js";
@@ -56,6 +64,7 @@ export type CourierWalletPanelProps = {
   submittingBond: boolean;
   onSubmittingBondChange: (v: boolean) => void;
   onPendingBondRefChange: (ref: string | null) => void;
+  onOpenMoolreCheckout: (session: CourierMoolreCheckoutSession) => void;
   onOpenBondReceipt: (receipt: CourierBondReceiptData) => void;
   onOpenAuditLogs?: () => void;
   lowBond: boolean;
@@ -103,6 +112,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     submittingBond,
     onSubmittingBondChange,
     onPendingBondRefChange,
+    onOpenMoolreCheckout,
     onOpenBondReceipt,
     onOpenAuditLogs,
     lowBond,
@@ -115,7 +125,14 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     submittingTopup,
     onTopUp,
   } = props;
+
   const [bondPaymentError, setBondPaymentError] = useState<string | null>(null);
+  const [bondCustomOpen, setBondCustomOpen] = useState(false);
+  const [creditCustomOpen, setCreditCustomOpen] = useState(false);
+  const [customCreditCedis, setCustomCreditCedis] = useState("");
+  const [creditError, setCreditError] = useState<string | null>(null);
+  const bondCustomInputRef = useRef<HTMLInputElement | null>(null);
+  const creditCustomInputRef = useRef<HTMLInputElement | null>(null);
 
   const vehicleSummary = [
     account?.courierProfile?.vehicleType || vehicleType,
@@ -139,13 +156,70 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     ? 100
     : Math.min(100, Math.round((probationCompletedDrops / Math.max(1, probationLimitDrops)) * 100));
 
-  const bondPresetsCedis = bondSatisfied
-    ? [15, 30, 50, 100]
-    : Array.from(
-        new Set(
-          [Math.max(1, Math.ceil(bondOutstandingPesewas / 100)), 50, 100, 150].filter((n) => n > 0),
-        ),
-      ).slice(0, 4);
+  const bondPresetsCedis =
+    bondSatisfied || bondOutstandingPesewas <= 0
+      ? [15, 30, 50, 100]
+      : Array.from(
+          new Set(
+            [Math.max(10, Math.ceil(bondOutstandingPesewas / 100)), 50, 100, 150].filter(
+              (n) => n > 0,
+            ),
+          ),
+        ).slice(0, 4);
+
+  const startBondCheckout = async (pesewas: number) => {
+    if (submittingBond || verifyingBondReturn) return;
+    if (!Number.isFinite(pesewas) || pesewas < 100) {
+      setBondPaymentError("Enter a valid bond amount of at least GH¢1.00.");
+      return;
+    }
+    setBondPaymentError(null);
+    onSubmittingBondChange(true);
+    try {
+      const checkout = await beginCourierBondPaymentFn({
+        data: {
+          amountPesewas: pesewas,
+          idempotencyKey: createClientIdempotencyKey("courier_bond"),
+        },
+      });
+      try {
+        window.sessionStorage.setItem("chopify_pending_moolre_bond_ref", checkout.reference);
+      } catch {
+        // ignore storage errors
+      }
+      onPendingBondRefChange(checkout.reference);
+      onOpenMoolreCheckout({
+        kind: "bond",
+        amountPesewas: pesewas,
+        reference: checkout.reference,
+        checkoutUrl: checkout.checkoutUrl,
+      });
+    } catch (err) {
+      const msg = reportAndFormatError(
+        "courier-wallet.bond-payment",
+        err,
+        "We couldn't start your Moolre bond deposit right now. Please try again.",
+        "payment",
+      );
+      setBondPaymentError(msg);
+    } finally {
+      onSubmittingBondChange(false);
+    }
+  };
+
+  const submitCustomCredit = async () => {
+    const pesewas = Math.round(Number(customCreditCedis || 0) * 100);
+    if (!Number.isFinite(pesewas) || pesewas < RIDER_MIN_TOPUP_PESEWAS) {
+      setCreditError(`Enter at least ${money(RIDER_MIN_TOPUP_PESEWAS)}.`);
+      return;
+    }
+    if (balancePesewas + pesewas > RIDER_CREDIT_CAP_PESEWAS) {
+      setCreditError(`Balance cannot exceed ${money(RIDER_CREDIT_CAP_PESEWAS)}.`);
+      return;
+    }
+    setCreditError(null);
+    await onTopUp(pesewas);
+  };
 
   return (
     <div className="space-y-3">
@@ -177,7 +251,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
             }`}
           >
             {!isApprovedCourier && isCourierAccount
-              ? "Awaiting Approval"
+              ? "Pending Approval"
               : bondSatisfied
                 ? "Active"
                 : bondStatus.replaceAll("_", " ")}
@@ -290,142 +364,125 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
         </div>
       )}
 
-      {/* Bond Deposit Action Card (Gated cleanly on Admin Approval) */}
-      {isCourierAccount && (
+      {/* Bond Deposit Action Card — only shows deposit controls once approved; never shows "Bond unlocks after Admin approval" when verified */}
+      {isCourierAccount && isApprovedCourier && (
         <section className="cg-courier-card space-y-3" aria-label="Deposit security bond">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-secondary text-primary">
-                {isApprovedCourier ? <ShieldCheck size={16} /> : <Lock size={15} />}
+                <ShieldCheck size={16} />
               </span>
               <div>
                 <h3 className="text-[13px] font-extrabold text-foreground">
-                  {!isApprovedCourier
-                    ? "Bond unlocks after Admin approval"
-                    : bondSatisfied
-                      ? "Top up Security Bond"
-                      : "Deposit Refundable Bond"}
+                  {bondSatisfied ? "Top up Security Bond" : "Deposit Refundable Bond"}
                 </h3>
                 <p className="text-[11px] text-muted-foreground tabular-nums">
-                  {!isApprovedCourier
-                    ? "Admin will verify your Ghana Card & approve you first"
-                    : bondSatisfied
-                      ? "Instant Moolre MoMo top-up"
-                      : `${money(bondOutstandingPesewas)} needed to go online`}
+                  {bondSatisfied || bondOutstandingPesewas <= 0
+                    ? "Tap an amount to pay in-app via Moolre"
+                    : `${money(bondOutstandingPesewas)} needed to go online`}
                 </p>
               </div>
             </div>
           </div>
 
-          {!isApprovedCourier ? (
-            <div className="rounded-xl border border-border bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground">
-              No payment needed yet. Once Admin approves your account, tap here to deposit{" "}
-              <strong className="text-foreground tabular-nums">{money(requiredBondPesewas)}</strong>{" "}
-              and start claiming deliveries.
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick bond amounts">
-                {bondPresetsCedis.map((cedis) => {
-                  const isSelected = Number(bondAmountCedis) === cedis;
-                  return (
-                    <button
-                      key={cedis}
-                      type="button"
-                      onClick={() => {
-                        onBondAmountCedisChange(cedis.toFixed(2));
-                        if (bondPaymentError) setBondPaymentError(null);
-                      }}
-                      className={`cg-courier-chip-btn ${isSelected ? "is-active" : ""}`}
-                    >
-                      GH¢{cedis}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid gap-2.5 sm:grid-cols-[1fr_auto]">
-                <div className="cg-courier-input-group">
-                  <span className="cg-courier-input-prefix" aria-hidden="true">
-                    GH¢
-                  </span>
-                  <input
-                    type="number"
-                    min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
-                    step="0.01"
-                    aria-label="Security Bond amount in Ghana cedis"
-                    placeholder={
-                      bondSatisfied ? "15.00" : `${(bondOutstandingPesewas / 100).toFixed(2)}`
-                    }
-                    value={bondAmountCedis}
-                    onChange={(e) => {
-                      onBondAmountCedisChange(e.target.value);
-                      if (bondPaymentError) setBondPaymentError(null);
-                    }}
-                    className="cg-courier-input-field tabular-nums font-bold"
-                  />
-                </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick bond amounts">
+            {bondPresetsCedis.map((cedis) => {
+              const isSelected = !bondCustomOpen && Number(bondAmountCedis) === cedis;
+              return (
                 <button
+                  key={cedis}
                   type="button"
-                  className="primary-button min-h-[44px] justify-center"
                   disabled={submittingBond || verifyingBondReturn}
-                  onClick={async () => {
-                    if (submittingBond) return;
-                    const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
-                    if (!Number.isFinite(pesewas) || pesewas < 100) {
-                      setBondPaymentError("Enter a valid bond amount of at least GH¢1.00.");
-                      return;
-                    }
-                    setBondPaymentError(null);
-                    onSubmittingBondChange(true);
-                    try {
-                      const checkout = await beginCourierBondPaymentFn({
-                        data: {
-                          amountPesewas: pesewas,
-                          idempotencyKey: createClientIdempotencyKey("courier_bond"),
-                        },
-                      });
-                      try {
-                        window.sessionStorage.setItem(
-                          "chopify_pending_moolre_bond_ref",
-                          checkout.reference,
-                        );
-                      } catch {
-                        // ignore storage errors
-                      }
-                      onPendingBondRefChange(checkout.reference);
-                      window.location.assign(checkout.checkoutUrl);
-                    } catch (err) {
-                      const msg = reportAndFormatError(
-                        "courier-wallet.bond-payment",
-                        err,
-                        "We couldn't start your Moolre bond deposit right now. Please try again.",
-                        "payment",
-                      );
-                      setBondPaymentError(msg);
-                      onSubmittingBondChange(false);
-                    }
+                  onClick={() => {
+                    setBondCustomOpen(false);
+                    onBondAmountCedisChange(cedis.toFixed(2));
+                    if (bondPaymentError) setBondPaymentError(null);
+                    void startBondCheckout(Math.round(cedis * 100));
                   }}
+                  className={`cg-courier-chip-btn ${isSelected ? "is-active" : ""}`}
                 >
-                  {submittingBond
-                    ? "Opening Moolre…"
-                    : bondSatisfied
-                      ? "Top up via Moolre"
-                      : "Pay Bond via Moolre"}
+                  GH¢{cedis}
                 </button>
-              </div>
+              );
+            })}
+            <button
+              type="button"
+              disabled={submittingBond || verifyingBondReturn}
+              onClick={() => {
+                setBondCustomOpen(true);
+                if (bondPaymentError) setBondPaymentError(null);
+                window.requestAnimationFrame(() => bondCustomInputRef.current?.focus());
+              }}
+              className={`cg-courier-chip-btn ${bondCustomOpen ? "is-active" : ""}`}
+            >
+              <Pencil size={11} />
+              Custom
+            </button>
+          </div>
 
-              {bondPaymentError && (
-                <div className="cg-payment-error-banner" role="alert">
-                  <AlertTriangle size={15} className="shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Bond payment didn&apos;t start</strong>
-                    <p className="mt-0.5">{bondPaymentError}</p>
-                  </div>
-                </div>
-              )}
-            </>
+          {bondCustomOpen && (
+            <div className="grid gap-2.5 sm:grid-cols-[1fr_auto]">
+              <div className="cg-courier-input-group">
+                <span className="cg-courier-input-prefix" aria-hidden="true">
+                  GH¢
+                </span>
+                <input
+                  ref={bondCustomInputRef}
+                  type="number"
+                  inputMode="decimal"
+                  min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
+                  step="0.01"
+                  aria-label="Custom Security Bond amount in Ghana cedis"
+                  placeholder={
+                    bondSatisfied ? "15.00" : `${(bondOutstandingPesewas / 100).toFixed(2)}`
+                  }
+                  value={bondAmountCedis}
+                  onChange={(e) => {
+                    onBondAmountCedisChange(e.target.value);
+                    if (bondPaymentError) setBondPaymentError(null);
+                  }}
+                  className="cg-courier-input-field tabular-nums font-bold"
+                />
+              </div>
+              <button
+                type="button"
+                className="primary-button min-h-[44px] justify-center"
+                disabled={submittingBond || verifyingBondReturn}
+                onClick={() =>
+                  void startBondCheckout(Math.round(Number(bondAmountCedis || 0) * 100))
+                }
+              >
+                {submittingBond
+                  ? "Opening Moolre…"
+                  : bondSatisfied
+                    ? "Top up via Moolre"
+                    : "Pay Bond via Moolre"}
+              </button>
+            </div>
           )}
+
+          {bondPaymentError && (
+            <div className="cg-payment-error-banner" role="alert">
+              <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+              <div>
+                <strong>Bond payment didn&apos;t start</strong>
+                <p className="mt-0.5">{bondPaymentError}</p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {isCourierAccount && !isApprovedCourier && (
+        <section className="cg-courier-card flex items-center gap-2.5 text-xs text-muted-foreground">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary">
+            <Lock size={15} />
+          </span>
+          <span>
+            No deposit needed yet. Once your courier account is approved, you can deposit{" "}
+            <strong className="text-foreground tabular-nums">{money(requiredBondPesewas)}</strong>{" "}
+            right here via Moolre.
+          </span>
         </section>
       )}
 
@@ -491,20 +548,77 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Courier credit amounts">
             {[1000, 1500, 5000, 10000].map((amt) => (
               <button
                 key={amt}
                 type="button"
                 className="cg-courier-chip-btn justify-center"
                 disabled={submittingTopup}
-                onClick={() => void onTopUp(amt)}
+                onClick={() => {
+                  setCreditCustomOpen(false);
+                  setCreditError(null);
+                  void onTopUp(amt);
+                }}
               >
                 <Plus size={11} />
                 {money(amt)}
               </button>
             ))}
+            <button
+              type="button"
+              className={`cg-courier-chip-btn justify-center ${creditCustomOpen ? "is-active" : ""}`}
+              disabled={submittingTopup}
+              onClick={() => {
+                setCreditCustomOpen((prev) => !prev);
+                setCreditError(null);
+                window.requestAnimationFrame(() => creditCustomInputRef.current?.focus());
+              }}
+            >
+              <Pencil size={11} />
+              Custom
+            </button>
           </div>
+
+          {creditCustomOpen && (
+            <div className="space-y-2 pt-1">
+              <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                <div className="cg-courier-input-group">
+                  <span className="cg-courier-input-prefix" aria-hidden="true">
+                    GH¢
+                  </span>
+                  <input
+                    ref={creditCustomInputRef}
+                    type="number"
+                    inputMode="decimal"
+                    min={RIDER_MIN_TOPUP_PESEWAS / 100}
+                    step="0.01"
+                    aria-label="Custom Courier Credit amount in Ghana cedis"
+                    placeholder="e.g. 25.00"
+                    value={customCreditCedis}
+                    onChange={(e) => {
+                      setCustomCreditCedis(e.target.value);
+                      if (creditError) setCreditError(null);
+                    }}
+                    className="cg-courier-input-field tabular-nums font-bold"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingTopup}
+                  className="primary-button min-h-[44px] justify-center"
+                  onClick={() => void submitCustomCredit()}
+                >
+                  {submittingTopup ? "Opening Moolre…" : "Top up via Moolre"}
+                </button>
+              </div>
+              {creditError && (
+                <p className="text-[11px] font-semibold text-destructive" role="alert">
+                  {creditError}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button

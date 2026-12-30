@@ -20,9 +20,8 @@ export function getCourierOnboardingSteps(params: {
   nextAction: "complete_profile" | "await_admin" | "deposit_bond" | "ready";
 } {
   const isApproved = params.courierStatus === "active";
-  const idVerified = params.livenessStatus === "verified";
-  const profileDone = params.profileCompleted;
-  const approvalDone = isApproved && idVerified;
+  const profileDone = params.profileCompleted || isApproved;
+  const approvalDone = isApproved;
   const bondDone = approvalDone && params.bondSatisfied;
 
   const steps: CourierOnboardingStep[] = [
