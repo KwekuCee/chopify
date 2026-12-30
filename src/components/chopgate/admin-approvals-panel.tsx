@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Camera, CheckCircle2, ChevronDown, CreditCard } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, Copy, Phone, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { isCourierBondEligible, money } from "@/lib/money";
 import { manageCourierSecurityFn, updatePartnerManagementFn } from "@/lib/ops.functions";
 import { useActionLock } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
@@ -14,7 +13,6 @@ import type {
 export function AdminPartnerApprovalsPanel({
   couriers,
   vendors,
-  settings,
   securityBusyCourierId,
   onRunCourierSecurityAction,
   onRefresh,
@@ -31,9 +29,25 @@ export function AdminPartnerApprovalsPanel({
 }) {
   const actionLock = useActionLock();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
+  const [niaCheckedByCourier, setNiaCheckedByCourier] = useState<Record<string, boolean>>({});
   const pendingCouriers = couriers.filter((c) => c.status === "pending");
   const pendingVendors = vendors.filter((v) => v.status === "pending");
   const totalPending = pendingCouriers.length + pendingVendors.length;
+
+  const copyValue = async (key: string, value: string, label: string) => {
+    if (!value || value === "—") return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedIdKey(key);
+      toast.success(`${label} copied: ${value}`);
+      window.setTimeout(() => {
+        setCopiedIdKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } catch {
+      toast.error(`Could not copy ${label.toLowerCase()}. Select and copy manually.`);
+    }
+  };
 
   return (
     <section className="admin-panel space-y-3">
@@ -48,13 +62,9 @@ export function AdminPartnerApprovalsPanel({
           {pendingCouriers.map((c) => {
             const isOpen = expandedId === `c:${c.id}`;
             const isBusy = securityBusyCourierId === c.id;
-            const bondOk = isCourierBondEligible(
-              c.securityBondStatus,
-              c.securityBondPesewas,
-              settings.courierRequiredBondPesewas,
-              settings.serviceChargePesewas,
-            );
             const liveOk = c.livenessStatus === "verified";
+            const niaConfirmed = Boolean(niaCheckedByCourier[c.id]);
+            const hasGhanaCard = Boolean(c.ghanaCardId && c.ghanaCardId !== "—");
             return (
               <div className="admin-row" key={c.id}>
                 <button
@@ -73,12 +83,10 @@ export function AdminPartnerApprovalsPanel({
                   <div className="flex shrink-0 items-center gap-3 text-xs">
                     <span
                       className={`admin-status-text ${
-                        liveOk && bondOk
-                          ? "admin-status-text--success"
-                          : "admin-status-text--warning"
+                        liveOk ? "admin-status-text--success" : "admin-status-text--warning"
                       }`}
                     >
-                      {liveOk && bondOk ? "Ready" : !liveOk ? "ID pending" : "Bond due"}
+                      {liveOk ? "ID verified · Ready" : "NIA ID check"}
                     </span>
                     <ChevronDown
                       size={14}
@@ -91,67 +99,107 @@ export function AdminPartnerApprovalsPanel({
 
                 {isOpen && (
                   <div className="admin-row-body space-y-3 text-xs">
-                    <div className="grid gap-2 sm:grid-cols-3">
-                      <div>
-                        <span className="admin-hint block">Vehicle &amp; zone</span>
-                        <strong>{c.vehicleType}</strong> ({c.plateNumber || "—"}) ·{" "}
-                        {c.preferredZone}
+                    <div className="grid gap-2.5 sm:grid-cols-3">
+                      <div className="rounded-xl border border-border bg-background p-2.5 space-y-1">
+                        <span className="admin-hint block">Ghana Card (NIA verification)</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="font-mono text-[12px] tracking-wide text-foreground select-all">
+                            {c.ghanaCardId || "Not submitted"}
+                          </strong>
+                          {hasGhanaCard && (
+                            <button
+                              type="button"
+                              className="admin-icon-btn px-2 py-1 text-[11px]"
+                              onClick={() =>
+                                void copyValue(`id:${c.id}`, c.ghanaCardId, "Ghana Card ID")
+                              }
+                            >
+                              {copiedIdKey === `id:${c.id}` ? (
+                                <Check size={12} className="text-emerald-600" />
+                              ) : (
+                                <Copy size={12} />
+                              )}
+                              {copiedIdKey === `id:${c.id}` ? "Copied" : "Copy ID"}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div>
-                        <span className="admin-hint block">Ghana Card &amp; Guarantor</span>
-                        <strong>{c.ghanaCardId || "—"}</strong> · {c.guarantorName || "—"} (
-                        {c.guarantorPhone || "—"})
+
+                      <div className="rounded-xl border border-border bg-background p-2.5 space-y-1">
+                        <span className="admin-hint block">Contact &amp; Guarantor</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="tabular-nums text-foreground">
+                            {c.phone || "No phone"}
+                          </strong>
+                          {c.phone && (
+                            <a
+                              href={`tel:${c.phone}`}
+                              className="admin-icon-btn px-2 py-1 text-[11px]"
+                            >
+                              <Phone size={11} /> Call
+                            </a>
+                          )}
+                        </div>
+                        <span className="admin-hint block truncate">
+                          Guarantor: {c.guarantorName || "—"} ({c.guarantorPhone || "—"})
+                        </span>
                       </div>
-                      <div>
-                        <span className="admin-hint block">Bond</span>
-                        <strong className="tabular-nums">
-                          {money(c.securityBondPesewas)}
-                        </strong> / {money(settings.courierRequiredBondPesewas)}
+
+                      <div className="rounded-xl border border-border bg-background p-2.5 space-y-1">
+                        <span className="admin-hint block">Vehicle &amp; Zone</span>
+                        <strong className="capitalize">
+                          {c.vehicleType} ({c.plateNumber || "—"})
+                        </strong>
+                        <span className="admin-hint block truncate">
+                          {c.preferredZone} · Bond unlocks after approval
+                        </span>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {!liveOk && (
+
+                    {!liveOk && (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-muted/40 px-3 py-2.5">
+                        <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded accent-[var(--primary)]"
+                            checked={niaConfirmed}
+                            onChange={(e) =>
+                              setNiaCheckedByCourier((prev) => ({
+                                ...prev,
+                                [c.id]: e.target.checked,
+                              }))
+                            }
+                          />
+                          <span>
+                            I copied &amp; verified this Ghana Card with NIA and briefed this
+                            courier
+                          </span>
+                        </label>
                         <button
                           type="button"
                           className="admin-icon-btn"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void onRunCourierSecurityAction(
-                              { courierId: c.id, action: "verify_liveness" },
-                              `${c.fullName} ID verified.`,
-                            )
-                          }
-                        >
-                          <Camera size={13} /> Verify ID
-                        </button>
-                      )}
-                      {!bondOk && (
-                        <button
-                          type="button"
-                          className="admin-icon-btn"
-                          disabled={isBusy}
+                          disabled={isBusy || !niaConfirmed}
                           onClick={() =>
                             void onRunCourierSecurityAction(
                               {
                                 courierId: c.id,
-                                action: "confirm_bond",
-                                amountPesewas: settings.courierRequiredBondPesewas,
-                                ...(c.securityBondReference
-                                  ? { reference: c.securityBondReference }
-                                  : {}),
+                                action: "verify_liveness",
+                                note: `NIA check & admin briefing completed for ${c.ghanaCardId || "courier"}.`,
                               },
-                              `${c.fullName} bond confirmed.`,
+                              `${c.fullName} Ghana Card verified.`,
                             )
                           }
                         >
-                          <CreditCard size={13} /> Confirm{" "}
-                          {money(settings.courierRequiredBondPesewas)}
+                          <ShieldCheck size={13} /> Mark NIA Verified
                         </button>
-                      )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         className="admin-icon-btn admin-icon-btn--primary"
-                        disabled={!liveOk || !bondOk || actionLock.isBusy(`courier:${c.id}`)}
+                        disabled={!liveOk || actionLock.isBusy(`courier:${c.id}`)}
                         onClick={() =>
                           void actionLock.runLocked(`courier:${c.id}`, async () => {
                             try {
@@ -163,7 +211,9 @@ export function AdminPartnerApprovalsPanel({
                                 },
                               });
                               await onRefresh();
-                              toast.success(`${c.fullName} approved.`);
+                              toast.success(
+                                `${c.fullName} approved. They can now deposit their Security Bond to start runs.`,
+                              );
                             } catch (err) {
                               toast.error(
                                 reportAndFormatError(
@@ -178,7 +228,7 @@ export function AdminPartnerApprovalsPanel({
                         }
                       >
                         <CheckCircle2 size={13} />
-                        {actionLock.isBusy(`courier:${c.id}`) ? "Approving…" : "Approve"}
+                        {actionLock.isBusy(`courier:${c.id}`) ? "Approving…" : "Approve courier"}
                       </button>
                       <button
                         type="button"

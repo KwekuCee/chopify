@@ -110,17 +110,19 @@ export function CourierMoolreWithdrawalCard({
   };
 
   return (
-    <section className="checkout-section mb-4 space-y-3">
-      <div className="section-heading">
-        <h2>
-          <Wallet size={16} className="inline mr-1.5 text-primary" />
+    <section className="cg-courier-card mb-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
+          <Wallet size={16} className="text-primary" />
           Withdraw Moolre earnings
         </h2>
-        <span className="subtle-tag">1% MOMO FEE</span>
+        <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[10px] font-bold text-primary">
+          1% MOMO FEE
+        </span>
       </div>
 
       <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-xl border border-border bg-background p-2.5">
+        <div className="cg-courier-stat-tile">
           <span className="block truncate text-[10px] font-semibold uppercase text-muted-foreground">
             Delivery fees
           </span>
@@ -131,7 +133,7 @@ export function CourierMoolreWithdrawalCard({
             {summary.eligibleOrderIds.length} completed
           </span>
         </div>
-        <div className="rounded-xl border border-border bg-background p-2.5">
+        <div className="cg-courier-stat-tile">
           <span className="block truncate text-[10px] font-semibold uppercase text-muted-foreground">
             Moolre tips
           </span>
@@ -142,14 +144,14 @@ export function CourierMoolreWithdrawalCard({
             {summary.eligibleTipIds.length} ready
           </span>
         </div>
-        <div className="rounded-xl border border-primary/30 bg-primary/5 p-2.5">
-          <span className="block truncate text-[10px] font-semibold uppercase text-primary">
+        <div className="rounded-2xl bg-[var(--dashboard-ink)] p-2.5 text-white">
+          <span className="block truncate text-[10px] font-semibold uppercase text-white/75">
             Net payout
           </span>
-          <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-foreground">
+          <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-[var(--dashboard-gold)]">
             {money(summary.netWithdrawablePesewas)}
           </b>
-          <span className="block truncate text-[9.5px] text-muted-foreground">After 1% fee</span>
+          <span className="block truncate text-[9.5px] text-white/70">After 1% fee</span>
         </div>
       </div>
 
@@ -377,15 +379,15 @@ export function CourierEarningsBreakdownCard({
   });
 
   return (
-    <section className="checkout-section mb-4 space-y-3">
-      <div className="section-heading">
-        <h2>
-          <Target size={16} className="inline mr-1.5 text-primary" />
-          Earnings &amp; daily goal
+    <section className="cg-courier-card mb-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
+          <Target size={16} className="text-primary" />
+          Today&apos;s earnings &amp; goal
         </h2>
         <button
           type="button"
-          className="text-[11px] font-semibold text-primary hover:underline"
+          className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-bold text-primary hover:opacity-90"
           onClick={() => setEditingGoal((prev) => !prev)}
         >
           {editingGoal ? "Done" : `Goal ${money(goalPesewas)}`}
@@ -409,12 +411,14 @@ export function CourierEarningsBreakdownCard({
         </div>
       )}
 
-      <div className="space-y-1">
-        <div className="flex justify-between text-[11px] tabular-nums">
-          <span className="font-semibold text-foreground">
-            Today net take-home: {money(metrics.today.netTakeHomePesewas)}
+      <div className="space-y-1.5">
+        <div className="flex justify-between text-xs tabular-nums">
+          <span className="font-bold text-foreground">
+            Today net: {money(metrics.today.netTakeHomePesewas)}
           </span>
-          <span className="text-muted-foreground">{metrics.dailyGoalProgressPct}% of goal</span>
+          <span className="font-semibold text-primary">
+            {metrics.dailyGoalProgressPct}% of goal
+          </span>
         </div>
         <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
           <div
@@ -425,7 +429,7 @@ export function CourierEarningsBreakdownCard({
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-xl border border-border bg-background p-2.5">
+        <div className="cg-courier-stat-tile">
           <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
             Fees (today / 7d)
           </span>
@@ -433,7 +437,7 @@ export function CourierEarningsBreakdownCard({
             {money(metrics.today.deliveryFeesPesewas)} / {money(metrics.week.deliveryFeesPesewas)}
           </b>
         </div>
-        <div className="rounded-xl border border-border bg-background p-2.5">
+        <div className="cg-courier-stat-tile">
           <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
             Tips (today / 7d)
           </span>
@@ -441,16 +445,16 @@ export function CourierEarningsBreakdownCard({
             {money(metrics.today.tipsPesewas)} / {money(metrics.week.tipsPesewas)}
           </b>
         </div>
-        <div className="rounded-xl border border-border bg-background p-2.5">
+        <div className="cg-courier-stat-tile">
           <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
-            Fees charged
+            Service fees
           </span>
           <b className="mt-1 block text-xs font-extrabold tabular-nums text-foreground">
             −{money(metrics.today.serviceChargesPesewas)}
           </b>
         </div>
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
-          <span className="block text-[10px] font-semibold uppercase text-amber-800 dark:text-amber-300">
+        <div className="rounded-2xl border border-primary/20 bg-secondary/70 p-2.5">
+          <span className="block text-[10px] font-semibold uppercase text-primary">
             Cash owed vendors
           </span>
           <b className="mt-1 block text-xs font-extrabold tabular-nums text-foreground">
@@ -527,13 +531,17 @@ export function CourierRunOpsTools({
                 type="button"
                 disabled={busyKey === item.key}
                 onClick={() => void toggleItem(item.key)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition ${
+                className={`flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition ${
                   checked
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
                     : "border-border bg-background text-foreground hover:bg-muted/40"
                 }`}
               >
-                {checked ? <CheckSquare size={13} /> : <Square size={13} />}
+                {checked ? (
+                  <CheckSquare size={13} className="shrink-0" />
+                ) : (
+                  <Square size={13} className="shrink-0" />
+                )}
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -609,13 +617,15 @@ export function CourierCashSettlementLog({
   };
 
   return (
-    <section className="checkout-section mb-4 space-y-2.5">
-      <div className="section-heading">
-        <h2>
-          <Banknote size={16} className="inline mr-1.5 text-primary" />
-          Cash-to-vendor settlement log
+    <section className="cg-courier-card mb-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
+          <Banknote size={16} className="text-primary" />
+          Vendor cash settlements
         </h2>
-        <span className="subtle-tag tabular-nums">{money(unsettledCashPesewas)} OWED</span>
+        <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[10px] font-bold text-primary tabular-nums">
+          {money(unsettledCashPesewas)} OWED
+        </span>
       </div>
 
       {unsettledCashPesewas > 0 ? (

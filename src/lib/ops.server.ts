@@ -4541,6 +4541,16 @@ export async function claimCourierOrder(
     await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
     assertCourierApproved(db, accounts, caller);
 
+    const sec =
+      caller.role === "courier" && caller.account
+        ? getCourierSecurityRecord(db, caller.account.id)
+        : null;
+    if (sec && !hasValidCourierBond(db, sec)) {
+      throw new Error(
+        `Security Bond required: Deposit your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable bond in Credits & Bond before accepting delivery runs.`,
+      );
+    }
+
     const order = db.orders.find((o) => o.id === orderId);
     if (!order) throw new Error("Order not found.");
     if (order.status !== "ready") {
@@ -4550,13 +4560,7 @@ export async function claimCourierOrder(
       throw new Error(`Already claimed by ${order.assignedCourierName || "another courier"}.`);
     }
 
-    if (caller.role === "courier" && caller.account) {
-      const sec = getCourierSecurityRecord(db, caller.account.id);
-      if (!hasValidCourierBond(db, sec)) {
-        throw new Error(
-          `Security Bond required: Post and get Admin confirmation for your GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} refundable bond before accepting delivery runs.`,
-        );
-      }
+    if (caller.role === "courier" && caller.account && sec) {
       if (!sec.probationGraduated && order.deliveryType === "office") {
         throw new Error(
           `Probation couriers must complete ${sec.probationLimitDrops} verified gate handovers before claiming office deliveries.`,
@@ -7444,14 +7448,7 @@ export async function updatePartnerManagement(
     if (!courierAcc) throw new Error("Courier account was not found.");
     const security = getCourierSecurityRecord(db, input.partnerId);
     if (security.livenessStatus !== "verified") {
-      throw new Error(
-        "Complete and record the manual Ghana Card and liveness check before approval.",
-      );
-    }
-    if (!hasValidCourierBond(db, security)) {
-      throw new Error(
-        `Confirm the refundable GH¢${(db.settings.courierRequiredBondPesewas / 100).toFixed(2)} Courier Credit before approval.`,
-      );
+      throw new Error("Verify the courier's Ghana Card (NIA check) before approving this account.");
     }
   }
   if (input.status) {
@@ -9136,6 +9133,15 @@ export async function beginCourierBondPayment(
   const caller = await getAccountFromToken(token);
   if (!caller || caller.role !== "courier" || !caller.account) {
     throw new Error("Sign in as a Courier to pay the refundable security bond.");
+  }
+  const dbCheck = readOpsDb();
+  const accountsCheck = await listRegisteredAccountsInternal();
+  await syncCourierStateFromSupabase(dbCheck, accountsCheck, [caller.account.id]);
+  const courierMatch = getMergedCouriers(dbCheck, accountsCheck).find(
+    (c) => c.id === caller.account?.id,
+  );
+  if ((courierMatch?.status ?? "pending") !== "active") {
+    throw new Error("Wait for Admin approval before depositing your refundable Security Bond.");
   }
   const amountPesewas = Math.round(input.amountPesewas);
   if (!Number.isSafeInteger(amountPesewas) || amountPesewas < 100) {

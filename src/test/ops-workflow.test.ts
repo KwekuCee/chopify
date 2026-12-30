@@ -307,39 +307,39 @@ describe("Courier approval security, admin notifications & ready-order SMS dispa
       "awaiting Ghana Card verification and Admin approval",
     );
 
-    // Approval requires a completed manual identity check and the refundable Courier Credit.
+    // Approval requires Ghana Card / NIA verification, NOT a pre-deposited Security Bond.
     await expect(
       updatePartnerManagement(adminSession.token, {
         partnerId: courierTempA.account!.id,
         partnerKind: "courier",
         status: "active",
       }),
-    ).rejects.toThrow("manual Ghana Card and liveness check");
+    ).rejects.toThrow("Ghana Card (NIA check)");
     await submitCourierIdentityVerification(courierTempA.token);
     await manageCourierSecurity(adminSession.token, {
       courierId: courierTempA.account!.id,
       action: "verify_liveness",
-      note: "Physical card and live-video prompt checked.",
+      note: "Ghana Card checked against NIA & courier briefed.",
     });
-    await expect(
-      updatePartnerManagement(adminSession.token, {
-        partnerId: courierTempA.account!.id,
-        partnerKind: "courier",
-        status: "active",
-      }),
-    ).rejects.toThrow("refundable GH¢15.00 Courier Credit");
+
+    // Admin can now approve Courier A BEFORE they post their Security Bond.
+    await updatePartnerManagement(adminSession.token, {
+      partnerId: courierTempA.account!.id,
+      partnerKind: "courier",
+      status: "active",
+    });
+
+    // Approved courier STILL cannot claim delivery runs until Security Bond is posted.
+    await expect(claimCourierOrder(courierTempA.token, placed.order.id)).rejects.toThrow(
+      "Security Bond required",
+    );
+
+    // Once Security Bond is deposited/confirmed, runs unlock.
     await manageCourierSecurity(adminSession.token, {
       courierId: courierTempA.account!.id,
       action: "confirm_bond",
       amountPesewas: 1500,
       reference: `bond-${suffix}`,
-    });
-
-    // Approve Courier A in Admin & also register pending Courier B
-    await updatePartnerManagement(adminSession.token, {
-      partnerId: courierTempA.account!.id,
-      partnerKind: "courier",
-      status: "active",
     });
     const officeOrder = await placeConnectedOrderAndNotify(custSession.token, {
       vendorId: vendorSession.account!.id,

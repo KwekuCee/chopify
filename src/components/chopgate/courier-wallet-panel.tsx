@@ -1,5 +1,16 @@
 import { useState } from "react";
-import { AlertTriangle, ChevronRight, FileText, ReceiptText, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  Award,
+  ChevronRight,
+  Clock,
+  FileText,
+  Lock,
+  Plus,
+  ReceiptText,
+  ShieldCheck,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
 import { money, RIDER_CASH_CAP_PESEWAS, RIDER_CREDIT_CAP_PESEWAS, refundFee } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
@@ -7,6 +18,7 @@ import { beginCourierBondPaymentFn } from "@/lib/ops.functions";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 import { createClientIdempotencyKey } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
+import { computeBondCoverage } from "@/lib/courier-dashboard-ui";
 import type { CourierSecuritySnapshot } from "@/lib/ops-types";
 import type { AccountProfile } from "@/lib/auth-types";
 import type { User } from "@supabase/supabase-js";
@@ -16,6 +28,7 @@ export type CourierWalletPanelProps = {
   user: User | null;
   sec: CourierSecuritySnapshot | undefined;
   isCourierAccount: boolean;
+  isApprovedCourier?: boolean;
   fullName: string;
   phone: string;
   email: string;
@@ -62,6 +75,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     user,
     sec,
     isCourierAccount,
+    isApprovedCourier = true,
     fullName,
     phone,
     email,
@@ -115,64 +129,89 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     latestDeposit || (bondPostedPesewas > 0 && sec?.securityBondReference),
   );
 
+  const coverage = computeBondCoverage({
+    bondPostedPesewas,
+    requiredBondPesewas,
+    serviceChargePerDropPesewas: serviceChargePerDrop,
+  });
+
+  const probationPct = probationGraduated
+    ? 100
+    : Math.min(100, Math.round((probationCompletedDrops / Math.max(1, probationLimitDrops)) * 100));
+
+  const bondPresetsCedis = bondSatisfied
+    ? [15, 30, 50, 100]
+    : Array.from(
+        new Set(
+          [Math.max(1, Math.ceil(bondOutstandingPesewas / 100)), 50, 100, 150].filter((n) => n > 0),
+        ),
+      ).slice(0, 4);
+
   return (
-    <>
-      <section className="checkout-section mb-4">
-        <div className="section-heading">
-          <h2>
-            <ShieldCheck size={16} className="inline mr-1.5 text-primary" />
-            Security Bond &amp; probation
-          </h2>
-          <span className="subtle-tag">{bondStatus.replaceAll("_", " ").toUpperCase()}</span>
+    <div className="space-y-3">
+      {/* Fintech Bond Hero Card (Deep Chopify Crimson -> Burgundy with Warm Gold accent) */}
+      <section className="cg-courier-bond-hero" aria-label="Security Bond overview">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/75">
+              <ShieldCheck size={14} className="text-[var(--dashboard-gold)]" />
+              Refundable Security Bond
+            </span>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <strong className="text-3xl font-extrabold tracking-tight text-white tabular-nums">
+                {money(bondPostedPesewas)}
+              </strong>
+              <span className="whitespace-nowrap text-xs font-semibold text-white/75 tabular-nums">
+                of {money(requiredBondPesewas)}
+              </span>
+            </div>
+          </div>
+
+          <span
+            className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider ${
+              bondSatisfied
+                ? "bg-[var(--dashboard-gold)] text-[#2b1008]"
+                : !isApprovedCourier && isCourierAccount
+                  ? "bg-white/15 text-white"
+                  : "bg-white/20 text-white"
+            }`}
+          >
+            {!isApprovedCourier && isCourierAccount
+              ? "Awaiting Approval"
+              : bondSatisfied
+                ? "Active"
+                : bondStatus.replaceAll("_", " ")}
+          </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
-            <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Required
-            </span>
-            <b className="mt-1 block truncate text-[13px] font-extrabold text-foreground tabular-nums sm:text-base">
-              {money(requiredBondPesewas)}
-            </b>
-            <p className="mt-0.5 truncate text-[9.5px] text-muted-foreground sm:text-[10.5px]">
-              {money(serviceChargePerDrop)}/drop fee
-            </p>
+        <div className="mt-4 space-y-1.5">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+            <div
+              className="h-full rounded-full bg-[var(--dashboard-gold)] transition-all duration-300"
+              style={{ width: `${coverage.progressPct}%` }}
+            />
           </div>
-
-          <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
-            <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Bond Held
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/80 tabular-nums">
+            <span>
+              <strong className="text-white">{coverage.dropsCovered} drops</strong> covered ·{" "}
+              {money(serviceChargePerDrop)}/drop
             </span>
-            <b className="mt-1 block truncate text-[13px] font-extrabold text-foreground tabular-nums sm:text-base">
-              {money(bondPostedPesewas)}
-            </b>
-            <p className="mt-0.5 truncate text-[9.5px] text-muted-foreground sm:text-[10.5px]">
-              {sec?.securityBondReference
-                ? `Ref ${sec.securityBondReference.slice(-6)}`
-                : `Credit ${money(balancePesewas)}`}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
-            <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Probation
+            <span>
+              {bondOutstandingPesewas > 0
+                ? `${money(bondOutstandingPesewas)} remaining`
+                : sec?.securityBondReference
+                  ? `Ref ${sec.securityBondReference.slice(-6)}`
+                  : "100% refundable"}
             </span>
-            <b className="mt-1 block truncate text-[13px] font-extrabold text-foreground tabular-nums sm:text-base">
-              {probationGraduated
-                ? "Graduated"
-                : `${probationCompletedDrops}/${probationLimitDrops} drops`}
-            </b>
-            <p className="mt-0.5 truncate text-[9.5px] text-muted-foreground sm:text-[10.5px]">
-              Cap {activeClaimedCount}/{effectiveMaxActiveRuns} · {money(effectiveCodCapPesewas)}
-            </p>
           </div>
         </div>
 
         {canOpenLatestReceipt && (
-          <div className="mt-2.5 flex justify-end">
+          <div className="mt-3.5 pt-3 border-t border-white/15 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-white/75">Verified via Moolre</span>
             <button
               type="button"
-              className="outline-button min-h-[32px] px-2.5 text-xs"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-white/25"
               onClick={() =>
                 onOpenBondReceipt({
                   id: latestDeposit?.id ?? `BOND-${sec!.securityBondReference!.slice(-8)}`,
@@ -196,220 +235,334 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                 })
               }
             >
-              <FileText size={13} /> Latest Bond Receipt / PDF
+              <FileText size={13} /> Receipt PDF
             </button>
-          </div>
-        )}
-
-        {verifyingBondReturn && (
-          <div className="mt-3 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs font-semibold text-foreground">
-            Verifying your Moolre Security Bond deposit…
-          </div>
-        )}
-
-        {pendingBondRef && !verifyingBondReturn && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 p-3 text-xs">
-            <span>
-              Pending Moolre bond deposit <strong>{pendingBondRef}</strong>
-            </span>
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => void onVerifyBondRef(pendingBondRef)}
-            >
-              Check Moolre deposit
-            </button>
-          </div>
-        )}
-
-        {isCourierAccount && (
-          <div className="mt-3 rounded-xl border border-border bg-background p-3.5 space-y-2.5">
-            <strong className="block text-xs">
-              {bondSatisfied
-                ? "Top up Security Bond via Moolre"
-                : "Pay Refundable Security Bond via Moolre"}
-            </strong>
-            <p className="small muted">
-              {bondSatisfied
-                ? `Held: ${money(bondPostedPesewas)} · Moolre`
-                : `Due: ${money(bondOutstandingPesewas)} · Moolre`}
-            </p>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <input
-                type="number"
-                min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
-                step="0.01"
-                aria-label="Security Bond amount in Ghana cedis"
-                placeholder={`Amount GH¢ (min ${money(bondSatisfied ? 100 : bondOutstandingPesewas)})`}
-                value={bondAmountCedis}
-                onChange={(e) => {
-                  onBondAmountCedisChange(e.target.value);
-                  if (bondPaymentError) setBondPaymentError(null);
-                }}
-              />
-              <button
-                type="button"
-                className="primary-button"
-                disabled={submittingBond || verifyingBondReturn}
-                onClick={async () => {
-                  if (submittingBond) return;
-                  const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
-                  if (!Number.isFinite(pesewas) || pesewas < 100) {
-                    setBondPaymentError("Enter a valid bond amount of at least GH¢1.00.");
-                    return;
-                  }
-                  setBondPaymentError(null);
-                  onSubmittingBondChange(true);
-                  try {
-                    const checkout = await beginCourierBondPaymentFn({
-                      data: {
-                        amountPesewas: pesewas,
-                        idempotencyKey: createClientIdempotencyKey("courier_bond"),
-                      },
-                    });
-                    try {
-                      window.sessionStorage.setItem(
-                        "chopify_pending_moolre_bond_ref",
-                        checkout.reference,
-                      );
-                    } catch {
-                      // ignore storage errors
-                    }
-                    onPendingBondRefChange(checkout.reference);
-                    window.location.assign(checkout.checkoutUrl);
-                  } catch (err) {
-                    const msg = reportAndFormatError(
-                      "courier-wallet.bond-payment",
-                      err,
-                      "We couldn't start your Moolre bond deposit right now. Please try again.",
-                      "payment",
-                    );
-                    setBondPaymentError(msg);
-                    onSubmittingBondChange(false);
-                  }
-                }}
-              >
-                {submittingBond
-                  ? "Opening Moolre…"
-                  : bondSatisfied
-                    ? "Top up Security Bond (Moolre)"
-                    : "Pay Security Bond (Moolre)"}
-              </button>
-            </div>
-            {bondPaymentError && (
-              <div className="cg-payment-error-banner" role="alert">
-                <AlertTriangle size={15} className="shrink-0 mt-0.5" />
-                <div>
-                  <strong>Bond payment didn&apos;t start</strong>
-                  <p className="mt-0.5">{bondPaymentError}</p>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </section>
 
-      {lowBond && (
-        <div className="preview-alert">
-          <strong>Low Security Bond balance ({money(bondPostedPesewas)})</strong>
+      {/* Alerts strip when needed */}
+      {(lowBond || overCashCap || (canGoOnline && lowBalance)) && (
+        <div className="space-y-2">
+          {overCashCap && (
+            <div className="cg-courier-alert-pill is-danger" role="alert">
+              <AlertTriangle size={15} className="shrink-0" />
+              <span>Cash cap exceeded ({money(RIDER_CASH_CAP_PESEWAS)}) — settle vendor cash</span>
+            </div>
+          )}
+          {lowBond && (
+            <div className="cg-courier-alert-pill is-warn" role="status">
+              <AlertTriangle size={15} className="shrink-0" />
+              <span>Low bond ({money(bondPostedPesewas)}) — top up to keep claiming runs</span>
+            </div>
+          )}
+          {canGoOnline && lowBalance && !bondSatisfied && (
+            <div className="cg-courier-alert-pill is-warn" role="status">
+              <AlertTriangle size={15} className="shrink-0" />
+              <span>Low courier credit ({money(availablePesewas)})</span>
+            </div>
+          )}
         </div>
       )}
 
-      {!bondSatisfied && isCourierAccount && (
-        <div className="preview-alert">
-          <strong>
-            Go Online disabled
-            {!canGoOnline && shortfallPesewas > 0
-              ? ` · Due ${money(bondOutstandingPesewas || requiredBondPesewas)}`
-              : ""}
-          </strong>
+      {verifyingBondReturn && (
+        <div className="cg-courier-card flex items-center gap-2.5 border-primary/30 text-xs font-semibold text-foreground">
+          <Clock size={15} className="shrink-0 text-primary animate-pulse" />
+          Verifying your Moolre Security Bond deposit…
         </div>
       )}
 
-      {canGoOnline && lowBalance && (
-        <div className="preview-alert">
-          <strong>Low Courier Credit ({money(availablePesewas)})</strong>
-        </div>
-      )}
-
-      {overCashCap && (
-        <div className="preview-alert">
-          <strong>
-            <AlertTriangle size={15} className="inline mr-1" />
-            Cash cap exceeded ({money(RIDER_CASH_CAP_PESEWAS)})
-          </strong>
-        </div>
-      )}
-
-      <section className="checkout-section">
-        <div className="section-heading">
-          <h2>Courier Credit top-up &amp; refund</h2>
-          <span className="subtle-tag">CAP {money(RIDER_CREDIT_CAP_PESEWAS)}</span>
-        </div>
-        <div className="ops-actions flex-wrap">
-          {[1000, 1500, 5000, 10000].map((amt) => (
-            <button
-              key={amt}
-              type="button"
-              className="outline-button"
-              disabled={submittingTopup}
-              onClick={() => void onTopUp(amt)}
-            >
-              {submittingTopup ? "Opening Moolre…" : `+ Top up ${money(amt)}`}
-            </button>
-          ))}
+      {pendingBondRef && !verifyingBondReturn && (
+        <div className="cg-courier-card flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <span className="block text-[10.5px] text-muted-foreground">
+              Pending Moolre deposit
+            </span>
+            <strong className="font-mono text-foreground">{pendingBondRef}</strong>
+          </div>
           <button
             type="button"
-            className="outline-button"
-            disabled={activeClaimedOrdersCount > 0 || availablePesewas < 200}
-            onClick={async () => {
-              const fee = refundFee(availablePesewas);
-              const net = Math.max(0, availablePesewas - fee);
-              const courierRow = user
-                ? await supabase.from("riders").select("id").eq("user_id", user.id).maybeSingle()
-                : { data: null, error: null };
-              if (courierRow.error || !courierRow.data) {
-                toast.info(`Refund calculated: ${money(net)} net; live courier record required.`);
-                return;
-              }
-              const { error } = await supabase.from("rider_credit_refunds").insert({
-                rider_id: courierRow.data.id,
-                requested_pesewas: availablePesewas,
-                admin_fee_pesewas: fee,
-                net_pesewas: net,
-                status: "requested",
-              });
-              if (error) toast.error(error.message);
-              else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
-            }}
+            className="cg-courier-cta-sm"
+            onClick={() => void onVerifyBondRef(pendingBondRef)}
           >
-            {activeClaimedOrdersCount > 0
-              ? "Refund blocked (run in progress)"
-              : `Preview refund (fee ${money(refundFee(availablePesewas))})`}
+            Check deposit
           </button>
         </div>
+      )}
 
-        {onOpenAuditLogs && (
-          <button
-            type="button"
-            onClick={onOpenAuditLogs}
-            className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <ReceiptText size={15} className="shrink-0 text-primary" />
-              <span className="min-w-0">
-                <strong className="block truncate text-[12px] font-semibold text-foreground">
-                  Audit Logs in My Profile
-                </strong>
-                <span className="block truncate text-[10.5px] text-muted-foreground">
-                  View credit audit, order audit &amp; top-up receipts
-                </span>
+      {/* Bond Deposit Action Card (Gated cleanly on Admin Approval) */}
+      {isCourierAccount && (
+        <section className="cg-courier-card space-y-3" aria-label="Deposit security bond">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-secondary text-primary">
+                {isApprovedCourier ? <ShieldCheck size={16} /> : <Lock size={15} />}
+              </span>
+              <div>
+                <h3 className="text-[13px] font-extrabold text-foreground">
+                  {!isApprovedCourier
+                    ? "Bond unlocks after Admin approval"
+                    : bondSatisfied
+                      ? "Top up Security Bond"
+                      : "Deposit Refundable Bond"}
+                </h3>
+                <p className="text-[11px] text-muted-foreground tabular-nums">
+                  {!isApprovedCourier
+                    ? "Admin will verify your Ghana Card & approve you first"
+                    : bondSatisfied
+                      ? "Instant Moolre MoMo top-up"
+                      : `${money(bondOutstandingPesewas)} needed to go online`}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {!isApprovedCourier ? (
+            <div className="rounded-xl border border-border bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground">
+              No payment needed yet. Once Admin approves your account, tap here to deposit{" "}
+              <strong className="text-foreground tabular-nums">{money(requiredBondPesewas)}</strong>{" "}
+              and start claiming deliveries.
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick bond amounts">
+                {bondPresetsCedis.map((cedis) => {
+                  const isSelected = Number(bondAmountCedis) === cedis;
+                  return (
+                    <button
+                      key={cedis}
+                      type="button"
+                      onClick={() => {
+                        onBondAmountCedisChange(cedis.toFixed(2));
+                        if (bondPaymentError) setBondPaymentError(null);
+                      }}
+                      className={`cg-courier-chip-btn ${isSelected ? "is-active" : ""}`}
+                    >
+                      GH¢{cedis}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-[1fr_auto]">
+                <div className="cg-courier-input-group">
+                  <span className="cg-courier-input-prefix" aria-hidden="true">
+                    GH¢
+                  </span>
+                  <input
+                    type="number"
+                    min={bondSatisfied ? 1 : Math.max(1, bondOutstandingPesewas / 100)}
+                    step="0.01"
+                    aria-label="Security Bond amount in Ghana cedis"
+                    placeholder={
+                      bondSatisfied ? "15.00" : `${(bondOutstandingPesewas / 100).toFixed(2)}`
+                    }
+                    value={bondAmountCedis}
+                    onChange={(e) => {
+                      onBondAmountCedisChange(e.target.value);
+                      if (bondPaymentError) setBondPaymentError(null);
+                    }}
+                    className="cg-courier-input-field tabular-nums font-bold"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="primary-button min-h-[44px] justify-center"
+                  disabled={submittingBond || verifyingBondReturn}
+                  onClick={async () => {
+                    if (submittingBond) return;
+                    const pesewas = Math.round(Number(bondAmountCedis || 0) * 100);
+                    if (!Number.isFinite(pesewas) || pesewas < 100) {
+                      setBondPaymentError("Enter a valid bond amount of at least GH¢1.00.");
+                      return;
+                    }
+                    setBondPaymentError(null);
+                    onSubmittingBondChange(true);
+                    try {
+                      const checkout = await beginCourierBondPaymentFn({
+                        data: {
+                          amountPesewas: pesewas,
+                          idempotencyKey: createClientIdempotencyKey("courier_bond"),
+                        },
+                      });
+                      try {
+                        window.sessionStorage.setItem(
+                          "chopify_pending_moolre_bond_ref",
+                          checkout.reference,
+                        );
+                      } catch {
+                        // ignore storage errors
+                      }
+                      onPendingBondRefChange(checkout.reference);
+                      window.location.assign(checkout.checkoutUrl);
+                    } catch (err) {
+                      const msg = reportAndFormatError(
+                        "courier-wallet.bond-payment",
+                        err,
+                        "We couldn't start your Moolre bond deposit right now. Please try again.",
+                        "payment",
+                      );
+                      setBondPaymentError(msg);
+                      onSubmittingBondChange(false);
+                    }
+                  }}
+                >
+                  {submittingBond
+                    ? "Opening Moolre…"
+                    : bondSatisfied
+                      ? "Top up via Moolre"
+                      : "Pay Bond via Moolre"}
+                </button>
+              </div>
+
+              {bondPaymentError && (
+                <div className="cg-payment-error-banner" role="alert">
+                  <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Bond payment didn&apos;t start</strong>
+                    <p className="mt-0.5">{bondPaymentError}</p>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Probation + Courier Credit Grid */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <section className="cg-courier-card space-y-2.5" aria-label="Probation progress">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+              <Award size={15} className="text-primary" />
+              Probation tier
+            </span>
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold text-primary">
+              {probationGraduated
+                ? "Graduated"
+                : `${probationCompletedDrops}/${probationLimitDrops} drops`}
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-all"
+              style={{ width: `${probationPct}%` }}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <div className="cg-courier-stat-tile">
+              <span className="text-[10px] font-semibold uppercase text-muted-foreground">
+                Active slots
+              </span>
+              <strong className="mt-0.5 block text-sm font-extrabold tabular-nums text-foreground">
+                {activeClaimedCount} / {effectiveMaxActiveRuns}
+              </strong>
+            </div>
+            <div className="cg-courier-stat-tile">
+              <span className="text-[10px] font-semibold uppercase text-muted-foreground">
+                COD cash cap
+              </span>
+              <strong className="mt-0.5 block text-sm font-extrabold tabular-nums text-foreground">
+                {money(effectiveCodCapPesewas)}
+              </strong>
+            </div>
+          </div>
+        </section>
+
+        <section className="cg-courier-card space-y-2.5" aria-label="Courier credit top-up">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+              <Wallet size={15} className="text-primary" />
+              Courier Credit
+            </span>
+            <span className="text-[11px] font-bold text-muted-foreground tabular-nums">
+              Cap {money(RIDER_CREDIT_CAP_PESEWAS)}
+            </span>
+          </div>
+
+          <div className="flex items-baseline justify-between">
+            <strong className="text-xl font-extrabold text-foreground tabular-nums">
+              {money(availablePesewas)}
+            </strong>
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {!canGoOnline && shortfallPesewas > 0
+                ? `Shortfall ${money(shortfallPesewas)}`
+                : `Total ${money(balancePesewas)}`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {[1000, 1500, 5000, 10000].map((amt) => (
+              <button
+                key={amt}
+                type="button"
+                className="cg-courier-chip-btn justify-center"
+                disabled={submittingTopup}
+                onClick={() => void onTopUp(amt)}
+              >
+                <Plus size={11} />
+                {money(amt)}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              className="text-[11px] font-bold text-primary hover:underline disabled:opacity-40"
+              disabled={activeClaimedOrdersCount > 0 || availablePesewas < 200}
+              onClick={async () => {
+                const fee = refundFee(availablePesewas);
+                const net = Math.max(0, availablePesewas - fee);
+                const courierRow = user
+                  ? await supabase.from("riders").select("id").eq("user_id", user.id).maybeSingle()
+                  : { data: null, error: null };
+                if (courierRow.error || !courierRow.data) {
+                  toast.info(`Refund calculated: ${money(net)} net; live courier record required.`);
+                  return;
+                }
+                const { error } = await supabase.from("rider_credit_refunds").insert({
+                  rider_id: courierRow.data.id,
+                  requested_pesewas: availablePesewas,
+                  admin_fee_pesewas: fee,
+                  net_pesewas: net,
+                  status: "requested",
+                });
+                if (error) toast.error(error.message);
+                else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
+              }}
+            >
+              {activeClaimedOrdersCount > 0
+                ? "Refund locked (active run)"
+                : `Request refund (fee ${money(refundFee(availablePesewas))})`}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* Audit Logs jump tile */}
+      {onOpenAuditLogs && (
+        <button
+          type="button"
+          onClick={onOpenAuditLogs}
+          className="cg-courier-card flex w-full items-center justify-between gap-3 text-left transition hover:border-primary/35"
+        >
+          <span className="flex items-center gap-3 min-w-0">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary text-primary">
+              <ReceiptText size={17} />
+            </span>
+            <span className="min-w-0">
+              <strong className="block truncate text-[13px] font-bold text-foreground">
+                Credit, Order &amp; Bond Audit Logs
+              </strong>
+              <span className="block truncate text-[11px] text-muted-foreground">
+                Receipts, ledger deltas &amp; handover proofs
               </span>
             </span>
-            <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
-          </button>
-        )}
-      </section>
-    </>
+          </span>
+          <ChevronRight size={16} className="shrink-0 text-muted-foreground" />
+        </button>
+      )}
+    </div>
   );
 }

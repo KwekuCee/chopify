@@ -8,12 +8,15 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   CreditCard,
   MapPin,
   PauseCircle,
   Pencil,
+  Phone,
   PlayCircle,
   Plus,
+  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -732,6 +735,22 @@ export function AdminCouriersSection({
   const [slashAmount, setSlashAmount] = useState("100");
   const [slashReason, setSlashReason] = useState("");
   const [showLedger, setShowLedger] = useState(false);
+  const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
+  const [niaCheckedByCourier, setNiaCheckedByCourier] = useState<Record<string, boolean>>({});
+
+  const copyGhanaCard = async (courierId: string, cardId: string) => {
+    if (!cardId || cardId === "—") return;
+    try {
+      await navigator.clipboard.writeText(cardId);
+      setCopiedIdKey(courierId);
+      toast.success(`Ghana Card ID copied: ${cardId}`);
+      window.setTimeout(() => {
+        setCopiedIdKey((prev) => (prev === courierId ? null : prev));
+      }, 2000);
+    } catch {
+      toast.error("Could not copy Ghana Card ID.");
+    }
+  };
 
   return (
     <div className="admin-shell-stack">
@@ -940,12 +959,30 @@ export function AdminCouriersSection({
                         <>
                           <div className="grid gap-2 sm:grid-cols-3">
                             <div>
-                              <span className="admin-hint block">ID &amp; Guarantor</span>
-                              <strong>{c.ghanaCardId || "—"}</strong> ·{" "}
-                              <span className="capitalize">
-                                {c.livenessStatus.replaceAll("_", " ")}
-                              </span>
                               <span className="admin-hint block">
+                                Ghana Card (NIA) &amp; Guarantor
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <strong className="font-mono select-all">
+                                  {c.ghanaCardId || "—"}
+                                </strong>
+                                {c.ghanaCardId && c.ghanaCardId !== "—" && (
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn px-1.5 py-0.5 text-[10.5px]"
+                                    onClick={() => void copyGhanaCard(c.id, c.ghanaCardId)}
+                                  >
+                                    {copiedIdKey === c.id ? (
+                                      <Check size={11} className="text-emerald-600" />
+                                    ) : (
+                                      <Copy size={11} />
+                                    )}
+                                    {copiedIdKey === c.id ? "Copied" : "Copy ID"}
+                                  </button>
+                                )}
+                              </div>
+                              <span className="admin-hint block capitalize">
+                                NIA status: {c.livenessStatus.replaceAll("_", " ")} ·{" "}
                                 {c.guarantorName || "—"} ({c.guarantorPhone || "—"})
                               </span>
                             </div>
@@ -966,9 +1003,59 @@ export function AdminCouriersSection({
                                   ? "Graduated"
                                   : `${c.probationCompletedDrops}/${c.probationLimitDrops} drops`}
                               </strong>
-                              <span className="admin-hint block">{c.preferredZone}</span>
+                              <span className="admin-hint block">
+                                {c.preferredZone}
+                                {c.phone ? (
+                                  <>
+                                    {" · "}
+                                    <a
+                                      href={`tel:${c.phone}`}
+                                      className="underline text-foreground"
+                                    >
+                                      <Phone size={10} className="inline mr-0.5" />
+                                      {c.phone}
+                                    </a>
+                                  </>
+                                ) : null}
+                              </span>
                             </div>
                           </div>
+
+                          {c.livenessStatus !== "verified" && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2">
+                              <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                                  checked={Boolean(niaCheckedByCourier[c.id])}
+                                  onChange={(e) =>
+                                    setNiaCheckedByCourier((prev) => ({
+                                      ...prev,
+                                      [c.id]: e.target.checked,
+                                    }))
+                                  }
+                                />
+                                <span>Verified Ghana Card via NIA &amp; spoke with courier</span>
+                              </label>
+                              <button
+                                type="button"
+                                className="admin-icon-btn"
+                                disabled={isBusy || !niaCheckedByCourier[c.id]}
+                                onClick={() =>
+                                  void onRunCourierSecurityAction(
+                                    {
+                                      courierId: c.id,
+                                      action: "verify_liveness",
+                                      note: `NIA check completed for ${c.ghanaCardId || "courier"}.`,
+                                    },
+                                    `${c.fullName} Ghana Card verified.`,
+                                  )
+                                }
+                              >
+                                <ShieldCheck size={12} /> Mark NIA Verified
+                              </button>
+                            </div>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5">
                             <button
@@ -995,7 +1082,7 @@ export function AdminCouriersSection({
                               <button
                                 type="button"
                                 className="admin-icon-btn admin-icon-btn--primary"
-                                disabled={c.livenessStatus !== "verified" || !bondOk}
+                                disabled={c.livenessStatus !== "verified"}
                                 onClick={async () => {
                                   await updatePartnerManagementFn({
                                     data: {
@@ -1005,7 +1092,9 @@ export function AdminCouriersSection({
                                     },
                                   });
                                   await onRefresh();
-                                  toast.success(`${c.fullName} approved.`);
+                                  toast.success(
+                                    `${c.fullName} approved. Bond deposit is now unlocked.`,
+                                  );
                                 }}
                               >
                                 <CheckCircle2 size={12} /> Approve
@@ -1030,21 +1119,7 @@ export function AdminCouriersSection({
                               </button>
                             )}
 
-                            {c.livenessStatus !== "verified" ? (
-                              <button
-                                type="button"
-                                className="admin-icon-btn"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void onRunCourierSecurityAction(
-                                    { courierId: c.id, action: "verify_liveness" },
-                                    `${c.fullName} ID verified.`,
-                                  )
-                                }
-                              >
-                                <Camera size={12} /> Verify ID
-                              </button>
-                            ) : (
+                            {c.livenessStatus === "verified" && (
                               <button
                                 type="button"
                                 className="admin-icon-btn"
@@ -1056,11 +1131,11 @@ export function AdminCouriersSection({
                                   )
                                 }
                               >
-                                Recheck ID
+                                <Camera size={12} /> Recheck ID
                               </button>
                             )}
 
-                            {!bondOk && (
+                            {c.status === "active" && !bondOk && (
                               <button
                                 type="button"
                                 className="admin-icon-btn"

@@ -69,124 +69,98 @@ export function CourierShiftCockpitBar({
       : "offline";
 
   return (
-    <section className="cg-surface-panel mb-4 space-y-4" aria-label="Courier shift cockpit">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-            Shift status &amp; thermal bag
-          </div>
-          <p className="mt-0.5 text-sm font-semibold text-foreground">
-            {activeMode === "online"
-              ? "Live on dispatch — receiving ready-for-pickup SMS alerts"
-              : activeMode === "on_break"
-                ? "On break — SMS dispatch alerts paused until you resume"
-                : "Offline — tap Online when ready for Parliament lunch runs"}
-          </p>
+    <section className="cg-courier-card mb-4 space-y-3" aria-label="Courier shift cockpit">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div
+          className="inline-flex rounded-xl border border-border bg-muted/80 p-1"
+          role="group"
+          aria-label="Courier shift status"
+        >
+          <button
+            type="button"
+            disabled={togglingOnline || !canToggleOnline}
+            onClick={() => void onSelectShiftMode("online")}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
+              activeMode === "online"
+                ? "bg-emerald-600 text-white shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Radio size={13} />
+            Online
+          </button>
+          <button
+            type="button"
+            disabled={togglingOnline}
+            onClick={() => void onSelectShiftMode("on_break")}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
+              activeMode === "on_break"
+                ? "bg-[var(--dashboard-gold)] text-[var(--dashboard-ink-soft)] shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Coffee size={13} />
+            Break
+          </button>
+          <button
+            type="button"
+            disabled={togglingOnline}
+            onClick={() => void onSelectShiftMode("offline")}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
+              activeMode === "offline"
+                ? "bg-[var(--dashboard-ink-soft)] text-white shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Power size={13} />
+            Offline
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex rounded-xl border border-border bg-muted p-1"
-            role="group"
-            aria-label="Courier shift status"
+        {onToggleOnSite && (
+          <button
+            type="button"
+            disabled={togglingOnSite || (!isOnSiteToday && !canToggleOnline)}
+            onClick={() => void onToggleOnSite(!isOnSiteToday)}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-bold transition-colors ${
+              isOnSiteToday
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-foreground hover:border-primary"
+            }`}
+            title={
+              onSiteExpiresAt
+                ? `On-site check-in expires ${new Date(onSiteExpiresAt).toUTCString()}`
+                : "Confirm you are inside Parliament House today"
+            }
           >
-            <button
-              type="button"
-              disabled={togglingOnline || !canToggleOnline}
-              onClick={() => void onSelectShiftMode("online")}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
-                activeMode === "online"
-                  ? "bg-emerald-600 text-white"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Radio size={14} />
-              Online
-            </button>
-            <button
-              type="button"
-              disabled={togglingOnline}
-              onClick={() => void onSelectShiftMode("on_break")}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
-                activeMode === "on_break"
-                  ? "bg-amber-600 text-white"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Coffee size={14} />
-              Break
-            </button>
-            <button
-              type="button"
-              disabled={togglingOnline}
-              onClick={() => void onSelectShiftMode("offline")}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
-                activeMode === "offline"
-                  ? "bg-slate-800 text-white"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Power size={14} />
-              Offline
-            </button>
-          </div>
-          {onToggleOnSite && (
-            <button
-              type="button"
-              disabled={togglingOnSite || (!isOnSiteToday && !canToggleOnline)}
-              onClick={() => void onToggleOnSite(!isOnSiteToday)}
-              className={`inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors ${
-                isOnSiteToday
-                  ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
-                  : "border-border bg-background text-foreground hover:border-primary"
-              }`}
-              title={
-                onSiteExpiresAt
-                  ? `On-site check-in expires ${new Date(onSiteExpiresAt).toUTCString()}`
-                  : "Confirm you are inside Parliament House today"
-              }
-            >
-              <MapPin size={14} />
-              {togglingOnSite
-                ? "Updating..."
-                : isOnSiteToday
-                  ? "On site today · 23:59 GMT"
-                  : "I'm on site"}
-            </button>
-          )}
-        </div>
+            <MapPin size={14} />
+            {togglingOnSite ? "Updating..." : isOnSiteToday ? "On site today" : "I'm on site"}
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
-          <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Earned today
-          </div>
-          <div className="cg-mono-num mt-0.5 truncate text-[15px] font-extrabold text-foreground sm:text-lg">
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <div className="cg-courier-stat-tile">
+          <div className="text-[10.5px] font-semibold text-muted-foreground">Earned today</div>
+          <div className="mt-0.5 truncate text-base font-extrabold text-foreground tabular-nums">
             {money(summary.totalEarnedTodayPesewas)}
           </div>
-          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular-nums">
             {summary.completedTodayCount} drop{summary.completedTodayCount === 1 ? "" : "s"} · Tips{" "}
-            <span className="cg-mono-num font-semibold text-foreground">
-              {money(summary.tipsTodayPesewas)}
-            </span>
+            {money(summary.tipsTodayPesewas)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
+        <div className="cg-courier-stat-tile">
           <div className="flex items-center justify-between gap-1">
-            <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Bag load
-            </span>
-            <span className="cg-mono-num shrink-0 text-[10.5px] font-bold text-foreground">
+            <span className="text-[10.5px] font-semibold text-muted-foreground">Thermal bag</span>
+            <span className="text-[11px] font-bold text-primary tabular-nums">
               {summary.activePackCount}/{bagCapacity}
             </span>
           </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
             <div
-              className={`h-full rounded-full transition-all ${
-                summary.bagLoadPct >= 90 ? "bg-amber-600" : "bg-primary"
-              }`}
+              className="h-full rounded-full bg-primary transition-all"
               style={{ width: `${summary.bagLoadPct}%` }}
             />
           </div>
@@ -215,28 +189,24 @@ export function CourierShiftCockpitBar({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
-          <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Bond headroom
-          </div>
-          <div className="cg-mono-num mt-0.5 truncate text-[15px] font-extrabold text-foreground sm:text-lg">
+        <div className="cg-courier-stat-tile">
+          <div className="text-[10.5px] font-semibold text-muted-foreground">Bond coverage</div>
+          <div className="mt-0.5 truncate text-base font-extrabold text-foreground tabular-nums">
             {bondDropsCovered} drops
           </div>
-          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground tabular-nums">
             {money(bondPostedPesewas)} · {money(serviceChargePerDrop)}/drop
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-background p-2.5 sm:p-3">
-          <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Available credit
-          </div>
-          <div className="cg-mono-num mt-0.5 truncate text-[15px] font-extrabold text-foreground sm:text-lg">
+        <div className="cg-courier-stat-tile">
+          <div className="text-[10.5px] font-semibold text-muted-foreground">Credit ready</div>
+          <div className="mt-0.5 truncate text-base font-extrabold text-foreground tabular-nums">
             {money(availableCreditPesewas)}
           </div>
           <div className="mt-0.5 flex items-center gap-1 truncate text-[10.5px] text-muted-foreground">
-            <Briefcase size={11} className="shrink-0" />
-            <span className="truncate">Ready for runs</span>
+            <Briefcase size={11} className="shrink-0 text-primary" />
+            <span className="truncate">Active balance</span>
           </div>
         </div>
       </div>

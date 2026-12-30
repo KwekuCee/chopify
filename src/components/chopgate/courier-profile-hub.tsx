@@ -1,23 +1,28 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowDownLeft,
   ArrowLeft,
+  ArrowUpRight,
   Bell,
   Camera,
   Check,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
+  Copy,
   FileText,
   Headphones,
+  Laptop,
   LogOut,
   MessageCircle,
+  PackageCheck,
   ReceiptText,
   Settings,
   ShieldCheck,
   Upload,
   Wallet,
-  Laptop,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { AccountProfile } from "@/lib/auth-types";
 import type {
   CourierLivenessStatus,
@@ -25,9 +30,10 @@ import type {
   DeliveryProofMethod,
 } from "@/lib/ops-types";
 import { BRAND_NAME } from "@/lib/catalog";
-import { money, type RiderLedgerEntry } from "@/lib/money";
+import { isCourierBondEligible, money, type RiderLedgerEntry } from "@/lib/money";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
+import { getCourierOnboardingSteps } from "@/lib/courier-dashboard-ui";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { AccountPasswordPanel } from "@/components/chopgate/account-password-panel";
 import { AccountDevicesPanel } from "@/components/chopgate/account-devices-panel";
@@ -181,257 +187,272 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
   const topUpEntries = walletLedger.filter((entry) => entry.type === "topup");
   const bondEntries = sec?.bondLedger ?? [];
   const totalTopupRecords = topUpEntries.length + bondEntries.length;
+  const bondSatisfied = isCourierBondEligible(
+    sec?.securityBondStatus ?? "unpaid",
+    sec?.securityBondPesewas ?? 0,
+    requiredBondPesewas,
+    serviceChargePerDrop,
+  );
+  const onboardingProgress = getCourierOnboardingSteps({
+    profileCompleted: Boolean(account.profileCompleted),
+    livenessStatus,
+    courierStatus,
+    bondSatisfied,
+  });
 
   const openAudit = (tab: CourierAuditTab) => {
     setAuditTab(tab);
     setSection("audits");
   };
 
+  const displayGhanaCard = sec?.ghanaCardId || ghanaCardId || "";
+
   if (section === "hub") {
     return (
-      <div className="mt-3 space-y-4">
-        {/* Manage section */}
+      <div className="space-y-4">
+        {/* Account & Settings */}
         <section aria-label="Manage">
-          <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">Manage</h2>
-          <div className="divide-y divide-border border-t border-b border-border/80">
+          <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            Account &amp; Verification
+          </h2>
+          <div className="cg-courier-menu-group">
             <button
               type="button"
               onClick={() => setSection("edit")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <Settings size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <Settings size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  Profile &amp; Vehicle Details
+                <strong className="block text-[13px] font-bold text-foreground">
+                  Profile &amp; Vehicle
                 </strong>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Photo, name, vehicle, Ghana Card, MoMo &amp; password
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Photo, vehicle, Ghana Card, MoMo &amp; password
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSection("devices")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <Laptop size={15} strokeWidth={1.9} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  Signed-in devices
-                </strong>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Active sessions &amp; sign out other devices
-                </span>
-              </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
 
             <button
               type="button"
               onClick={() => setSection("verification")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <ShieldCheck size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <ShieldCheck size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1.5">
-                  <strong className="text-[12px] font-semibold text-foreground">
+                <span className="flex items-center gap-2">
+                  <strong className="text-[13px] font-bold text-foreground">
                     Verification &amp; Compliance
                   </strong>
-                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[9.5px] font-semibold text-primary">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold capitalize ${
+                      courierStatus === "active"
+                        ? "bg-emerald-500/15 text-emerald-700"
+                        : "bg-secondary text-primary"
+                    }`}
+                  >
                     {courierStatus === "active" ? "Approved" : courierStatus.replaceAll("_", " ")}
                   </span>
                 </span>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Ghana Card, liveness check &amp; probation standing
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Ghana Card, NIA review &amp; probation standing
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSection("devices")}
+              className="cg-courier-menu-row"
+            >
+              <span className="cg-courier-menu-icon">
+                <Laptop size={16} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block text-[13px] font-bold text-foreground">
+                  Signed-in Devices
+                </strong>
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Active sessions &amp; remote sign-out
+                </span>
+              </span>
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
 
             <button
               type="button"
               onClick={() => setSection("notifications")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <Bell size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <Bell size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
+                <strong className="block text-[13px] font-bold text-foreground">
                   Push &amp; Alert Settings
                 </strong>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Browser push notifications &amp; SMS dispatch feed
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Browser push &amp; SMS dispatch notifications
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
           </div>
         </section>
 
-        {/* Audit Logs section */}
+        {/* Audit Logs */}
         <section aria-label="Audit Logs">
-          <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
-            Audit Logs
+          <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            Audit Logs &amp; Receipts
           </h2>
-          <div className="divide-y divide-border border-t border-b border-border/80">
+          <div className="cg-courier-menu-group">
             <button
               type="button"
               onClick={() => openAudit("credit")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <ReceiptText size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <ReceiptText size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  Credit audit
+                <strong className="block text-[13px] font-bold text-foreground">
+                  Credit Audit
                 </strong>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Service charges, adjustments &amp; balance ledger ({walletLedger.length})
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Service charges &amp; balance ledger
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-foreground tabular-nums">
+                {walletLedger.length}
+              </span>
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
 
             <button
               type="button"
               onClick={() => openAudit("orders")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <ClipboardList size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <ClipboardList size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  Order audit
-                </strong>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Delivery runs, handover proofs &amp; earnings ({runOrders.length})
+                <strong className="block text-[13px] font-bold text-foreground">Order Audit</strong>
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Completed runs, proofs &amp; delivery fees
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-foreground tabular-nums">
+                {runOrders.length}
+              </span>
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
 
             <button
               type="button"
               onClick={() => openAudit("topups")}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <Wallet size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <Wallet size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  Courier credit top-up
+                <strong className="block text-[13px] font-bold text-foreground">
+                  Top-ups &amp; Bond Receipts
                 </strong>
-                <span className="mt-0.5 block truncate text-[10.5px] leading-snug text-muted-foreground">
-                  Credit top-ups, Security Bond deposits &amp; receipts ({totalTopupRecords})
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Moolre credit top-ups &amp; security bond PDFs
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-foreground tabular-nums">
+                {totalTopupRecords}
+              </span>
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
           </div>
         </section>
 
-        {/* More on Chopify section */}
+        {/* Support */}
         <section aria-label={`More on ${BRAND_NAME}`}>
-          <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
-            More on {BRAND_NAME}
+          <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            Support
           </h2>
-          <div className="divide-y divide-border border-t border-b border-border/80">
-            <button
-              type="button"
-              onClick={onOpenSupport}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <Headphones size={15} strokeWidth={1.9} />
+          <div className="cg-courier-menu-group">
+            <button type="button" onClick={onOpenSupport} className="cg-courier-menu-row">
+              <span className="cg-courier-menu-icon">
+                <Headphones size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  Contact Support Desk
+                <strong className="block text-[13px] font-bold text-foreground">
+                  Contact Dispatch Support
                 </strong>
-                <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                  Dispatch help, bond queries or route issues
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Bond queries, verification or route issues
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </button>
 
             <a
               href={buildSupportWhatsappUrl("Hi Chopify Dispatch, I need courier support.")}
               target="_blank"
               rel="noreferrer"
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
+              className="cg-courier-menu-row"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground">
-                <MessageCircle size={15} strokeWidth={1.9} />
+              <span className="cg-courier-menu-icon">
+                <MessageCircle size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-foreground">
-                  WhatsApp Support
+                <strong className="block text-[13px] font-bold text-foreground">
+                  WhatsApp Dispatch
                 </strong>
-                <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                  Chat directly with dispatch coordinators
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  Direct coordinator chat
                 </span>
               </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
+              <ChevronRight size={15} className="shrink-0 text-muted-foreground" />
             </a>
-
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="flex w-full items-center gap-2.5 rounded-lg px-1 py-2 text-left transition-colors hover:bg-muted/40"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center text-destructive">
-                <LogOut size={15} strokeWidth={1.9} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <strong className="block text-[12px] font-semibold text-destructive">
-                  Sign out
-                </strong>
-                <span className="mt-0.5 block text-[10.5px] leading-snug text-muted-foreground">
-                  Log out of your courier session on this device
-                </span>
-              </span>
-              <ChevronRight size={14} className="shrink-0 text-muted-foreground/70" />
-            </button>
           </div>
         </section>
+
+        <button type="button" onClick={() => void onSignOut()} className="cg-courier-signout-btn">
+          <LogOut size={16} />
+          Sign Out
+        </button>
       </div>
     );
   }
 
   return (
-    <div className="mt-3 space-y-3">
+    <div className="space-y-3">
       <button
         type="button"
         onClick={() => setSection("hub")}
-        className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+        className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-xs border border-border transition hover:border-primary/35"
       >
         <ArrowLeft size={14} />
-        Back to My Profile
+        Back to Profile
       </button>
 
       {section === "edit" && (
-        <section className="checkout-section space-y-4">
-          <div className="section-heading">
-            <h2>Profile &amp; Vehicle Details</h2>
-            <span className="subtle-tag">EDIT PROFILE</span>
+        <section className="cg-courier-card space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-foreground">
+              Profile &amp; Vehicle Details
+            </h2>
+            <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[10px] font-bold text-primary">
+              EDIT
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-background p-3.5">
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-muted/40 p-3.5">
             <div className="cg-avatar-ring-wrap">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-primary/20 bg-muted">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-primary/25 bg-card">
                 {profilePhotoUrl ? (
                   <img
                     src={profilePhotoUrl}
@@ -610,34 +631,54 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
       {section === "devices" && <AccountDevicesPanel />}
 
       {section === "verification" && (
-        <section className="checkout-section space-y-4">
-          <div className="section-heading">
-            <h2>Verification &amp; Compliance</h2>
-            <span className="subtle-tag">
-              {isCourierVerifiedBadge
-                ? "VERIFIED"
-                : courierStatus.replaceAll("_", " ").toUpperCase()}
+        <section className="cg-courier-card space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-foreground">
+              Verification &amp; Compliance
+            </h2>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                isCourierVerifiedBadge
+                  ? "bg-emerald-500/15 text-emerald-700"
+                  : "bg-secondary text-primary"
+              }`}
+            >
+              {isCourierVerifiedBadge ? "Verified" : courierStatus.replaceAll("_", " ")}
             </span>
           </div>
 
+          <div className="cg-courier-steps-grid">
+            {onboardingProgress.steps.map((step, idx) => (
+              <div key={step.id} className={`cg-courier-step is-${step.state}`}>
+                <span className="cg-courier-step-dot">
+                  {step.state === "done" ? <Check size={11} strokeWidth={3} /> : idx + 1}
+                </span>
+                <div className="min-w-0">
+                  <strong className="block truncate text-[11px] font-bold">{step.label}</strong>
+                  <span className="block truncate text-[10px] opacity-80">{step.caption}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
           <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl border border-border bg-background p-2.5">
+            <div className="cg-courier-stat-tile">
               <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
-                Account
+                Approval
               </span>
               <strong className="mt-0.5 block truncate text-[12px] font-bold text-foreground capitalize">
-                {courierStatus.replaceAll("_", " ")}
+                {courierStatus === "active" ? "Approved" : courierStatus.replaceAll("_", " ")}
               </strong>
             </div>
-            <div className="rounded-xl border border-border bg-background p-2.5">
+            <div className="cg-courier-stat-tile">
               <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
-                Liveness
+                NIA / ID
               </span>
               <strong className="mt-0.5 block truncate text-[12px] font-bold text-foreground capitalize">
                 {livenessStatus.replaceAll("_", " ")}
               </strong>
             </div>
-            <div className="rounded-xl border border-border bg-background p-2.5">
+            <div className="cg-courier-stat-tile">
               <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
                 Probation
               </span>
@@ -649,14 +690,32 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
             </div>
           </div>
 
-          <div className="rounded-xl border border-border bg-background p-3 text-xs space-y-1">
-            <div>
-              <span className="text-muted-foreground">Ghana Card: </span>
-              <strong>{sec?.ghanaCardId || ghanaCardId || "Not set"}</strong>
+          <div className="rounded-2xl border border-border bg-muted/40 p-3.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
+                  Ghana Card ID
+                </span>
+                <strong className="font-mono text-foreground select-all">
+                  {displayGhanaCard || "Not set"}
+                </strong>
+              </div>
+              {displayGhanaCard && (
+                <button
+                  type="button"
+                  className="outline-button min-h-[32px] px-2.5 text-[11px]"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(displayGhanaCard);
+                    toast.success("Ghana Card ID copied");
+                  }}
+                >
+                  <Copy size={12} /> Copy
+                </button>
+              )}
             </div>
-            <div>
+            <div className="border-t border-border/70 pt-2">
               <span className="text-muted-foreground">Vehicle: </span>
-              <strong className="capitalize">{vehicleSummary || "Not set"}</strong>
+              <strong className="capitalize text-foreground">{vehicleSummary || "Not set"}</strong>
             </div>
           </div>
 
@@ -670,11 +729,11 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
       )}
 
       {section === "notifications" && (
-        <section className="checkout-section space-y-3">
-          <div className="section-heading">
-            <h2>Push &amp; Alert Settings</h2>
-            <button type="button" className="outline-button text-xs" onClick={onOpenAlertsTab}>
-              Open SMS Inbox
+        <section className="cg-courier-card space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-foreground">Push &amp; Alert Settings</h2>
+            <button type="button" className="cg-courier-cta-sm" onClick={onOpenAlertsTab}>
+              Open Alerts
             </button>
           </div>
           <WebPushCard
@@ -685,267 +744,244 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
       )}
 
       {section === "audits" && (
-        <section className="checkout-section space-y-3">
-          <div className="section-heading">
-            <h2>Audit Logs</h2>
-            <span className="subtle-tag">APPEND-ONLY</span>
-          </div>
+        <section className="space-y-3">
+          <div className="cg-courier-card space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold text-foreground">Audit Logs</h2>
+                <p className="text-[11px] text-muted-foreground">
+                  Balance {money(balancePesewas)} · {runOrders.length} runs
+                </p>
+              </div>
+              <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[10px] font-bold text-primary">
+                VERIFIED LEDGER
+              </span>
+            </div>
 
-          <div
-            className="grid grid-cols-3 gap-1.5 rounded-xl bg-muted/70 p-1"
-            role="tablist"
-            aria-label="Audit log views"
-          >
-            {(
-              [
-                { id: "credit" as const, label: "Credit audit" },
-                { id: "orders" as const, label: "Order audit" },
-                { id: "topups" as const, label: "Credit top-up" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={auditTab === tab.id}
-                onClick={() => setAuditTab(tab.id)}
-                className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                  auditTab === tab.id
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            <div className="cg-courier-segmented" role="tablist" aria-label="Audit log views">
+              {(
+                [
+                  { id: "credit" as const, label: "Credit", count: walletLedger.length },
+                  { id: "orders" as const, label: "Orders", count: runOrders.length },
+                  { id: "topups" as const, label: "Bond & Top-ups", count: totalTopupRecords },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={auditTab === tab.id}
+                  onClick={() => setAuditTab(tab.id)}
+                  className={`cg-courier-seg-btn ${auditTab === tab.id ? "is-active" : ""}`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="opacity-70 tabular-nums">{tab.count}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           {auditTab === "credit" && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>Immutable Courier Credit ledger</span>
-                <strong className="tabular-nums text-foreground">
-                  Balance {money(balancePesewas)}
-                </strong>
-              </div>
               {walletLedger.length === 0 ? (
-                <p className="small muted py-3">No credit ledger entries recorded yet.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="ops-table">
-                    <thead>
-                      <tr>
-                        <th>Time</th>
-                        <th>Type</th>
-                        <th>Reference</th>
-                        <th>Reason</th>
-                        <th>Delta</th>
-                        <th>Balance</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {walletLedger.map((entry) => (
-                        <tr key={entry.id}>
-                          <td className="text-xs">{entry.createdAt}</td>
-                          <td className="text-xs uppercase">{entry.type}</td>
-                          <td>
-                            <strong className="text-xs">{entry.referenceId}</strong>
-                          </td>
-                          <td className="text-xs">{entry.reason}</td>
-                          <td className="tabular-nums text-xs">
-                            {entry.amountPesewas >= 0 ? "+" : "-"}
-                            {money(Math.abs(entry.amountPesewas))}
-                          </td>
-                          <td className="tabular-nums text-xs">
-                            <strong>{money(entry.balanceAfterPesewas)}</strong>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="cg-courier-card py-7 text-center text-xs text-muted-foreground">
+                  No credit ledger entries yet.
                 </div>
+              ) : (
+                walletLedger.map((entry) => {
+                  const isPositive = entry.amountPesewas >= 0;
+                  return (
+                    <div key={entry.id} className="cg-courier-audit-row">
+                      <span
+                        className={`cg-courier-audit-icon ${isPositive ? "is-positive" : "is-debit"}`}
+                      >
+                        {isPositive ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="truncate text-xs font-bold text-foreground">
+                            {entry.reason || entry.type}
+                          </strong>
+                          <strong
+                            className={`shrink-0 text-xs font-extrabold tabular-nums ${
+                              isPositive ? "text-emerald-700" : "text-primary"
+                            }`}
+                          >
+                            {isPositive ? "+" : "−"}
+                            {money(Math.abs(entry.amountPesewas))}
+                          </strong>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <span className="truncate font-mono">{entry.referenceId}</span>
+                          <span className="shrink-0 tabular-nums">
+                            Bal {money(entry.balanceAfterPesewas)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </div>
           )}
 
           {auditTab === "orders" && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>Order delivery &amp; handover audit</span>
-                <strong className="tabular-nums text-foreground">{runOrders.length} orders</strong>
-              </div>
               {runOrders.length === 0 ? (
-                <p className="small muted py-3">No orders in your courier audit log yet.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="ops-table">
-                    <thead>
-                      <tr>
-                        <th>Order</th>
-                        <th>Kitchen</th>
-                        <th>Customer / Drop</th>
-                        <th>Status</th>
-                        <th>Proof</th>
-                        <th>Fee</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {runOrders.map((order) => (
-                        <tr key={order.id}>
-                          <td>
-                            <strong className="text-xs">{order.orderNumber}</strong>
-                          </td>
-                          <td className="text-xs">{order.vendorName}</td>
-                          <td className="text-xs">
-                            <span className="font-medium text-foreground">
-                              {order.customerName}
-                            </span>
-                            <span className="block text-[10.5px] text-muted-foreground">
-                              {order.dropPoint}
-                            </span>
-                          </td>
-                          <td className="text-xs uppercase">
-                            {order.liveStatus.replaceAll("_", " ")}
-                          </td>
-                          <td className="text-xs uppercase">{order.deliveryProofMethod ?? "—"}</td>
-                          <td className="tabular-nums text-xs font-semibold">
-                            {money(order.deliveryFeePesewas)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="cg-courier-card py-7 text-center text-xs text-muted-foreground">
+                  No deliveries logged yet.
                 </div>
+              ) : (
+                runOrders.map((order) => (
+                  <div key={order.id} className="cg-courier-audit-row">
+                    <span
+                      className={`cg-courier-audit-icon ${
+                        order.state === "delivered" ? "is-positive" : "is-neutral"
+                      }`}
+                    >
+                      <PackageCheck size={16} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="truncate text-xs font-bold text-foreground tabular-nums">
+                          {order.orderNumber} · {order.vendorName}
+                        </strong>
+                        <strong className="shrink-0 text-xs font-extrabold text-primary tabular-nums">
+                          {money(order.deliveryFeePesewas)}
+                        </strong>
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        {order.customerName} · {order.dropPoint}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase">
+                        <span className="rounded-full bg-secondary px-2 py-0.5 text-primary">
+                          {order.liveStatus.replaceAll("_", " ")}
+                        </span>
+                        {order.deliveryProofMethod && (
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
+                            Proof: {order.deliveryProofMethod}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           )}
 
           {auditTab === "topups" && (
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span className="font-semibold text-foreground">Courier Credit top-ups</span>
-                  <span className="tabular-nums">{topUpEntries.length} record(s)</span>
+            <div className="space-y-3">
+              {bondEntries.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Security Bond Ledger ({bondEntries.length})
+                  </h3>
+                  {bondEntries.map((entry) => {
+                    const canDownloadReceipt = isDownloadableBondDepositEntry(entry);
+                    const isPositive = entry.amountPesewas >= 0;
+                    return (
+                      <div key={entry.id} className="cg-courier-audit-row">
+                        <span
+                          className={`cg-courier-audit-icon ${
+                            isPositive ? "is-positive" : "is-debit"
+                          }`}
+                        >
+                          <ShieldCheck size={16} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="truncate text-xs font-bold text-foreground capitalize">
+                              {entry.kind.replaceAll("_", " ")}
+                            </strong>
+                            <strong
+                              className={`shrink-0 text-xs font-extrabold tabular-nums ${
+                                isPositive ? "text-emerald-700" : "text-primary"
+                              }`}
+                            >
+                              {isPositive ? "+" : "−"}
+                              {money(Math.abs(entry.amountPesewas))}
+                            </strong>
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <span className="truncate font-mono">{entry.reference}</span>
+                            <span className="shrink-0 tabular-nums">
+                              Held {money(entry.balanceAfterPesewas)}
+                            </span>
+                          </div>
+                          {canDownloadReceipt && (
+                            <div className="mt-2">
+                              <button
+                                type="button"
+                                className="outline-button min-h-[30px] px-2.5 text-[11px]"
+                                aria-label={`Open receipt for ${entry.reference}`}
+                                onClick={() =>
+                                  onOpenBondReceipt({
+                                    id: entry.id,
+                                    reference: entry.reference,
+                                    amountPesewas: entry.amountPesewas,
+                                    balanceAfterPesewas: entry.balanceAfterPesewas,
+                                    requiredBondPesewas,
+                                    serviceChargePerDropPesewas: serviceChargePerDrop,
+                                    note: entry.note,
+                                    createdAt: entry.createdAt,
+                                    courierName:
+                                      account.fullName || fullName || "Registered Courier",
+                                    courierPhone: account.phone || phone || "",
+                                    ...(account.email || email
+                                      ? { courierEmail: account.email || email }
+                                      : {}),
+                                    ...(sec?.ghanaCardId || ghanaCardId
+                                      ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
+                                      : {}),
+                                    ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
+                                    paymentProvider: "Moolre",
+                                  })
+                                }
+                              >
+                                <FileText size={12} /> Download Receipt PDF
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                {topUpEntries.length === 0 ? (
-                  <p className="small muted">No courier credit top-ups recorded yet.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>Time</th>
-                          <th>Reference</th>
-                          <th>Amount</th>
-                          <th>Balance After</th>
-                          <th>Note</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {topUpEntries.map((entry) => (
-                          <tr key={entry.id}>
-                            <td className="text-xs">{entry.createdAt}</td>
-                            <td>
-                              <strong className="text-xs">{entry.referenceId}</strong>
-                            </td>
-                            <td className="tabular-nums text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                              +{money(Math.abs(entry.amountPesewas))}
-                            </td>
-                            <td className="tabular-nums text-xs">
-                              <strong>{money(entry.balanceAfterPesewas)}</strong>
-                            </td>
-                            <td className="text-xs muted">{entry.reason}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              )}
 
-              <div className="space-y-2 border-t border-border pt-3">
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span className="font-semibold text-foreground">
-                    Security Bond deposits &amp; ledger
-                  </span>
-                  <span className="tabular-nums">{bondEntries.length} record(s)</span>
-                </div>
-                {bondEntries.length === 0 ? (
-                  <p className="small muted">No security bond transactions recorded yet.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>Type</th>
-                          <th>Reference</th>
-                          <th>Amount</th>
-                          <th>Bond Held</th>
-                          <th>Note</th>
-                          <th>Receipt</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bondEntries.map((entry) => {
-                          const canDownloadReceipt = isDownloadableBondDepositEntry(entry);
-                          return (
-                            <tr key={entry.id}>
-                              <td className="text-xs uppercase">
-                                {entry.kind.replaceAll("_", " ")}
-                              </td>
-                              <td>
-                                <strong className="text-xs">{entry.reference}</strong>
-                              </td>
-                              <td className="tabular-nums text-xs">
-                                {entry.amountPesewas >= 0 ? "+" : "-"}
-                                {money(Math.abs(entry.amountPesewas))}
-                              </td>
-                              <td className="tabular-nums text-xs">
-                                <strong>{money(entry.balanceAfterPesewas)}</strong>
-                              </td>
-                              <td className="text-xs muted">{entry.note}</td>
-                              <td>
-                                {canDownloadReceipt ? (
-                                  <button
-                                    type="button"
-                                    className="outline-button min-h-[30px] px-2 text-xs whitespace-nowrap"
-                                    aria-label={`Open receipt for ${entry.reference}`}
-                                    onClick={() =>
-                                      onOpenBondReceipt({
-                                        id: entry.id,
-                                        reference: entry.reference,
-                                        amountPesewas: entry.amountPesewas,
-                                        balanceAfterPesewas: entry.balanceAfterPesewas,
-                                        requiredBondPesewas,
-                                        serviceChargePerDropPesewas: serviceChargePerDrop,
-                                        note: entry.note,
-                                        createdAt: entry.createdAt,
-                                        courierName:
-                                          account.fullName || fullName || "Registered Courier",
-                                        courierPhone: account.phone || phone || "",
-                                        ...(account.email || email
-                                          ? { courierEmail: account.email || email }
-                                          : {}),
-                                        ...(sec?.ghanaCardId || ghanaCardId
-                                          ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
-                                          : {}),
-                                        ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                                        paymentProvider: "Moolre",
-                                      })
-                                    }
-                                  >
-                                    <FileText size={12} /> Receipt
-                                  </button>
-                                ) : (
-                                  <span className="text-xs muted">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+              <div className="space-y-2">
+                <h3 className="px-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Courier Credit Top-ups ({topUpEntries.length})
+                </h3>
+                {topUpEntries.length === 0 ? (
+                  <div className="cg-courier-card py-6 text-center text-xs text-muted-foreground">
+                    No credit top-ups recorded yet.
                   </div>
+                ) : (
+                  topUpEntries.map((entry) => (
+                    <div key={entry.id} className="cg-courier-audit-row">
+                      <span className="cg-courier-audit-icon is-positive">
+                        <Wallet size={16} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="truncate font-mono text-xs font-bold text-foreground">
+                            {entry.referenceId}
+                          </strong>
+                          <strong className="shrink-0 text-xs font-extrabold text-emerald-700 tabular-nums">
+                            +{money(Math.abs(entry.amountPesewas))}
+                          </strong>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <span className="truncate">{entry.reason || entry.createdAt}</span>
+                          <span className="shrink-0 tabular-nums">
+                            Bal {money(entry.balanceAfterPesewas)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))
                 )}
               </div>
             </div>
