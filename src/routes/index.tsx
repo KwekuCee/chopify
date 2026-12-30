@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { createFileRoute, Link, useNavigate as useRouterNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -38,6 +39,12 @@ import { money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
 import { buildHomeJsonLd } from "@/lib/seo";
+import {
+  getRoleDashboardLoadingLabel,
+  resolveAuthenticatedRole,
+  resolveLandingRedirect,
+  shouldHoldRootWhileRestoringRole,
+} from "@/lib/role-routing";
 
 export const Route = createFileRoute("/")({
   validateSearch: z.object({ q: z.string().optional() }),
@@ -80,24 +87,60 @@ function Home() {
     ...(loaderCatalog ? { initialData: loaderCatalog } : {}),
   });
   const data = catalogData ?? EMPTY_CATALOG;
-  const { user, account } = useChopGate();
+  const { user, account, adminAuthenticated, activeRole, ready } = useChopGate();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const routerNavigate = useRouterNavigate();
+
+  const landingRedirect = resolveLandingRedirect({
+    pathname: "/",
+    ready,
+    accountRole: account?.role,
+    adminAuthenticated,
+  });
+  const holdingForPartnerRole = shouldHoldRootWhileRestoringRole({
+    pathname: "/",
+    ready,
+    storedRole: activeRole,
+  });
+
+  useEffect(() => {
+    if (!landingRedirect) return;
+    void routerNavigate({ to: landingRedirect, replace: true });
+  }, [landingRedirect, routerNavigate]);
 
   const { data: publicOps } = useQuery({
     queryKey: ["public-ops-config"],
     queryFn: () => getPublicOpsConfigFn(),
     staleTime: 10_000,
+    enabled: !holdingForPartnerRole && !landingRedirect,
   });
 
-  const isCustomerSignedIn = account?.role === "customer" || (!account && Boolean(user));
+  const isCustomerSignedIn =
+    !holdingForPartnerRole &&
+    !landingRedirect &&
+    (account?.role === "customer" || (!account && Boolean(user)));
   const { data: connectedOrders } = useQuery({
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: isCustomerSignedIn,
     queryFn: () => getMyConnectedOrdersFn(),
     refetchInterval: 5_000,
   });
+
+  if (holdingForPartnerRole || landingRedirect) {
+    const resolvedRole =
+      resolveAuthenticatedRole({ accountRole: account?.role, adminAuthenticated }) ?? activeRole;
+    return (
+      <div className="flex min-h-[65dvh] items-center justify-center px-4">
+        <div className="text-center" role="status" aria-live="polite">
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-sm font-semibold text-muted-foreground">
+            {getRoleDashboardLoadingLabel(resolvedRole)}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const pausedVendorIds = new Set(publicOps?.pausedVendorIds ?? []);
   const activeLunchOrders = (connectedOrders ?? []).filter(

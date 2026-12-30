@@ -41,6 +41,7 @@ import {
   checkSupabaseGoogleProviderStatus,
   promptNativeGoogleAccountPicker,
 } from "@/lib/google-oauth";
+import { resolveLandingRedirect } from "@/lib/role-routing";
 import courierHeroPhoto from "@/assets/images/chopify_courier_hero_realistic_1798455082139.jpg";
 
 const MOBILE_AUTH_DRAFT_ID = "mobile_auth_draft_v1";
@@ -307,6 +308,22 @@ export function MobileSplashScreen() {
     return () => window.clearTimeout(timer);
   }, [stage, reducedMotion]);
 
+  // While the mobile startup splash is still covering the viewport, pre-route
+  // already-signed-in courier/vendor/admin accounts off "/" so their dashboard
+  // is already mounted when the splash fades out.
+  useEffect(() => {
+    if (!ready || !isAuthenticated || forcePreview) return;
+    const target = resolveLandingRedirect({
+      pathname,
+      ready,
+      accountRole: account?.role,
+      adminAuthenticated,
+    });
+    if (target) {
+      void navigate({ to: target, replace: true });
+    }
+  }, [ready, isAuthenticated, forcePreview, pathname, account?.role, adminAuthenticated, navigate]);
+
   useEffect(() => {
     if (stage !== "splash" || !splashElapsed) return;
     if (!ready && !forcePreview) return;
@@ -320,6 +337,15 @@ export function MobileSplashScreen() {
 
     if (nextStage === "hidden") {
       markMobileWelcomeSeen();
+      const target = resolveLandingRedirect({
+        pathname,
+        ready,
+        accountRole: account?.role,
+        adminAuthenticated,
+      });
+      if (target) {
+        void navigate({ to: target, replace: true });
+      }
       setStage("hidden");
       return;
     }
@@ -331,7 +357,18 @@ export function MobileSplashScreen() {
     }
 
     setStage("welcome");
-  }, [stage, splashElapsed, ready, isAuthenticated, pendingGoogleOtp, forcePreview]);
+  }, [
+    stage,
+    splashElapsed,
+    ready,
+    isAuthenticated,
+    pendingGoogleOtp,
+    forcePreview,
+    pathname,
+    account?.role,
+    adminAuthenticated,
+    navigate,
+  ]);
 
   // Lock background page scroll while full-screen mobile splash/welcome/auth is open.
   useEffect(() => {
