@@ -136,5 +136,5 @@ test("mobile auth gate gates signed-out mobile visitors and hides for authentica
   assert.equal(isEligibleMobileWelcomeRoute("/privacy"), false);
   assert.equal(isEligibleMobileWelcomeRoute("/terms"), false);
   assert.equal(isEligibleMobileWelcomeRoute("/help"), false);
-  assert.equal(MOBILE_SPLASH_HOLD_MS, 1400);
+  assert.equal(MOBILE_SPLASH_HOLD_MS, 2000);
 });

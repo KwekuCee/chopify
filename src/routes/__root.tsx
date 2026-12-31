@@ -21,6 +21,7 @@ import { AppUpdateModal } from "@/components/chopgate/app-update-modal";
 import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
 import { CourierLiveAlertProvider } from "@/components/chopgate/courier-live-alert-monitor";
 import logoUrl from "@/assets/chopify-full-logo.webp";
+import splashMotoRoadUrl from "@/assets/images/splash_moto_road_1798732943783.jpg";
 import { BRAND_NAME } from "@/lib/catalog";
 import { isChunkLoadErrorMessage, performHardAppRefresh } from "@/lib/app-update";
 import { useKeyboardViewport } from "@/lib/keyboard-viewport";
@@ -199,6 +200,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: logoUrl,
       },
       {
+        rel: "preload",
+        as: "image",
+        href: splashMotoRoadUrl,
+        media: `(max-width: ${MOBILE_WELCOME_MAX_WIDTH}px)`,
+      },
+      {
         rel: "stylesheet",
         href: appCss,
       },
@@ -227,21 +234,26 @@ function RootShell({ children }: { children: ReactNode }) {
           @media(max-width:${MOBILE_WELCOME_MAX_WIDTH}px){
             html:not([data-cg-splash="skip"]):not([data-cg-splash="hydrated"]) .cg-boot-splash{
               position:fixed;inset:0;z-index:9998;display:flex;flex-direction:column;
-              align-items:center;justify-content:center;gap:20px;background:#ffffff;
-              padding:20px 22px;overflow:hidden;pointer-events:auto;
+              align-items:flex-start;justify-content:flex-start;gap:16px;
+              background:linear-gradient(180deg,#9b2a26 0%,#9e2b26 52%,#8f2320 100%);
+              padding:max(28px,env(safe-area-inset-top,28px)) 24px 28px;
+              overflow:hidden;pointer-events:auto;color:#ffffff;
             }
           }
           html[data-cg-splash="skip"] .cg-boot-splash,
           html[data-cg-splash="hydrated"] .cg-boot-splash{display:none!important}
-          .cg-boot-splash-logo{display:block;width:208px;max-width:68vw;height:auto;object-fit:contain}
-          .cg-boot-splash-track{width:108px;height:3.5px;border-radius:9999px;background:rgba(158,42,43,0.14);overflow:hidden}
-          .cg-boot-splash-bar{display:block;width:100%;height:100%;border-radius:inherit;transform-origin:left center;background:linear-gradient(90deg,#9e2a2b 0%,#e09f3e 100%);animation:cgBootGrow 0.9s cubic-bezier(0.22,1,0.36,1) forwards}
-          @keyframes cgBootGrow{from{transform:scaleX(0.06)}to{transform:scaleX(0.48)}}
+          .cg-boot-splash-chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:12px;background:rgba(255,255,255,0.96);box-shadow:0 8px 20px -10px rgba(0,0,0,0.35)}
+          .cg-boot-splash-logo{display:block;height:22px;width:auto;object-fit:contain}
+          .cg-boot-splash-track{margin-top:auto;width:100%;height:4px;border-radius:9999px;background:rgba(255,255,255,0.18);overflow:hidden}
+          .cg-boot-splash-bar{display:block;width:100%;height:100%;border-radius:inherit;transform-origin:left center;background:linear-gradient(90deg,#e09f3e 0%,#fff3d6 100%);animation:cgBootGrow 1.1s cubic-bezier(0.22,1,0.36,1) forwards}
+          @keyframes cgBootGrow{from{transform:scaleX(0.06)}to{transform:scaleX(0.35)}}
         `}</style>
       </head>
       <body>
         <div id="cg-boot-splash" className="cg-boot-splash" aria-hidden="true">
-          <img src={logoUrl} alt="" className="cg-boot-splash-logo" fetchPriority="high" />
+          <div className="cg-boot-splash-chip">
+            <img src={logoUrl} alt="" className="cg-boot-splash-logo" fetchPriority="high" />
+          </div>
           <div className="cg-boot-splash-track">
             <span className="cg-boot-splash-bar" />
           </div>

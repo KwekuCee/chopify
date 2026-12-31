@@ -42,7 +42,8 @@ import {
   promptNativeGoogleAccountPicker,
 } from "@/lib/google-oauth";
 import { resolveLandingRedirect } from "@/lib/role-routing";
-import courierHeroPhoto from "@/assets/images/chopify_courier_hero_realistic_1798455082139.jpg";
+import splashMotoRoadImg from "@/assets/images/splash_moto_road_1798732943783.jpg";
+import welcomeScooterRouteImg from "@/assets/images/welcome_scooter_portrait_1798739197602.jpg";
 
 const MOBILE_AUTH_DRAFT_ID = "mobile_auth_draft_v1";
 
@@ -129,7 +130,8 @@ export function MobileSplashScreen() {
   const [reducedMotion, setReducedMotion] = useState(false);
   const [forcePreview, setForcePreview] = useState(false);
   const [splashElapsed, setSplashElapsed] = useState(false);
-  const [imageError, setImageError] = useState(false);
+  const [splashImageError, setSplashImageError] = useState(false);
+  const [welcomeImageError, setWelcomeImageError] = useState(false);
 
   // Mobile dedicated auth form state (non-sensitive fields persisted; password & OTP NEVER persisted)
   const initialDraft = useMemo(() => loadFormDraft<MobileAuthDraft>(MOBILE_AUTH_DRAFT_ID), []);
@@ -298,7 +300,7 @@ export function MobileSplashScreen() {
     setAuthOpen,
   ]);
 
-  // Hold splash animation for ~1.4s before gliding into logged-in app OR Welcome/Sign-in.
+  // Hold animated delivery splash for ~2.0s before switching to logged-in app OR neat Get Started welcome screen.
   useEffect(() => {
     if (stage !== "splash" || typeof window === "undefined") return;
     const holdMs = reducedMotion ? MOBILE_SPLASH_REDUCED_HOLD_MS : MOBILE_SPLASH_HOLD_MS;
@@ -760,19 +762,19 @@ export function MobileSplashScreen() {
           data-testid="mobile-splash-screen"
           data-stage={stage}
           className={`cg-mobile-splash ${
-            stage === "welcome"
-              ? "cg-mobile-splash-welcome-mode"
-              : stage === "auth"
-                ? "cg-mobile-splash-auth-mode"
-                : ""
+            stage === "splash"
+              ? "cg-mobile-splash-delivery-mode"
+              : stage === "welcome"
+                ? "cg-mobile-splash-welcome-mode"
+                : "cg-mobile-splash-auth-mode"
           } ${forcePreview ? "cg-mobile-splash-preview" : ""}`}
           initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, scale: reducedMotion ? 1 : 0.98 }}
           transition={{ duration: reducedMotion ? 0.18 : 0.34, ease: [0.22, 1, 0.36, 1] }}
         >
-          {/* Living Chopify ambient washes (shown on splash & dedicated auth canvas) */}
-          {stage !== "welcome" && (
+          {/* Living Chopify ambient washes (shown on dedicated Sign In / Register canvas) */}
+          {stage === "auth" && (
             <>
               <motion.span
                 className="cg-splash-glow cg-splash-glow-crimson"
@@ -823,62 +825,153 @@ export function MobileSplashScreen() {
             {stage === "splash" ? (
               <motion.div
                 key="splash-stage"
-                className="cg-splash-stage"
-                initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
+                className="cg-splash-delivery-stage"
+                initial={{ opacity: 1 }}
+                animate={{ opacity: 1 }}
                 exit={{
                   opacity: 0,
-                  y: reducedMotion ? 0 : -34,
-                  scale: reducedMotion ? 1 : 0.92,
-                  filter: reducedMotion ? "none" : "blur(4px)",
+                  y: reducedMotion ? 0 : -18,
+                  scale: reducedMotion ? 1 : 0.985,
                 }}
-                transition={{ duration: reducedMotion ? 0.2 : 0.48, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: reducedMotion ? 0.2 : 0.42, ease: [0.22, 1, 0.36, 1] }}
               >
-                <div className="cg-splash-wordmark-wrap">
-                  {!reducedMotion && (
-                    <motion.span
-                      className="cg-splash-pulse-ring"
-                      aria-hidden="true"
-                      initial={{ scale: 0.78, opacity: 0.65 }}
-                      animate={{ scale: 1.48, opacity: 0 }}
-                      transition={{ duration: 1.35, repeat: Infinity, ease: [0.16, 1, 0.3, 1] }}
-                    />
-                  )}
+                {/* Upper Brand & Bold Display Copy — Reference Layout in Chopify Platform Colors */}
+                <div className="cg-splash-delivery-header">
                   <motion.div
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.84, y: 12 }}
+                    className="cg-splash-brand-chip"
+                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -10, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                  >
+                    <BrandLogo className="cg-splash-brand-logo" />
+                  </motion.div>
+
+                  <motion.h1
+                    className="cg-splash-delivery-title"
+                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.48, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+                  >
+                    Delivered.
+                    <br />
+                    On Time.
+                  </motion.h1>
+
+                  <motion.p
+                    className="cg-splash-delivery-subtitle"
+                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.46, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                  >
+                    Fresh Ghanaian lunch from trusted kitchens, routed straight to your door.
+                  </motion.p>
+                </div>
+
+                {/* Continuously Animated 3D Motorcycle-on-Winding-Road Scene */}
+                <div className="cg-splash-road-stage" aria-hidden="true">
+                  <motion.div
+                    className="cg-splash-road-motion"
+                    initial={reducedMotion ? { scale: 1 } : { scale: 1, x: -6, y: 4 }}
                     animate={
-                      reducedMotion ? { opacity: 1 } : { opacity: 1, scale: [0.84, 1.04, 1], y: 0 }
+                      reducedMotion
+                        ? { scale: 1 }
+                        : {
+                            scale: [1, 1.028, 1.055],
+                            x: [-6, 2, -2, 4, 0],
+                            y: [4, -4, 1, -5, -1],
+                          }
                     }
                     transition={{
-                      duration: reducedMotion ? 0.22 : 0.65,
-                      ease: [0.22, 1, 0.36, 1],
+                      duration: 2.0,
+                      ease: "easeInOut",
+                      repeat: Infinity,
+                      repeatType: "mirror",
                     }}
                   >
-                    <BrandLogo className="cg-splash-wordmark" />
+                    {!splashImageError ? (
+                      <img
+                        src={splashMotoRoadImg}
+                        alt=""
+                        className="cg-splash-road-img"
+                        referrerPolicy="no-referrer"
+                        onError={() => setSplashImageError(true)}
+                      />
+                    ) : (
+                      <div className="cg-splash-road-fallback">
+                        <Bike size={52} />
+                      </div>
+                    )}
                   </motion.div>
+
+                  {/* Continuous Warm-Gold Destination Pin Pulse Rings */}
                   {!reducedMotion && (
-                    <div className="cg-splash-shimmer-mask" aria-hidden="true">
+                    <div className="cg-splash-pin-beacon">
                       <motion.span
-                        className="cg-splash-shimmer"
-                        initial={{ x: "-130%" }}
-                        animate={{ x: "260%" }}
-                        transition={{ duration: 1.05, delay: 0.35, ease: [0.4, 0, 0.2, 1] }}
+                        className="cg-splash-pin-ring"
+                        initial={{ scale: 0.55, opacity: 0.85 }}
+                        animate={{ scale: 2.25, opacity: 0 }}
+                        transition={{ duration: 1.0, repeat: Infinity, ease: [0.16, 1, 0.3, 1] }}
+                      />
+                      <motion.span
+                        className="cg-splash-pin-ring"
+                        initial={{ scale: 0.55, opacity: 0.7 }}
+                        animate={{ scale: 2.25, opacity: 0 }}
+                        transition={{
+                          duration: 1.0,
+                          delay: 0.45,
+                          repeat: Infinity,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Subtle Continuous Forward Wind Streaks Behind the Rider */}
+                  {!reducedMotion && (
+                    <div className="cg-splash-streaks">
+                      <motion.span
+                        className="cg-splash-streak cg-splash-streak-1"
+                        animate={{ x: [24, -46], opacity: [0, 0.75, 0] }}
+                        transition={{ duration: 0.85, repeat: Infinity, ease: "easeOut" }}
+                      />
+                      <motion.span
+                        className="cg-splash-streak cg-splash-streak-2"
+                        animate={{ x: [32, -52], opacity: [0, 0.65, 0] }}
+                        transition={{
+                          duration: 0.92,
+                          delay: 0.3,
+                          repeat: Infinity,
+                          ease: "easeOut",
+                        }}
                       />
                     </div>
                   )}
                 </div>
 
-                <div className="cg-splash-progress-track" aria-hidden="true">
-                  <motion.span
-                    className="cg-splash-progress-fill"
-                    initial={{ scaleX: reducedMotion ? 1 : 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={{
-                      duration: reducedMotion ? 0.2 : 1.35,
-                      delay: reducedMotion ? 0 : 0.08,
-                      ease: [0.22, 1, 0.36, 1],
-                    }}
-                  />
+                {/* Bottom Continuous 2-Second Animated Route Progress Dock */}
+                <div className="cg-splash-route-dock" aria-hidden="true">
+                  <div className="cg-splash-route-track">
+                    <motion.span
+                      className="cg-splash-route-fill"
+                      initial={{ scaleX: reducedMotion ? 1 : 0.04 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{
+                        duration: reducedMotion ? 0.3 : 1.92,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    />
+                    <motion.span
+                      className="cg-splash-route-rider"
+                      initial={{ left: reducedMotion ? "92%" : "4%" }}
+                      animate={{ left: "92%" }}
+                      transition={{
+                        duration: reducedMotion ? 0.3 : 1.92,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                    >
+                      <Bike size={14} />
+                    </motion.span>
+                  </div>
                 </div>
               </motion.div>
             ) : stage === "welcome" ? (
@@ -887,82 +980,73 @@ export function MobileSplashScreen() {
                 className="cg-mobile-welcome"
                 initial={{
                   opacity: 0,
-                  y: reducedMotion ? 0 : 28,
-                  scale: reducedMotion ? 1 : 0.98,
+                  y: reducedMotion ? 0 : 20,
+                  scale: reducedMotion ? 1 : 0.985,
                 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, x: reducedMotion ? 0 : -28 }}
-                transition={{ duration: reducedMotion ? 0.2 : 0.5, ease: [0.16, 1, 0.3, 1] }}
+                exit={{ opacity: 0, x: reducedMotion ? 0 : -24 }}
+                transition={{ duration: reducedMotion ? 0.2 : 0.44, ease: [0.16, 1, 0.3, 1] }}
               >
-                {/* Full-Bleed Realistic Delivery Courier Hero Photo */}
+                {/* Full-Bleed Top 3D Scooter Delivery Backdrop */}
                 <motion.div
-                  className="cg-welcome-photo-wrap"
-                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.04 }}
+                  className="cg-welcome-hero-bleed"
+                  initial={reducedMotion ? { opacity: 1 } : { opacity: 0.85, scale: 1.04 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  transition={{ duration: reducedMotion ? 0.2 : 0.72, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
                 >
-                  {!imageError ? (
+                  {!welcomeImageError ? (
                     <img
-                      src={courierHeroPhoto}
-                      alt="Friendly Chopify delivery courier wearing a crimson Chopify cap and holding a Chopify food delivery bag"
-                      className="cg-welcome-photo-img"
+                      src={welcomeScooterRouteImg}
+                      alt="Chopify delivery courier on a crimson scooter carrying fresh Ghanaian lunch toward a map pin"
+                      className="cg-welcome-hero-img"
                       referrerPolicy="no-referrer"
-                      onError={() => setImageError(true)}
+                      onError={() => setWelcomeImageError(true)}
                     />
                   ) : (
                     <div className="cg-welcome-photo-fallback">
-                      <BrandLogo className="cg-splash-wordmark" />
+                      <BrandLogo className="cg-welcome-brand-logo" />
                     </div>
                   )}
-                  <span className="cg-welcome-photo-fade" aria-hidden="true" />
                 </motion.div>
 
-                {/* Bottom Editorial Welcome & Thumb-Zone Actions */}
+                {/* Rounded-Top White Sheet Card Extending to Screen Bottom */}
                 <div className="cg-welcome-sheet">
                   <motion.div
                     className="cg-welcome-copy"
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
+                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: reducedMotion ? 0.2 : 0.44,
-                      delay: reducedMotion ? 0 : 0.14,
-                      ease: [0.16, 1, 0.3, 1],
-                    }}
+                    transition={{ duration: 0.4, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
                   >
-                    <h1 className="cg-welcome-title">Welcome to Chopify</h1>
+                    <h1 className="cg-welcome-title">
+                      Your Lunch Break,
+                      <br />
+                      Upgraded.
+                    </h1>
                     <p className="cg-welcome-subtitle">
-                      Fresh lunch from trusted kitchens, delivered right to your office or drop
-                      point.
+                      Order fresh local dishes from Accra kitchens.
                     </p>
-                    <div className="cg-welcome-dots" aria-hidden="true">
-                      <span className="cg-welcome-dot active" />
-                      <span className="cg-welcome-dot" />
-                    </div>
                   </motion.div>
 
                   <motion.div
                     className="cg-welcome-actions"
-                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
+                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 14 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: reducedMotion ? 0.2 : 0.44,
-                      delay: reducedMotion ? 0 : 0.22,
-                      ease: [0.16, 1, 0.3, 1],
-                    }}
+                    transition={{ duration: 0.4, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
                   >
+                    <button
+                      type="button"
+                      className="cg-welcome-btn-gold"
+                      onClick={() => openMobileAuth("signin")}
+                    >
+                      <span>Continue to Sign In</span>
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </button>
                     <button
                       type="button"
                       className="cg-welcome-btn-primary"
                       onClick={() => openMobileAuth("register")}
                     >
-                      Get Started
-                    </button>
-                    <button
-                      type="button"
-                      className="cg-welcome-btn-secondary"
-                      onClick={() => openMobileAuth("signin")}
-                    >
-                      Sign in
+                      <span>Create Chopify Account</span>
                     </button>
                   </motion.div>
                 </div>
