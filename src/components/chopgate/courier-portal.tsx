@@ -50,6 +50,18 @@ import { useChopGate } from "@/components/chopgate/provider";
 import { DataLoadGate, PageFieldsBlurPlaceholder } from "@/components/chopgate/loading-veil";
 import { useCourierLiveAlert } from "@/components/chopgate/courier-live-alert-monitor";
 import { CourierOnboardingWizard } from "@/components/chopgate/courier-onboarding-wizard";
+import {
+  InstitutionalGateHandoffFeed,
+  OutsideRiderGateAndGpsControls,
+} from "@/components/chopgate/courier-two-tier-panels";
+import {
+  DEFAULT_COURIER_COMMISSION_BPS,
+  DEFAULT_EOD_UNLOCK_HOUR_GHANA,
+  SUPPORTED_INSTITUTIONS,
+  getInstitutionById,
+  resolveCourierTier,
+  type CourierTier,
+} from "@/lib/two-tier-dispatch";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import {
   advanceCourierOrderStatusFn,
@@ -203,6 +215,25 @@ export function CourierPortal() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [vehicleType, setVehicleType] = useState<"motorbike" | "bicycle" | "foot">(
     account?.courierProfile?.vehicleType ?? "motorbike",
+  );
+  const [courierTier, setCourierTier] = useState<CourierTier>(() =>
+    resolveCourierTier(account?.courierProfile),
+  );
+  const [assignedInstitutionId, setAssignedInstitutionId] = useState<string>(
+    account?.courierProfile?.assignedInstitutionId || SUPPORTED_INSTITUTIONS[0]!.id,
+  );
+  const [assignedGateIds, setAssignedGateIds] = useState<string[]>(
+    account?.courierProfile?.assignedGateIds?.length
+      ? account.courierProfile.assignedGateIds
+      : SUPPORTED_INSTITUTIONS[0]!.gates.map((g) => g.id),
+  );
+  const [institutionAccessNote, setInstitutionAccessNote] = useState<string>(
+    account?.courierProfile?.institutionAccessNote ?? "",
+  );
+  const [operatingZones, setOperatingZones] = useState<string[]>(
+    account?.courierProfile?.operatingZones?.length
+      ? account.courierProfile.operatingZones
+      : ["Osu / Labone", "Ridge / Ministries"],
   );
   const [plateNumber, setPlateNumber] = useState(account?.courierProfile?.plateNumber ?? "");
   const [ghanaCardId, setGhanaCardId] = useState(account?.courierProfile?.ghanaCardId ?? "");
@@ -428,6 +459,17 @@ export function CourierPortal() {
     }
     if (account.courierProfile) {
       setVehicleType(account.courierProfile.vehicleType);
+      setCourierTier(resolveCourierTier(account.courierProfile));
+      if (account.courierProfile.assignedInstitutionId) {
+        setAssignedInstitutionId(account.courierProfile.assignedInstitutionId);
+      }
+      if (account.courierProfile.assignedGateIds?.length) {
+        setAssignedGateIds(account.courierProfile.assignedGateIds);
+      }
+      setInstitutionAccessNote(account.courierProfile.institutionAccessNote ?? "");
+      if (account.courierProfile.operatingZones?.length) {
+        setOperatingZones(account.courierProfile.operatingZones);
+      }
       setPlateNumber(account.courierProfile.plateNumber);
       setGhanaCardId(account.courierProfile.ghanaCardId);
       setMomoNumber(account.courierProfile.momoNumber);
@@ -708,13 +750,26 @@ export function CourierPortal() {
           email: email.trim(),
           ...(password ? { newPassword: password } : {}),
           courierProfile: {
-            vehicleType,
-            plateNumber: plateNumber.trim(),
+            vehicleType: courierTier === "institutional_foot" ? "foot" : vehicleType,
+            courierTier,
+            plateNumber:
+              courierTier === "institutional_foot" ? "On-Foot Campus Courier" : plateNumber.trim(),
             ghanaCardId: cleanedCard,
             momoNumber: momoNumber.trim(),
             guarantorName: guarantorName.trim(),
             guarantorPhone: guarantorPhone.trim(),
             preferredZone: preferredZone.trim(),
+            ...(courierTier === "institutional_foot"
+              ? {
+                  assignedInstitutionId,
+                  assignedInstitutionName:
+                    getInstitutionById(assignedInstitutionId)?.name ?? "Parliament House",
+                  assignedGateIds,
+                  institutionAccessNote: institutionAccessNote.trim(),
+                }
+              : {
+                  operatingZones,
+                }),
             orientationAccepted,
             ...(profilePhotoUrl ? { profilePhotoUrl } : {}),
           },
@@ -1202,6 +1257,16 @@ export function CourierPortal() {
                 setConfirmPassword={setConfirmPassword}
                 vehicleType={vehicleType}
                 setVehicleType={setVehicleType}
+                courierTier={courierTier}
+                setCourierTier={setCourierTier}
+                assignedInstitutionId={assignedInstitutionId}
+                setAssignedInstitutionId={setAssignedInstitutionId}
+                assignedGateIds={assignedGateIds}
+                setAssignedGateIds={setAssignedGateIds}
+                institutionAccessNote={institutionAccessNote}
+                setInstitutionAccessNote={setInstitutionAccessNote}
+                operatingZones={operatingZones}
+                setOperatingZones={setOperatingZones}
                 plateNumber={plateNumber}
                 setPlateNumber={setPlateNumber}
                 ghanaCardId={ghanaCardId}
@@ -1277,6 +1342,16 @@ export function CourierPortal() {
                   setConfirmPassword={setConfirmPassword}
                   vehicleType={vehicleType}
                   setVehicleType={setVehicleType}
+                  courierTier={courierTier}
+                  setCourierTier={setCourierTier}
+                  assignedInstitutionId={assignedInstitutionId}
+                  setAssignedInstitutionId={setAssignedInstitutionId}
+                  assignedGateIds={assignedGateIds}
+                  setAssignedGateIds={setAssignedGateIds}
+                  institutionAccessNote={institutionAccessNote}
+                  setInstitutionAccessNote={setInstitutionAccessNote}
+                  operatingZones={operatingZones}
+                  setOperatingZones={setOperatingZones}
                   plateNumber={plateNumber}
                   setPlateNumber={setPlateNumber}
                   ghanaCardId={ghanaCardId}
@@ -1598,6 +1673,13 @@ export function CourierPortal() {
                     payouts={courierData?.courierPayouts ?? []}
                     momoNumber={account.courierProfile?.momoNumber || account.phone || ""}
                     momoNetwork={courierData?.momoNetwork ?? ""}
+                    courierCommissionBps={
+                      courierData?.settings.courierCommissionBps ?? DEFAULT_COURIER_COMMISSION_BPS
+                    }
+                    unlockHourGhana={
+                      courierData?.settings.eodWithdrawalUnlockHourGhana ??
+                      DEFAULT_EOD_UNLOCK_HOUR_GHANA
+                    }
                     onEditMomo={() => setCourierTab("profile")}
                     onMutated={() =>
                       void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] })
@@ -1643,6 +1725,16 @@ export function CourierPortal() {
                 togglingOnSite={togglingOnSite}
                 onToggleOnSite={handleToggleOnSite}
               />
+
+              {runsUnlocked && account?.id && (
+                <InstitutionalGateHandoffFeed
+                  courierId={account.id}
+                  orders={rawCourierOrders}
+                  onMutated={() =>
+                    void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] })
+                  }
+                />
+              )}
 
               {runsUnlocked && myRawActiveOrders.length > 0 && (
                 <CourierRouteSheetPanel
@@ -2271,14 +2363,24 @@ export function CourierPortal() {
                                     (r) => r.id === order.id,
                                   );
                                   return fullConnectedOrder ? (
-                                    <CourierRunOpsTools
-                                      order={fullConnectedOrder}
-                                      onMutated={() =>
-                                        void queryClient.invalidateQueries({
-                                          queryKey: ["courier-portal-data"],
-                                        })
-                                      }
-                                    />
+                                    <div className="space-y-3">
+                                      <OutsideRiderGateAndGpsControls
+                                        order={fullConnectedOrder}
+                                        onMutated={() =>
+                                          void queryClient.invalidateQueries({
+                                            queryKey: ["courier-portal-data"],
+                                          })
+                                        }
+                                      />
+                                      <CourierRunOpsTools
+                                        order={fullConnectedOrder}
+                                        onMutated={() =>
+                                          void queryClient.invalidateQueries({
+                                            queryKey: ["courier-portal-data"],
+                                          })
+                                        }
+                                      />
+                                    </div>
                                   ) : null;
                                 })()}
 

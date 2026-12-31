@@ -3946,10 +3946,47 @@ export async function saveAccountOnboarding(
       input.courierProfile.profilePhotoUrl !== undefined
         ? sanitizeCourierPhotoUrl(input.courierProfile.profilePhotoUrl)
         : sanitizeCourierPhotoUrl(account.courierProfile?.profilePhotoUrl);
+    const resolvedTier: "outside_rider" | "institutional_foot" =
+      input.courierProfile.courierTier === "institutional_foot" ||
+      input.courierProfile.vehicleType === "foot"
+        ? "institutional_foot"
+        : "outside_rider";
+    const resolvedVehicle: "bicycle" | "motorbike" | "foot" =
+      resolvedTier === "institutional_foot"
+        ? "foot"
+        : input.courierProfile.vehicleType === "bicycle"
+          ? "bicycle"
+          : "motorbike";
+    const cleanedGateIds = Array.isArray(input.courierProfile.assignedGateIds)
+      ? input.courierProfile.assignedGateIds.map((g) => String(g).trim()).filter(Boolean)
+      : account.courierProfile?.assignedGateIds;
+    const cleanedZones = Array.isArray(input.courierProfile.operatingZones)
+      ? input.courierProfile.operatingZones.map((z) => String(z).trim()).filter(Boolean)
+      : account.courierProfile?.operatingZones;
     nextCourierProfile = {
       ...account.courierProfile,
       ...input.courierProfile,
+      courierTier: resolvedTier,
+      vehicleType: resolvedVehicle,
       ghanaCardId: cleanedCard,
+      ...(resolvedTier === "institutional_foot"
+        ? {
+            assignedInstitutionId:
+              input.courierProfile.assignedInstitutionId?.trim() ||
+              account.courierProfile?.assignedInstitutionId ||
+              "parliament",
+            assignedInstitutionName:
+              input.courierProfile.assignedInstitutionName?.trim() ||
+              account.courierProfile?.assignedInstitutionName ||
+              "Parliament House",
+            assignedGateIds: cleanedGateIds ?? [],
+            institutionAccessNote: (input.courierProfile.institutionAccessNote ?? "")
+              .trim()
+              .slice(0, 180),
+          }
+        : {
+            operatingZones: cleanedZones ?? [],
+          }),
       ...(resolvedPhotoUrl ? { profilePhotoUrl: resolvedPhotoUrl } : {}),
     };
     if (!resolvedPhotoUrl) {

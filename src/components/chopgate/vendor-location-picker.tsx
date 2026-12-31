@@ -19,6 +19,8 @@ export type VendorLocationValue = {
 type Props = {
   value: VendorLocationValue;
   onChange: (next: VendorLocationValue) => void;
+  placeholder?: string;
+  selectedLabel?: string;
 };
 
 type PlaceResult = {
@@ -108,6 +110,10 @@ function useAutocompleteSuggestions(inputString: string, includedRegionCodes: st
         .catch((err: unknown) => {
           if (cancelled) return;
           completed = true;
+          const rawMsg = err instanceof Error ? err.message : String(err ?? "");
+          if (/RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT|Quota|429/i.test(rawMsg)) {
+            window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+          }
           const safeMsg = reportAndFormatError(
             "location-picker.autocomplete",
             err,
@@ -149,7 +155,7 @@ function useAutocompleteSuggestions(inputString: string, includedRegionCodes: st
   return { suggestions, isLoading, error, retry, resetSession };
 }
 
-function VendorLocationAutocompleteInner({ value, onChange }: Props) {
+function VendorLocationAutocompleteInner({ value, onChange, placeholder, selectedLabel }: Props) {
   const placesLib = useMapsLibrary("places") as PlacesLibraryShape | null;
   const loadingStatus = useApiLoadingStatus();
   const [searchInput, setSearchInput] = useState(value.address);
@@ -226,8 +232,10 @@ function VendorLocationAutocompleteInner({ value, onChange }: Props) {
           <Search size={15} />
           <input
             type="text"
-            aria-label="Search your shop address or landmark"
-            placeholder="Start typing your shop location in Ghana (e.g. Osu Night Market, Accra)..."
+            aria-label={selectedLabel || "Search your address or landmark"}
+            placeholder={
+              placeholder || "Start typing your location in Ghana (e.g. Osu Night Market, Accra)..."
+            }
             value={searchInput}
             onInput={(e: FormEvent<HTMLInputElement>) => {
               const nextText = e.currentTarget.value;
@@ -295,25 +303,27 @@ function VendorLocationAutocompleteInner({ value, onChange }: Props) {
         )}
       </div>
 
-      <div className="rounded-lg border border-border bg-background p-3 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-foreground">
-            <MapPin size={13} className="mr-1 inline text-primary" />
-            Selected kitchen location
-          </span>
-          {value.placeId && (
-            <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-              Verified Google place
+      {(value.address || value.placeId) && (
+        <div className="rounded-lg border border-border bg-background p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">
+              <MapPin size={13} className="mr-1 inline text-primary" />
+              {selectedLabel || "Selected kitchen location"}
             </span>
-          )}
+            {value.placeId && (
+              <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                Verified Google place
+              </span>
+            )}
+          </div>
+          {value.address && <p className="mt-1 text-foreground">{value.address}</p>}
         </div>
-        {value.address && <p className="mt-1 text-foreground">{value.address}</p>}
-      </div>
+      )}
     </div>
   );
 }
 
-export function VendorLocationPicker({ value, onChange }: Props) {
+export function VendorLocationPicker({ value, onChange, placeholder, selectedLabel }: Props) {
   const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
 
   if (!apiKey) {
@@ -321,8 +331,8 @@ export function VendorLocationPicker({ value, onChange }: Props) {
       <div className="space-y-2">
         <input
           className="auth-text-input"
-          aria-label="Shop street address"
-          placeholder="e.g. Oxford Street, Osu, Accra"
+          aria-label={selectedLabel || "Street address"}
+          placeholder={placeholder || "e.g. Oxford Street, Osu, Accra"}
           value={value.address}
           onChange={(e) =>
             onChange({
@@ -337,7 +347,12 @@ export function VendorLocationPicker({ value, onChange }: Props) {
 
   return (
     <APIProvider apiKey={apiKey} libraries={["places"]} language="en" region="GH">
-      <VendorLocationAutocompleteInner value={value} onChange={onChange} />
+      <VendorLocationAutocompleteInner
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        selectedLabel={selectedLabel}
+      />
     </APIProvider>
   );
 }

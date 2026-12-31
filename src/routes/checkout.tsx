@@ -17,6 +17,9 @@ import {
   Clock3,
   AlertCircle,
   Tag,
+  LocateFixed,
+  Footprints,
+  Bike,
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DataLoadGate } from "@/components/chopgate/loading-veil";
@@ -24,6 +27,19 @@ import { Basket } from "@/components/chopgate/cart";
 import { DirectMomoStkBox } from "@/components/chopgate/direct-momo-stk-box";
 import { ActiveDeliveryCard } from "@/components/chopgate/delivery-tracker";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
+import {
+  VendorLocationPicker,
+  type VendorLocationValue,
+} from "@/components/chopgate/vendor-location-picker";
+import {
+  DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
+  DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+  DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS,
+  SUPPORTED_INSTITUTIONS,
+  detectInstitutionFromCoords,
+  getInstitutionById,
+  type DispatchTier,
+} from "@/lib/two-tier-dispatch";
 import {
   BRAND_NAME,
   catalogOptions,
@@ -139,12 +155,27 @@ function Checkout() {
 
   const [deliveryWindow, setDeliveryWindow] = useState<DeliveryWindow>("break");
   const [requestedDeliveryTime, setRequestedDeliveryTime] = useState("1:30 PM");
-  const deliveryFeePesewas =
-    deliveryWindow === "outside_break" ? outsideBreakFeePesewas : standardBreakFeePesewas;
-  const outsideBreakTimeInvalid =
+  const [dispatchTier, setDispatchTier] = useState<DispatchTier>("institutional_two_tier");
+  const [selectedInstitutionId, setSelectedInstitutionId] = useState<string>(
+    SUPPORTED_INSTITUTIONS[0]!.id,
+  );
+  const [selectedGateId, setSelectedGateId] = useState<string>(
+    SUPPORTED_INSTITUTIONS[0]!.gates[0]!.id,
+  );
+  const [outsideLocation, setOutsideLocation] = useState<VendorLocationValue>({
+    address: "",
+    placeId: "",
+    lat: null,
+    lng: null,
+  });
+  const [detectingGps, setDetectingGps] = useState(false);
+  const [gpsStatusNote, setGpsStatusNote] = useState<string | null>(null);
+
+  const outsideTimeInvalid =
     deliveryWindow === "outside_break" &&
     Boolean(requestedDeliveryTime.trim()) &&
     isTimeInBreakWindow(requestedDeliveryTime);
+  const outsideBreakTimeInvalid = outsideTimeInvalid;
 
   const maintenanceMode = publicOps?.settings.maintenanceMode ?? false;
   const maintenanceBanner =
@@ -174,6 +205,72 @@ function Checkout() {
   );
   const userEditedDestinationRef = useRef(false);
   const [deliveryContactPhone, setDeliveryContactPhone] = useState(account?.phone ?? "");
+
+  const configuredOutsideFeePesewas =
+    publicOps?.settings.outsideDeliveryFeePesewas ?? DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS;
+  const footBreakFeePesewas =
+    publicOps?.settings.footCourierBreakFeePesewas ?? DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS;
+  const footOffBreakFeePesewas =
+    publicOps?.settings.footCourierOffBreakFeePesewas ?? DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS;
+  const deliveryFeePesewas =
+    dispatchTier === "direct_outside"
+      ? configuredOutsideFeePesewas
+      : deliveryType === "office"
+        ? configuredOutsideFeePesewas
+        : deliveryWindow === "outside_break"
+          ? outsideBreakFeePesewas
+          : standardBreakFeePesewas;
+  const activeInstitution = getInstitutionById(selectedInstitutionId) ?? SUPPORTED_INSTITUTIONS[0]!;
+  const activeGate =
+    activeInstitution.gates.find((g) => g.id === selectedGateId) ?? activeInstitution.gates[0]!;
+  const windowFootFeePesewas =
+    deliveryWindow === "outside_break" ? footOffBreakFeePesewas : footBreakFeePesewas;
+
+  const handleDetectLocation = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      toast.error(
+        "GPS location detection is not supported on this browser. Select manually below.",
+      );
+      return;
+    }
+    setDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        const match = detectInstitutionFromCoords(latitude, longitude);
+        if (match.inside) {
+          setDispatchTier("institutional_two_tier");
+          setSelectedInstitutionId(match.institution.id);
+          setSelectedGateId(match.nearestGate.id);
+          setGpsStatusNote(
+            `Inside ${match.institution.name} (~${Math.round(match.distanceMeters)}m) · Nearest gate: ${match.nearestGate.name}`,
+          );
+          toast.success(
+            `Detected ${match.institution.name}! Nearest gate: ${match.nearestGate.name}.`,
+          );
+        } else {
+          setDispatchTier("direct_outside");
+          setDeliveryType("office");
+          setOutsideLocation((prev) => ({
+            ...prev,
+            lat: latitude,
+            lng: longitude,
+            address: prev.address || `Accra GPS (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
+          }));
+          setGpsStatusNote(
+            "Outside partner institutions — switched to Direct Motorcycle Delivery (1-Tier).",
+          );
+          toast.info("You're outside partner institutions — switched to Direct Outside Delivery.");
+        }
+        setDetectingGps(false);
+      },
+      () => {
+        setDetectingGps(false);
+        toast.error("Could not read GPS permission. You can pick your location manually below.");
+      },
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  };
 
   const [mode, setMode] = useState<"momo" | "cash">("momo");
   const [deliveryFeePaymentMode, setDeliveryFeePaymentMode] = useState<
@@ -448,6 +545,13 @@ function Checkout() {
 
       const requestedProvider: OrderPaymentProvider =
         mode === "cash" ? "cash" : isInstantMomoVendor ? "manual_momo" : "korapay";
+      const effectiveDeliveryType: "handover_point" | "office" =
+        dispatchTier === "direct_outside" ? "office" : deliveryType;
+      const effectiveOfficeAddress =
+        dispatchTier === "direct_outside"
+          ? (outsideLocation.address || officeAddress).trim()
+          : officeAddress.trim();
+
       const connectedRes = await placeConnectedOrderAndNotifyFn({
         data: {
           vendorId,
@@ -463,15 +567,30 @@ function Checkout() {
           deliveryFeePaymentMode:
             mode === "momo" && !isInstantMomoVendor ? deliveryFeePaymentMode : "cash_on_delivery",
           notes,
-          deliveryType,
+          deliveryType: effectiveDeliveryType,
+          dispatchTier,
+          ...(dispatchTier === "institutional_two_tier"
+            ? {
+                institutionId: activeInstitution.id,
+                institutionName: activeInstitution.name,
+                gateId: activeGate.id,
+                gateName: activeGate.name,
+                customerLat: activeGate.lat,
+                customerLng: activeGate.lng,
+              }
+            : {
+                customerLat: outsideLocation.lat,
+                customerLng: outsideLocation.lng,
+                customerPlaceId: outsideLocation.placeId,
+              }),
           deliveryWindow,
           requestedDeliveryTime:
             deliveryWindow === "outside_break"
               ? requestedDeliveryTime.trim()
               : (publicOps?.settings.handoverLabel ?? "12:30 PM"),
           handoverPointId:
-            deliveryType === "handover_point" ? (selectedHandover?.id ?? null) : null,
-          officeAddress: deliveryType === "office" ? officeAddress.trim() : "",
+            effectiveDeliveryType === "handover_point" ? (selectedHandover?.id ?? null) : null,
+          officeAddress: effectiveDeliveryType === "office" ? effectiveOfficeAddress : "",
           deliveryContactPhone: deliveryContactPhone.trim(),
           customerName: account?.fullName || user?.email || "Customer",
           ...(chosenDiscount.kind === "promo" ? { promoCode: chosenDiscount.code } : {}),
@@ -1138,45 +1257,222 @@ function Checkout() {
               </div>
             )}
 
-            <div className="mt-4 space-y-2.5">
-              <span className="auth-phone-label block">Delivery destination</span>
-              <button
-                type="button"
-                className={`payment-choice ${deliveryType === "handover_point" ? "selected" : ""}`}
-                onClick={() => {
-                  userEditedDestinationRef.current = true;
-                  setDeliveryType("handover_point");
-                  setSelectedSavedSpot(null);
-                }}
-              >
-                <MapPin size={22} />
-                <span>
-                  <strong>Admin Handover Point</strong>
-                  <small>{activeHandoverPoints.length} active gates</small>
-                </span>
-                <span className="radio-dot" />
-              </button>
-
-              {allowOfficeDelivery && (
+            <div className="mt-4 rounded-xl border border-border bg-muted/35 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="auth-phone-label block">Location &amp; dispatch mode</span>
+                  <p className="text-[11px] text-muted-foreground">
+                    Auto-detect if you are inside an institution with on-foot couriers, or choose
+                    manually.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  className={`payment-choice ${deliveryType === "office" ? "selected" : ""}`}
+                  className="outline-button min-h-[34px] px-2.5 text-xs"
+                  disabled={detectingGps}
+                  onClick={handleDetectLocation}
+                >
+                  <LocateFixed size={13} />
+                  {detectingGps ? "Detecting GPS…" : "Detect My Location"}
+                </button>
+              </div>
+
+              {gpsStatusNote && (
+                <p className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  {gpsStatusNote}
+                </p>
+              )}
+
+              <div
+                className="grid gap-2 sm:grid-cols-2"
+                role="radiogroup"
+                aria-label="Dispatch mode"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={dispatchTier === "institutional_two_tier"}
                   onClick={() => {
                     userEditedDestinationRef.current = true;
+                    setDispatchTier("institutional_two_tier");
+                  }}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                    dispatchTier === "institutional_two_tier"
+                      ? "border-primary bg-background ring-1 ring-primary/25"
+                      : "border-border bg-background/70 hover:border-foreground/30"
+                  }`}
+                >
+                  <Footprints size={16} className="mt-0.5 shrink-0 text-primary" />
+                  <span className="min-w-0">
+                    <strong className="block text-xs font-extrabold text-foreground">
+                      Institutional Office (2-Tier)
+                    </strong>
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      Rider delivers to gate → Campus on-foot courier brings it to your office (
+                      {money(windowFootFeePesewas)} included in delivery fee).
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={dispatchTier === "direct_outside"}
+                  onClick={() => {
+                    userEditedDestinationRef.current = true;
+                    setDispatchTier("direct_outside");
                     setDeliveryType("office");
                   }}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                    dispatchTier === "direct_outside"
+                      ? "border-primary bg-background ring-1 ring-primary/25"
+                      : "border-border bg-background/70 hover:border-foreground/30"
+                  }`}
                 >
-                  <Building2 size={22} />
-                  <span>
-                    <strong>Deliver directly to my office / desk</strong>
-                    <small>Department, floor &amp; room drop.</small>
+                  <Bike size={16} className="mt-0.5 shrink-0 text-primary" />
+                  <span className="min-w-0">
+                    <strong className="block text-xs font-extrabold text-foreground">
+                      Outside Direct Delivery (1-Tier)
+                    </strong>
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      Home, apartment, or Accra street address · Direct motorcycle drop (
+                      {money(configuredOutsideFeePesewas)}).
+                    </span>
                   </span>
-                  <span className="radio-dot" />
                 </button>
+              </div>
+
+              {dispatchTier === "institutional_two_tier" && (
+                <div className="grid gap-2.5 sm:grid-cols-2 pt-1">
+                  <label className="text-xs font-semibold text-foreground space-y-1">
+                    <span>Institution / Complex</span>
+                    <select
+                      aria-label="Institution"
+                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      value={selectedInstitutionId}
+                      onChange={(e) => {
+                        const nextInstId = e.target.value;
+                        setSelectedInstitutionId(nextInstId);
+                        const inst = getInstitutionById(nextInstId);
+                        if (inst?.gates[0]) setSelectedGateId(inst.gates[0].id);
+                      }}
+                    >
+                      {SUPPORTED_INSTITUTIONS.map((inst) => (
+                        <option key={inst.id} value={inst.id}>
+                          {inst.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-foreground space-y-1">
+                    <span>Gate for outside rider handoff</span>
+                    <select
+                      aria-label="Handoff gate"
+                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      value={selectedGateId}
+                      onChange={(e) => setSelectedGateId(e.target.value)}
+                    >
+                      {activeInstitution.gates.map((gate) => (
+                        <option key={gate.id} value={gate.id}>
+                          {gate.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               )}
             </div>
 
-            {deliveryType === "handover_point" ? (
+            {dispatchTier === "institutional_two_tier" && (
+              <div className="mt-4 space-y-2.5">
+                <span className="auth-phone-label block">Delivery destination</span>
+                <button
+                  type="button"
+                  className={`payment-choice ${deliveryType === "handover_point" ? "selected" : ""}`}
+                  onClick={() => {
+                    userEditedDestinationRef.current = true;
+                    setDeliveryType("handover_point");
+                    setSelectedSavedSpot(null);
+                  }}
+                >
+                  <MapPin size={22} />
+                  <span>
+                    <strong>Campus Handover Gate</strong>
+                    <small>{activeHandoverPoints.length} active gates</small>
+                  </span>
+                  <span className="radio-dot" />
+                </button>
+
+                {allowOfficeDelivery && (
+                  <button
+                    type="button"
+                    className={`payment-choice ${deliveryType === "office" ? "selected" : ""}`}
+                    onClick={() => {
+                      userEditedDestinationRef.current = true;
+                      setDeliveryType("office");
+                    }}
+                  >
+                    <Building2 size={22} />
+                    <span>
+                      <strong>Deliver directly to my office / desk</strong>
+                      <small>
+                        2-Tier handoff at {activeGate.name} → On-foot courier brings to your office.
+                      </small>
+                    </span>
+                    <span className="radio-dot" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {dispatchTier === "direct_outside" ? (
+              <div className="mt-4 space-y-3">
+                <div>
+                  <span className="auth-phone-label block mb-1.5">
+                    Search your Accra house / street address (Google Maps)
+                  </span>
+                  <VendorLocationPicker
+                    value={outsideLocation}
+                    placeholder="e.g. East Legon, Cantonments, Osu, Spintex..."
+                    selectedLabel="Selected direct delivery address"
+                    onChange={(next) => {
+                      userEditedDestinationRef.current = true;
+                      setOutsideLocation(next);
+                      setOfficeAddress(next.address);
+                      if (officeAddressError) setOfficeAddressError(null);
+                    }}
+                  />
+                  {officeAddressError && (
+                    <p id="checkout-office-error" className="cg-field-error" role="alert">
+                      {officeAddressError}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="checkout-delivery-phone">
+                    Delivery contact phone (rider calls on arrival)
+                  </label>
+                  <input
+                    id="checkout-delivery-phone"
+                    aria-invalid={Boolean(deliveryPhoneError)}
+                    aria-describedby={deliveryPhoneError ? "checkout-phone-error" : undefined}
+                    className="auth-text-input mt-1.5"
+                    type="tel"
+                    placeholder="024 000 0000"
+                    value={deliveryContactPhone}
+                    onChange={(e) => {
+                      setDeliveryContactPhone(e.target.value);
+                      if (deliveryPhoneError) setDeliveryPhoneError(null);
+                    }}
+                  />
+                  {deliveryPhoneError && (
+                    <p id="checkout-phone-error" className="cg-field-error" role="alert">
+                      {deliveryPhoneError}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : deliveryType === "handover_point" ? (
               <div className="mt-4 space-y-2">
                 <label htmlFor="checkout-handover-point">
                   Select handover point
@@ -1205,7 +1501,7 @@ function Checkout() {
               <div className="mt-4 grid gap-3 md:grid-cols-2">
                 <div className="md:col-span-2">
                   <label className="auth-phone-label" htmlFor="checkout-office-address">
-                    Office building, department, floor &amp; room
+                    Office building, department, floor &amp; room ({activeInstitution.shortName})
                   </label>
                   <input
                     id="checkout-office-address"
@@ -1392,9 +1688,14 @@ function Checkout() {
 
           {mode === "momo" && !isInstantMomoVendor && (
             <div className="mt-2.5 space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
-              <span className="block text-[11px] font-bold uppercase tracking-wide text-foreground">
-                Delivery fee option ({money(deliveryFeePesewas)})
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="block text-[11px] font-bold uppercase tracking-wide text-foreground">
+                  Moolre Unified Escrow ({money(effectiveFoodTotalPesewas + deliveryFeePesewas)})
+                </span>
+                <span className="text-[10.5px] font-semibold text-primary">
+                  Held until delivered · 6:00 PM EOD payouts
+                </span>
+              </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <button
                   type="button"
@@ -1406,10 +1707,10 @@ function Checkout() {
                   }`}
                 >
                   <strong className="block text-xs font-bold text-foreground">
-                    Pay food + delivery together
+                    Pay food + delivery via Moolre (Recommended)
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
-                    {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} via Moolre · GH¢0 at
+                    {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} total · GH¢0 cash at
                     drop
                   </span>
                 </button>
@@ -1426,7 +1727,7 @@ function Checkout() {
                     Pay delivery in cash at drop
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
-                    {money(effectiveFoodTotalPesewas)} now · {money(deliveryFeePesewas)} cash
+                    {money(effectiveFoodTotalPesewas)} Moolre · {money(deliveryFeePesewas)} cash
                   </span>
                 </button>
               </div>
@@ -1650,6 +1951,16 @@ function Checkout() {
         checkout
         deliveryFeePesewas={deliveryFeePesewas}
         isOutsideBreak={deliveryWindow === "outside_break"}
+        destinationLabel={
+          dispatchTier === "direct_outside"
+            ? outsideLocation.address || "Outside Direct Delivery · Accra"
+            : `${activeInstitution.shortName} · ${activeGate.name}`
+        }
+        deliveryFeePaymentLabel={
+          mode === "momo" && !isInstantMomoVendor && deliveryFeePaymentMode === "moolre"
+            ? "Moolre escrow"
+            : "Cash to courier"
+        }
         handoverLabel={
           deliveryWindow === "outside_break"
             ? requestedDeliveryTime

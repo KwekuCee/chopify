@@ -849,7 +849,11 @@ export function AdminCouriersSection({
                     <div className="flex min-w-0 items-center gap-2 text-xs">
                       <strong className="truncate text-foreground">{c.fullName}</strong>
                       <span className="admin-hint hidden truncate sm:inline">
-                        · {c.phone || "No phone"} · {c.vehicleType} · {drops} drops
+                        · {c.phone || "No phone"} ·{" "}
+                        {c.courierTier === "institutional_foot"
+                          ? `On-Foot (${c.assignedInstitutionName || "Institution"})`
+                          : `Outside ${c.vehicleType}`}{" "}
+                        · {drops} drops
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-3 text-xs">

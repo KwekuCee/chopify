@@ -72,6 +72,22 @@ import {
   computeCourierWithdrawableSummary,
   MIN_COURIER_PAYOUT_PESEWAS,
 } from "./courier-withdrawal";
+import {
+  clampCourierCommissionBps,
+  computeTwoTierDeliverySplit,
+  DEFAULT_COURIER_COMMISSION_BPS,
+  DEFAULT_EOD_UNLOCK_HOUR_GHANA,
+  DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
+  DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+  DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS,
+  DEFAULT_VENDOR_COMMISSION_BPS,
+  detectInstitutionFromCoords,
+  getGateById,
+  getInstitutionById,
+  isCourierMatchedForGateHandoff,
+  isRiderNearGate,
+  resolveCourierTier,
+} from "./two-tier-dispatch";
 import { filterVendorAuditTrail } from "./portal-modernization";
 import {
   BLUE_GATE_BACKUP_MINUTES,
@@ -343,6 +359,12 @@ function defaultOpsDatabase(): OpsDatabase {
       handoverLabel: "12:30 PM",
       deliveryFeePesewas: 500,
       serviceChargePesewas: 150,
+      courierCommissionBps: DEFAULT_COURIER_COMMISSION_BPS,
+      defaultVendorCommissionBps: DEFAULT_VENDOR_COMMISSION_BPS,
+      footCourierBreakFeePesewas: DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
+      footCourierOffBreakFeePesewas: DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+      outsideDeliveryFeePesewas: DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS,
+      eodWithdrawalUnlockHourGhana: DEFAULT_EOD_UNLOCK_HOUR_GHANA,
       courierMinCreditPesewas: 1500,
       courierCashCapPesewas: 30000,
       courierRequiredBondPesewas: 1500,
@@ -1942,6 +1964,22 @@ function getMergedCouriers(
         phone: a.phone,
         email: a.email,
         vehicleType: a.courierProfile?.vehicleType ?? "motorbike",
+        courierTier: resolveCourierTier(a.courierProfile),
+        ...(a.courierProfile?.assignedInstitutionId
+          ? { assignedInstitutionId: a.courierProfile.assignedInstitutionId }
+          : {}),
+        ...(a.courierProfile?.assignedInstitutionName
+          ? { assignedInstitutionName: a.courierProfile.assignedInstitutionName }
+          : {}),
+        ...(a.courierProfile?.assignedGateIds?.length
+          ? { assignedGateIds: a.courierProfile.assignedGateIds }
+          : {}),
+        ...(a.courierProfile?.institutionAccessNote
+          ? { institutionAccessNote: a.courierProfile.institutionAccessNote }
+          : {}),
+        ...(a.courierProfile?.operatingZones?.length
+          ? { operatingZones: a.courierProfile.operatingZones }
+          : {}),
         plateNumber: a.courierProfile?.plateNumber ?? "Pending plate",
         ghanaCardId: a.courierProfile?.ghanaCardId ?? "Pending ID",
         livenessStatus: sec.livenessStatus,
@@ -2029,7 +2067,10 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
         menuMode: a.vendorProfile?.menuMode ?? "daily",
         hygieneCertNumber: a.vendorProfile?.hygieneCertNumber || "Pending",
         hygieneCertExpiry: a.vendorProfile?.hygieneCertExpiry || "",
-        commissionBps: db.vendorRatesBps[a.id] ?? 800,
+        commissionBps:
+          db.vendorRatesBps[a.id] ??
+          db.settings.defaultVendorCommissionBps ??
+          DEFAULT_VENDOR_COMMISSION_BPS,
         ratingAverage: ratingStats.average,
         ratingCount: ratingStats.count,
         status:
@@ -2210,6 +2251,14 @@ export async function placeConnectedOrderAndNotify(
     momoPaymentReference?: string;
     notes: string;
     deliveryType: "handover_point" | "office";
+    dispatchTier?: "institutional_two_tier" | "direct_outside";
+    institutionId?: string | null;
+    institutionName?: string;
+    gateId?: string | null;
+    gateName?: string;
+    customerLat?: number | null;
+    customerLng?: number | null;
+    customerPlaceId?: string;
     handoverPointId?: string | null;
     officeAddress?: string;
     deliveryContactPhone?: string;
@@ -2415,7 +2464,10 @@ export async function placeConnectedOrderAndNotify(
     }
   }
   const vendorName = vendorMatch?.name ?? input.vendorId;
-  const commissionBpsSnapshot = vendorMatch?.commissionBps ?? 800;
+  const commissionBpsSnapshot =
+    vendorMatch?.commissionBps ??
+    db.settings.defaultVendorCommissionBps ??
+    DEFAULT_VENDOR_COMMISSION_BPS;
   const orderNumber = `CH-${randomInt(1000, 9999)}-${randomBytes(1).toString("hex").toUpperCase()}`;
   const handoverCode = String(randomInt(0, 10000)).padStart(4, "0");
 
@@ -2436,12 +2488,62 @@ export async function placeConnectedOrderAndNotify(
     );
   }
 
+  // Resolve institutional 2-tier vs direct outside 1-tier dispatch.
+  const coordsMatch =
+    typeof input.customerLat === "number" &&
+    typeof input.customerLng === "number" &&
+    Number.isFinite(input.customerLat) &&
+    Number.isFinite(input.customerLng)
+      ? detectInstitutionFromCoords(input.customerLat, input.customerLng)
+      : null;
+  const matchedInside = coordsMatch?.inside ? coordsMatch : null;
+  const explicitInstitution = getInstitutionById(input.institutionId);
+  const resolvedDispatchTier: "institutional_two_tier" | "direct_outside" =
+    input.dispatchTier === "direct_outside"
+      ? "direct_outside"
+      : input.dispatchTier === "institutional_two_tier" || explicitInstitution || matchedInside
+        ? "institutional_two_tier"
+        : coordsMatch && !coordsMatch.inside
+          ? "direct_outside"
+          : "institutional_two_tier";
+  const resolvedInstitution =
+    resolvedDispatchTier === "institutional_two_tier"
+      ? (explicitInstitution ?? matchedInside?.institution ?? null)
+      : null;
+  const resolvedGate = resolvedInstitution
+    ? (getGateById(resolvedInstitution.id, input.gateId) ??
+      matchedInside?.nearestGate ??
+      resolvedInstitution.gates[0] ??
+      null)
+    : null;
+
   const outsideBreakPoolAfterAdd =
     deliveryWindow === "outside_break" ? getTodayOutsideBreakOrders(db).length + 1 : 0;
+  const configuredOutsideFee =
+    db.settings.outsideDeliveryFeePesewas ?? DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS;
   const orderDeliveryFeePesewas =
-    deliveryWindow === "outside_break"
-      ? outsideBreakDeliveryFeePesewas(outsideBreakPoolAfterAdd)
-      : db.settings.deliveryFeePesewas;
+    resolvedDispatchTier === "direct_outside"
+      ? configuredOutsideFee
+      : resolvedInstitution && input.deliveryType === "office"
+        ? configuredOutsideFee
+        : deliveryWindow === "outside_break"
+          ? outsideBreakDeliveryFeePesewas(outsideBreakPoolAfterAdd)
+          : db.settings.deliveryFeePesewas;
+
+  const courierCommissionBpsSnapshot = clampCourierCommissionBps(
+    db.settings.courierCommissionBps ?? DEFAULT_COURIER_COMMISSION_BPS,
+  );
+  const deliverySplit = computeTwoTierDeliverySplit({
+    dispatchTier:
+      resolvedDispatchTier === "direct_outside" ? "direct_one_tier" : "institutional_two_tier",
+    totalDeliveryFeePesewas: orderDeliveryFeePesewas,
+    deliveryWindow,
+    courierCommissionBps: courierCommissionBpsSnapshot,
+    footBreakFeePesewas:
+      db.settings.footCourierBreakFeePesewas ?? DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
+    footOffBreakFeePesewas:
+      db.settings.footCourierOffBreakFeePesewas ?? DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+  });
 
   const cleanedScreenshot = input.paymentScreenshotUrl?.trim() || "";
   if (cleanedScreenshot && !isSafePaymentScreenshotUrl(cleanedScreenshot)) {
@@ -2564,8 +2666,35 @@ export async function placeConnectedOrderAndNotify(
     customerName,
     customerPhone: normalizedContactPhone,
     deliveryType: input.deliveryType,
+    dispatchTier: resolvedDispatchTier,
+    institutionId: resolvedInstitution?.id ?? null,
+    ...(resolvedInstitution ? { institutionName: resolvedInstitution.name } : {}),
+    gateId: resolvedGate?.id ?? null,
+    ...(resolvedGate ? { gateName: resolvedGate.name } : {}),
+    ...(resolvedDispatchTier === "institutional_two_tier"
+      ? { handoffStage: "vendor_to_gate" as const }
+      : {}),
+    outsideRiderGrossPesewas: deliverySplit.outsideRiderGrossPesewas,
+    footCourierGrossPesewas: deliverySplit.footCourierGrossPesewas,
+    courierCommissionBpsSnapshot,
+    ...(typeof input.customerLat === "number" && Number.isFinite(input.customerLat)
+      ? { customerLat: input.customerLat }
+      : resolvedGate
+        ? { customerLat: resolvedGate.lat }
+        : {}),
+    ...(typeof input.customerLng === "number" && Number.isFinite(input.customerLng)
+      ? { customerLng: input.customerLng }
+      : resolvedGate
+        ? { customerLng: resolvedGate.lng }
+        : {}),
+    ...(input.customerPlaceId?.trim() ? { customerPlaceId: input.customerPlaceId.trim() } : {}),
     handoverPointId: selectedHandover?.id ?? null,
-    dropPoint,
+    dropPoint:
+      resolvedDispatchTier === "institutional_two_tier" &&
+      resolvedInstitution &&
+      input.deliveryType === "office"
+        ? `${resolvedInstitution.shortName} · ${input.officeAddress!.trim()}`
+        : dropPoint,
     officeAddress: input.deliveryType === "office" ? (input.officeAddress ?? "").trim() : "",
     deliveryContactPhone: normalizedContactPhone,
     deliveryWindow,
@@ -2580,14 +2709,18 @@ export async function placeConnectedOrderAndNotify(
         : (vendorMatch?.payoutMode ?? "korapay_next_day") === "instant_momo"
           ? "manual_momo"
           : "korapay",
-    // Combined food + delivery via Moolre is strictly allowed only for Moolre-enabled vendors.
+    // Unified Moolre escrow: by default all Moolre/MoMo orders collect food + delivery upfront
+    // and hold courier earnings in escrow until delivered (unlocked daily at 6:00 PM GMT).
     ...(input.paymentMode === "momo" &&
     (vendorMatch?.payoutMode ?? "korapay_next_day") !== "instant_momo" &&
-    input.deliveryFeePaymentMode === "moolre"
+    input.deliveryFeePaymentMode !== "cash_on_delivery"
       ? {
           deliveryFeePrepaid: true,
           deliveryFeePaymentMode: "moolre" as const,
           deliveryFeePayoutStatus: "unpaid" as const,
+          ...(deliverySplit.footCourierGrossPesewas > 0
+            ? { footCourierPayoutStatus: "unpaid" as const }
+            : {}),
         }
       : {
           deliveryFeePrepaid: false,
@@ -4335,20 +4468,45 @@ export async function getCourierPortalData(
   // Run idempotent Blue Gate ETA window & 3/7-min escalation checks.
   await processBlueGateEscalations(db, accounts);
 
+  const activeCourierAccount =
+    claims.role === "courier" ? accounts.find((a) => a.id === claims.sub) : undefined;
+  const activeCourierTier = resolveCourierTier(activeCourierAccount?.courierProfile);
+
   // Never expose customer 4-digit handover PINs to couriers (even after claiming).
   const courierOrders =
     claims.role === "admin"
       ? db.orders
       : db.orders
-          .filter(
-            (order) =>
-              order.assignedCourierId === claims.sub ||
-              (order.status === "ready" &&
-                !order.assignedCourierId &&
-                (courierSecurity?.probationGraduated || order.deliveryType !== "office")),
-          )
+          .filter((order) => {
+            if (order.assignedCourierId === claims.sub || order.footCourierId === claims.sub) {
+              return true;
+            }
+            if (
+              activeCourierTier === "institutional_foot" &&
+              order.dispatchTier === "institutional_two_tier" &&
+              order.handoffStage === "arrived_at_gate" &&
+              !order.footCourierId &&
+              isCourierMatchedForGateHandoff(
+                {
+                  courierProfile: activeCourierAccount?.courierProfile,
+                  isOnline: true,
+                  status: courierStatus,
+                },
+                order.institutionId,
+                order.gateId,
+              )
+            ) {
+              return true;
+            }
+            return (
+              activeCourierTier !== "institutional_foot" &&
+              order.status === "ready" &&
+              !order.assignedCourierId &&
+              (courierSecurity?.probationGraduated || order.deliveryType !== "office")
+            );
+          })
           .map((order) =>
-            order.assignedCourierId === claims.sub
+            order.assignedCourierId === claims.sub || order.footCourierId === claims.sub
               ? redactOrderForCourier(order)
               : {
                   ...order,
@@ -4356,7 +4514,12 @@ export async function getCourierPortalData(
                   customerName: "Customer",
                   customerPhone: "",
                   deliveryContactPhone: "",
-                  dropPoint: order.deliveryType === "office" ? "Office drop" : "Gate handover",
+                  dropPoint:
+                    order.handoffStage === "arrived_at_gate" && order.gateName
+                      ? `${order.institutionName ?? "Institution"} · ${order.gateName}`
+                      : order.deliveryType === "office"
+                        ? "Office drop"
+                        : "Gate handover",
                   officeAddress: "",
                   handoverCode: "",
                   notes: "",
@@ -5193,6 +5356,9 @@ async function completeDeliveredOrderForCourier(
           deliveryProofNote: (proof.note ?? "").trim().slice(0, 180),
         }
       : {}),
+    ...(order.dispatchTier === "institutional_two_tier"
+      ? { handoffStage: "delivered" as const }
+      : {}),
     ...(!order.assignedCourierId
       ? {
           assignedCourierId: caller.account?.id ?? "admin",
@@ -5201,7 +5367,8 @@ async function completeDeliveredOrderForCourier(
         }
       : {}),
   };
-  const courierId = updatedOrder.assignedCourierId || caller.account?.id;
+  const courierId =
+    updatedOrder.footCourierId || updatedOrder.assignedCourierId || caller.account?.id;
   const isRegisteredCourier = accounts.some(
     (account) => account.id === courierId && account.role === "courier",
   );
@@ -5210,10 +5377,12 @@ async function completeDeliveredOrderForCourier(
     sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ??
     updatedOrder.assignedCourierPhotoUrl ??
     null;
-  const chargePesewas = Math.max(
-    0,
-    db.settings.serviceChargePesewas || COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS,
-  );
+  // Moolre-prepaid orders deduct configurable % courier commission at EOD payout, not flat GH¢1.50 from bond.
+  const isMoolrePrepaidDelivery =
+    updatedOrder.deliveryFeePrepaid === true && updatedOrder.deliveryFeePaymentMode === "moolre";
+  const chargePesewas = isMoolrePrepaidDelivery
+    ? 0
+    : Math.max(0, db.settings.serviceChargePesewas || COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS);
   let supabaseHandledOrderUpdate = false;
   let serviceChargeRecorded = false;
   if (!wasDelivered && courierId && courierId !== "admin" && isRegisteredCourier) {
@@ -5360,7 +5529,8 @@ export async function markCourierOrderDelivered(
   if (
     caller.role === "courier" &&
     order.assignedCourierId &&
-    order.assignedCourierId !== caller.account?.id
+    order.assignedCourierId !== caller.account?.id &&
+    order.footCourierId !== caller.account?.id
   ) {
     throw new Error("This delivery run is assigned to another courier.");
   }
@@ -5476,7 +5646,8 @@ export async function verifyCourierHandover(
   if (
     caller.role === "courier" &&
     order.assignedCourierId &&
-    order.assignedCourierId !== caller.account?.id
+    order.assignedCourierId !== caller.account?.id &&
+    order.footCourierId !== caller.account?.id
   ) {
     throw new Error("This delivery run is assigned to another courier.");
   }
@@ -5845,8 +6016,11 @@ export async function getVendorPortalData(
     claims?.role === "vendor" ? summarizeVendorWallet(myWalletEntries) : undefined;
   const vendorCommissionBps =
     claims?.role === "vendor"
-      ? (myVendor?.commissionBps ?? db.vendorRatesBps[claims.sub] ?? 800)
-      : 800;
+      ? (myVendor?.commissionBps ??
+        db.vendorRatesBps[claims.sub] ??
+        db.settings.defaultVendorCommissionBps ??
+        DEFAULT_VENDOR_COMMISSION_BPS)
+      : (db.settings.defaultVendorCommissionBps ?? DEFAULT_VENDOR_COMMISSION_BPS);
   const moolreWithdrawalBuckets =
     claims?.role === "vendor"
       ? computeAllVendorWithdrawalBuckets(
@@ -5854,6 +6028,11 @@ export async function getVendorPortalData(
           vendorCommissionBps,
           new Date().toISOString(),
           claims.sub,
+          {
+            enforceEodEscrow: true,
+            unlockHourGhana:
+              db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA,
+          },
         )
       : undefined;
   const myVendorAccount =
@@ -6337,10 +6516,14 @@ export async function requestVendorPayout(
   const currentMode = normalizeVendorPayoutMode(
     db.vendorPayoutModes[caller.account.id] ?? caller.account.vendorProfile?.payoutMode,
   );
-  const vendorRateBps = db.vendorRatesBps[caller.account.id] ?? 800;
+  const vendorRateBps =
+    db.vendorRatesBps[caller.account.id] ??
+    db.settings.defaultVendorCommissionBps ??
+    DEFAULT_VENDOR_COMMISSION_BPS;
   const nowIso = new Date().toISOString();
+  const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
 
-  // Fast full-balance Moolre withdrawal flow (daily / weekly / all verified Moolre orders, 92% net)
+  // Fast full-balance Moolre withdrawal flow (escrow unlocked on delivery, EOD daily at 6:00 PM Ghana time)
   const usePeriodFlow = Boolean(input.period || input.withdrawAll);
   const resolvedPeriod: VendorWithdrawalPeriod = input.period ?? "all";
   const breakdown = computeVendorMoolreWithdrawalBreakdown(
@@ -6349,6 +6532,7 @@ export async function requestVendorPayout(
     vendorRateBps,
     nowIso,
     caller.account.id,
+    { enforceEodEscrow: true, unlockHourGhana },
   );
 
   let requestedAmount = 0;
@@ -6360,13 +6544,23 @@ export async function requestVendorPayout(
 
   if (usePeriodFlow) {
     if (breakdown.orderCount === 0 || breakdown.netWithdrawablePesewas <= 0) {
+      if (breakdown.earnedTodayLockedUntilEodPesewas > 0) {
+        throw new Error(
+          `Today's completed earnings (GH¢${(breakdown.earnedTodayLockedUntilEodPesewas / 100).toFixed(2)}) unlock automatically at ${unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana}:00 ${unlockHourGhana >= 12 ? "PM" : "AM"} Ghana time.`,
+        );
+      }
+      if (breakdown.escrowInProgressPesewas > 0) {
+        throw new Error(
+          `GH¢${(breakdown.escrowInProgressPesewas / 100).toFixed(2)} is still in Moolre escrow awaiting delivery completion.`,
+        );
+      }
       const label =
         resolvedPeriod === "daily"
           ? "today"
           : resolvedPeriod === "weekly"
             ? "the past 7 days"
             : "your Moolre orders";
-      throw new Error(`No verified Moolre orders available to withdraw for ${label}.`);
+      throw new Error(`No unlocked delivered Moolre orders available to withdraw for ${label}.`);
     }
     requestedAmount = breakdown.netWithdrawablePesewas;
     if (!Number.isSafeInteger(requestedAmount) || requestedAmount < MIN_VENDOR_PAYOUT_PESEWAS) {
@@ -6939,6 +7133,69 @@ export function updateAdminSettings(
     serviceChargePesewas: Math.max(
       0,
       Number(patch.serviceChargePesewas ?? db.settings.serviceChargePesewas),
+    ),
+    courierCommissionBps: clampCourierCommissionBps(
+      Number(
+        patch.courierCommissionBps ??
+          db.settings.courierCommissionBps ??
+          DEFAULT_COURIER_COMMISSION_BPS,
+      ),
+    ),
+    defaultVendorCommissionBps: Math.max(
+      0,
+      Math.min(
+        3000,
+        Math.round(
+          Number(
+            patch.defaultVendorCommissionBps ??
+              db.settings.defaultVendorCommissionBps ??
+              DEFAULT_VENDOR_COMMISSION_BPS,
+          ),
+        ),
+      ),
+    ),
+    footCourierBreakFeePesewas: Math.max(
+      0,
+      Math.round(
+        Number(
+          patch.footCourierBreakFeePesewas ??
+            db.settings.footCourierBreakFeePesewas ??
+            DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
+        ),
+      ),
+    ),
+    footCourierOffBreakFeePesewas: Math.max(
+      0,
+      Math.round(
+        Number(
+          patch.footCourierOffBreakFeePesewas ??
+            db.settings.footCourierOffBreakFeePesewas ??
+            DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+        ),
+      ),
+    ),
+    outsideDeliveryFeePesewas: Math.max(
+      0,
+      Math.round(
+        Number(
+          patch.outsideDeliveryFeePesewas ??
+            db.settings.outsideDeliveryFeePesewas ??
+            DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS,
+        ),
+      ),
+    ),
+    eodWithdrawalUnlockHourGhana: Math.max(
+      0,
+      Math.min(
+        23,
+        Math.round(
+          Number(
+            patch.eodWithdrawalUnlockHourGhana ??
+              db.settings.eodWithdrawalUnlockHourGhana ??
+              DEFAULT_EOD_UNLOCK_HOUR_GHANA,
+          ),
+        ),
+      ),
     ),
     courierMinCreditPesewas: Math.max(
       0,
@@ -12312,16 +12569,33 @@ export async function withdrawCourierMoolreEarnings(
   const db = readOpsDb();
   await loadLiveOrders(db);
 
+  const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
+  const courierCommissionBps = clampCourierCommissionBps(
+    db.settings.courierCommissionBps ?? DEFAULT_COURIER_COMMISSION_BPS,
+  );
   const summary = computeCourierWithdrawableSummary({
     orders: db.orders,
     tips: db.courierTips,
     courierId: caller.account.id,
     payouts: db.courierPayouts,
+    courierCommissionBps,
+    enforceEodCutoff: true,
+    unlockHourGhana,
   });
 
   if (summary.grossWithdrawablePesewas < MIN_COURIER_PAYOUT_PESEWAS || !summary.canWithdraw) {
+    if (summary.earnedTodayLockedUntilEodPesewas > 0 && summary.grossWithdrawablePesewas === 0) {
+      throw new Error(
+        `Today's completed delivery earnings (GH¢${(summary.earnedTodayLockedUntilEodPesewas / 100).toFixed(2)} gross) unlock automatically at ${unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana}:00 ${unlockHourGhana >= 12 ? "PM" : "AM"} Ghana time.`,
+      );
+    }
+    if (summary.escrowInProgressPesewas > 0 && summary.grossWithdrawablePesewas === 0) {
+      throw new Error(
+        `GH¢${(summary.escrowInProgressPesewas / 100).toFixed(2)} is in Moolre escrow until delivery is completed.`,
+      );
+    }
     throw new Error(
-      `Minimum withdrawal is GH¢${(MIN_COURIER_PAYOUT_PESEWAS / 100).toFixed(2)}. Only confirmed, delivered Moolre-paid orders and paid Moolre tips are withdrawable.`,
+      `Minimum withdrawal is GH¢${(MIN_COURIER_PAYOUT_PESEWAS / 100).toFixed(2)}. Only delivered, EOD-unlocked Moolre-paid orders and tips are withdrawable.`,
     );
   }
 
@@ -12352,7 +12626,7 @@ export async function withdrawCourierMoolreEarnings(
     deliveryFeesPesewas: summary.eligibleDeliveryFeesPesewas,
     tipsPesewas: summary.eligibleTipsPesewas,
     grossPesewas: summary.grossWithdrawablePesewas,
-    serviceChargeDeductedPesewas: 0, // Security bond + GH¢1.50/drop cover service charges separately
+    serviceChargeDeductedPesewas: summary.platformCommissionPesewas,
     transferFeeBps: summary.transferFeeBps,
     transferFeePesewas: summary.transferFeePesewas,
     netPayoutPesewas: summary.netWithdrawablePesewas,
@@ -12368,10 +12642,16 @@ export async function withdrawCourierMoolreEarnings(
   // Lock included orders & tips to prevent duplicate withdrawals while transfer runs.
   const orderIdSet = new Set(summary.eligibleOrderIds);
   const tipIdSet = new Set(summary.eligibleTipIds);
+  const isFootLegForCaller = (o: ConnectedOrder) =>
+    o.footCourierId === caller.account!.id && o.assignedCourierId !== caller.account!.id;
   for (const order of db.orders) {
     if (!orderIdSet.has(order.id)) continue;
-    order.deliveryFeePayoutStatus = "processing";
-    order.deliveryFeePayoutRef = reference;
+    if (isFootLegForCaller(order)) {
+      order.footCourierPayoutStatus = "processing";
+    } else {
+      order.deliveryFeePayoutStatus = "processing";
+      order.deliveryFeePayoutRef = reference;
+    }
     order.updatedAt = nowIso;
   }
   for (const tip of db.courierTips) {
@@ -12390,7 +12670,7 @@ export async function withdrawCourierMoolreEarnings(
       network,
       customerName: payout.courierName,
       customerEmail: caller.account.email || "payouts@chopify.shop",
-      narration: `Chopify courier earnings (${summary.eligibleOrderNumbers.length} drops)`,
+      narration: `Chopify courier EOD earnings (${summary.eligibleOrderNumbers.length} drops)`,
     });
     if (res.ok) {
       payout.providerReference = res.providerReference;
@@ -12398,7 +12678,12 @@ export async function withdrawCourierMoolreEarnings(
         payout.status = "paid";
         payout.processedAt = new Date().toISOString();
         for (const order of db.orders) {
-          if (orderIdSet.has(order.id)) order.deliveryFeePayoutStatus = "paid";
+          if (!orderIdSet.has(order.id)) continue;
+          if (isFootLegForCaller(order)) {
+            order.footCourierPayoutStatus = "paid";
+          } else {
+            order.deliveryFeePayoutStatus = "paid";
+          }
         }
         for (const tip of db.courierTips) {
           if (tipIdSet.has(tip.id)) {
@@ -12411,7 +12696,12 @@ export async function withdrawCourierMoolreEarnings(
       payout.status = "failed";
       payout.failureReason = res.message.slice(0, 240);
       for (const order of db.orders) {
-        if (orderIdSet.has(order.id)) order.deliveryFeePayoutStatus = "failed";
+        if (!orderIdSet.has(order.id)) continue;
+        if (isFootLegForCaller(order)) {
+          order.footCourierPayoutStatus = "failed";
+        } else {
+          order.deliveryFeePayoutStatus = "failed";
+        }
       }
     }
   } else {
@@ -12420,7 +12710,12 @@ export async function withdrawCourierMoolreEarnings(
     payout.failureReason =
       "Automatic Moolre MoMo transfers are not enabled on this server yet (MOOLRE_PAYOUTS_ENABLED). You can retry once live payout credentials are active.";
     for (const order of db.orders) {
-      if (orderIdSet.has(order.id)) order.deliveryFeePayoutStatus = "failed";
+      if (!orderIdSet.has(order.id)) continue;
+      if (isFootLegForCaller(order)) {
+        order.footCourierPayoutStatus = "failed";
+      } else {
+        order.deliveryFeePayoutStatus = "failed";
+      }
     }
   }
 
@@ -12430,14 +12725,263 @@ export async function withdrawCourierMoolreEarnings(
     payout.courierName,
     reference,
     payout.status === "paid"
-      ? "Courier Moolre withdrawal paid"
+      ? "Courier Moolre EOD withdrawal paid"
       : payout.status === "failed"
-        ? "Courier Moolre withdrawal failed"
-        : "Courier Moolre withdrawal processing",
-    `Gross GH¢${(payout.grossPesewas / 100).toFixed(2)}, 1% MoMo fee GH¢${(payout.transferFeePesewas / 100).toFixed(2)}, net GH¢${(payout.netPayoutPesewas / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). ${payout.failureReason}`.trim(),
+        ? "Courier Moolre EOD withdrawal failed"
+        : "Courier Moolre EOD withdrawal processing",
+    `Gross GH¢${(payout.grossPesewas / 100).toFixed(2)}, ${(summary.courierCommissionBps / 100).toFixed(0)}% Chopify fee GH¢${(payout.serviceChargeDeductedPesewas / 100).toFixed(2)}, 1% MoMo fee GH¢${(payout.transferFeePesewas / 100).toFixed(2)}, net GH¢${(payout.netPayoutPesewas / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). ${payout.failureReason}`.trim(),
   );
   writeOpsDb(db);
   return payout;
+}
+
+// ---------------------------------------------------------------------------
+// Two-Tier Institutional Gate Handoff & Live Courier GPS Sharing
+// ---------------------------------------------------------------------------
+
+export async function courierArrivedAtInstitutionGate(
+  token: string | null | undefined,
+  input: {
+    orderId: string;
+    gateId?: string;
+    gateName?: string;
+    lat?: number;
+    lng?: number;
+  },
+): Promise<{ order: ConnectedOrder; alertedFootCouriersCount: number }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin")) {
+    throw new Error("Sign in as a Courier to report gate arrival.");
+  }
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  await loadLiveOrders(db);
+  await syncCourierStateFromSupabase(db, accounts, caller.account ? [caller.account.id] : []);
+  if (caller.role === "courier") {
+    assertCourierApproved(db, accounts, caller);
+  }
+
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (
+    caller.role === "courier" &&
+    order.assignedCourierId &&
+    order.assignedCourierId !== caller.account?.id
+  ) {
+    throw new Error("This order is assigned to another outside rider.");
+  }
+
+  const institution = getInstitutionById(order.institutionId) ?? getInstitutionById("parliament");
+  const resolvedGate =
+    (institution ? getGateById(institution.id, input.gateId ?? order.gateId) : null) ??
+    institution?.gates[0] ??
+    null;
+  const gateName = input.gateName?.trim() || resolvedGate?.name || order.gateName || "Main Gate";
+  const nowIso = new Date().toISOString();
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+
+  order.status = "at_gate";
+  order.dispatchTier = "institutional_two_tier";
+  order.handoffStage = "arrived_at_gate";
+  order.institutionId = institution?.id ?? order.institutionId ?? "parliament";
+  order.institutionName = institution?.name ?? order.institutionName ?? "Parliament House";
+  order.gateId = resolvedGate?.id ?? input.gateId ?? order.gateId ?? null;
+  order.gateName = gateName;
+  order.gateArrivedAt = nowIso;
+  if (typeof input.lat === "number" && Number.isFinite(input.lat)) {
+    order.courierLiveLat = input.lat;
+  } else if (resolvedGate) {
+    order.courierLiveLat = resolvedGate.lat;
+  }
+  if (typeof input.lng === "number" && Number.isFinite(input.lng)) {
+    order.courierLiveLng = input.lng;
+  } else if (resolvedGate) {
+    order.courierLiveLng = resolvedGate.lng;
+  }
+  order.courierLocationUpdatedAt = nowIso;
+  order.updatedAt = nowIso;
+
+  // Alert active, bonded on-foot couriers assigned to this institution & gate.
+  const mergedCouriers = getMergedCouriers(db, accounts);
+  const matchedFootCouriers = mergedCouriers.filter((c) => {
+    const account = accounts.find((a) => a.id === c.id);
+    if (!account) return false;
+    const sec = getCourierSecurityRecord(db, c.id, c);
+    if (!hasValidCourierBond(db, sec)) return false;
+    return isCourierMatchedForGateHandoff(
+      { courierProfile: account.courierProfile, isOnline: c.isOnline, status: c.status },
+      order.institutionId,
+      order.gateId,
+    );
+  });
+
+  const alertedIds = matchedFootCouriers.map((c) => c.id);
+  const alertedPhones = matchedFootCouriers.map((c) => c.phone).filter(Boolean);
+  order.gateHandoffAlertedCount = alertedIds.length;
+
+  const footFeeDisplay = `GH¢${((order.footCourierGrossPesewas ?? 500) / 100).toFixed(2)}`;
+  if (alertedIds.length > 0) {
+    void sendWebPushToAccounts(alertedIds, {
+      title: `Gate Drop at ${gateName}!`,
+      body: `Outside rider arrived with ${order.orderNumber} (${order.vendorName}) for ${order.dropPoint}. Foot drop fee: ${footFeeDisplay}. Tap to claim.`,
+      url: "/courier",
+      tag: `gate-handoff-${order.orderNumber}`,
+    });
+  }
+  if (alertedPhones.length > 0) {
+    void sendNotifySmsBatch({
+      recipients: alertedPhones,
+      message: `Chopify Gate Alert: Outside rider arrived at ${gateName} (${order.institutionName}) with order ${order.orderNumber} for ${order.dropPoint}. Foot fee ${footFeeDisplay}. Open Courier Portal to claim.`,
+      senderId: db.settings.notifySenderId,
+    }).catch(() => {});
+  }
+
+  await notifyCustomerOrderStatus(db, accounts, order, "at_gate").catch(() => {});
+
+  appendAudit(
+    db,
+    caller.account?.fullName || "Courier",
+    order.orderNumber,
+    `Rider arrived at ${gateName} — Foot couriers alerted`,
+    `Alerted ${alertedIds.length} on-foot courier(s) at ${order.institutionName} (${gateName}).`,
+  );
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+
+  return {
+    order: caller.role === "admin" ? order : redactOrderForCourier(order),
+    alertedFootCouriersCount: alertedIds.length,
+  };
+}
+
+export async function claimTwoTierGateHandoff(
+  token: string | null | undefined,
+  input: { orderId: string },
+): Promise<{ order: ConnectedOrder }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin") || !caller.account) {
+    throw new Error("Sign in as an Institutional On-Foot Courier to claim gate handoffs.");
+  }
+  const db = readOpsDb();
+  const accounts = await listRegisteredAccountsInternal();
+  await loadLiveOrders(db);
+  await syncCourierStateFromSupabase(db, accounts, [caller.account.id]);
+  if (caller.role === "courier") {
+    assertCourierApproved(db, accounts, caller);
+    const sec = getCourierSecurityRecord(db, caller.account.id);
+    if (!hasValidCourierBond(db, sec)) {
+      throw new Error("Deposit your security bond before claiming institutional gate drops.");
+    }
+  }
+
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (order.status === "delivered" || order.status === "cancelled") {
+    throw new Error("This order is already completed or cancelled.");
+  }
+  if (order.footCourierId && order.footCourierId !== caller.account.id) {
+    throw new Error(`Already claimed by ${order.footCourierName || "another on-foot courier"}.`);
+  }
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  const nowIso = new Date().toISOString();
+  order.footCourierId = caller.account.id;
+  order.footCourierName = caller.account.fullName || "On-Foot Courier";
+  order.footCourierPhone = caller.account.phone || "";
+  order.handoffStage = "foot_courier_claimed";
+  order.footCourierPayoutStatus = order.footCourierPayoutStatus ?? "unpaid";
+  order.updatedAt = nowIso;
+
+  // Notify outside rider & customer that the on-foot courier is heading to the gate.
+  if (order.assignedCourierId) {
+    void sendWebPushToAccount(order.assignedCourierId, {
+      title: `On-foot courier coming to ${order.gateName || "gate"}`,
+      body: `${order.footCourierName} (${order.footCourierPhone}) claimed ${order.orderNumber} for final office delivery.`,
+      url: "/courier",
+      tag: `foot-claim-${order.orderNumber}`,
+    });
+  }
+  if (order.customerAccountId) {
+    void sendWebPushToAccount(order.customerAccountId, {
+      title: `Campus courier picked up ${order.orderNumber}`,
+      body: `${order.footCourierName} is walking your order from ${order.gateName || "the gate"} directly to ${order.dropPoint}.`,
+      url: `/orders?order=${encodeURIComponent(order.orderNumber)}`,
+      tag: `foot-customer-${order.orderNumber}`,
+    });
+  }
+
+  appendAudit(
+    db,
+    order.footCourierName,
+    order.orderNumber,
+    "On-foot courier claimed gate handoff",
+    `${order.footCourierName} claimed Leg 2 from ${order.gateName || "institution gate"} to ${order.dropPoint}.`,
+  );
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+
+  return {
+    order: caller.role === "admin" ? order : redactOrderForCourier(order),
+  };
+}
+
+export async function updateCourierOrderLiveLocation(
+  token: string | null | undefined,
+  input: { orderId: string; lat: number; lng: number },
+): Promise<{
+  ok: boolean;
+  nearGate: boolean;
+  distanceMeters: number | null;
+  updatedAt: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || (caller.role !== "courier" && caller.role !== "admin") || !caller.account) {
+    throw new Error("Sign in as a Courier to share live GPS location.");
+  }
+  if (
+    !Number.isFinite(input.lat) ||
+    !Number.isFinite(input.lng) ||
+    Math.abs(input.lat) > 90 ||
+    Math.abs(input.lng) > 180
+  ) {
+    throw new Error("Invalid GPS coordinates.");
+  }
+
+  const db = readOpsDb();
+  await loadLiveOrders(db);
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Order not found.");
+  if (
+    caller.role === "courier" &&
+    order.assignedCourierId !== caller.account.id &&
+    order.footCourierId !== caller.account.id
+  ) {
+    throw new Error("Only the assigned courier can update live GPS for this order.");
+  }
+
+  const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+  const nowIso = new Date().toISOString();
+  order.courierLiveLat = Number(input.lat.toFixed(6));
+  order.courierLiveLng = Number(input.lng.toFixed(6));
+  order.courierLocationUpdatedAt = nowIso;
+  order.updatedAt = nowIso;
+
+  let nearGate = false;
+  const distanceMeters: number | null = null;
+  if (order.dispatchTier === "institutional_two_tier" && order.institutionId) {
+    const gate =
+      getGateById(order.institutionId, order.gateId) ??
+      getInstitutionById(order.institutionId)?.gates[0] ??
+      null;
+    if (gate) {
+      nearGate = isRiderNearGate(input.lat, input.lng, gate, 150);
+    }
+  }
+
+  await updateLiveOrder(order, previousUpdatedAt);
+  writeOpsDb(db);
+
+  return { ok: true, nearGate, distanceMeters, updatedAt: nowIso };
 }
 
 export async function retryCourierPayout(

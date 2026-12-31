@@ -234,28 +234,47 @@ function RootShell({ children }: { children: ReactNode }) {
           @media(max-width:${MOBILE_WELCOME_MAX_WIDTH}px){
             html:not([data-cg-splash="skip"]):not([data-cg-splash="hydrated"]) .cg-boot-splash{
               position:fixed;inset:0;z-index:9998;display:flex;flex-direction:column;
-              align-items:flex-start;justify-content:flex-start;gap:16px;
-              background:linear-gradient(180deg,#9b2a26 0%,#9e2b26 52%,#8f2320 100%);
-              padding:max(28px,env(safe-area-inset-top,28px)) 24px 28px;
+              justify-content:space-between;background:#9d2b26;
               overflow:hidden;pointer-events:auto;color:#ffffff;
+              font-family:"Plus Jakarta Sans",system-ui,-apple-system,sans-serif;
             }
           }
           html[data-cg-splash="skip"] .cg-boot-splash,
           html[data-cg-splash="hydrated"] .cg-boot-splash{display:none!important}
-          .cg-boot-splash-chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:12px;background:rgba(255,255,255,0.96);box-shadow:0 8px 20px -10px rgba(0,0,0,0.35)}
+          .cg-boot-splash-header{position:relative;z-index:3;width:100%;max-width:440px;margin:0 auto;padding:max(26px,env(safe-area-inset-top,26px)) 24px 0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:14px}
+          .cg-boot-splash-chip{display:inline-flex;align-items:center;justify-content:center;padding:6px 12px;border-radius:12px;background:rgba(255,255,255,0.96);box-shadow:0 10px 24px -12px rgba(24,12,12,0.48)}
           .cg-boot-splash-logo{display:block;height:22px;width:auto;object-fit:contain}
-          .cg-boot-splash-track{margin-top:auto;width:100%;height:4px;border-radius:9999px;background:rgba(255,255,255,0.18);overflow:hidden}
-          .cg-boot-splash-bar{display:block;width:100%;height:100%;border-radius:inherit;transform-origin:left center;background:linear-gradient(90deg,#e09f3e 0%,#fff3d6 100%);animation:cgBootGrow 1.1s cubic-bezier(0.22,1,0.36,1) forwards}
-          @keyframes cgBootGrow{from{transform:scaleX(0.06)}to{transform:scaleX(0.35)}}
+          .cg-boot-splash-title{margin:6px 0 0;font-size:clamp(38px,11vw,46px);font-weight:800;line-height:1.03;letter-spacing:-0.04em;color:#ffffff}
+          .cg-boot-splash-subtitle{margin:0;max-width:268px;font-size:13.5px;font-weight:500;line-height:1.48;color:rgba(255,246,238,0.88)}
+          .cg-boot-splash-road{position:absolute;inset:0;z-index:1;display:flex;align-items:flex-end;justify-content:center;overflow:hidden;pointer-events:none}
+          .cg-boot-splash-road-inner{width:102%;max-width:500px;margin-bottom:18px;-webkit-mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,0.5) 10%,#000 24%,#000 88%,rgba(0,0,0,0.25) 97%,transparent 100%);mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,0.5) 10%,#000 24%,#000 88%,rgba(0,0,0,0.25) 97%,transparent 100%)}
+          .cg-boot-splash-road-img{display:block;width:100%;height:auto;object-fit:contain}
         `}</style>
       </head>
       <body>
         <div id="cg-boot-splash" className="cg-boot-splash" aria-hidden="true">
-          <div className="cg-boot-splash-chip">
-            <img src={logoUrl} alt="" className="cg-boot-splash-logo" fetchPriority="high" />
+          <div className="cg-boot-splash-header">
+            <div className="cg-boot-splash-chip">
+              <img src={logoUrl} alt="" className="cg-boot-splash-logo" fetchPriority="high" />
+            </div>
+            <div className="cg-boot-splash-title">
+              Delivered.
+              <br />
+              On Time.
+            </div>
+            <p className="cg-boot-splash-subtitle">
+              Fresh Ghanaian lunch from trusted kitchens, routed straight to your door.
+            </p>
           </div>
-          <div className="cg-boot-splash-track">
-            <span className="cg-boot-splash-bar" />
+          <div className="cg-boot-splash-road">
+            <div className="cg-boot-splash-road-inner">
+              <img
+                src={splashMotoRoadUrl}
+                alt=""
+                className="cg-boot-splash-road-img"
+                fetchPriority="high"
+              />
+            </div>
           </div>
         </div>
         {children}
@@ -268,6 +287,36 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useKeyboardViewport();
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener("gmp-quota-exceeded", onQuotaExceeded);
+
+    const win = window as unknown as {
+      gm_authFailure?: () => void;
+      __cgMapsConsolePatched?: boolean;
+    };
+    win.gm_authFailure = () => {
+      window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+    };
+    if (!win.__cgMapsConsolePatched) {
+      win.__cgMapsConsolePatched = true;
+      const origError = console.error;
+      console.error = (...args: unknown[]) => {
+        origError.apply(console, args);
+        const msg = args.map((a) => String(a)).join(" ");
+        if (msg.includes("OverQuotaMapError") || msg.includes("QuotaExceededError")) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
+      };
+    }
+
+    return () => {
+      window.removeEventListener("gmp-quota-exceeded", onQuotaExceeded);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -351,6 +400,22 @@ function RootComponent() {
         <ChopGateProvider>
           <VendorLiveAlertProvider>
             <CourierLiveAlertProvider>
+              {mapsQuotaExceeded && (
+                <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+                  <span>
+                    Google Maps Platform quota reached. If you are the app owner, visit{" "}
+                    <a
+                      href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-semibold text-amber-950 hover:text-amber-800"
+                    >
+                      maps developer site
+                    </a>{" "}
+                    for instructions to update your account.
+                  </span>
+                </div>
+              )}
               <Shell>
                 <Outlet />
               </Shell>

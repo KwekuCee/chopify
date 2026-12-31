@@ -672,6 +672,24 @@ export function AdminSettingsSection({
   const [serviceCharge, setServiceCharge] = useState(
     (settings.serviceChargePesewas / 100).toFixed(2),
   );
+  const [courierCommissionPct, setCourierCommissionPct] = useState(
+    ((settings.courierCommissionBps ?? 2000) / 100).toFixed(1),
+  );
+  const [defaultVendorCommissionPct, setDefaultVendorCommissionPct] = useState(
+    ((settings.defaultVendorCommissionBps ?? 800) / 100).toFixed(1),
+  );
+  const [footBreakFee, setFootBreakFee] = useState(
+    ((settings.footCourierBreakFeePesewas ?? 500) / 100).toFixed(2),
+  );
+  const [footOffBreakFee, setFootOffBreakFee] = useState(
+    ((settings.footCourierOffBreakFeePesewas ?? 700) / 100).toFixed(2),
+  );
+  const [outsideDeliveryFee, setOutsideDeliveryFee] = useState(
+    ((settings.outsideDeliveryFeePesewas ?? 2000) / 100).toFixed(2),
+  );
+  const [eodUnlockHour, setEodUnlockHour] = useState(
+    String(settings.eodWithdrawalUnlockHourGhana ?? 18),
+  );
   const [minCredit, setMinCredit] = useState((settings.courierMinCreditPesewas / 100).toFixed(2));
   const [cashCap, setCashCap] = useState((settings.courierCashCapPesewas / 100).toFixed(2));
   const [requiredBond, setRequiredBond] = useState(
@@ -738,7 +756,7 @@ export function AdminSettingsSection({
             />
           </label>
           <label className="space-y-1">
-            <span className="admin-hint">Delivery fee (GH¢)</span>
+            <span className="admin-hint">Campus break delivery fee (GH¢)</span>
             <input
               type="number"
               step="0.50"
@@ -748,7 +766,72 @@ export function AdminSettingsSection({
             />
           </label>
           <label className="space-y-1">
-            <span className="admin-hint">Service charge (GH¢)</span>
+            <span className="admin-hint">Courier commission (%)</span>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              max="50"
+              className="admin-input tabular-nums"
+              value={courierCommissionPct}
+              onChange={(e) => setCourierCommissionPct(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="admin-hint">Default vendor commission (%)</span>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              max="30"
+              className="admin-input tabular-nums"
+              value={defaultVendorCommissionPct}
+              onChange={(e) => setDefaultVendorCommissionPct(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="admin-hint">Outside / 2-Tier delivery fee (GH¢)</span>
+            <input
+              type="number"
+              step="1"
+              className="admin-input tabular-nums"
+              value={outsideDeliveryFee}
+              onChange={(e) => setOutsideDeliveryFee(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="admin-hint">On-foot break fee (GH¢)</span>
+            <input
+              type="number"
+              step="0.50"
+              className="admin-input tabular-nums"
+              value={footBreakFee}
+              onChange={(e) => setFootBreakFee(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="admin-hint">On-foot off-break fee (GH¢)</span>
+            <input
+              type="number"
+              step="0.50"
+              className="admin-input tabular-nums"
+              value={footOffBreakFee}
+              onChange={(e) => setFootOffBreakFee(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="admin-hint">EOD payout unlock hour (GMT 0–23)</span>
+            <input
+              type="number"
+              min="0"
+              max="23"
+              className="admin-input tabular-nums"
+              value={eodUnlockHour}
+              onChange={(e) => setEodUnlockHour(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="admin-hint">Legacy COD service charge (GH¢)</span>
             <input
               type="number"
               step="0.50"
@@ -861,6 +944,17 @@ export function AdminSettingsSection({
                     handoverLabel: handover.trim() || "12:30 PM",
                     deliveryFeePesewas: Math.round(Number(deliveryFee || 5) * 100),
                     serviceChargePesewas: Math.round(Number(serviceCharge || 1.5) * 100),
+                    courierCommissionBps: Math.round(Number(courierCommissionPct || 20) * 100),
+                    defaultVendorCommissionBps: Math.round(
+                      Number(defaultVendorCommissionPct || 8) * 100,
+                    ),
+                    footCourierBreakFeePesewas: Math.round(Number(footBreakFee || 5) * 100),
+                    footCourierOffBreakFeePesewas: Math.round(Number(footOffBreakFee || 7) * 100),
+                    outsideDeliveryFeePesewas: Math.round(Number(outsideDeliveryFee || 20) * 100),
+                    eodWithdrawalUnlockHourGhana: Math.max(
+                      0,
+                      Math.min(23, Math.round(Number(eodUnlockHour || 18))),
+                    ),
                     courierMinCreditPesewas: Math.round(Number(minCredit || 15) * 100),
                     courierCashCapPesewas: Math.round(Number(cashCap || 300) * 100),
                     courierRequiredBondPesewas: Math.round(Number(requiredBond || 0) * 100),

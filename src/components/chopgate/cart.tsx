@@ -21,11 +21,15 @@ export function Basket({
   checkout = false,
   deliveryFeePesewas,
   handoverLabel,
+  destinationLabel,
+  deliveryFeePaymentLabel,
   isOutsideBreak = false,
 }: {
   checkout?: boolean;
   deliveryFeePesewas?: number;
   handoverLabel?: string;
+  destinationLabel?: string;
+  deliveryFeePaymentLabel?: string;
   isOutsideBreak?: boolean;
 }) {
   const { cart, change, remove, clear } = useChopGate();
@@ -155,7 +159,7 @@ export function Basket({
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground pt-2 border-t border-border/70">
             <MapPin size={14} className="text-primary shrink-0" />
-            <span className="truncate">Parliament House · Main gate</span>
+            <span className="truncate">{destinationLabel || "Parliament House · Blue Gate"}</span>
           </div>
         </div>
 
@@ -168,7 +172,8 @@ export function Basket({
             <span>
               Delivery fee{" "}
               <span className="cash-label">
-                {isOutsideBreak ? "Outside break · Cash" : "Cash to courier"}
+                {deliveryFeePaymentLabel ||
+                  (isOutsideBreak ? "Outside break · Moolre" : "Moolre escrow")}
               </span>
             </span>
             <strong className="tabular-nums">{money(activeDeliveryFee)}</strong>

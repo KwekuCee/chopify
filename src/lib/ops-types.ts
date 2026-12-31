@@ -1,6 +1,7 @@
 import type { Database } from "@/integrations/supabase/types";
 import type { VendorMoolreWithdrawalBuckets } from "./vendor-withdrawal";
 import type { PromoCodeRecord, SavedDeliverySpot } from "./growth";
+import type { CourierTier, DispatchTierMode, TwoTierHandoffStage } from "./two-tier-dispatch";
 
 export type { PromoCodeRecord, SavedDeliverySpot };
 
@@ -40,6 +41,12 @@ export type OpsSettings = {
   backupCourierId?: string;
   backupCourierName?: string;
   backupCourierPhone?: string;
+  courierCommissionBps?: number;
+  defaultVendorCommissionBps?: number;
+  footCourierBreakFeePesewas?: number;
+  footCourierOffBreakFeePesewas?: number;
+  outsideDeliveryFeePesewas?: number;
+  eodWithdrawalUnlockHourGhana?: number;
 };
 
 export type ConnectedOrderStatus =
@@ -209,6 +216,27 @@ export type ConnectedOrder = {
   courierPickupChecklist?: Record<string, boolean>;
   courierQuickNotes?: CourierOrderQuickNote[];
   commissionBpsSnapshot?: number;
+  dispatchTier?: DispatchTierMode;
+  institutionId?: string | null;
+  institutionName?: string | null;
+  gateId?: string | null;
+  gateName?: string | null;
+  handoffStage?: TwoTierHandoffStage;
+  footCourierId?: string | null;
+  footCourierName?: string | null;
+  footCourierPhone?: string | null;
+  outsideRiderGrossPesewas?: number;
+  footCourierGrossPesewas?: number;
+  courierCommissionBpsSnapshot?: number;
+  footCourierPayoutStatus?: "unpaid" | "processing" | "paid" | "failed";
+  gateArrivedAt?: string | null;
+  gateHandoffAlertedCount?: number;
+  customerLat?: number | null;
+  customerLng?: number | null;
+  customerPlaceId?: string | null;
+  courierLiveLat?: number | null;
+  courierLiveLng?: number | null;
+  courierLocationUpdatedAt?: string | null;
   createdAt: string;
   deliveredAt?: string;
   chopifiedEmailSentAt?: string;
@@ -462,6 +490,12 @@ export type RegisteredDispatchCourier = {
   guarantorName?: string;
   guarantorPhone?: string;
   preferredZone: string;
+  courierTier?: CourierTier;
+  assignedInstitutionId?: string;
+  assignedInstitutionName?: string;
+  assignedGateIds?: string[];
+  institutionAccessNote?: string;
+  operatingZones?: string[];
   profilePhotoUrl?: string | null;
   isOnline?: boolean;
   lastOnlineAt?: string;

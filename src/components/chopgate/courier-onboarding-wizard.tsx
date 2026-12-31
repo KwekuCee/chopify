@@ -8,6 +8,8 @@ import { IdentityFields } from "@/components/chopgate/identity-fields";
 import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { OnboardingWizardShell } from "@/components/chopgate/onboarding-wizard";
+import { CourierTierProfileFields } from "@/components/chopgate/courier-two-tier-panels";
+import type { CourierTier } from "@/lib/two-tier-dispatch";
 
 export type CourierOnboardingWizardProps = {
   account: AccountProfile;
@@ -23,6 +25,16 @@ export type CourierOnboardingWizardProps = {
   setConfirmPassword: (v: string) => void;
   vehicleType: "motorbike" | "bicycle" | "foot";
   setVehicleType: (v: "motorbike" | "bicycle" | "foot") => void;
+  courierTier: CourierTier;
+  setCourierTier: (tier: CourierTier) => void;
+  assignedInstitutionId: string;
+  setAssignedInstitutionId: (id: string) => void;
+  assignedGateIds: string[];
+  setAssignedGateIds: (ids: string[]) => void;
+  institutionAccessNote: string;
+  setInstitutionAccessNote: (note: string) => void;
+  operatingZones: string[];
+  setOperatingZones: (zones: string[]) => void;
   plateNumber: string;
   setPlateNumber: (v: string) => void;
   ghanaCardId: string;
@@ -109,40 +121,58 @@ export function CourierOnboardingWizard(props: CourierOnboardingWizardProps) {
 
       {step === 1 && (
         <div className="grid gap-4 md:grid-cols-2">
-          <div>
-            <label className="auth-phone-label" htmlFor="wiz-courier-vehicle">
-              Vehicle type
-            </label>
-            <select
-              id="wiz-courier-vehicle"
-              value={props.vehicleType}
-              onChange={(e) =>
-                props.setVehicleType(
-                  e.target.value === "bicycle"
-                    ? "bicycle"
-                    : e.target.value === "foot"
-                      ? "foot"
-                      : "motorbike",
-                )
-              }
-            >
-              <option value="motorbike">Motorbike / Dispatch Okada</option>
-              <option value="bicycle">Bicycle / E-bike</option>
-              <option value="foot">On foot (Nearby zone)</option>
-            </select>
-          </div>
-          <div>
-            <label className="auth-phone-label" htmlFor="wiz-courier-plate">
-              Registration / Plate number
-            </label>
-            <input
-              id="wiz-courier-plate"
-              className="auth-text-input mt-1.5"
-              placeholder="e.g. M-24-GR 4812"
-              value={props.plateNumber}
-              onChange={(e) => props.setPlateNumber(e.target.value)}
-            />
-          </div>
+          <CourierTierProfileFields
+            idPrefix="wiz-courier"
+            courierTier={props.courierTier}
+            setCourierTier={props.setCourierTier}
+            vehicleType={props.vehicleType}
+            setVehicleType={props.setVehicleType}
+            assignedInstitutionId={props.assignedInstitutionId}
+            setAssignedInstitutionId={props.setAssignedInstitutionId}
+            assignedGateIds={props.assignedGateIds}
+            setAssignedGateIds={props.setAssignedGateIds}
+            institutionAccessNote={props.institutionAccessNote}
+            setInstitutionAccessNote={props.setInstitutionAccessNote}
+            operatingZones={props.operatingZones}
+            setOperatingZones={props.setOperatingZones}
+          />
+          {props.courierTier === "outside_rider" && (
+            <>
+              <div>
+                <label className="auth-phone-label" htmlFor="wiz-courier-vehicle">
+                  Vehicle type
+                </label>
+                <select
+                  id="wiz-courier-vehicle"
+                  value={props.vehicleType}
+                  onChange={(e) =>
+                    props.setVehicleType(
+                      e.target.value === "bicycle"
+                        ? "bicycle"
+                        : e.target.value === "foot"
+                          ? "foot"
+                          : "motorbike",
+                    )
+                  }
+                >
+                  <option value="motorbike">Motorbike / Dispatch Okada</option>
+                  <option value="bicycle">Bicycle / E-bike</option>
+                </select>
+              </div>
+              <div>
+                <label className="auth-phone-label" htmlFor="wiz-courier-plate">
+                  Registration / Plate number
+                </label>
+                <input
+                  id="wiz-courier-plate"
+                  className="auth-text-input mt-1.5"
+                  placeholder="e.g. M-24-GR 4812"
+                  value={props.plateNumber}
+                  onChange={(e) => props.setPlateNumber(e.target.value)}
+                />
+              </div>
+            </>
+          )}
           <div>
             <label className="auth-phone-label" htmlFor="wiz-courier-ghana-card">
               Ghana Card / National ID

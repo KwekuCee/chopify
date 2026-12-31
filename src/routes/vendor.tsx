@@ -3296,6 +3296,8 @@ function VendorPortal() {
                 </div>
 
                 {(() => {
+                  const unlockHourGhana =
+                    vendorPortalData?.settings.eodWithdrawalUnlockHourGhana ?? 18;
                   const buckets =
                     vendorPortalData?.moolreWithdrawalBuckets ??
                     computeAllVendorWithdrawalBuckets(
@@ -3303,6 +3305,7 @@ function VendorPortal() {
                       rateBps,
                       new Date().toISOString(),
                       vendorId,
+                      { enforceEodEscrow: true, unlockHourGhana },
                     );
                   const activeBucket = buckets[withdrawPeriod];
                   const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
@@ -3315,11 +3318,18 @@ function VendorPortal() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <strong className="block text-sm text-foreground">
-                            Instant Moolre withdrawal ({keepPctLabel}% net to your MoMo)
+                            Moolre EOD Withdrawal ({keepPctLabel}% net to your MoMo)
                           </strong>
                           <span className="small muted">
-                            Only verified orders paid through Moolre are included ·{" "}
-                            <strong>{feePct}%</strong> system fee already deducted. Destination:{" "}
+                            Only delivered Moolre orders unlock for withdrawal daily at{" "}
+                            <strong>
+                              {unlockHourGhana > 12
+                                ? `${unlockHourGhana - 12}:00 PM`
+                                : `${unlockHourGhana}:00 AM`}{" "}
+                              Ghana time
+                            </strong>{" "}
+                            · <strong>{feePct}%</strong> adjustable vendor commission deducted.
+                            Destination:{" "}
                             <strong>
                               {account.vendorProfile?.momoNumber || account.phone || "Not set"}
                             </strong>
@@ -3328,6 +3338,25 @@ function VendorPortal() {
                               : ""}{" "}
                             (edit in Shop profile)
                           </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                        <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between">
+                          <span className="text-muted-foreground">
+                            In Moolre Escrow (active orders)
+                          </span>
+                          <strong className="tabular-nums text-foreground">
+                            {money(activeBucket.escrowInProgressPesewas)}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 flex items-center justify-between">
+                          <span className="text-amber-900 dark:text-amber-200">
+                            {activeBucket.eodStatusLabel}
+                          </span>
+                          <strong className="tabular-nums text-amber-900 dark:text-amber-200">
+                            {money(activeBucket.earnedTodayLockedUntilEodPesewas)}
+                          </strong>
                         </div>
                       </div>
 

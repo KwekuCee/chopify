@@ -49,6 +49,14 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       momoPaymentReference?: string;
       notes: string;
       deliveryType: "handover_point" | "office";
+      dispatchTier?: "institutional_two_tier" | "direct_outside";
+      institutionId?: string | null;
+      institutionName?: string;
+      gateId?: string | null;
+      gateName?: string;
+      customerLat?: number | null;
+      customerLng?: number | null;
+      customerPlaceId?: string;
       handoverPointId?: string | null;
       officeAddress?: string;
       deliveryContactPhone?: string;
@@ -1173,4 +1181,28 @@ export const adminManageBlueGatePickupFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { adminManageBlueGatePickup } = await import("./ops.server");
     return adminManageBlueGatePickup(extractBearerToken(), data);
+  });
+
+export const courierArrivedAtInstitutionGateFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { orderId: string; gateId?: string; gateName?: string; lat?: number; lng?: number }) =>
+      data,
+  )
+  .handler(async ({ data }) => {
+    const { courierArrivedAtInstitutionGate } = await import("./ops.server");
+    return courierArrivedAtInstitutionGate(extractBearerToken(), data);
+  });
+
+export const claimTwoTierGateHandoffFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string }) => data)
+  .handler(async ({ data }) => {
+    const { claimTwoTierGateHandoff } = await import("./ops.server");
+    return claimTwoTierGateHandoff(extractBearerToken(), data);
+  });
+
+export const updateCourierOrderLiveLocationFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string; lat: number; lng: number }) => data)
+  .handler(async ({ data }) => {
+    const { updateCourierOrderLiveLocation } = await import("./ops.server");
+    return updateCourierOrderLiveLocation(extractBearerToken(), data);
   });

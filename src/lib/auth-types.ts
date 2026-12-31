@@ -29,6 +29,7 @@ export type VendorProfileData = {
 
 export type CourierProfileData = {
   vehicleType: "motorbike" | "bicycle" | "foot";
+  courierTier?: "outside_rider" | "institutional_foot";
   plateNumber: string;
   ghanaCardId: string;
   momoNumber: string;
@@ -36,6 +37,11 @@ export type CourierProfileData = {
   guarantorName: string;
   guarantorPhone: string;
   preferredZone: string;
+  assignedInstitutionId?: string;
+  assignedInstitutionName?: string;
+  assignedGateIds?: string[];
+  institutionAccessNote?: string;
+  operatingZones?: string[];
   orientationAccepted: boolean;
   profilePhotoUrl?: string;
 };

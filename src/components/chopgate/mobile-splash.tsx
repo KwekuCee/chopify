@@ -300,7 +300,7 @@ export function MobileSplashScreen() {
     setAuthOpen,
   ]);
 
-  // Hold animated delivery splash for 4.0s before switching to logged-in dashboard OR Get Started screen.
+  // Hold animated delivery splash for 3.0s before switching to logged-in dashboard OR Get Started screen.
   useEffect(() => {
     if (stage !== "splash" || typeof window === "undefined") return;
     const holdMs = reducedMotion ? MOBILE_SPLASH_REDUCED_HOLD_MS : MOBILE_SPLASH_HOLD_MS;
@@ -835,50 +835,35 @@ export function MobileSplashScreen() {
                 }}
                 transition={{ duration: reducedMotion ? 0.2 : 0.42, ease: [0.22, 1, 0.36, 1] }}
               >
-                {/* Upper Brand & Bold Display Copy — Reference Layout in Chopify Platform Colors */}
+                {/* Upper Brand & Bold Display Copy — Simultaneous Instant Render in Chopify Platform Colors */}
                 <div className="cg-splash-delivery-header">
-                  <motion.div
-                    className="cg-splash-brand-chip"
-                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: -10, scale: 0.94 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
-                  >
+                  <div className="cg-splash-brand-chip">
                     <BrandLogo className="cg-splash-brand-logo" />
-                  </motion.div>
+                  </div>
 
-                  <motion.h1
-                    className="cg-splash-delivery-title"
-                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 14 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.48, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-                  >
+                  <h1 className="cg-splash-delivery-title">
                     Delivered.
                     <br />
                     On Time.
-                  </motion.h1>
+                  </h1>
 
-                  <motion.p
-                    className="cg-splash-delivery-subtitle"
-                    initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.46, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                  >
+                  <p className="cg-splash-delivery-subtitle">
                     Fresh Ghanaian lunch from trusted kitchens, routed straight to your door.
-                  </motion.p>
+                  </p>
                 </div>
 
                 {/* Continuously Animated 3D Motorcycle-on-Winding-Road Scene */}
                 <div className="cg-splash-road-stage" aria-hidden="true">
                   <motion.div
                     className="cg-splash-road-motion"
-                    initial={reducedMotion ? { scale: 1 } : { scale: 1, x: -6, y: 4 }}
+                    initial={{ scale: 1, x: 0, y: 0 }}
                     animate={
                       reducedMotion
                         ? { scale: 1 }
                         : {
                             scale: [1, 1.028, 1.055],
-                            x: [-6, 2, -2, 4, 0],
-                            y: [4, -4, 1, -5, -1],
+                            x: [0, 3, -3, 4, 0],
+                            y: [0, -5, 1, -5, 0],
                           }
                     }
                     transition={{
@@ -946,32 +931,6 @@ export function MobileSplashScreen() {
                       />
                     </div>
                   )}
-                </div>
-
-                {/* Bottom Continuous 4-Second Animated Route Progress Dock */}
-                <div className="cg-splash-route-dock" aria-hidden="true">
-                  <div className="cg-splash-route-track">
-                    <motion.span
-                      className="cg-splash-route-fill"
-                      initial={{ scaleX: reducedMotion ? 1 : 0.04 }}
-                      animate={{ scaleX: 1 }}
-                      transition={{
-                        duration: reducedMotion ? 0.3 : 3.9,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                    />
-                    <motion.span
-                      className="cg-splash-route-rider"
-                      initial={{ left: reducedMotion ? "92%" : "4%" }}
-                      animate={{ left: "92%" }}
-                      transition={{
-                        duration: reducedMotion ? 0.3 : 3.9,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                    >
-                      <Bike size={14} />
-                    </motion.span>
-                  </div>
                 </div>
               </motion.div>
             ) : stage === "welcome" ? (

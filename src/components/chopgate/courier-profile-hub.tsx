@@ -35,6 +35,8 @@ import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/l
 import { buildSupportWhatsappUrl } from "@/lib/whatsapp";
 import { getCourierOnboardingSteps } from "@/lib/courier-dashboard-ui";
 import { IdentityFields } from "@/components/chopgate/identity-fields";
+import { CourierTierProfileFields } from "@/components/chopgate/courier-two-tier-panels";
+import type { CourierTier } from "@/lib/two-tier-dispatch";
 import { AccountPasswordPanel } from "@/components/chopgate/account-password-panel";
 import { AccountDevicesPanel } from "@/components/chopgate/account-devices-panel";
 import { CourierLivenessCheck } from "@/components/chopgate/courier-liveness-check";
@@ -86,6 +88,16 @@ export type CourierProfileHubProps = {
   setConfirmPassword: (v: string) => void;
   vehicleType: "motorbike" | "bicycle" | "foot";
   setVehicleType: (v: "motorbike" | "bicycle" | "foot") => void;
+  courierTier: CourierTier;
+  setCourierTier: (tier: CourierTier) => void;
+  assignedInstitutionId: string;
+  setAssignedInstitutionId: (id: string) => void;
+  assignedGateIds: string[];
+  setAssignedGateIds: (ids: string[]) => void;
+  institutionAccessNote: string;
+  setInstitutionAccessNote: (note: string) => void;
+  operatingZones: string[];
+  setOperatingZones: (zones: string[]) => void;
   plateNumber: string;
   setPlateNumber: (v: string) => void;
   ghanaCardId: string;
@@ -140,6 +152,16 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
     setConfirmPassword,
     vehicleType,
     setVehicleType,
+    courierTier,
+    setCourierTier,
+    assignedInstitutionId,
+    setAssignedInstitutionId,
+    assignedGateIds,
+    setAssignedGateIds,
+    institutionAccessNote,
+    setInstitutionAccessNote,
+    operatingZones,
+    setOperatingZones,
     plateNumber,
     setPlateNumber,
     ghanaCardId,
@@ -517,40 +539,58 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
           />
 
           <div className="grid gap-3 md:grid-cols-2">
-            <div>
-              <label className="auth-phone-label" htmlFor="hub-courier-vehicle">
-                Vehicle type
-              </label>
-              <select
-                id="hub-courier-vehicle"
-                value={vehicleType}
-                onChange={(e) =>
-                  setVehicleType(
-                    e.target.value === "bicycle"
-                      ? "bicycle"
-                      : e.target.value === "foot"
-                        ? "foot"
-                        : "motorbike",
-                  )
-                }
-              >
-                <option value="motorbike">Motorbike / Dispatch Okada</option>
-                <option value="bicycle">Bicycle / E-bike</option>
-                <option value="foot">On foot (Nearby zone)</option>
-              </select>
-            </div>
-            <div>
-              <label className="auth-phone-label" htmlFor="hub-courier-plate">
-                Registration / Plate number
-              </label>
-              <input
-                id="hub-courier-plate"
-                className="auth-text-input mt-1"
-                placeholder="e.g. M-24-GR 4812"
-                value={plateNumber}
-                onChange={(e) => setPlateNumber(e.target.value)}
-              />
-            </div>
+            <CourierTierProfileFields
+              idPrefix="hub-courier"
+              courierTier={courierTier}
+              setCourierTier={setCourierTier}
+              vehicleType={vehicleType}
+              setVehicleType={setVehicleType}
+              assignedInstitutionId={assignedInstitutionId}
+              setAssignedInstitutionId={setAssignedInstitutionId}
+              assignedGateIds={assignedGateIds}
+              setAssignedGateIds={setAssignedGateIds}
+              institutionAccessNote={institutionAccessNote}
+              setInstitutionAccessNote={setInstitutionAccessNote}
+              operatingZones={operatingZones}
+              setOperatingZones={setOperatingZones}
+            />
+            {courierTier === "outside_rider" && (
+              <>
+                <div>
+                  <label className="auth-phone-label" htmlFor="hub-courier-vehicle">
+                    Vehicle type
+                  </label>
+                  <select
+                    id="hub-courier-vehicle"
+                    value={vehicleType}
+                    onChange={(e) =>
+                      setVehicleType(
+                        e.target.value === "bicycle"
+                          ? "bicycle"
+                          : e.target.value === "foot"
+                            ? "foot"
+                            : "motorbike",
+                      )
+                    }
+                  >
+                    <option value="motorbike">Motorbike / Dispatch Okada</option>
+                    <option value="bicycle">Bicycle / E-bike</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="auth-phone-label" htmlFor="hub-courier-plate">
+                    Registration / Plate number
+                  </label>
+                  <input
+                    id="hub-courier-plate"
+                    className="auth-text-input mt-1"
+                    placeholder="e.g. M-24-GR 4812"
+                    value={plateNumber}
+                    onChange={(e) => setPlateNumber(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
             <div>
               <label className="auth-phone-label" htmlFor="hub-courier-ghana-card">
                 Ghana Card / National ID

@@ -45,6 +45,8 @@ export function CourierMoolreWithdrawalCard({
   payouts,
   momoNumber,
   momoNetwork,
+  courierCommissionBps = 2000,
+  unlockHourGhana = 18,
   onEditMomo,
   onMutated,
 }: {
@@ -54,6 +56,8 @@ export function CourierMoolreWithdrawalCard({
   payouts: CourierPayoutRecord[];
   momoNumber: string;
   momoNetwork: MomoNetwork | "";
+  courierCommissionBps?: number;
+  unlockHourGhana?: number;
   onEditMomo?: () => void;
   onMutated: () => Promise<void> | void;
 }) {
@@ -67,7 +71,14 @@ export function CourierMoolreWithdrawalCard({
     tips,
     courierId,
     payouts,
+    courierCommissionBps,
+    enforceEodCutoff: true,
+    unlockHourGhana,
   });
+
+  const commissionPctLabel = `${(summary.courierCommissionBps / 100).toFixed(
+    summary.courierCommissionBps % 100 === 0 ? 0 : 1,
+  )}%`;
 
   const handleWithdraw = async () => {
     setWithdrawing(true);
@@ -114,57 +125,74 @@ export function CourierMoolreWithdrawalCard({
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
           <Wallet size={16} className="text-primary" />
-          Withdraw Moolre earnings
+          Moolre EOD Payouts
         </h2>
-        <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[10px] font-bold text-primary">
-          1% MOMO FEE
+        <span className="rounded-md bg-secondary px-2 py-0.5 text-[10px] font-bold text-primary">
+          {commissionPctLabel} FEE · EOD{" "}
+          {unlockHourGhana > 12 ? `${unlockHourGhana - 12} PM` : `${unlockHourGhana} AM`} GMT
         </span>
+      </div>
+
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200">
+        {summary.eodStatusLabel} · Customer delivery fees stay in Moolre escrow until delivery is
+        confirmed.
       </div>
 
       <div className="grid grid-cols-3 gap-2">
         <div className="cg-courier-stat-tile">
           <span className="block truncate text-[10px] font-semibold uppercase text-muted-foreground">
-            Delivery fees
+            In Escrow
           </span>
           <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-foreground">
-            {money(summary.eligibleDeliveryFeesPesewas)}
+            {money(summary.escrowInProgressPesewas)}
           </b>
           <span className="block truncate text-[9.5px] text-muted-foreground">
-            {summary.eligibleOrderIds.length} completed
+            Active deliveries
           </span>
         </div>
         <div className="cg-courier-stat-tile">
           <span className="block truncate text-[10px] font-semibold uppercase text-muted-foreground">
-            Moolre tips
+            Locked (Today)
           </span>
           <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-foreground">
-            {money(summary.eligibleTipsPesewas)}
+            {money(summary.earnedTodayLockedUntilEodPesewas)}
           </b>
           <span className="block truncate text-[9.5px] text-muted-foreground">
-            {summary.eligibleTipIds.length} ready
+            Unlocks{" "}
+            {unlockHourGhana > 12 ? `${unlockHourGhana - 12}:00 PM` : `${unlockHourGhana}:00 AM`}
           </span>
         </div>
         <div className="rounded-2xl bg-[var(--dashboard-ink)] p-2.5 text-white">
           <span className="block truncate text-[10px] font-semibold uppercase text-white/75">
-            Net payout
+            Available Now
           </span>
           <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-[var(--dashboard-gold)]">
             {money(summary.netWithdrawablePesewas)}
           </b>
-          <span className="block truncate text-[9.5px] text-white/70">After 1% fee</span>
+          <span className="block truncate text-[9.5px] text-white/70">
+            Net ({summary.eligibleOrderIds.length} drops)
+          </span>
         </div>
       </div>
 
       <div className="rounded-xl border border-border bg-background p-3 space-y-2 text-xs">
         <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>Gross (completed deliveries + tips)</span>
+          <span>Unlocked delivery fees ({summary.eligibleOrderIds.length})</span>
           <strong className="tabular-nums text-foreground">
-            {money(summary.grossWithdrawablePesewas)}
+            {money(summary.eligibleDeliveryFeesPesewas)}
           </strong>
         </div>
         <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>Service charge deducted (bond active)</span>
-          <strong className="tabular-nums text-emerald-700 dark:text-emerald-400">GH¢0.00</strong>
+          <span>Moolre tips ({summary.eligibleTipIds.length} · 0% commission)</span>
+          <strong className="tabular-nums text-foreground">
+            {money(summary.eligibleTipsPesewas)}
+          </strong>
+        </div>
+        <div className="flex justify-between gap-2 text-muted-foreground">
+          <span>Chopify courier commission ({commissionPctLabel})</span>
+          <strong className="tabular-nums text-foreground">
+            −{money(summary.platformCommissionPesewas)}
+          </strong>
         </div>
         <div className="flex justify-between gap-2 text-muted-foreground">
           <span>MoMo transfer fee (1%)</span>
@@ -172,14 +200,6 @@ export function CourierMoolreWithdrawalCard({
             −{money(summary.transferFeePesewas)}
           </strong>
         </div>
-        {summary.pendingInProgressDeliveryFeesPesewas > 0 && (
-          <div className="flex justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
-            <span>Unlocks after delivery confirmation</span>
-            <span className="tabular-nums font-semibold">
-              {money(summary.pendingInProgressDeliveryFeesPesewas)}
-            </span>
-          </div>
-        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs">
@@ -224,7 +244,9 @@ export function CourierMoolreWithdrawalCard({
           ? "Sending via Moolre MoMo…"
           : summary.canWithdraw
             ? `Withdraw ${money(summary.netWithdrawablePesewas)} to MoMo`
-            : "Nothing withdrawable yet"}
+            : summary.earnedTodayLockedUntilEodPesewas > 0
+              ? `Unlocks at ${unlockHourGhana > 12 ? `${unlockHourGhana - 12}:00 PM` : `${unlockHourGhana}:00 AM`} GMT`
+              : "Nothing withdrawable yet"}
       </button>
 
       {payouts.length > 0 && (

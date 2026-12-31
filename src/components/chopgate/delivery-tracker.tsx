@@ -30,6 +30,7 @@ import type {
   DeliveryProofMethod,
   OrderPaymentProvider,
 } from "@/lib/ops-types";
+import { LiveDeliveryMap } from "@/components/chopgate/live-delivery-map";
 import { toast } from "sonner";
 
 export type TrackingOrderView = {
@@ -79,6 +80,20 @@ export type TrackingOrderView = {
   customQuoteBreakdown?: CustomQuoteBreakdownItem[] | undefined;
   customQuoteNote?: string | undefined;
   customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | undefined;
+  dispatchTier?: "institutional_two_tier" | "direct_outside" | undefined;
+  institutionId?: string | null | undefined;
+  institutionName?: string | undefined;
+  gateId?: string | null | undefined;
+  gateName?: string | undefined;
+  handoffStage?:
+    "vendor_to_gate" | "arrived_at_gate" | "foot_courier_claimed" | "delivered" | undefined;
+  footCourierName?: string | null | undefined;
+  footCourierPhone?: string | null | undefined;
+  customerLat?: number | null | undefined;
+  customerLng?: number | null | undefined;
+  courierLiveLat?: number | null | undefined;
+  courierLiveLng?: number | null | undefined;
+  courierLocationUpdatedAt?: string | null | undefined;
 };
 
 export type TrackingStageMeta = {
@@ -614,6 +629,9 @@ export function LiveRouteMapView({
           </div>
         </div>
       </div>
+
+      {/* Live Google Maps Route, ETA & 2-Tier Gate Tracking */}
+      {order.status !== "cancelled" && <LiveDeliveryMap order={order} />}
 
       {/* Assigned Dispatch Courier Strip (Light surface, Phone call + WhatsApp chat) */}
       {order.status !== "cancelled" && (

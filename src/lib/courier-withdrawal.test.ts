@@ -37,9 +37,10 @@ describe("courier Moolre withdrawal fee math (0 service charge, 1% MoMo transfer
 });
 
 describe("computeCourierWithdrawableSummary", () => {
-  it("includes only delivered Moolre-prepaid delivery fees and paid Moolre tips", () => {
+  it("includes only delivered Moolre-prepaid delivery fees and paid Moolre tips with 20% courier commission", () => {
     const summary = computeCourierWithdrawableSummary({
       courierId: "courier-1",
+      nowIso: "2026-12-27T18:30:00.000Z", // After 6:00 PM Ghana EOD unlock
       orders: [
         {
           id: "o1",
@@ -55,6 +56,7 @@ describe("computeCourierWithdrawableSummary", () => {
           deliveryFeePrepaid: true,
           deliveryFeePaymentMode: "moolre",
           createdAt: "2026-12-27T10:00:00.000Z",
+          deliveredAt: "2026-12-27T12:30:00.000Z",
         },
         {
           id: "o2",
@@ -141,11 +143,86 @@ describe("computeCourierWithdrawableSummary", () => {
     expect(summary.eligibleTipsPesewas).toBe(500);
     expect(summary.pendingInProgressDeliveryFeesPesewas).toBe(600);
     expect(summary.grossWithdrawablePesewas).toBe(1000);
-    expect(summary.serviceChargeDeductedPesewas).toBe(0);
-    expect(summary.transferFeePesewas).toBe(10);
-    expect(summary.netWithdrawablePesewas).toBe(990);
+    expect(summary.courierCommissionBps).toBe(2000);
+    expect(summary.platformCommissionPesewas).toBe(100); // 20% of 500p delivery fee; 0% on tips
+    expect(summary.serviceChargeDeductedPesewas).toBe(100);
+    expect(summary.transferFeePesewas).toBe(9); // 1% of 900p post-commission
+    expect(summary.netWithdrawablePesewas).toBe(891);
     expect(summary.canWithdraw).toBe(true);
+    expect(summary.eodUnlockedForToday).toBe(true);
     expect(summary.totalAlreadyPaidPesewas).toBe(990);
+  });
+
+  it("locks same-day completed deliveries until 6:00 PM Ghana time and splits two-tier foot shares with adjustable commission", () => {
+    const orders = [
+      {
+        id: "two-tier-today",
+        orderNumber: "CH-201",
+        vendorId: "v1",
+        vendorName: "Honey World",
+        assignedCourierId: "rider-outside",
+        footCourierId: "foot-parliament",
+        outsideRiderGrossPesewas: 1500, // GH¢15 rider share of GH¢20 total
+        footCourierGrossPesewas: 500, // GH¢5 break foot share
+        status: "delivered",
+        foodTotalPesewas: 5000,
+        deliveryFeePesewas: 2000,
+        paymentProvider: "moolre",
+        momoConfirmed: true,
+        deliveryFeePrepaid: true,
+        deliveryFeePaymentMode: "moolre",
+        createdAt: "2026-12-27T11:30:00.000Z",
+        deliveredAt: "2026-12-27T12:40:00.000Z",
+      },
+      {
+        id: "yesterday-order",
+        orderNumber: "CH-199",
+        vendorId: "v1",
+        vendorName: "Honey World",
+        assignedCourierId: "rider-outside",
+        footCourierId: "foot-parliament",
+        outsideRiderGrossPesewas: 1300,
+        footCourierGrossPesewas: 700, // GH¢7 off-break foot share
+        status: "delivered",
+        foodTotalPesewas: 4000,
+        deliveryFeePesewas: 2000,
+        paymentProvider: "moolre",
+        momoConfirmed: true,
+        deliveryFeePrepaid: true,
+        deliveryFeePaymentMode: "moolre",
+        createdAt: "2026-12-26T15:00:00.000Z",
+        deliveredAt: "2026-12-26T16:10:00.000Z",
+      },
+    ];
+
+    // At 2:00 PM GMT: yesterday's order is unlocked, today's is locked until 6:00 PM GMT
+    const footAt2pm = computeCourierWithdrawableSummary({
+      courierId: "foot-parliament",
+      orders,
+      tips: [],
+      courierCommissionBps: 1500, // Adjustable 15% commission
+      nowIso: "2026-12-27T14:00:00.000Z",
+    });
+
+    expect(footAt2pm.eodUnlockedForToday).toBe(false);
+    expect(footAt2pm.eligibleOrderIds).toEqual(["yesterday-order"]);
+    expect(footAt2pm.eligibleDeliveryFeesPesewas).toBe(700);
+    expect(footAt2pm.earnedTodayLockedUntilEodPesewas).toBe(425); // 500p minus 15% (75p) commission
+    expect(footAt2pm.platformCommissionPesewas).toBe(105); // 15% of 700p
+
+    // At 6:00 PM GMT: both orders unlock for the outside rider too
+    const riderAt6pm = computeCourierWithdrawableSummary({
+      courierId: "rider-outside",
+      orders,
+      tips: [],
+      courierCommissionBps: 2000,
+      nowIso: "2026-12-27T18:00:00.000Z",
+    });
+    expect(riderAt6pm.eodUnlockedForToday).toBe(true);
+    expect(riderAt6pm.eligibleOrderIds).toEqual(["two-tier-today", "yesterday-order"]);
+    expect(riderAt6pm.eligibleDeliveryFeesPesewas).toBe(2800); // 1500 + 1300
+    expect(riderAt6pm.earnedTodayLockedUntilEodPesewas).toBe(0);
+    expect(riderAt6pm.platformCommissionPesewas).toBe(560); // 20% of 2800p
   });
 });
 

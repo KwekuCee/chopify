@@ -1,4 +1,9 @@
 import { DEFAULT_VENDOR_COMMISSION_BPS, computeKorapayVendorSplit } from "./money.ts";
+import {
+  EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  getGhanaEodWindowStatus,
+  isOrderUnlockedForEodWithdrawal,
+} from "./two-tier-dispatch.ts";
 
 export type VendorWithdrawalPeriod = "daily" | "weekly" | "all";
 
@@ -13,6 +18,7 @@ export type MinimalWithdrawalOrder = {
   vendorPayoutStatus?: "paid" | "processing" | "queued" | "failed" | string | undefined;
   status: string;
   createdAt: string;
+  deliveredAt?: string | undefined;
   updatedAt?: string | undefined;
 };
 
@@ -24,6 +30,10 @@ export type VendorWithdrawalBreakdown = {
   grossFoodPesewas: number;
   commissionPesewas: number;
   netWithdrawablePesewas: number;
+  escrowInProgressPesewas: number;
+  earnedTodayLockedUntilEodPesewas: number;
+  eodUnlockedForToday: boolean;
+  eodStatusLabel: string;
   commissionBps: number;
 };
 
@@ -32,15 +42,20 @@ export type VendorMoolreWithdrawalBuckets = {
   weekly: VendorWithdrawalBreakdown;
   all: VendorWithdrawalBreakdown;
   commissionBps: number;
+  eodUnlockedForToday: boolean;
+  eodStatusLabel: string;
 };
 
 /**
  * Returns true strictly for orders whose food total was paid & verified through
  * the Moolre gateway and has not already been paid out or locked in a transfer.
+ * When `enforceEodEscrow` is enabled, funds stay in escrow until delivered and
+ * unlock at 6:00 PM Ghana time (18:00 GMT) on the day of delivery.
  */
 export function isOrderEligibleForMoolreWithdrawal(
   order: MinimalWithdrawalOrder,
   vendorId?: string,
+  options?: { enforceEodEscrow?: boolean; nowIso?: string; unlockHourGhana?: number },
 ): boolean {
   if (vendorId && order.vendorId !== vendorId) return false;
   const isMoolreProvider =
@@ -49,6 +64,19 @@ export function isOrderEligibleForMoolreWithdrawal(
   if (order.status === "cancelled" || order.status === "awaiting_payment") return false;
   if (order.vendorPayoutStatus === "paid" || order.vendorPayoutStatus === "processing") {
     return false;
+  }
+  if (options?.enforceEodEscrow) {
+    if (order.status !== "delivered") return false;
+    const completedAt = order.deliveredAt || order.updatedAt || order.createdAt;
+    if (
+      !isOrderUnlockedForEodWithdrawal(
+        completedAt,
+        options.nowIso ?? new Date().toISOString(),
+        options.unlockHourGhana ?? EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+      )
+    ) {
+      return false;
+    }
   }
   return Math.round(order.foodTotalPesewas) > 0;
 }
@@ -98,12 +126,20 @@ export function computeVendorMoolreWithdrawalBreakdown(
   defaultCommissionBps: number = DEFAULT_VENDOR_COMMISSION_BPS,
   nowIso: string = new Date().toISOString(),
   vendorId?: string,
+  options?: { enforceEodEscrow?: boolean; unlockHourGhana?: number },
 ): VendorWithdrawalBreakdown {
   const safeDefaultBps = Math.max(0, Math.min(10_000, Math.round(defaultCommissionBps)));
+  const enforceEodEscrow = options?.enforceEodEscrow ?? false;
+  const unlockHourGhana = options?.unlockHourGhana ?? EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA;
+  const eodStatus = getGhanaEodWindowStatus(nowIso, unlockHourGhana);
+
   const eligible = orders.filter(
     (o) =>
-      isOrderEligibleForMoolreWithdrawal(o, vendorId) &&
-      isOrderInWithdrawalPeriod(o, period, nowIso),
+      isOrderEligibleForMoolreWithdrawal(o, vendorId, {
+        enforceEodEscrow,
+        nowIso,
+        unlockHourGhana,
+      }) && isOrderInWithdrawalPeriod(o, period, nowIso),
   );
 
   let grossFoodPesewas = 0;
@@ -122,6 +158,39 @@ export function computeVendorMoolreWithdrawalBreakdown(
     netWithdrawablePesewas += split.vendorNetPesewas;
   }
 
+  let escrowInProgressPesewas = 0;
+  let earnedTodayLockedUntilEodPesewas = 0;
+
+  for (const order of orders) {
+    if (vendorId && order.vendorId !== vendorId) continue;
+    if (!isOrderInWithdrawalPeriod(order, period, nowIso)) continue;
+    const isMoolreProvider =
+      order.paymentProvider === "korapay" || order.paymentProvider === "moolre";
+    if (!isMoolreProvider || order.momoConfirmed !== true) continue;
+    if (order.status === "cancelled" || order.status === "awaiting_payment") continue;
+    if (order.vendorPayoutStatus === "paid" || order.vendorPayoutStatus === "processing") continue;
+
+    const rateBps =
+      typeof order.commissionBpsSnapshot === "number" &&
+      Number.isFinite(order.commissionBpsSnapshot)
+        ? order.commissionBpsSnapshot
+        : safeDefaultBps;
+    const split = computeKorapayVendorSplit(order.foodTotalPesewas, rateBps);
+
+    if (order.status !== "delivered") {
+      escrowInProgressPesewas += split.vendorNetPesewas;
+    } else if (
+      enforceEodEscrow &&
+      !isOrderUnlockedForEodWithdrawal(
+        order.deliveredAt || order.updatedAt || order.createdAt,
+        nowIso,
+        unlockHourGhana,
+      )
+    ) {
+      earnedTodayLockedUntilEodPesewas += split.vendorNetPesewas;
+    }
+  }
+
   return {
     period,
     orderCount: eligible.length,
@@ -130,6 +199,10 @@ export function computeVendorMoolreWithdrawalBreakdown(
     grossFoodPesewas,
     commissionPesewas,
     netWithdrawablePesewas,
+    escrowInProgressPesewas,
+    earnedTodayLockedUntilEodPesewas,
+    eodUnlockedForToday: eodStatus.isOpenForToday,
+    eodStatusLabel: eodStatus.label,
     commissionBps: safeDefaultBps,
   };
 }
@@ -139,8 +212,13 @@ export function computeAllVendorWithdrawalBuckets(
   defaultCommissionBps: number = DEFAULT_VENDOR_COMMISSION_BPS,
   nowIso: string = new Date().toISOString(),
   vendorId?: string,
+  options?: { enforceEodEscrow?: boolean; unlockHourGhana?: number },
 ): VendorMoolreWithdrawalBuckets {
   const safeDefaultBps = Math.max(0, Math.min(10_000, Math.round(defaultCommissionBps)));
+  const eodStatus = getGhanaEodWindowStatus(
+    nowIso,
+    options?.unlockHourGhana ?? EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  );
   return {
     daily: computeVendorMoolreWithdrawalBreakdown(
       orders,
@@ -148,6 +226,7 @@ export function computeAllVendorWithdrawalBuckets(
       safeDefaultBps,
       nowIso,
       vendorId,
+      options,
     ),
     weekly: computeVendorMoolreWithdrawalBreakdown(
       orders,
@@ -155,9 +234,19 @@ export function computeAllVendorWithdrawalBuckets(
       safeDefaultBps,
       nowIso,
       vendorId,
+      options,
     ),
-    all: computeVendorMoolreWithdrawalBreakdown(orders, "all", safeDefaultBps, nowIso, vendorId),
+    all: computeVendorMoolreWithdrawalBreakdown(
+      orders,
+      "all",
+      safeDefaultBps,
+      nowIso,
+      vendorId,
+      options,
+    ),
     commissionBps: safeDefaultBps,
+    eodUnlockedForToday: eodStatus.isOpenForToday,
+    eodStatusLabel: eodStatus.label,
   };
 }
 

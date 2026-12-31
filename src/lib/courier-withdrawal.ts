@@ -8,10 +8,18 @@
  *  - Vendor Moolre payout reconciliation rows
  */
 
+import {
+  DEFAULT_COURIER_COMMISSION_BPS,
+  EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  clampCourierCommissionBps,
+  getGhanaEodWindowStatus,
+  isOrderUnlockedForEodWithdrawal,
+} from "./two-tier-dispatch";
+
 export const COURIER_WITHDRAWAL_MOMO_FEE_BPS = 100; // 1.00%
 export const MIN_COURIER_PAYOUT_PESEWAS = 100; // GH¢1.00
 export const DEFAULT_COURIER_DAILY_GOAL_PESEWAS = 5000; // GH¢50.00
-export const DEFAULT_COURIER_SERVICE_CHARGE_PER_DROP_PESEWAS = 150; // GH¢1.50
+export const DEFAULT_COURIER_SERVICE_CHARGE_PER_DROP_PESEWAS = 150; // legacy fallback
 
 export const COURIER_PICKUP_CHECKLIST_ITEMS = [
   { key: "sealed_bag", label: "Sealed bag intact" },
@@ -85,6 +93,11 @@ export type MinimalCourierOrder = {
   deliveryFeePrepaid?: boolean | undefined;
   deliveryFeePaymentMode?: "moolre" | "cash_on_delivery" | string | undefined;
   deliveryFeePayoutStatus?: "unpaid" | "processing" | "paid" | "failed" | string | undefined;
+  footCourierId?: string | null | undefined;
+  footCourierPayoutStatus?: "unpaid" | "processing" | "paid" | "failed" | string | undefined;
+  outsideRiderGrossPesewas?: number | undefined;
+  footCourierGrossPesewas?: number | undefined;
+  courierCommissionBpsSnapshot?: number | undefined;
   vendorCashSettled?: boolean | undefined;
   createdAt: string;
   deliveredAt?: string | undefined;
@@ -125,12 +138,17 @@ export type CourierWithdrawableSummary = {
   eligibleTipIds: string[];
   eligibleTipsPesewas: number;
   pendingInProgressDeliveryFeesPesewas: number;
+  earnedTodayLockedUntilEodPesewas: number;
+  courierCommissionBps: number;
+  platformCommissionPesewas: number;
   grossWithdrawablePesewas: number;
   serviceChargeDeductedPesewas: number;
   transferFeeBps: number;
   transferFeePesewas: number;
   netWithdrawablePesewas: number;
   canWithdraw: boolean;
+  eodUnlockedForToday: boolean;
+  eodStatusLabel: string;
   totalAlreadyPaidPesewas: number;
   totalProcessingPesewas: number;
 };
@@ -138,22 +156,73 @@ export type CourierWithdrawableSummary = {
 export function isOrderDeliveryFeePrepaid(order: MinimalCourierOrder): boolean {
   return (
     (order.deliveryFeePrepaid === true || order.deliveryFeePaymentMode === "moolre") &&
-    order.paymentProvider === "korapay" &&
+    (order.paymentProvider === "korapay" || order.paymentProvider === "moolre") &&
     order.momoConfirmed === true
   );
+}
+
+/**
+ * Resolves the exact gross delivery share (in integer pesewas) earned by a given courier
+ * on an order — supporting both Outside Motorcycle Riders (Leg 1 / Direct) and Institutional
+ * On-Foot Couriers (Leg 2).
+ */
+export function resolveCourierOrderGrossSharePesewas(
+  order: MinimalCourierOrder,
+  courierId: string,
+): { grossPesewas: number; payoutStatus: string | undefined; role: "rider" | "foot" | "none" } {
+  if (!courierId) return { grossPesewas: 0, payoutStatus: undefined, role: "none" };
+  if (order.footCourierId && order.footCourierId === courierId) {
+    const gross =
+      typeof order.footCourierGrossPesewas === "number" &&
+      Number.isFinite(order.footCourierGrossPesewas)
+        ? Math.max(0, Math.round(order.footCourierGrossPesewas))
+        : 0;
+    return {
+      grossPesewas: gross,
+      payoutStatus: order.footCourierPayoutStatus,
+      role: "foot",
+    };
+  }
+  if (order.assignedCourierId === courierId) {
+    const gross =
+      typeof order.outsideRiderGrossPesewas === "number" &&
+      Number.isFinite(order.outsideRiderGrossPesewas)
+        ? Math.max(0, Math.round(order.outsideRiderGrossPesewas))
+        : Math.max(0, Math.round(order.deliveryFeePesewas));
+    return {
+      grossPesewas: gross,
+      payoutStatus: order.deliveryFeePayoutStatus,
+      role: "rider",
+    };
+  }
+  return { grossPesewas: 0, payoutStatus: undefined, role: "none" };
 }
 
 export function isOrderEligibleForCourierWithdrawal(
   order: MinimalCourierOrder,
   courierId: string,
+  options?: { enforceEodCutoff?: boolean; nowIso?: string; unlockHourGhana?: number },
 ): boolean {
-  if (!courierId || order.assignedCourierId !== courierId) return false;
+  const share = resolveCourierOrderGrossSharePesewas(order, courierId);
+  if (share.role === "none" || share.grossPesewas <= 0) return false;
   if (order.status !== "delivered") return false;
   if (!isOrderDeliveryFeePrepaid(order)) return false;
-  if (order.deliveryFeePayoutStatus === "paid" || order.deliveryFeePayoutStatus === "processing") {
+  if (share.payoutStatus === "paid" || share.payoutStatus === "processing") {
     return false;
   }
-  return Math.round(order.deliveryFeePesewas) > 0;
+  if (options?.enforceEodCutoff) {
+    const completedAt = order.deliveredAt || order.updatedAt || order.createdAt;
+    if (
+      !isOrderUnlockedForEodWithdrawal(
+        completedAt,
+        options.nowIso ?? new Date().toISOString(),
+        options.unlockHourGhana ?? EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function computeCourierWithdrawableSummary(params: {
@@ -161,38 +230,98 @@ export function computeCourierWithdrawableSummary(params: {
   tips: MinimalCourierTip[];
   courierId: string;
   payouts?: MinimalCourierPayout[];
+  courierCommissionBps?: number;
+  enforceEodCutoff?: boolean;
+  nowIso?: string;
+  unlockHourGhana?: number;
 }): CourierWithdrawableSummary {
-  const { orders, tips, courierId, payouts = [] } = params;
-  const eligibleOrders = orders.filter((o) => isOrderEligibleForCourierWithdrawal(o, courierId));
-  const eligibleDeliveryFeesPesewas = eligibleOrders.reduce(
-    (sum, o) => sum + Math.max(0, Math.round(o.deliveryFeePesewas)),
-    0,
+  const {
+    orders,
+    tips,
+    courierId,
+    payouts = [],
+    courierCommissionBps = DEFAULT_COURIER_COMMISSION_BPS,
+    enforceEodCutoff = true,
+    nowIso = new Date().toISOString(),
+    unlockHourGhana = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  } = params;
+
+  const safeCommissionBps = clampCourierCommissionBps(courierCommissionBps);
+  const eodStatus = getGhanaEodWindowStatus(nowIso, unlockHourGhana);
+
+  const eligibleOrders = orders.filter((o) =>
+    isOrderEligibleForCourierWithdrawal(o, courierId, {
+      enforceEodCutoff,
+      nowIso,
+      unlockHourGhana,
+    }),
   );
 
-  const pendingInProgressDeliveryFeesPesewas = orders
-    .filter(
-      (o) =>
-        o.assignedCourierId === courierId &&
-        o.status !== "delivered" &&
-        o.status !== "cancelled" &&
-        isOrderDeliveryFeePrepaid(o) &&
-        o.deliveryFeePayoutStatus !== "paid",
-    )
-    .reduce((sum, o) => sum + Math.max(0, Math.round(o.deliveryFeePesewas)), 0);
+  let eligibleDeliveryFeesPesewas = 0;
+  let platformCommissionPesewas = 0;
+
+  for (const o of eligibleOrders) {
+    const share = resolveCourierOrderGrossSharePesewas(o, courierId);
+    const bps =
+      typeof o.courierCommissionBpsSnapshot === "number" &&
+      Number.isFinite(o.courierCommissionBpsSnapshot)
+        ? clampCourierCommissionBps(o.courierCommissionBpsSnapshot)
+        : safeCommissionBps;
+    eligibleDeliveryFeesPesewas += share.grossPesewas;
+    platformCommissionPesewas += Math.round((share.grossPesewas * bps) / 10_000);
+  }
+
+  // Delivered today but still waiting for the 6:00 PM Ghana time EOD unlock
+  let earnedTodayLockedUntilEodPesewas = 0;
+  if (enforceEodCutoff) {
+    for (const o of orders) {
+      const share = resolveCourierOrderGrossSharePesewas(o, courierId);
+      if (share.role === "none" || share.grossPesewas <= 0) continue;
+      if (o.status !== "delivered" || !isOrderDeliveryFeePrepaid(o)) continue;
+      if (share.payoutStatus === "paid" || share.payoutStatus === "processing") continue;
+      const completedAt = o.deliveredAt || o.updatedAt || o.createdAt;
+      if (!isOrderUnlockedForEodWithdrawal(completedAt, nowIso, unlockHourGhana)) {
+        const bps =
+          typeof o.courierCommissionBpsSnapshot === "number" &&
+          Number.isFinite(o.courierCommissionBpsSnapshot)
+            ? clampCourierCommissionBps(o.courierCommissionBpsSnapshot)
+            : safeCommissionBps;
+        const comm = Math.round((share.grossPesewas * bps) / 10_000);
+        earnedTodayLockedUntilEodPesewas += Math.max(0, share.grossPesewas - comm);
+      }
+    }
+  }
+
+  // Active in-progress Moolre orders held in escrow until delivery is completed
+  let pendingInProgressDeliveryFeesPesewas = 0;
+  for (const o of orders) {
+    const share = resolveCourierOrderGrossSharePesewas(o, courierId);
+    if (share.role === "none" || share.grossPesewas <= 0) continue;
+    if (o.status === "delivered" || o.status === "cancelled") continue;
+    if (!isOrderDeliveryFeePrepaid(o) || share.payoutStatus === "paid") continue;
+    pendingInProgressDeliveryFeesPesewas += share.grossPesewas;
+  }
 
   const eligibleTips = tips.filter(
     (t) =>
       t.courierAccountId === courierId &&
       t.status === "paid_pending_payout" &&
-      Math.round(t.amountPesewas) > 0,
+      Math.round(t.amountPesewas) > 0 &&
+      (!enforceEodCutoff ||
+        isOrderUnlockedForEodWithdrawal(t.paidAt || t.createdAt, nowIso, unlockHourGhana)),
   );
   const eligibleTipsPesewas = eligibleTips.reduce(
     (sum, t) => sum + Math.max(0, Math.round(t.amountPesewas)),
     0,
   );
 
-  const grossWithdrawablePesewas = eligibleDeliveryFeesPesewas + eligibleTipsPesewas;
-  const feeBreakdown = computeCourierWithdrawalFeeAndNet(grossWithdrawablePesewas);
+  // Net courier delivery earnings after configurable platform commission (default 20%) + 100% of tips
+  const postCommissionDeliveryPesewas = Math.max(
+    0,
+    eligibleDeliveryFeesPesewas - platformCommissionPesewas,
+  );
+  const grossAfterCommissionPesewas = postCommissionDeliveryPesewas + eligibleTipsPesewas;
+  const feeBreakdown = computeCourierWithdrawalFeeAndNet(grossAfterCommissionPesewas);
 
   let totalAlreadyPaidPesewas = 0;
   let totalProcessingPesewas = 0;
@@ -211,12 +340,17 @@ export function computeCourierWithdrawableSummary(params: {
     eligibleTipIds: eligibleTips.map((t) => t.id),
     eligibleTipsPesewas,
     pendingInProgressDeliveryFeesPesewas,
-    grossWithdrawablePesewas: feeBreakdown.grossPesewas,
-    serviceChargeDeductedPesewas: feeBreakdown.serviceChargeDeductedPesewas,
+    earnedTodayLockedUntilEodPesewas,
+    courierCommissionBps: safeCommissionBps,
+    platformCommissionPesewas,
+    grossWithdrawablePesewas: eligibleDeliveryFeesPesewas + eligibleTipsPesewas,
+    serviceChargeDeductedPesewas: platformCommissionPesewas,
     transferFeeBps: feeBreakdown.transferFeeBps,
     transferFeePesewas: feeBreakdown.transferFeePesewas,
     netWithdrawablePesewas: feeBreakdown.netPayoutPesewas,
     canWithdraw: feeBreakdown.netPayoutPesewas >= MIN_COURIER_PAYOUT_PESEWAS,
+    eodUnlockedForToday: eodStatus.isOpenForToday,
+    eodStatusLabel: eodStatus.label,
     totalAlreadyPaidPesewas,
     totalProcessingPesewas,
   };
