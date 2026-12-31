@@ -1,7 +1,7 @@
 export const MOBILE_WELCOME_SEEN_KEY = "chopify_mobile_welcome_seen_v1";
 export const MOBILE_BOOT_SPLASH_SESSION_KEY = "chopify_mobile_boot_splash_v1";
 export const MOBILE_WELCOME_MAX_WIDTH = 767;
-export const MOBILE_SPLASH_HOLD_MS = 2000;
+export const MOBILE_SPLASH_HOLD_MS = 4000;
 export const MOBILE_SPLASH_REDUCED_HOLD_MS = 700;
 
 export const MOBILE_SPLASH_EXCLUDED_PREFIXES = [

@@ -300,7 +300,7 @@ export function MobileSplashScreen() {
     setAuthOpen,
   ]);
 
-  // Hold animated delivery splash for ~2.0s before switching to logged-in app OR neat Get Started welcome screen.
+  // Hold animated delivery splash for 4.0s before switching to logged-in dashboard OR Get Started screen.
   useEffect(() => {
     if (stage !== "splash" || typeof window === "undefined") return;
     const holdMs = reducedMotion ? MOBILE_SPLASH_REDUCED_HOLD_MS : MOBILE_SPLASH_HOLD_MS;
@@ -948,7 +948,7 @@ export function MobileSplashScreen() {
                   )}
                 </div>
 
-                {/* Bottom Continuous 2-Second Animated Route Progress Dock */}
+                {/* Bottom Continuous 4-Second Animated Route Progress Dock */}
                 <div className="cg-splash-route-dock" aria-hidden="true">
                   <div className="cg-splash-route-track">
                     <motion.span
@@ -956,7 +956,7 @@ export function MobileSplashScreen() {
                       initial={{ scaleX: reducedMotion ? 1 : 0.04 }}
                       animate={{ scaleX: 1 }}
                       transition={{
-                        duration: reducedMotion ? 0.3 : 1.92,
+                        duration: reducedMotion ? 0.3 : 3.9,
                         ease: [0.22, 1, 0.36, 1],
                       }}
                     />
@@ -965,7 +965,7 @@ export function MobileSplashScreen() {
                       initial={{ left: reducedMotion ? "92%" : "4%" }}
                       animate={{ left: "92%" }}
                       transition={{
-                        duration: reducedMotion ? 0.3 : 1.92,
+                        duration: reducedMotion ? 0.3 : 3.9,
                         ease: [0.22, 1, 0.36, 1],
                       }}
                     >
