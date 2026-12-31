@@ -621,16 +621,21 @@ function Orders() {
   });
 
   return (
-    <div className="simple-page dashboard-page cg-orders-page">
-      <div className="cg-orders-header">
-        <div>
-          <span className="eyebrow">LIVE DELIVERY TRACKER</span>
-          <h1>
-            Track your lunch<span className="heading-dot">.</span>
+    <div className="simple-page dashboard-page cg-orders-page cg-app-orders">
+      <div className="cg-orders-hero-banner">
+        <div className="min-w-0">
+          <span className="block text-[10.5px] font-bold uppercase tracking-wider text-[var(--dashboard-gold)]">
+            Live delivery tracker
+          </span>
+          <h1 className="mt-1 text-[22px] sm:text-[26px] font-extrabold tracking-tight text-white leading-tight">
+            Track your lunch<span className="text-[var(--dashboard-gold)]">.</span>
           </h1>
+          <p className="mt-1 text-xs text-white/80">
+            Follow kitchen prep, live courier status, and your 4-digit handover PIN.
+          </p>
         </div>
         {isCustomerSession && mergedOrders.length > 0 && (
-          <div className="cg-orders-stats">
+          <div className="cg-orders-hero-stats">
             <div>
               <small>Active</small>
               <strong className="tabular-nums">{activeCount}</strong>
@@ -710,17 +715,27 @@ function Orders() {
         >
           <div className="space-y-6">
             {/* Search & Filter Toolbar */}
-            <div className="cg-tracker-toolbar">
-              <div className="search-field mb-0 flex-1">
-                <Search size={18} />
+            <div className="cg-app-orders-toolbar">
+              <div className="cg-app-search-bar mb-0 flex-1">
+                <Search size={17} className="shrink-0 text-muted-foreground" />
                 <input
                   aria-label="Track by order number, kitchen, or dish"
                   placeholder="Track order #CH-..., kitchen, or dish..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="cg-search-clear"
+                    aria-label="Clear order search"
+                    onClick={() => setSearchQuery("")}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
               </div>
-              <div className="category-chips my-0">
+              <div className="cg-vendor-cat-pills my-0" role="tablist" aria-label="Filter orders">
                 {[
                   { id: "all" as const, label: `All (${mergedOrders.length})` },
                   { id: "active" as const, label: `Ongoing (${activeCount})` },
@@ -729,7 +744,9 @@ function Orders() {
                   <button
                     key={tab.id}
                     type="button"
-                    className={filterMode === tab.id ? "selected" : ""}
+                    role="tab"
+                    aria-selected={filterMode === tab.id}
+                    className={`cg-pill-tab ${filterMode === tab.id ? "is-active" : ""}`}
                     onClick={() => setFilterMode(tab.id)}
                   >
                     {tab.label}

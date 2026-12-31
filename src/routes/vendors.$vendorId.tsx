@@ -1,8 +1,19 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Star, Clock3, Plus, ShieldCheck, PencilLine, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Star,
+  Clock3,
+  Plus,
+  ShieldCheck,
+  PencilLine,
+  Trash2,
+  Heart,
+  ShoppingBag,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   catalogOptions,
   EMPTY_CATALOG,
@@ -17,15 +28,19 @@ import {
   getCutOffCountdown,
 } from "@/lib/catalog";
 import { Basket } from "@/components/chopgate/cart";
+import { DishDetailSheet } from "@/components/chopgate/dish-detail-sheet";
 import { DataLoadGate, KitchenMenuBlurPlaceholder } from "@/components/chopgate/loading-veil";
 import { useChopGate } from "@/components/chopgate/provider";
 import { getMenuItemCartQuantity } from "@/lib/cart-utils";
-import { DELIVERY_FEE_PESEWAS, money, validateCustomOrderRequest } from "@/lib/money";
+import { loadFavouriteDishes, toggleFavouriteDish } from "@/lib/customer-favourites";
+import { extractVendorMenuCategories } from "@/lib/home-discovery";
+import { DELIVERY_FEE_PESEWAS, foodSubtotal, money, validateCustomOrderRequest } from "@/lib/money";
 import { getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { buildBreadcrumbJsonLd, buildVendorJsonLd } from "@/lib/seo";
+import { toast } from "sonner";
+
 export const Route = createFileRoute("/vendors/$vendorId")({
   loader: async ({ context, params }) => {
-    // On client navigation, transition immediately without waiting on network round-trips.
     if (typeof window !== "undefined") {
       const cachedCatalog = context.queryClient.getQueryData(catalogOptions.queryKey);
       const cachedOps = context.queryClient.getQueryData<
@@ -115,6 +130,7 @@ export const Route = createFileRoute("/vendors/$vendorId")({
     </div>
   ),
 });
+
 function Menu() {
   const { vendorId } = Route.useParams();
   const loaderData = Route.useLoaderData();
@@ -139,11 +155,10 @@ function Menu() {
     ...(loaderData?.publicOps ? { initialData: loaderData.publicOps } : {}),
   });
   const deliveryFee = publicOps?.settings.deliveryFeePesewas ?? DELIVERY_FEE_PESEWAS;
+  const handoverLabel = publicOps?.settings.handoverLabel ?? "12:30 PM";
   const [countdown, setCountdown] = useState(() => getCutOffCountdown());
   const [selectedItem, setSelectedItem] = useState<(typeof data.items)[number] | null>(null);
-  const [pepper, setPepper] = useState("Normal");
-  const [extraProtein, setExtraProtein] = useState("");
-  const [itemNotes, setItemNotes] = useState("");
+  const [activeCategory, setActiveCategory] = useState<string>("all");
   const [customOpen, setCustomOpen] = useState(false);
   const [customDesc, setCustomDesc] = useState("");
   const [customBudgetGhs, setCustomBudgetGhs] = useState("35");
@@ -152,17 +167,27 @@ function Menu() {
   const [initialVisitSettled, setInitialVisitSettled] = useState(
     () => !catalogFetching && !opsFetching,
   );
+  const { add, cart, remove, account, user } = useChopGate();
+  const [favDishIds, setFavDishIds] = useState<string[]>(() =>
+    loadFavouriteDishes(account?.id ?? user?.id).map((d) => d.dishId),
+  );
+
+  useEffect(() => {
+    setFavDishIds(loadFavouriteDishes(account?.id ?? user?.id).map((d) => d.dishId));
+  }, [account?.id, user?.id]);
+
   useEffect(() => {
     if (!catalogFetching && !opsFetching) {
       setInitialVisitSettled(true);
     }
   }, [catalogFetching, opsFetching]);
+
   useEffect(() => {
     const timer = window.setInterval(() => setCountdown(getCutOffCountdown()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
   const vendor = data.vendors.find((v) => v.id === vendorId) ?? loaderVendor;
-  const { add, cart, remove } = useChopGate();
 
   if (!vendor && (catalogPending || catalogFetching)) {
     return (
@@ -194,154 +219,272 @@ function Menu() {
         dayKey: todayKey,
       }),
   );
+  const categories = extractVendorMenuCategories(visibleItems);
+  const displayedItems =
+    activeCategory === "all"
+      ? visibleItems
+      : visibleItems.filter(
+          (i) => (i.category || "").toLowerCase() === activeCategory.toLowerCase(),
+        );
+
+  const customHeroItem = visibleItems.find(
+    (i) => i.image_key && (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
+  );
+  const heroPhoto = customHeroItem
+    ? resolveDishImage(customHeroItem.image_key)
+    : vendorImage(vendor.id);
+
   const isRefreshingFreshMenu =
     (opsPending && !publicOps) ||
     (!initialVisitSettled && (catalogFetching || opsFetching) && visibleItems.length === 0);
+
+  const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const cartTotalPesewas = foodSubtotal(cart);
+
+  const handleToggleFav = (item: (typeof data.items)[number]) => {
+    const next = toggleFavouriteDish(account?.id ?? user?.id, {
+      dishId: item.id,
+      dishName: item.name,
+      vendorId: vendor.id,
+      vendorName: vendor.name,
+      pricePesewas: item.price_pesewas,
+      imageKey: item.image_key,
+    });
+    const isNowSaved = next.some((d) => d.dishId === item.id);
+    setFavDishIds(next.map((d) => d.dishId));
+    toast.success(isNowSaved ? `Saved ${item.name}` : `Removed ${item.name} from favourites`);
+  };
+
   return (
     <DataLoadGate loading={isRefreshingFreshMenu} label="Updating kitchen details…">
-      <div className="customer-layout">
+      <div className="customer-layout cg-vendor-page">
         <section className="home-content">
-          <Link to="/" className="back-link">
-            <ArrowLeft size={17} />
-            All kitchens
-          </Link>
-          <div className="menu-cover">
-            <img
-              src={vendorImage(vendor.id)}
-              alt={`Lunch from ${vendor.name}`}
-              fetchPriority="high"
-              decoding="async"
-            />
-            <span className="vendor-open">Open for lunch</span>
-          </div>
-          <div className="menu-heading">
-            <span className="eyebrow">FRESH FROM YOUR NEIGHBOURHOOD</span>
-            <h1>{vendor.name}</h1>
-            <p>{vendor.description}</p>
-            <div className="menu-details">
-              <span>
-                <Star size={16} fill={vendor.review_count > 0 ? "currentColor" : "none"} />
-                {vendor.review_count > 0
-                  ? `${Number(vendor.rating).toFixed(1)} (${vendor.review_count} ${vendor.review_count === 1 ? "rating" : "ratings"})`
-                  : "New kitchen"}
-              </span>
-              <span>
-                <Clock3 size={16} />
-                12:30 PM handover
-              </span>
-              <span>
-                <ShieldCheck size={16} />
-                Shop-price promise
-              </span>
+          {/* Reference 1 Center Screen: Full-bleed curved cover with floating back button & overlapping white sheet */}
+          <div className="cg-vendor-hero-wrap">
+            <div className="cg-vendor-hero-cover">
+              <img
+                src={heroPhoto}
+                alt={`Lunch from ${vendor.name}`}
+                referrerPolicy="no-referrer"
+                fetchPriority="high"
+                decoding="async"
+              />
+              <div className="cg-vendor-hero-scrim" />
+              <div className="cg-vendor-hero-top">
+                <Link to="/" className="cg-sheet-circle-btn" aria-label="Back to all kitchens">
+                  <ArrowLeft size={18} />
+                </Link>
+                <span className="cg-vendor-status-pill">Open · {handoverLabel}</span>
+              </div>
             </div>
-          </div>
-          <div className="slot-strip">
-            <strong>{countdown.label}</strong>
-            <span className="cutoff-pill">{money(deliveryFee)} cash to your rider</span>
-          </div>
-          <div className="section-heading">
-            <div>
-              <h2>{menuSchedule.heading}</h2>
+
+            <div className="cg-vendor-sheet-head">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="text-[22px] sm:text-[26px] font-extrabold tracking-tight text-foreground leading-tight">
+                    {vendor.name}
+                  </h1>
+                  {vendor.description && (
+                    <p className="mt-1 text-[13px] text-muted-foreground leading-relaxed">
+                      {vendor.description}
+                    </p>
+                  )}
+                </div>
+                <div className="cg-vendor-rating-box tabular-nums">
+                  <Star
+                    size={13}
+                    className="text-[var(--dashboard-gold)]"
+                    fill={vendor.review_count > 0 ? "currentColor" : "none"}
+                  />
+                  <strong>
+                    {vendor.review_count > 0 ? Number(vendor.rating).toFixed(1) : "New"}
+                  </strong>
+                  {vendor.review_count > 0 && <span>({vendor.review_count})</span>}
+                </div>
+              </div>
+
+              <div className="cg-vendor-meta-row">
+                <span>
+                  <Clock3 size={13} className="text-primary" />
+                  {countdown.label}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <ShieldCheck size={13} className="text-primary" />
+                  Shop prices · {money(deliveryFee)} delivery
+                </span>
+              </div>
             </div>
-            <span className="subtle-tag">{menuSchedule.badge}</span>
           </div>
 
-          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-foreground">
-                Want something not on {vendor.name}&apos;s menu?
-              </p>
+          {/* Menu Category Filter Pills (Reference 1 dark-active pill bar) + Custom Order Button */}
+          <div className="cg-vendor-controls-row">
+            <div className="cg-vendor-cat-pills" role="tablist" aria-label="Menu categories">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeCategory === "all"}
+                className={`cg-pill-tab ${activeCategory === "all" ? "is-active" : ""}`}
+                onClick={() => setActiveCategory("all")}
+              >
+                All ({visibleItems.length})
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeCategory.toLowerCase() === cat.toLowerCase()}
+                  className={`cg-pill-tab ${
+                    activeCategory.toLowerCase() === cat.toLowerCase() ? "is-active" : ""
+                  }`}
+                  onClick={() => setActiveCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
             </div>
+
             <button
               type="button"
-              className="add-button shrink-0"
+              className="cg-custom-order-trigger"
               onClick={() => {
                 setCustomError("");
                 setCustomOpen(true);
               }}
             >
-              <PencilLine size={16} />
+              <PencilLine size={14} />
               Custom order
             </button>
           </div>
-          <div className="menu-items">
-            {visibleItems.length === 0 ? (
-              <div className="empty-results">
+
+          <div className="section-heading mb-3">
+            <div>
+              <h2>{menuSchedule.heading}</h2>
+            </div>
+            <span className="open-count">{menuSchedule.badge}</span>
+          </div>
+
+          {/* Redesigned Dish Grid */}
+          <div className="cg-menu-dish-grid">
+            {displayedItems.length === 0 ? (
+              <div className="empty-results col-span-full">
                 <h3>
                   {resolvedMode === "weekly"
                     ? `No dishes scheduled for ${getWeekdayLabel(todayKey)}.`
-                    : "No dishes listed on today's menu yet."}
+                    : "No dishes listed in this category yet."}
                 </h3>
+                {activeCategory !== "all" && (
+                  <button
+                    type="button"
+                    className="text-button mt-2"
+                    onClick={() => setActiveCategory("all")}
+                  >
+                    Show all dishes
+                  </button>
+                )}
               </div>
             ) : (
-              visibleItems.map((item) => (
-                <article className="menu-item" key={item.id}>
-                  <img
-                    src={resolveDishImage(item.image_key)}
-                    alt={item.name}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="eyebrow">{item.category}</span>
-                      {(() => {
-                        const dishStat = publicOps?.dishRatings?.[item.id];
-                        if (!dishStat || dishStat.count <= 0) return null;
-                        return (
-                          <span className="courier-rating-inline text-[11px] tabular-nums">
-                            <Star size={11} fill="currentColor" />
+              displayedItems.map((item) => {
+                const inCartQty = getMenuItemCartQuantity(cart, item.id);
+                const dishStat = publicOps?.dishRatings?.[item.id];
+                const isLoved = favDishIds.includes(item.id);
+                return (
+                  <article className="cg-dish-card" key={item.id}>
+                    <div className="cg-dish-card-media">
+                      <button
+                        type="button"
+                        className="block h-full w-full text-left"
+                        disabled={!item.available}
+                        onClick={() => setSelectedItem(item)}
+                        aria-label={`Customize ${item.name}`}
+                      >
+                        <img
+                          src={resolveDishImage(item.image_key)}
+                          alt={item.name}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      </button>
+                      <span className="cg-dish-card-price tabular-nums">
+                        {money(item.price_pesewas)}
+                      </span>
+                      <button
+                        type="button"
+                        className={`cg-pick-heart ${isLoved ? "is-loved" : ""}`}
+                        aria-label={
+                          isLoved ? `Remove ${item.name} from favourites` : `Save ${item.name}`
+                        }
+                        onClick={() => handleToggleFav(item)}
+                      >
+                        <Heart size={13} fill={isLoved ? "currentColor" : "none"} />
+                      </button>
+                      {inCartQty > 0 && (
+                        <span className="cg-dish-in-cart-badge tabular-nums">
+                          {inCartQty} in basket
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="cg-dish-card-body">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span className="truncate font-semibold">{item.category || "Lunch"}</span>
+                        {dishStat && dishStat.count > 0 && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 font-bold text-foreground tabular-nums">
+                            <Star
+                              size={11}
+                              className="text-[var(--dashboard-gold)]"
+                              fill="currentColor"
+                            />
                             {dishStat.average.toFixed(1)} ({dishStat.count})
                           </span>
-                        );
-                      })()}
+                        )}
+                      </div>
+
+                      <h3 className="mt-0.5 text-[15px] font-extrabold text-foreground leading-snug line-clamp-1">
+                        {item.name}
+                      </h3>
+                      {item.description && (
+                        <p className="mt-1 text-[12px] text-muted-foreground line-clamp-2 leading-relaxed">
+                          {item.description}
+                        </p>
+                      )}
+
+                      <div className="mt-auto pt-3 flex items-center justify-between gap-2">
+                        {inCartQty > 0 ? (
+                          <button
+                            type="button"
+                            className="cart-remove-btn"
+                            aria-label={`Remove ${item.name} from basket`}
+                            onClick={() => remove(item.id)}
+                          >
+                            <Trash2 size={12} />
+                            Remove
+                          </button>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-muted-foreground">
+                            Tap to customize
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          className="cg-dish-add-pill"
+                          disabled={!item.available}
+                          onClick={() => setSelectedItem(item)}
+                        >
+                          {item.available ? (inCartQty > 0 ? "Add more" : "Add") : "Sold out"}
+                          <Plus size={14} />
+                        </button>
+                      </div>
                     </div>
-                    <h3>{item.name}</h3>
-                    <p>{item.description}</p>
-                    <div className="menu-item-bottom">
-                      <b>{money(item.price_pesewas)}</b>
-                      {(() => {
-                        const inCartQty = getMenuItemCartQuantity(cart, item.id);
-                        return (
-                          <div className="flex flex-wrap items-center gap-2">
-                            {inCartQty > 0 && (
-                              <button
-                                type="button"
-                                className="cart-remove-btn"
-                                aria-label={`Remove ${item.name} from basket`}
-                                onClick={() => remove(item.id)}
-                              >
-                                <Trash2 size={13} />
-                                Remove ({inCartQty})
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="add-button"
-                              disabled={!item.available}
-                              onClick={() => {
-                                setSelectedItem(item);
-                                setPepper("Normal");
-                                setExtraProtein("");
-                                setItemNotes("");
-                              }}
-                            >
-                              {item.available
-                                ? inCartQty > 0
-                                  ? "Add another"
-                                  : "Add to basket"
-                                : "Sold out"}
-                              <Plus size={17} />
-                            </button>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                </article>
-              ))
+                  </article>
+                );
+              })
             )}
           </div>
+
           {(() => {
             const summary = publicOps?.vendorRatings?.[vendorId];
             const reviews = summary?.recentReviews ?? [];
@@ -387,58 +530,51 @@ function Menu() {
               </section>
             );
           })()}
+
+          {/* Compact Inline Checkout Bar on Mobile when Basket has items (keeps well below 15% sticky budget and above lower nav bar) */}
+          {cartCount > 0 && (
+            <div className="cg-vendor-mobile-basket-bar lg:hidden">
+              <Link to="/checkout" className="cg-vendor-mobile-basket-link">
+                <span className="inline-flex items-center gap-2">
+                  <span className="cg-vendor-mobile-basket-count tabular-nums">{cartCount}</span>
+                  <ShoppingBag size={16} />
+                  <strong>View basket</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-extrabold tabular-nums">
+                  {money(cartTotalPesewas)}
+                  <ArrowRight size={15} />
+                </span>
+              </Link>
+            </div>
+          )}
         </section>
+
         <Basket />
-        <Dialog open={!!selectedItem} onOpenChange={(open) => !open && setSelectedItem(null)}>
-          <DialogContent className="item-option-dialog">
-            {selectedItem && (
-              <>
-                <DialogTitle>{selectedItem.name}</DialogTitle>
-                <DialogDescription>{selectedItem.description}</DialogDescription>
-                <label>
-                  Pepper level
-                  <select value={pepper} onChange={(event) => setPepper(event.target.value)}>
-                    <option>Normal</option>
-                    <option>Less pepper</option>
-                    <option>No pepper</option>
-                    <option>Extra pepper</option>
-                  </select>
-                </label>
-                <label>
-                  Extra protein
-                  <select
-                    value={extraProtein}
-                    onChange={(event) => setExtraProtein(event.target.value)}
-                  >
-                    <option value="">None</option>
-                    <option value="Extra egg">Extra egg</option>
-                    <option value="Extra chicken">Extra chicken</option>
-                    <option value="Extra fish">Extra fish</option>
-                  </select>
-                </label>
-                <label>
-                  Notes for this item
-                  <textarea
-                    maxLength={80}
-                    value={itemNotes}
-                    onChange={(event) => setItemNotes(event.target.value)}
-                    placeholder="e.g. sauce on the side"
-                  />
-                </label>
-                <button
-                  className="primary-button"
-                  onClick={() => {
-                    const options = [pepper, extraProtein].filter(Boolean);
-                    add({ ...selectedItem, options, itemNotes });
-                    setSelectedItem(null);
-                  }}
-                >
-                  Add to basket · {money(selectedItem.price_pesewas)}
-                </button>
-              </>
-            )}
-          </DialogContent>
-        </Dialog>
+
+        <DishDetailSheet
+          item={selectedItem}
+          vendorName={vendor.name}
+          rating={
+            selectedItem && publicOps?.dishRatings?.[selectedItem.id]?.count
+              ? publicOps.dishRatings[selectedItem.id]!.average
+              : vendor.review_count > 0
+                ? Number(vendor.rating)
+                : null
+          }
+          ratingCount={
+            selectedItem && publicOps?.dishRatings?.[selectedItem.id]?.count
+              ? publicOps.dishRatings[selectedItem.id]!.count
+              : vendor.review_count
+          }
+          deliveryFeePesewas={deliveryFee}
+          handoverLabel={handoverLabel}
+          isFavourite={selectedItem ? favDishIds.includes(selectedItem.id) : false}
+          onToggleFavourite={selectedItem ? () => handleToggleFav(selectedItem) : undefined}
+          onClose={() => setSelectedItem(null)}
+          onAddToBasket={({ item, quantity, options, itemNotes }) => {
+            add({ ...item, options, itemNotes, quantity });
+          }}
+        />
 
         <Dialog open={customOpen} onOpenChange={(open) => !open && setCustomOpen(false)}>
           <DialogContent className="item-option-dialog">
@@ -495,22 +631,21 @@ function Menu() {
                   return;
                 }
                 const customId = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-                for (let i = 0; i < validated.quantity; i += 1) {
-                  add({
-                    id: customId,
-                    vendor_id: vendor.id,
-                    name: validated.description,
-                    description: "Custom off-menu request",
-                    category: "Custom order",
-                    price_pesewas: validated.estimatedBudgetPesewas,
-                    image_key: "jollof",
-                    available: true,
-                    stock_limit: null,
-                    isCustom: true,
-                    options: ["Custom order"],
-                    itemNotes: validated.description,
-                  });
-                }
+                add({
+                  id: customId,
+                  vendor_id: vendor.id,
+                  name: validated.description,
+                  description: "Custom off-menu request",
+                  category: "Custom order",
+                  price_pesewas: validated.estimatedBudgetPesewas,
+                  image_key: "jollof",
+                  available: true,
+                  stock_limit: null,
+                  isCustom: true,
+                  options: ["Custom order"],
+                  itemNotes: validated.description,
+                  quantity: validated.quantity,
+                });
                 setCustomDesc("");
                 setCustomQty(1);
                 setCustomError("");

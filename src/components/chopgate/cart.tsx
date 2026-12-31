@@ -42,23 +42,29 @@ export function Basket({
 
   return (
     <aside className="basket-column">
-      <div className="basket-card">
+      <div className="basket-card cg-app-basket-card">
         <div className="basket-title">
-          <h2>Your lunch basket</h2>
-          <span className="count-badge">{count}</span>
+          <div className="flex items-center gap-2">
+            <span className="cg-basket-head-icon" aria-hidden="true">
+              <ShoppingBag size={16} />
+            </span>
+            <h2>Your lunch basket</h2>
+          </div>
+          <span className="count-badge tabular-nums">{count}</span>
         </div>
+
         {cart.length === 0 ? (
           <div className="empty-basket">
             <div className="basket-illustration">
-              <ShoppingBag size={40} strokeWidth={1.3} />
-              <Leaf size={18} className="basket-leaf" />
+              <ShoppingBag size={36} strokeWidth={1.4} />
+              <Leaf size={16} className="basket-leaf" />
             </div>
             <h3>Something good is missing.</h3>
             <p>
-              Your next favourite lunch is just
-              <br />a few taps away.
+              Tap any dish to customize pepper,
+              <br />
+              add-ons, and pack quantity.
             </p>
-            <span>Pick a kitchen to get started</span>
           </div>
         ) : (
           <div className="cart-lines">
@@ -66,23 +72,24 @@ export function Basket({
               const lineKey = getCartLineKey(line);
               const optionsSummary = (line.options ?? []).filter(Boolean).join(" · ");
               return (
-                <div className="cart-line" key={lineKey}>
+                <div className="cart-line cg-app-cart-line" key={lineKey}>
                   <img
                     src={resolveDishImage(line.image_key)}
-                    alt=""
+                    alt={line.name}
+                    referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
                   />
-                  <div>
-                    <strong>{line.name}</strong>
-                    <small>{money(line.price_pesewas)}</small>
+                  <div className="min-w-0">
+                    <strong className="truncate block">{line.name}</strong>
+                    <small className="tabular-nums">{money(line.price_pesewas)} each</small>
                     {(optionsSummary || line.itemNotes) && (
                       <small className="mt-0.5 block text-[11px] text-muted-foreground">
                         {[optionsSummary, line.itemNotes].filter(Boolean).join(" — ")}
                       </small>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <div className="stepper mt-0">
+                      <div className="cg-tactile-stepper">
                         <button
                           type="button"
                           aria-label={
@@ -92,26 +99,29 @@ export function Basket({
                           }
                           onClick={() => change(lineKey, -1)}
                         >
-                          {line.quantity === 1 ? <Trash2 size={13} /> : <Minus size={13} />}
+                          {line.quantity === 1 ? <Trash2 size={12} /> : <Minus size={12} />}
                         </button>
                         <span className="tabular-nums">{line.quantity}</span>
                         <button
                           type="button"
+                          className="is-plus"
                           aria-label={`Add one ${line.name}`}
                           onClick={() => change(lineKey, 1)}
                         >
-                          <Plus size={13} />
+                          <Plus size={12} />
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        className="cart-remove-btn"
-                        aria-label={`Remove ${line.name} from basket`}
-                        onClick={() => remove(lineKey)}
-                      >
-                        <Trash2 size={12} />
-                        Remove
-                      </button>
+                      {line.quantity > 1 && (
+                        <button
+                          type="button"
+                          className="cart-remove-btn"
+                          aria-label={`Remove ${line.name} from basket`}
+                          onClick={() => remove(lineKey)}
+                        >
+                          <Trash2 size={12} />
+                          Remove
+                        </button>
+                      )}
                     </div>
                   </div>
                   <b className="tabular-nums">{money(line.price_pesewas * line.quantity)}</b>
@@ -120,34 +130,39 @@ export function Basket({
             })}
             <button
               type="button"
-              className="text-button inline-flex items-center gap-1.5"
+              className="text-button inline-flex items-center gap-1.5 self-start text-xs"
               onClick={clear}
             >
-              <Trash2 size={13} />
+              <Trash2 size={12} />
               Clear basket
             </button>
           </div>
         )}
-        <div className="basket-slot">
-          <span className="soft-icon">
-            <Clock3 size={19} />
-          </span>
-          <div>
-            <small>{isOutsideBreak ? "OUTSIDE BREAK DELIVERY" : "LUNCH HANDOVER"}</small>
-            <strong>
-              {slotTimeLabel}{" "}
-              <span>· {isOutsideBreak ? "Outside 12–1 PM break" : "Next open slot"}</span>
-            </strong>
+
+        <div className="cg-basket-meta-box">
+          <div className="flex items-center gap-2.5">
+            <span className="cg-basket-meta-icon" aria-hidden="true">
+              <Clock3 size={15} />
+            </span>
+            <div className="min-w-0">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                {isOutsideBreak ? "Outside break delivery" : "Lunch handover"}
+              </span>
+              <strong className="block text-xs font-extrabold text-foreground truncate">
+                {slotTimeLabel} · {isOutsideBreak ? "Outside 12–1 PM" : "Next open slot"}
+              </strong>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground pt-2 border-t border-border/70">
+            <MapPin size={14} className="text-primary shrink-0" />
+            <span className="truncate">Parliament House · Main gate</span>
           </div>
         </div>
-        <div className="basket-point">
-          <MapPin size={16} />
-          <span>Parliament House · Main gate</span>
-        </div>
+
         <div className="basket-totals">
           <div>
             <span>Food subtotal</span>
-            <strong>{money(subtotal)}</strong>
+            <strong className="tabular-nums">{money(subtotal)}</strong>
           </div>
           <div>
             <span>
@@ -156,28 +171,31 @@ export function Basket({
                 {isOutsideBreak ? "Outside break · Cash" : "Cash to courier"}
               </span>
             </span>
-            <strong>{money(activeDeliveryFee)}</strong>
+            <strong className="tabular-nums">{money(activeDeliveryFee)}</strong>
           </div>
           {count > 0 && (
             <div className="grand-total">
               <strong>Total to pay</strong>
-              <strong>{money(subtotal + activeDeliveryFee)}</strong>
+              <strong className="tabular-nums text-primary">
+                {money(subtotal + activeDeliveryFee)}
+              </strong>
             </div>
           )}
         </div>
+
         {checkout ? null : count > 0 ? (
-          <Link className="primary-button basket-checkout" to="/checkout">
+          <Link className="primary-button basket-checkout rounded-2xl min-h-[48px]" to="/checkout">
             Continue to checkout
             <ArrowRight size={18} />
           </Link>
         ) : (
-          <button className="primary-button basket-checkout" disabled>
+          <button className="primary-button basket-checkout rounded-2xl min-h-[48px]" disabled>
             Add something delicious
             <ArrowRight size={18} />
           </button>
         )}
         <div className="basket-footnote">
-          <ShieldCheck size={15} />
+          <ShieldCheck size={14} className="text-primary" />
           <span>Shop prices. No platform fees.</span>
         </div>
       </div>

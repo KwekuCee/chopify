@@ -38,6 +38,7 @@ import {
   BadgeCheck,
   Search,
   Plus,
+  Menu,
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
@@ -924,421 +925,606 @@ export function Shell({ children }: { children: React.ReactNode }) {
             isAdminPath ? " workspace-admin" : !showSidebar ? " workspace-standalone" : ""
           }`}
         >
-          {!isCourierPath && (
-            <header className="topbar">
-              <div className="topbar-left">
-                {(() => {
-                  const isAccountPage = path === "/account" || path.startsWith("/account/");
-                  const isMobileLogoOnlyCustomerPage = isCustomerPath && !isAccountPage;
-                  const brandClassName = !showSidebar
-                    ? isAccountPage
-                      ? "brand topbar-brand topbar-brand-desktop-only"
-                      : "brand topbar-brand"
-                    : isMobileLogoOnlyCustomerPage
-                      ? "brand topbar-brand topbar-brand-mobile-only"
-                      : null;
-                  return (
-                    <>
-                      {brandClassName && (
-                        <Link
-                          to={getRoleHomeRoute(
-                            resolveAuthenticatedRole({
-                              accountRole: account?.role,
-                              adminAuthenticated,
-                            }),
-                          )}
-                          className={brandClassName}
-                          aria-label={`${BRAND_NAME} home`}
-                        >
-                          <BrandLogo className="brand-logo" />
-                        </Link>
-                      )}
-                      {isAdminPath ? (
-                        <div className="min-w-0">
-                          <span className="block text-[11px] font-medium text-muted-foreground">
-                            {ADMIN_TAB_HEADINGS[adminTab].eyebrow}
-                          </span>
-                          <h1 className="truncate text-lg font-extrabold tracking-tight text-foreground sm:text-xl">
-                            {ADMIN_TAB_HEADINGS[adminTab].title}
-                          </h1>
-                        </div>
-                      ) : isCourierPath ? (
-                        <div className="location-wrap">
-                          <div className="location-button">
-                            <span className="location-icon">
-                              <Bike size={20} />
-                            </span>
-                            <span>
-                              <small>COURIER ACCOUNT</small>
-                              <strong>{account?.fullName || user?.email || "Courier"}</strong>
-                            </span>
-                          </div>
-                        </div>
-                      ) : isVendorPath ? (
-                        <div className="location-wrap">
-                          <div className="location-button">
-                            <span className="location-icon">
-                              <ChefHat size={20} />
-                            </span>
-                            <span>
-                              <small>VENDOR ACCOUNT</small>
-                              <strong>
-                                {account?.vendorProfile?.shopName ||
-                                  account?.fullName ||
-                                  "Partner Kitchen"}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
-                      ) : isSignedInCustomer ? (
-                        <div
-                          className={
-                            isMobileLogoOnlyCustomerPage ? "topbar-profile-desktop-only" : undefined
-                          }
-                        >
-                          <Link
-                            to="/account"
-                            className="topbar-profile-pill"
-                            aria-label={`${shortUserName} — Open account`}
+          {!isCourierPath &&
+            (isCustomerPath && path === "/" ? (
+              <header className="topbar cg-home-ref-topbar">
+                <div className="cg-home-ref-topbar-left">
+                  {/* Desktop signed-in menu button only (hidden on mobile and logged-out desktop) */}
+                  {isSignedInCustomer && (
+                    <div className="cg-home-ref-desktop-menu">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="cg-ref-icon-btn"
+                            aria-label="Open Chopify menu"
                           >
-                            <span className="avatar topbar-avatar">
-                              {customerPhotoUrl ? (
-                                <img
-                                  src={customerPhotoUrl}
-                                  alt={shortUserName}
-                                  className="h-full w-full object-cover"
-                                  referrerPolicy="no-referrer"
-                                />
-                              ) : (
-                                signedInInitial
-                              )}
-                            </span>
-                            <span className="topbar-profile-name inline-flex items-center gap-1">
-                              {shortUserName}
-                              <BadgeCheck
-                                size={14}
-                                className="text-primary shrink-0"
-                                aria-label="Chopify Verified"
-                              />
-                            </span>
-                          </Link>
-                        </div>
-                      ) : (
-                        <div
-                          className={
-                            isMobileLogoOnlyCustomerPage ? "topbar-profile-desktop-only" : undefined
-                          }
-                        >
-                          {renderAuthTrigger("start")}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-              </div>
+                            <Menu size={20} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-60 glass-popover p-1.5">
+                          <DropdownMenuLabel className="py-2">{shortUserName}</DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <Link to="/">
+                              <Home size={15} className="mr-2 text-primary" />
+                              Home &amp; Kitchens
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <Link to="/orders">
+                              <ReceiptText size={15} className="mr-2 text-primary" />
+                              Track My Orders
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <Link to="/account">
+                              <UserRound size={15} className="mr-2 text-primary" />
+                              My Account &amp; Settings
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <Link to="/how-it-works">
+                              <Utensils size={15} className="mr-2 text-primary" />
+                              How {BRAND_NAME} works
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            className="cursor-pointer"
+                            onClick={() => openSupportModal("customer")}
+                          >
+                            <Headphones size={15} className="mr-2 text-primary" />
+                            Contact Support
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="cursor-pointer text-destructive focus:text-destructive"
+                            onClick={async () => {
+                              await signOutSession();
+                              toast.success("Signed out.");
+                            }}
+                          >
+                            <LogOut size={15} className="mr-2" />
+                            Sign out
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  )}
 
-              <div className="topbar-actions">
-                {!isCourierPath && !isVendorPath && !isAdminPath && (
-                  <span className="pilot-tag">PILOT PREVIEW</span>
-                )}
+                  <Link
+                    to="/"
+                    className="brand cg-home-ref-logo-link"
+                    aria-label={`${BRAND_NAME} home`}
+                  >
+                    <BrandLogo className="brand-logo" />
+                  </Link>
 
-                {isCustomerPath && (
-                  <>
-                    <Link
-                      to="/checkout"
-                      className="top-basket"
-                      aria-label={`Basket, ${basketCount} items`}
-                    >
-                      <ShoppingBag size={20} />
-                      {cart.length > 0 && <span className="tabular-nums">{basketCount}</span>}
-                    </Link>
+                  {/* Desktop guest Account selector (Customer / Vendor / Courier sign-in) */}
+                  {!isSignedInCustomer && (
+                    <div className="cg-home-ref-desktop-account">{renderAuthTrigger("start")}</div>
+                  )}
+                </div>
 
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          className="top-bell"
-                          aria-label={
-                            activeNotificationCount > 0
-                              ? `Notifications, ${activeNotificationCount} active order updates`
-                              : "Order notifications"
-                          }
-                        >
-                          <Bell size={20} />
-                          <AnimatePresence>
-                            {activeNotificationCount > 0 && (
-                              <motion.span
-                                initial={{ scale: 0 }}
-                                animate={{ scale: 1 }}
-                                exit={{ scale: 0 }}
-                                className="top-bell-badge tabular-nums"
-                              >
-                                {activeNotificationCount}
-                              </motion.span>
-                            )}
-                          </AnimatePresence>
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-80 glass-popover p-1.5">
-                        <DropdownMenuLabel className="flex items-center justify-between py-2">
-                          <span>Order notifications</span>
-                          {activeNotificationCount > 0 && (
-                            <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-bold text-primary">
-                              {activeNotificationCount} active
-                            </span>
-                          )}
-                        </DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        {orderNotifications.length > 0 ? (
-                          <div className="max-h-72 overflow-y-auto space-y-1 py-1">
-                            {orderNotifications.slice(0, 5).map((item) => (
-                              <DropdownMenuItem
-                                key={item.id}
-                                asChild
-                                className="cursor-pointer p-2.5"
-                              >
-                                <Link
-                                  to="/orders"
-                                  search={{ order: item.orderNumber }}
-                                  className="flex items-start gap-2.5 w-full"
-                                >
-                                  <span
-                                    className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
-                                      item.isActive ? "bg-primary" : "bg-muted-foreground/40"
-                                    }`}
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <span className="block text-xs font-semibold text-foreground truncate">
-                                      {item.title}
-                                    </span>
-                                    <span className="block text-[11px] text-muted-foreground line-clamp-2">
-                                      {item.detail}
-                                    </span>
-                                  </div>
-                                </Link>
-                              </DropdownMenuItem>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="px-3 py-4 text-center">
-                            <p className="text-xs font-semibold text-foreground">
-                              No order updates yet
-                            </p>
-                          </div>
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem asChild className="cursor-pointer justify-center py-2">
-                          <Link to="/orders" className="text-xs font-semibold text-primary">
-                            Open live order tracker
-                          </Link>
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </>
-                )}
-
-                {(isSignedInCourier || isSignedInVendor) && (
-                  <>
-                    {isSignedInVendor && account && (
+                <div className="cg-home-ref-topbar-actions">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="outline-button md:hidden min-h-[36px] px-2.5 text-xs shrink-0"
+                        className="cg-ref-icon-btn"
                         aria-label={
-                          vendorDashboardMode === "simple"
-                            ? "Switch to Full Dashboard"
-                            : "Switch to Simple View"
+                          activeNotificationCount > 0
+                            ? `Notifications, ${activeNotificationCount} active order updates`
+                            : "Order notifications"
                         }
-                        onClick={async () => {
-                          const nextMode: "simple" | "full" =
-                            vendorDashboardMode === "simple" ? "full" : "simple";
-                          if (nextMode === "simple") {
-                            setVendorTab("orders");
-                          }
-                          const key = ["vendor-portal-data", account.id] as const;
-                          await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
-                          const prev = queryClient.getQueryData<typeof vendorNavData>(key);
-                          if (prev) {
-                            queryClient.setQueryData(key, { ...prev, dashboardMode: nextMode });
-                          }
-                          try {
-                            await setVendorDashboardModeFn({ data: { mode: nextMode } });
-                            await queryClient.invalidateQueries({
-                              queryKey: ["vendor-portal-data"],
-                            });
-                            await queryClient.refetchQueries({ queryKey: ["vendor-portal-data"] });
-                            toast.success(
-                              nextMode === "simple"
-                                ? "Switched to Simple View."
-                                : "Switched to Full Dashboard.",
-                            );
-                          } catch (err) {
-                            if (prev) queryClient.setQueryData(key, prev);
-                            toast.error(
-                              err instanceof Error
-                                ? err.message
-                                : "Could not switch dashboard view.",
-                            );
-                          }
-                        }}
                       >
-                        <LayoutDashboard size={14} />
-                        <span>
-                          {vendorDashboardMode === "simple" ? "Full View" : "Simple View"}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="topbar-icon-button"
-                      aria-label={isSignedInCourier ? "Open courier alerts" : "Open vendor orders"}
-                      title={isSignedInCourier ? "Courier alerts" : "Vendor orders"}
-                      onClick={() =>
-                        isSignedInCourier ? setCourierTab("alerts") : setVendorTab("orders")
-                      }
-                    >
-                      <BellRing size={19} />
-                    </button>
-                    <button
-                      type="button"
-                      className="topbar-icon-button"
-                      aria-label="Sign out"
-                      title="Sign out"
-                      onClick={async () => {
-                        await signOutSession();
-                        toast.success(
-                          `Signed out of ${isSignedInCourier ? "courier" : "vendor"} portal.`,
-                        );
-                        await navigate({ to: "/", replace: true });
-                      }}
-                    >
-                      <LogOut size={18} />
-                    </button>
-                  </>
-                )}
-
-                {isAdminPath ? (
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      className="admin-topbar-search"
-                      aria-label="Search orders, vendors, couriers"
-                      onClick={() => {
-                        window.dispatchEvent(new CustomEvent("chopify:open-admin-cmd"));
-                      }}
-                    >
-                      <span className="truncate text-xs text-muted-foreground">Search…</span>
-                      <span className="flex items-center gap-1.5">
-                        <kbd className="cg-mono-num hidden rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-bold text-muted-foreground sm:inline">
-                          ⌘K
-                        </kbd>
-                        <Search size={15} className="text-foreground" />
-                      </span>
-                    </button>
-
-                    {(() => {
-                      const totalAdminAlerts =
-                        adminOverdueAlertsCount +
-                        adminPendingCouriersCount +
-                        adminOpenIncidentsCount +
-                        adminOpenTicketsCount +
-                        adminPendingDeletionsCount +
-                        adminPendingPayoutsCount;
-                      return (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              className="admin-topbar-bell"
-                              aria-label={
-                                totalAdminAlerts > 0
-                                  ? `Admin alerts, ${totalAdminAlerts} items need attention`
-                                  : "Admin alerts"
-                              }
+                        <Bell size={20} />
+                        <AnimatePresence>
+                          {activeNotificationCount > 0 && (
+                            <motion.span
+                              initial={{ scale: 0 }}
+                              animate={{ scale: 1 }}
+                              exit={{ scale: 0 }}
+                              className="cg-ref-icon-badge tabular-nums"
                             >
-                              <Bell size={18} />
-                              {totalAdminAlerts > 0 && (
-                                <span className="admin-topbar-bell-badge tabular-nums">
-                                  {totalAdminAlerts > 99 ? "99+" : totalAdminAlerts}
-                                </span>
-                              )}
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-72 rounded-2xl p-1.5">
-                            <DropdownMenuLabel className="flex items-center justify-between py-2">
-                              <span className="text-xs font-bold">Action queue</span>
-                              <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
-                                {totalAdminAlerts} open
-                              </span>
-                            </DropdownMenuLabel>
-                            <DropdownMenuSeparator />
-                            <div className="space-y-0.5 py-1">
-                              {[
-                                {
-                                  label: "Overdue SLA orders",
-                                  count: adminOverdueAlertsCount,
-                                  tab: "dispatch" as AdminTab,
-                                },
-                                {
-                                  label: "Partner approvals & incidents",
-                                  count: adminPendingCouriersCount + adminOpenIncidentsCount,
-                                  tab: "approvals" as AdminTab,
-                                },
-                                {
-                                  label: "Open support tickets",
-                                  count: adminOpenTicketsCount,
-                                  tab: "tickets" as AdminTab,
-                                },
-                                {
-                                  label: "Pending vendor payouts",
-                                  count: adminPendingPayoutsCount,
-                                  tab: "ledger" as AdminTab,
-                                },
-                                {
-                                  label: "Account deletion requests",
-                                  count: adminPendingDeletionsCount,
-                                  tab: "deletions" as AdminTab,
-                                },
-                              ].map((row) => (
-                                <DropdownMenuItem
-                                  key={row.label}
-                                  className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-xs"
-                                  onSelect={() => setAdminTab(row.tab)}
-                                >
-                                  <span className="font-medium text-foreground">{row.label}</span>
-                                  <span
-                                    className={`tabular-nums font-bold ${
-                                      row.count > 0 ? "text-primary" : "text-muted-foreground"
-                                    }`}
-                                  >
-                                    {row.count}
+                              {activeNotificationCount}
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-80 glass-popover p-1.5">
+                      <DropdownMenuLabel className="flex items-center justify-between py-2">
+                        <span>Order notifications</span>
+                        {activeNotificationCount > 0 && (
+                          <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-bold text-primary">
+                            {activeNotificationCount} active
+                          </span>
+                        )}
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {orderNotifications.length > 0 ? (
+                        <div className="max-h-72 overflow-y-auto space-y-1 py-1">
+                          {orderNotifications.slice(0, 5).map((item) => (
+                            <DropdownMenuItem
+                              key={item.id}
+                              asChild
+                              className="cursor-pointer p-2.5"
+                            >
+                              <Link
+                                to="/orders"
+                                search={{ order: item.orderNumber }}
+                                className="flex items-start gap-2.5 w-full"
+                              >
+                                <span
+                                  className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
+                                    item.isActive ? "bg-primary" : "bg-muted-foreground/40"
+                                  }`}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <span className="block text-xs font-semibold text-foreground truncate">
+                                    {item.title}
                                   </span>
+                                  <span className="block text-[11px] text-muted-foreground line-clamp-2">
+                                    {item.detail}
+                                  </span>
+                                </div>
+                              </Link>
+                            </DropdownMenuItem>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="px-3 py-4 text-center">
+                          <p className="text-xs font-semibold text-foreground">
+                            No order updates yet
+                          </p>
+                        </div>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem asChild className="cursor-pointer justify-center py-2">
+                        <Link to="/orders" className="text-xs font-semibold text-primary">
+                          Open live order tracker
+                        </Link>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {/* Desktop-only basket icon; on mobile basket lives in lower navbar & floating FAB */}
+                  <Link
+                    to="/checkout"
+                    className="cg-ref-icon-btn cg-ref-desktop-only-basket"
+                    aria-label={`Basket, ${basketCount} items`}
+                  >
+                    <ShoppingBag size={20} />
+                    {cart.length > 0 && (
+                      <span className="cg-ref-icon-badge tabular-nums">{basketCount}</span>
+                    )}
+                  </Link>
+                </div>
+              </header>
+            ) : (
+              <header className="topbar">
+                <div className="topbar-left">
+                  {(() => {
+                    const isAccountPage = path === "/account" || path.startsWith("/account/");
+                    const isMobileLogoOnlyCustomerPage = isCustomerPath && !isAccountPage;
+                    const brandClassName = !showSidebar
+                      ? isAccountPage
+                        ? "brand topbar-brand topbar-brand-desktop-only"
+                        : "brand topbar-brand"
+                      : isMobileLogoOnlyCustomerPage
+                        ? "brand topbar-brand topbar-brand-mobile-only"
+                        : null;
+                    return (
+                      <>
+                        {brandClassName && (
+                          <Link
+                            to={getRoleHomeRoute(
+                              resolveAuthenticatedRole({
+                                accountRole: account?.role,
+                                adminAuthenticated,
+                              }),
+                            )}
+                            className={brandClassName}
+                            aria-label={`${BRAND_NAME} home`}
+                          >
+                            <BrandLogo className="brand-logo" />
+                          </Link>
+                        )}
+                        {isAdminPath ? (
+                          <div className="min-w-0">
+                            <span className="block text-[11px] font-medium text-muted-foreground">
+                              {ADMIN_TAB_HEADINGS[adminTab].eyebrow}
+                            </span>
+                            <h1 className="truncate text-lg font-extrabold tracking-tight text-foreground sm:text-xl">
+                              {ADMIN_TAB_HEADINGS[adminTab].title}
+                            </h1>
+                          </div>
+                        ) : isCourierPath ? (
+                          <div className="location-wrap">
+                            <div className="location-button">
+                              <span className="location-icon">
+                                <Bike size={20} />
+                              </span>
+                              <span>
+                                <small>COURIER ACCOUNT</small>
+                                <strong>{account?.fullName || user?.email || "Courier"}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        ) : isVendorPath ? (
+                          <div className="location-wrap">
+                            <div className="location-button">
+                              <span className="location-icon">
+                                <ChefHat size={20} />
+                              </span>
+                              <span>
+                                <small>VENDOR ACCOUNT</small>
+                                <strong>
+                                  {account?.vendorProfile?.shopName ||
+                                    account?.fullName ||
+                                    "Partner Kitchen"}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+                        ) : isSignedInCustomer ? (
+                          <div
+                            className={
+                              isMobileLogoOnlyCustomerPage
+                                ? "topbar-profile-desktop-only"
+                                : undefined
+                            }
+                          >
+                            <Link
+                              to="/account"
+                              className="topbar-profile-pill"
+                              aria-label={`${shortUserName} — Open account`}
+                            >
+                              <span className="avatar topbar-avatar">
+                                {customerPhotoUrl ? (
+                                  <img
+                                    src={customerPhotoUrl}
+                                    alt={shortUserName}
+                                    className="h-full w-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  signedInInitial
+                                )}
+                              </span>
+                              <span className="topbar-profile-name inline-flex items-center gap-1">
+                                {shortUserName}
+                                <BadgeCheck
+                                  size={14}
+                                  className="text-primary shrink-0"
+                                  aria-label="Chopify Verified"
+                                />
+                              </span>
+                            </Link>
+                          </div>
+                        ) : (
+                          <div
+                            className={
+                              isMobileLogoOnlyCustomerPage
+                                ? "topbar-profile-desktop-only"
+                                : undefined
+                            }
+                          >
+                            {renderAuthTrigger("start")}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+
+                <div className="topbar-actions">
+                  {!isCourierPath && !isVendorPath && !isAdminPath && (
+                    <span className="pilot-tag">PILOT PREVIEW</span>
+                  )}
+
+                  {isCustomerPath && (
+                    <>
+                      <Link
+                        to="/checkout"
+                        className="top-basket"
+                        aria-label={`Basket, ${basketCount} items`}
+                      >
+                        <ShoppingBag size={20} />
+                        {cart.length > 0 && <span className="tabular-nums">{basketCount}</span>}
+                      </Link>
+
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="top-bell"
+                            aria-label={
+                              activeNotificationCount > 0
+                                ? `Notifications, ${activeNotificationCount} active order updates`
+                                : "Order notifications"
+                            }
+                          >
+                            <Bell size={20} />
+                            <AnimatePresence>
+                              {activeNotificationCount > 0 && (
+                                <motion.span
+                                  initial={{ scale: 0 }}
+                                  animate={{ scale: 1 }}
+                                  exit={{ scale: 0 }}
+                                  className="top-bell-badge tabular-nums"
+                                >
+                                  {activeNotificationCount}
+                                </motion.span>
+                              )}
+                            </AnimatePresence>
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-80 glass-popover p-1.5">
+                          <DropdownMenuLabel className="flex items-center justify-between py-2">
+                            <span>Order notifications</span>
+                            {activeNotificationCount > 0 && (
+                              <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-bold text-primary">
+                                {activeNotificationCount} active
+                              </span>
+                            )}
+                          </DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {orderNotifications.length > 0 ? (
+                            <div className="max-h-72 overflow-y-auto space-y-1 py-1">
+                              {orderNotifications.slice(0, 5).map((item) => (
+                                <DropdownMenuItem
+                                  key={item.id}
+                                  asChild
+                                  className="cursor-pointer p-2.5"
+                                >
+                                  <Link
+                                    to="/orders"
+                                    search={{ order: item.orderNumber }}
+                                    className="flex items-start gap-2.5 w-full"
+                                  >
+                                    <span
+                                      className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
+                                        item.isActive ? "bg-primary" : "bg-muted-foreground/40"
+                                      }`}
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <span className="block text-xs font-semibold text-foreground truncate">
+                                        {item.title}
+                                      </span>
+                                      <span className="block text-[11px] text-muted-foreground line-clamp-2">
+                                        {item.detail}
+                                      </span>
+                                    </div>
+                                  </Link>
                                 </DropdownMenuItem>
                               ))}
                             </div>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      );
-                    })()}
+                          ) : (
+                            <div className="px-3 py-4 text-center">
+                              <p className="text-xs font-semibold text-foreground">
+                                No order updates yet
+                              </p>
+                            </div>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem asChild className="cursor-pointer justify-center py-2">
+                            <Link to="/orders" className="text-xs font-semibold text-primary">
+                              Open live order tracker
+                            </Link>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </>
+                  )}
 
-                    <button
-                      type="button"
-                      className="admin-topbar-bell"
-                      aria-label="Lock admin session"
-                      title="Lock session"
-                      onClick={async () => {
-                        await signOutSession();
-                        toast.success("Admin session locked.");
-                      }}
-                    >
-                      <LogOut size={16} />
-                    </button>
-                  </div>
-                ) : !isCustomerPath && !isSignedInCourier && !isSignedInVendor ? (
-                  renderAuthTrigger("end")
-                ) : null}
-              </div>
-            </header>
-          )}
+                  {(isSignedInCourier || isSignedInVendor) && (
+                    <>
+                      {isSignedInVendor && account && (
+                        <button
+                          type="button"
+                          className="outline-button md:hidden min-h-[36px] px-2.5 text-xs shrink-0"
+                          aria-label={
+                            vendorDashboardMode === "simple"
+                              ? "Switch to Full Dashboard"
+                              : "Switch to Simple View"
+                          }
+                          onClick={async () => {
+                            const nextMode: "simple" | "full" =
+                              vendorDashboardMode === "simple" ? "full" : "simple";
+                            if (nextMode === "simple") {
+                              setVendorTab("orders");
+                            }
+                            const key = ["vendor-portal-data", account.id] as const;
+                            await queryClient.cancelQueries({ queryKey: ["vendor-portal-data"] });
+                            const prev = queryClient.getQueryData<typeof vendorNavData>(key);
+                            if (prev) {
+                              queryClient.setQueryData(key, { ...prev, dashboardMode: nextMode });
+                            }
+                            try {
+                              await setVendorDashboardModeFn({ data: { mode: nextMode } });
+                              await queryClient.invalidateQueries({
+                                queryKey: ["vendor-portal-data"],
+                              });
+                              await queryClient.refetchQueries({
+                                queryKey: ["vendor-portal-data"],
+                              });
+                              toast.success(
+                                nextMode === "simple"
+                                  ? "Switched to Simple View."
+                                  : "Switched to Full Dashboard.",
+                              );
+                            } catch (err) {
+                              if (prev) queryClient.setQueryData(key, prev);
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not switch dashboard view.",
+                              );
+                            }
+                          }}
+                        >
+                          <LayoutDashboard size={14} />
+                          <span>
+                            {vendorDashboardMode === "simple" ? "Full View" : "Simple View"}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="topbar-icon-button"
+                        aria-label={
+                          isSignedInCourier ? "Open courier alerts" : "Open vendor orders"
+                        }
+                        title={isSignedInCourier ? "Courier alerts" : "Vendor orders"}
+                        onClick={() =>
+                          isSignedInCourier ? setCourierTab("alerts") : setVendorTab("orders")
+                        }
+                      >
+                        <BellRing size={19} />
+                      </button>
+                      <button
+                        type="button"
+                        className="topbar-icon-button"
+                        aria-label="Sign out"
+                        title="Sign out"
+                        onClick={async () => {
+                          await signOutSession();
+                          toast.success(
+                            `Signed out of ${isSignedInCourier ? "courier" : "vendor"} portal.`,
+                          );
+                          await navigate({ to: "/", replace: true });
+                        }}
+                      >
+                        <LogOut size={18} />
+                      </button>
+                    </>
+                  )}
+
+                  {isAdminPath ? (
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        className="admin-topbar-search"
+                        aria-label="Search orders, vendors, couriers"
+                        onClick={() => {
+                          window.dispatchEvent(new CustomEvent("chopify:open-admin-cmd"));
+                        }}
+                      >
+                        <span className="truncate text-xs text-muted-foreground">Search…</span>
+                        <span className="flex items-center gap-1.5">
+                          <kbd className="cg-mono-num hidden rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-bold text-muted-foreground sm:inline">
+                            ⌘K
+                          </kbd>
+                          <Search size={15} className="text-foreground" />
+                        </span>
+                      </button>
+
+                      {(() => {
+                        const totalAdminAlerts =
+                          adminOverdueAlertsCount +
+                          adminPendingCouriersCount +
+                          adminOpenIncidentsCount +
+                          adminOpenTicketsCount +
+                          adminPendingDeletionsCount +
+                          adminPendingPayoutsCount;
+                        return (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                className="admin-topbar-bell"
+                                aria-label={
+                                  totalAdminAlerts > 0
+                                    ? `Admin alerts, ${totalAdminAlerts} items need attention`
+                                    : "Admin alerts"
+                                }
+                              >
+                                <Bell size={18} />
+                                {totalAdminAlerts > 0 && (
+                                  <span className="admin-topbar-bell-badge tabular-nums">
+                                    {totalAdminAlerts > 99 ? "99+" : totalAdminAlerts}
+                                  </span>
+                                )}
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-72 rounded-2xl p-1.5">
+                              <DropdownMenuLabel className="flex items-center justify-between py-2">
+                                <span className="text-xs font-bold">Action queue</span>
+                                <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
+                                  {totalAdminAlerts} open
+                                </span>
+                              </DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              <div className="space-y-0.5 py-1">
+                                {[
+                                  {
+                                    label: "Overdue SLA orders",
+                                    count: adminOverdueAlertsCount,
+                                    tab: "dispatch" as AdminTab,
+                                  },
+                                  {
+                                    label: "Partner approvals & incidents",
+                                    count: adminPendingCouriersCount + adminOpenIncidentsCount,
+                                    tab: "approvals" as AdminTab,
+                                  },
+                                  {
+                                    label: "Open support tickets",
+                                    count: adminOpenTicketsCount,
+                                    tab: "tickets" as AdminTab,
+                                  },
+                                  {
+                                    label: "Pending vendor payouts",
+                                    count: adminPendingPayoutsCount,
+                                    tab: "ledger" as AdminTab,
+                                  },
+                                  {
+                                    label: "Account deletion requests",
+                                    count: adminPendingDeletionsCount,
+                                    tab: "deletions" as AdminTab,
+                                  },
+                                ].map((row) => (
+                                  <DropdownMenuItem
+                                    key={row.label}
+                                    className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-xs"
+                                    onSelect={() => setAdminTab(row.tab)}
+                                  >
+                                    <span className="font-medium text-foreground">{row.label}</span>
+                                    <span
+                                      className={`tabular-nums font-bold ${
+                                        row.count > 0 ? "text-primary" : "text-muted-foreground"
+                                      }`}
+                                    >
+                                      {row.count}
+                                    </span>
+                                  </DropdownMenuItem>
+                                ))}
+                              </div>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        );
+                      })()}
+
+                      <button
+                        type="button"
+                        className="admin-topbar-bell"
+                        aria-label="Lock admin session"
+                        title="Lock session"
+                        onClick={async () => {
+                          await signOutSession();
+                          toast.success("Admin session locked.");
+                        }}
+                      >
+                        <LogOut size={16} />
+                      </button>
+                    </div>
+                  ) : !isCustomerPath && !isSignedInCourier && !isSignedInVendor ? (
+                    renderAuthTrigger("end")
+                  ) : null}
+                </div>
+              </header>
+            ))}
 
           <main>
             {!isAdminPath && publicOps?.settings.maintenanceMode && (
@@ -1686,6 +1872,28 @@ export function Shell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
         )}
+        <AnimatePresence>
+          {isCustomerPath && basketCount > 0 && path !== "/checkout" && (
+            <motion.div
+              key="floating-basket-fab"
+              initial={{ opacity: 0, scale: 0.72, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.72, y: 16 }}
+              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+              className="cg-floating-basket-fab-wrap"
+            >
+              <Link
+                to="/checkout"
+                className="cg-floating-basket-fab"
+                aria-label={`Open lunch basket (${basketCount} ${basketCount === 1 ? "item" : "items"})`}
+                data-testid="floating-basket-fab"
+              >
+                <ShoppingBag size={22} strokeWidth={2.2} />
+                <span className="cg-floating-basket-fab-badge tabular-nums">{basketCount}</span>
+              </Link>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <FloatingActiveOrderBar />
         <AuthDialog />
         <ContactSupportModal />

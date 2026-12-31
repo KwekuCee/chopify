@@ -88,7 +88,14 @@ type Store = {
   cart: CartLine[];
   notes: string;
   setNotes: (notes: string) => void;
-  add: (item: MenuItem & { options?: string[]; itemNotes?: string; isCustom?: boolean }) => void;
+  add: (
+    item: MenuItem & {
+      options?: string[];
+      itemNotes?: string;
+      isCustom?: boolean;
+      quantity?: number;
+    },
+  ) => void;
   change: (lineKeyOrId: string, delta: number) => void;
   remove: (lineKeyOrId: string) => void;
   clear: () => void;
@@ -580,8 +587,16 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [cart, notes, user, flushSupabaseCart]);
 
-  const add = (item: MenuItem & { options?: string[]; itemNotes?: string; isCustom?: boolean }) => {
-    const result = addCartItem(cart, item);
+  const add = (
+    item: MenuItem & {
+      options?: string[];
+      itemNotes?: string;
+      isCustom?: boolean;
+      quantity?: number;
+    },
+  ) => {
+    const qty = Math.max(1, Math.min(20, Math.floor(item.quantity ?? 1)));
+    const result = addCartItem(cart, { ...item, quantity: qty });
     if (!result.ok) {
       if (result.reason === "different_vendor") {
         toast.info("One kitchen per order. Clear your basket to try another.");
@@ -589,7 +604,9 @@ export function ChopGateProvider({ children }: { children: ReactNode }) {
       return;
     }
     setCart(result.nextCart);
-    toast.success(`${item.name} added to your basket`);
+    toast.success(
+      qty > 1 ? `${qty}× ${item.name} added to your basket` : `${item.name} added to your basket`,
+    );
   };
 
   const change = (lineKeyOrId: string, delta: number) => {

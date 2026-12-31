@@ -1034,14 +1034,35 @@ function Checkout() {
   }
 
   return (
-    <div className="customer-layout checkout-layout">
+    <div className="customer-layout checkout-layout cg-app-checkout">
       <section className="home-content">
-        <Link to="/" className="back-link">
-          <ArrowLeft size={17} />
-          Back to kitchens
-        </Link>
-        <span className="eyebrow">ONE LAST THING BEFORE LUNCH</span>
-        <h1>Your lunch, your way.</h1>
+        <div className="cg-checkout-top-header">
+          <div className="flex items-center gap-3">
+            <Link to="/" className="cg-checkout-back-btn" aria-label="Back to kitchens">
+              <ArrowLeft size={17} />
+            </Link>
+            <div className="min-w-0">
+              <span className="block text-[10.5px] font-bold uppercase tracking-wider text-primary">
+                Checkout · {vendorName}
+              </span>
+              <h1 className="m-0 text-[22px] sm:text-[26px] font-extrabold tracking-tight text-foreground leading-tight">
+                Your lunch, your way.
+              </h1>
+            </div>
+          </div>
+
+          <div className="cg-checkout-steps-strip" aria-label="Checkout progress">
+            <span className="cg-checkout-step is-active">
+              <b>1</b> Delivery
+            </span>
+            <span className="cg-checkout-step is-active">
+              <b>2</b> Payment
+            </span>
+            <span className={`cg-checkout-step ${consent ? "is-active" : ""}`}>
+              <b>3</b> Confirm
+            </span>
+          </div>
+        </div>
         {!slotOpen && (
           <div className="preview-alert">
             <strong>Lunch slots are closed for Recess / Holiday.</strong>
