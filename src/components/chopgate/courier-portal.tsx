@@ -1626,6 +1626,12 @@ export function CourierPortal() {
                     bondStatus={bondStatus}
                     bondSatisfied={bondSatisfied}
                     serviceChargePerDrop={serviceChargePerDrop}
+                    courierCommissionBps={
+                      courierData?.settings.courierCommissionBps ?? DEFAULT_COURIER_COMMISSION_BPS
+                    }
+                    onMutated={() =>
+                      void queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] })
+                    }
                     probationGraduated={probationGraduated}
                     probationCompletedDrops={probationCompletedDrops}
                     probationLimitDrops={probationLimitDrops}

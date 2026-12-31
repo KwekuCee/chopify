@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { motion } from "framer-motion";
 import {
   AlertTriangle,
   Banknote,
@@ -120,95 +121,86 @@ export function CourierMoolreWithdrawalCard({
     setActiveReceipt(p);
   };
 
+  const unlockLabel =
+    unlockHourGhana > 12 ? `${unlockHourGhana - 12}:00 PM` : `${unlockHourGhana}:00 AM`;
+
   return (
     <section className="cg-courier-card mb-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
           <Wallet size={16} className="text-primary" />
-          Moolre EOD Payouts
+          Moolre Payouts
         </h2>
-        <span className="rounded-md bg-secondary px-2 py-0.5 text-[10px] font-bold text-primary">
-          {commissionPctLabel} FEE · EOD{" "}
-          {unlockHourGhana > 12 ? `${unlockHourGhana - 12} PM` : `${unlockHourGhana} AM`} GMT
+        <span
+          className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+            summary.eodUnlockedForToday
+              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+          }`}
+        >
+          {summary.eodUnlockedForToday ? "Open · 6 PM – 12 AM GMT" : `Opens ${unlockLabel} GMT`}
         </span>
-      </div>
-
-      <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200">
-        {summary.eodStatusLabel} · Customer delivery fees stay in Moolre escrow until delivery is
-        confirmed.
       </div>
 
       <div className="grid grid-cols-3 gap-2">
         <div className="cg-courier-stat-tile">
           <span className="block truncate text-[10px] font-semibold uppercase text-muted-foreground">
-            In Escrow
+            Escrow
           </span>
           <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-foreground">
             {money(summary.escrowInProgressPesewas)}
           </b>
-          <span className="block truncate text-[9.5px] text-muted-foreground">
-            Active deliveries
-          </span>
         </div>
         <div className="cg-courier-stat-tile">
           <span className="block truncate text-[10px] font-semibold uppercase text-muted-foreground">
-            Locked (Today)
+            Locked
           </span>
           <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-foreground">
             {money(summary.earnedTodayLockedUntilEodPesewas)}
           </b>
-          <span className="block truncate text-[9.5px] text-muted-foreground">
-            Unlocks{" "}
-            {unlockHourGhana > 12 ? `${unlockHourGhana - 12}:00 PM` : `${unlockHourGhana}:00 AM`}
-          </span>
         </div>
         <div className="rounded-2xl bg-[var(--dashboard-ink)] p-2.5 text-white">
           <span className="block truncate text-[10px] font-semibold uppercase text-white/75">
-            Available Now
+            Available
           </span>
           <b className="mt-1 block truncate text-[13px] font-extrabold tabular-nums text-[var(--dashboard-gold)]">
             {money(summary.netWithdrawablePesewas)}
           </b>
-          <span className="block truncate text-[9.5px] text-white/70">
-            Net ({summary.eligibleOrderIds.length} drops)
-          </span>
         </div>
       </div>
 
       <div className="rounded-xl border border-border bg-background p-3 space-y-2 text-xs">
         <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>Unlocked delivery fees ({summary.eligibleOrderIds.length})</span>
+          <span>Deliveries ({summary.eligibleOrderIds.length})</span>
           <strong className="tabular-nums text-foreground">
             {money(summary.eligibleDeliveryFeesPesewas)}
           </strong>
         </div>
         <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>Moolre tips ({summary.eligibleTipIds.length} · 0% commission)</span>
+          <span>Tips ({summary.eligibleTipIds.length})</span>
           <strong className="tabular-nums text-foreground">
             {money(summary.eligibleTipsPesewas)}
           </strong>
         </div>
         <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>Chopify courier commission ({commissionPctLabel})</span>
-          <strong className="tabular-nums text-foreground">
-            −{money(summary.platformCommissionPesewas)}
+          <span>Platform fee ({commissionPctLabel})</span>
+          <strong className="tabular-nums text-emerald-700 dark:text-emerald-400">
+            Paid from Bond ({money(summary.bondCommissionDeductedPesewas)})
           </strong>
         </div>
-        <div className="flex justify-between gap-2 text-muted-foreground">
-          <span>MoMo transfer fee (1%)</span>
-          <strong className="tabular-nums text-foreground">
-            −{money(summary.transferFeePesewas)}
-          </strong>
+        <div className="flex justify-between gap-2 border-t border-border pt-2 font-bold text-foreground">
+          <span>You withdraw (100%)</span>
+          <strong className="tabular-nums">{money(summary.netWithdrawablePesewas)}</strong>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs">
         <div className="min-w-0">
           <span className="block text-[10px] font-bold uppercase text-muted-foreground">
-            Payout MoMo wallet
+            MoMo wallet
           </span>
           <strong className="truncate font-mono text-foreground">
-            {momoNumber || "No MoMo saved"} · {network.toUpperCase()}
+            {momoNumber || "Not set"} · {network.toUpperCase()}
           </strong>
         </div>
         <div className="flex items-center gap-2">
@@ -234,20 +226,21 @@ export function CourierMoolreWithdrawalCard({
         </div>
       </div>
 
-      <button
+      <motion.button
+        whileTap={summary.canWithdraw ? { scale: 0.98 } : undefined}
         type="button"
         className="primary-button w-full"
         disabled={withdrawing || !summary.canWithdraw}
         onClick={() => void handleWithdraw()}
       >
         {withdrawing
-          ? "Sending via Moolre MoMo…"
+          ? "Sending via Moolre…"
           : summary.canWithdraw
-            ? `Withdraw ${money(summary.netWithdrawablePesewas)} to MoMo`
-            : summary.earnedTodayLockedUntilEodPesewas > 0
-              ? `Unlocks at ${unlockHourGhana > 12 ? `${unlockHourGhana - 12}:00 PM` : `${unlockHourGhana}:00 AM`} GMT`
+            ? `Withdraw ${money(summary.netWithdrawablePesewas)}`
+            : !summary.eodUnlockedForToday
+              ? `Locked · Opens ${unlockLabel} GMT`
               : "Nothing withdrawable yet"}
-      </button>
+      </motion.button>
 
       {payouts.length > 0 && (
         <div className="border-t border-border pt-3 space-y-2">

@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
   AlertTriangle,
   Award,
+  BellRing,
   ChevronRight,
   Clock,
   FileText,
@@ -21,11 +23,15 @@ import {
   refundFee,
 } from "@/lib/money";
 import { supabase } from "@/lib/supabase-client";
-import { beginCourierBondPaymentFn } from "@/lib/ops.functions";
+import { beginCourierBondPaymentFn, updateCourierBondAlertThresholdFn } from "@/lib/ops.functions";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 import { createClientIdempotencyKey } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { computeBondCoverage } from "@/lib/courier-dashboard-ui";
+import {
+  DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS,
+  isBondBelowAlertThreshold,
+} from "@/lib/two-tier-dispatch";
 import type { CourierMoolreCheckoutSession } from "./courier-moolre-checkout-dialog";
 import type { CourierSecuritySnapshot } from "@/lib/ops-types";
 import type { AccountProfile } from "@/lib/auth-types";
@@ -49,6 +55,8 @@ export type CourierWalletPanelProps = {
   bondStatus: string;
   bondSatisfied: boolean;
   serviceChargePerDrop: number;
+  courierCommissionBps?: number;
+  onMutated?: () => Promise<void> | void;
   probationGraduated: boolean;
   probationCompletedDrops: number;
   probationLimitDrops: number;
@@ -97,6 +105,8 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
     bondStatus,
     bondSatisfied,
     serviceChargePerDrop,
+    courierCommissionBps = 2000,
+    onMutated,
     probationGraduated,
     probationCompletedDrops,
     probationLimitDrops,
@@ -131,8 +141,38 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
   const [creditCustomOpen, setCreditCustomOpen] = useState(false);
   const [customCreditCedis, setCustomCreditCedis] = useState("");
   const [creditError, setCreditError] = useState<string | null>(null);
+  const [alertCustomOpen, setAlertCustomOpen] = useState(false);
+  const [customAlertCedis, setCustomAlertCedis] = useState("");
+  const [savingAlertThreshold, setSavingAlertThreshold] = useState(false);
   const bondCustomInputRef = useRef<HTMLInputElement | null>(null);
   const creditCustomInputRef = useRef<HTMLInputElement | null>(null);
+
+  const commissionPctLabel = `${(courierCommissionBps / 100).toFixed(
+    courierCommissionBps % 100 === 0 ? 0 : 1,
+  )}%`;
+  const activeAlertThresholdPesewas =
+    sec?.lowBondAlertThresholdPesewas ?? DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS;
+  const bondAlertTriggered = isBondBelowAlertThreshold(
+    bondPostedPesewas,
+    activeAlertThresholdPesewas,
+  );
+  const bondExhausted = bondPostedPesewas <= 0;
+
+  const saveAlertThreshold = async (thresholdPesewas: number) => {
+    if (savingAlertThreshold) return;
+    const clamped = Math.max(0, Math.min(50_000, Math.round(thresholdPesewas)));
+    setSavingAlertThreshold(true);
+    try {
+      await updateCourierBondAlertThresholdFn({ data: { thresholdPesewas: clamped } });
+      await onMutated?.();
+      setAlertCustomOpen(false);
+      toast.success(`Low-bond alert set to ${money(clamped)}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update alert level.");
+    } finally {
+      setSavingAlertThreshold(false);
+    }
+  };
 
   const vehicleSummary = [
     account?.courierProfile?.vehicleType || vehicleType,
@@ -267,15 +307,12 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/80 tabular-nums">
             <span>
-              <strong className="text-white">{coverage.dropsCovered} drops</strong> covered ·{" "}
-              {money(serviceChargePerDrop)}/drop
+              <strong className="text-white">{commissionPctLabel} fee</strong> deducted from bond
             </span>
             <span>
               {bondOutstandingPesewas > 0
-                ? `${money(bondOutstandingPesewas)} remaining`
-                : sec?.securityBondReference
-                  ? `Ref ${sec.securityBondReference.slice(-6)}`
-                  : "100% refundable"}
+                ? `${money(bondOutstandingPesewas)} needed`
+                : `Alert at ${money(activeAlertThresholdPesewas)}`}
             </span>
           </div>
         </div>
@@ -315,25 +352,48 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
         )}
       </section>
 
-      {/* Alerts strip when needed */}
-      {(lowBond || overCashCap || (canGoOnline && lowBalance)) && (
+      {(bondAlertTriggered || lowBond || overCashCap || (canGoOnline && lowBalance)) && (
         <div className="space-y-2">
           {overCashCap && (
             <div className="cg-courier-alert-pill is-danger" role="alert">
               <AlertTriangle size={15} className="shrink-0" />
-              <span>Cash cap exceeded ({money(RIDER_CASH_CAP_PESEWAS)}) — settle vendor cash</span>
+              <span>Cash cap exceeded ({money(RIDER_CASH_CAP_PESEWAS)})</span>
             </div>
           )}
-          {lowBond && (
-            <div className="cg-courier-alert-pill is-warn" role="status">
-              <AlertTriangle size={15} className="shrink-0" />
-              <span>Low bond ({money(bondPostedPesewas)}) — top up to keep claiming runs</span>
-            </div>
+          {(bondAlertTriggered || lowBond) && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              className={`cg-courier-alert-pill flex items-center justify-between gap-2 ${
+                bondExhausted ? "is-danger" : "is-warn"
+              }`}
+              role="alert"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <BellRing size={15} className="shrink-0" />
+                <span>
+                  {bondExhausted
+                    ? "Bond exhausted — deposit to continue"
+                    : `Bond at ${money(bondPostedPesewas)} (alert ≤ ${money(activeAlertThresholdPesewas)})`}
+                </span>
+              </span>
+              {isCourierAccount && isApprovedCourier && (
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  type="button"
+                  disabled={submittingBond || verifyingBondReturn}
+                  onClick={() => void startBondCheckout(requiredBondPesewas)}
+                  className="shrink-0 rounded-full bg-background/90 px-2.5 py-1 text-[11px] font-extrabold text-foreground shadow-xs"
+                >
+                  Top up {money(requiredBondPesewas)}
+                </motion.button>
+              )}
+            </motion.div>
           )}
           {canGoOnline && lowBalance && !bondSatisfied && (
             <div className="cg-courier-alert-pill is-warn" role="status">
               <AlertTriangle size={15} className="shrink-0" />
-              <span>Low courier credit ({money(availablePesewas)})</span>
+              <span>Low credit ({money(availablePesewas)})</span>
             </div>
           )}
         </div>
@@ -372,16 +432,11 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-secondary text-primary">
                 <ShieldCheck size={16} />
               </span>
-              <div>
-                <h3 className="text-[13px] font-extrabold text-foreground">
-                  {bondSatisfied ? "Top up Security Bond" : "Deposit Refundable Bond"}
-                </h3>
-                <p className="text-[11px] text-muted-foreground tabular-nums">
-                  {bondSatisfied || bondOutstandingPesewas <= 0
-                    ? "Tap an amount to pay in-app via Moolre"
-                    : `${money(bondOutstandingPesewas)} needed to go online`}
-                </p>
-              </div>
+              <h3 className="text-[13px] font-extrabold text-foreground">
+                {bondSatisfied
+                  ? "Top up Security Bond"
+                  : `Deposit Bond (${money(requiredBondPesewas)} min)`}
+              </h3>
             </div>
           </div>
 
@@ -389,7 +444,8 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
             {bondPresetsCedis.map((cedis) => {
               const isSelected = !bondCustomOpen && Number(bondAmountCedis) === cedis;
               return (
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
                   key={cedis}
                   type="button"
                   disabled={submittingBond || verifyingBondReturn}
@@ -402,10 +458,11 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                   className={`cg-courier-chip-btn ${isSelected ? "is-active" : ""}`}
                 >
                   GH¢{cedis}
-                </button>
+                </motion.button>
               );
             })}
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               disabled={submittingBond || verifyingBondReturn}
               onClick={() => {
@@ -417,7 +474,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
             >
               <Pencil size={11} />
               Custom
-            </button>
+            </motion.button>
           </div>
 
           {bondCustomOpen && (
@@ -444,7 +501,8 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                   className="cg-courier-input-field tabular-nums font-bold"
                 />
               </div>
-              <button
+              <motion.button
+                whileTap={{ scale: 0.97 }}
                 type="button"
                 className="primary-button min-h-[44px] justify-center"
                 disabled={submittingBond || verifyingBondReturn}
@@ -457,9 +515,82 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                   : bondSatisfied
                     ? "Top up via Moolre"
                     : "Pay Bond via Moolre"}
-              </button>
+              </motion.button>
             </div>
           )}
+
+          {/* Custom Low-Bond Alert Threshold */}
+          <div className="border-t border-border pt-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+                <BellRing size={13} className="text-primary" />
+                Low-bond alert
+              </span>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[10.5px] font-bold text-primary tabular-nums">
+                ≤ {money(activeAlertThresholdPesewas)}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Low bond alert level">
+              {[500, 800, 1000].map((levelPesewas) => {
+                const selected = !alertCustomOpen && activeAlertThresholdPesewas === levelPesewas;
+                return (
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
+                    key={levelPesewas}
+                    type="button"
+                    disabled={savingAlertThreshold}
+                    onClick={() => void saveAlertThreshold(levelPesewas)}
+                    className={`cg-courier-chip-btn ${selected ? "is-active" : ""}`}
+                  >
+                    {money(levelPesewas)}
+                  </motion.button>
+                );
+              })}
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                type="button"
+                disabled={savingAlertThreshold}
+                onClick={() => {
+                  setAlertCustomOpen((prev) => !prev);
+                  setCustomAlertCedis((activeAlertThresholdPesewas / 100).toFixed(2));
+                }}
+                className={`cg-courier-chip-btn ${alertCustomOpen ? "is-active" : ""}`}
+              >
+                <Pencil size={11} />
+                Set level
+              </motion.button>
+            </div>
+            {alertCustomOpen && (
+              <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                <div className="cg-courier-input-group">
+                  <span className="cg-courier-input-prefix" aria-hidden="true">
+                    GH¢
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.50"
+                    aria-label="Custom low bond alert level in Ghana cedis"
+                    value={customAlertCedis}
+                    onChange={(e) => setCustomAlertCedis(e.target.value)}
+                    className="cg-courier-input-field tabular-nums font-bold"
+                  />
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  disabled={savingAlertThreshold}
+                  className="primary-button min-h-[40px] justify-center text-xs"
+                  onClick={() =>
+                    void saveAlertThreshold(Math.round(Number(customAlertCedis || 0) * 100))
+                  }
+                >
+                  {savingAlertThreshold ? "Saving…" : "Save alert"}
+                </motion.button>
+              </div>
+            )}
+          </div>
 
           {bondPaymentError && (
             <div className="cg-payment-error-banner" role="alert">
@@ -479,9 +610,9 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
             <Lock size={15} />
           </span>
           <span>
-            No deposit needed yet. Once your courier account is approved, you can deposit{" "}
+            Unlocks after approval ·{" "}
             <strong className="text-foreground tabular-nums">{money(requiredBondPesewas)}</strong>{" "}
-            right here via Moolre.
+            base bond
           </span>
         </section>
       )}

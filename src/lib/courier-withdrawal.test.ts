@@ -8,28 +8,28 @@ import {
   computeVendorInsights,
 } from "./courier-withdrawal";
 
-describe("courier Moolre withdrawal fee math (0 service charge, 1% MoMo transfer fee)", () => {
-  it("computes exact 1% MoMo fee with zero service charge deduction", () => {
+describe("courier Moolre withdrawal fee math (0% transfer fee, 100% net since 20% comes from Security Bond)", () => {
+  it("pays out 100% of earned amount with zero MoMo transfer fee", () => {
     expect(computeCourierWithdrawalFeeAndNet(1000)).toEqual({
       grossPesewas: 1000,
       serviceChargeDeductedPesewas: 0,
-      transferFeeBps: 100,
-      transferFeePesewas: 10,
-      netPayoutPesewas: 990,
+      transferFeeBps: 0,
+      transferFeePesewas: 0,
+      netPayoutPesewas: 1000,
     });
 
     expect(computeCourierWithdrawalFeeAndNet(2550)).toEqual({
       grossPesewas: 2550,
       serviceChargeDeductedPesewas: 0,
-      transferFeeBps: 100,
-      transferFeePesewas: 26,
-      netPayoutPesewas: 2524,
+      transferFeeBps: 0,
+      transferFeePesewas: 0,
+      netPayoutPesewas: 2550,
     });
 
     expect(computeCourierWithdrawalFeeAndNet(0)).toEqual({
       grossPesewas: 0,
       serviceChargeDeductedPesewas: 0,
-      transferFeeBps: 100,
+      transferFeeBps: 0,
       transferFeePesewas: 0,
       netPayoutPesewas: 0,
     });
@@ -142,18 +142,20 @@ describe("computeCourierWithdrawableSummary", () => {
     expect(summary.eligibleTipIds).toEqual(["t1"]);
     expect(summary.eligibleTipsPesewas).toBe(500);
     expect(summary.pendingInProgressDeliveryFeesPesewas).toBe(600);
+    expect(summary.escrowInProgressPesewas).toBe(600);
     expect(summary.grossWithdrawablePesewas).toBe(1000);
     expect(summary.courierCommissionBps).toBe(2000);
-    expect(summary.platformCommissionPesewas).toBe(100); // 20% of 500p delivery fee; 0% on tips
-    expect(summary.serviceChargeDeductedPesewas).toBe(100);
-    expect(summary.transferFeePesewas).toBe(9); // 1% of 900p post-commission
-    expect(summary.netWithdrawablePesewas).toBe(891);
+    expect(summary.bondCommissionDeductedPesewas).toBe(100); // 20% of 500p already deducted from bond
+    expect(summary.platformCommissionPesewas).toBe(100); // Informational bond deduction
+    expect(summary.serviceChargeDeductedPesewas).toBe(0); // Not deducted again at withdrawal
+    expect(summary.transferFeePesewas).toBe(0); // No 1% MoMo transfer fee
+    expect(summary.netWithdrawablePesewas).toBe(1000); // 100% of earned delivery fee + tips
     expect(summary.canWithdraw).toBe(true);
     expect(summary.eodUnlockedForToday).toBe(true);
     expect(summary.totalAlreadyPaidPesewas).toBe(990);
   });
 
-  it("locks same-day completed deliveries until 6:00 PM Ghana time and splits two-tier foot shares with adjustable commission", () => {
+  it("enforces daily 6:00 PM – 12:00 AM GMT window and splits two-tier foot shares with 100% earned net payout", () => {
     const orders = [
       {
         id: "two-tier-today",
@@ -195,22 +197,21 @@ describe("computeCourierWithdrawableSummary", () => {
       },
     ];
 
-    // At 2:00 PM GMT: yesterday's order is unlocked, today's is locked until 6:00 PM GMT
+    // At 2:00 PM GMT: outside 6 PM – midnight window -> locked for both orders
     const footAt2pm = computeCourierWithdrawableSummary({
       courierId: "foot-parliament",
       orders,
       tips: [],
-      courierCommissionBps: 1500, // Adjustable 15% commission
+      courierCommissionBps: 1500,
       nowIso: "2026-12-27T14:00:00.000Z",
     });
 
     expect(footAt2pm.eodUnlockedForToday).toBe(false);
-    expect(footAt2pm.eligibleOrderIds).toEqual(["yesterday-order"]);
-    expect(footAt2pm.eligibleDeliveryFeesPesewas).toBe(700);
-    expect(footAt2pm.earnedTodayLockedUntilEodPesewas).toBe(425); // 500p minus 15% (75p) commission
-    expect(footAt2pm.platformCommissionPesewas).toBe(105); // 15% of 700p
+    expect(footAt2pm.canWithdraw).toBe(false);
+    expect(footAt2pm.eligibleOrderIds).toEqual([]);
+    expect(footAt2pm.earnedTodayLockedUntilEodPesewas).toBe(1200); // 500 + 700 locked until 6 PM GMT
 
-    // At 6:00 PM GMT: both orders unlock for the outside rider too
+    // At 6:00 PM GMT: both orders unlock for 100% withdrawal (bond already paid 20%)
     const riderAt6pm = computeCourierWithdrawableSummary({
       courierId: "rider-outside",
       orders,
@@ -219,10 +220,23 @@ describe("computeCourierWithdrawableSummary", () => {
       nowIso: "2026-12-27T18:00:00.000Z",
     });
     expect(riderAt6pm.eodUnlockedForToday).toBe(true);
+    expect(riderAt6pm.canWithdraw).toBe(true);
     expect(riderAt6pm.eligibleOrderIds).toEqual(["two-tier-today", "yesterday-order"]);
     expect(riderAt6pm.eligibleDeliveryFeesPesewas).toBe(2800); // 1500 + 1300
+    expect(riderAt6pm.netWithdrawablePesewas).toBe(2800); // 100% earned
+    expect(riderAt6pm.bondCommissionDeductedPesewas).toBe(560); // 20% of 2800p paid via bond
     expect(riderAt6pm.earnedTodayLockedUntilEodPesewas).toBe(0);
-    expect(riderAt6pm.platformCommissionPesewas).toBe(560); // 20% of 2800p
+
+    // At 00:05 GMT next day: locks again!
+    const riderAfterMidnight = computeCourierWithdrawableSummary({
+      courierId: "rider-outside",
+      orders,
+      tips: [],
+      courierCommissionBps: 2000,
+      nowIso: "2026-12-28T00:05:00.000Z",
+    });
+    expect(riderAfterMidnight.eodUnlockedForToday).toBe(false);
+    expect(riderAfterMidnight.canWithdraw).toBe(false);
   });
 });
 

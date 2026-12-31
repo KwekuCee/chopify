@@ -4,11 +4,14 @@ import {
   DEFAULT_COURIER_COMMISSION_BPS,
   DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
   DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+  computeCourierBondCommissionPesewas,
   computeEodUnlockIsoForGhanaDay,
   computeTwoTierDeliverySplit,
   detectInstitutionFromCoords,
   getGhanaEodWindowStatus,
+  isBondBelowAlertThreshold,
   isCourierMatchedForGateHandoff,
+  isDailyWithdrawalWindowOpenGhana,
   isOrderUnlockedForEodWithdrawal,
   isRiderNearGate,
   resolveCourierTier,
@@ -97,19 +100,31 @@ test("two-tier delivery fee split deducts GH¢5 break / GH¢7 off-break for foot
   assert.equal(directSplit.outsideRiderNetPesewas, 1700);
 });
 
-test("6:00 PM Ghana time (18:00 UTC) EOD withdrawal gate locks today's completed orders until 18:00 GMT", () => {
+test("6:00 PM – 12:00 AM Ghana time daily withdrawal window unlocks at 18:00 GMT and locks again at midnight", () => {
   const deliveredAtLunch = "2026-05-12T12:35:00.000Z";
   assert.equal(computeEodUnlockIsoForGhanaDay(deliveredAtLunch), "2026-05-12T18:00:00.000Z");
 
-  // 17:59:59 GMT -> still locked
+  // Daily window checks
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T17:59:59.000Z"), false);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T18:00:00.000Z"), true);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T23:59:59.000Z"), true);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-13T00:00:00.000Z"), false);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-13T09:00:00.000Z"), false);
+
+  // 17:59:59 GMT -> locked
   assert.equal(
     isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-12T17:59:59.000Z"),
     false,
   );
   // 18:00:00 GMT -> unlocked!
   assert.equal(isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-12T18:00:00.000Z"), true);
-  // Next morning at 09:00 GMT -> prior day order is immediately unlocked!
-  assert.equal(isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-13T09:00:00.000Z"), true);
+  // Next morning at 09:00 GMT -> locked again until 6:00 PM GMT!
+  assert.equal(
+    isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-13T09:00:00.000Z"),
+    false,
+  );
+  // Next evening at 18:15 GMT -> unlocked again!
+  assert.equal(isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-13T18:15:00.000Z"), true);
 
   const afternoonStatus = getGhanaEodWindowStatus("2026-05-12T15:30:00.000Z");
   assert.equal(afternoonStatus.isOpenForToday, false);
@@ -118,6 +133,21 @@ test("6:00 PM Ghana time (18:00 UTC) EOD withdrawal gate locks today's completed
   const eveningStatus = getGhanaEodWindowStatus("2026-05-12T18:05:00.000Z");
   assert.equal(eveningStatus.isOpenForToday, true);
   assert.equal(eveningStatus.remainingMinutes, 0);
+});
+
+test("20% platform fee deducts from GH¢15 Security Bond and triggers custom low-bond alert", () => {
+  // GH¢20 delivery at 20% = GH¢4 (400p) taken from GH¢15 (1500p) bond -> GH¢11 (1100p) remaining
+  const deduction = computeCourierBondCommissionPesewas(2000, 2000);
+  assert.equal(deduction, 400);
+  const bondAfter1 = 1500 - deduction;
+  assert.equal(bondAfter1, 1100);
+  assert.equal(isBondBelowAlertThreshold(bondAfter1, 500), false);
+
+  // After 3 deliveries of GH¢20: bond is GH¢3 (300p) <= GH¢5 (500p) custom threshold -> ALERT
+  const bondAfter3 = 1500 - deduction * 3;
+  assert.equal(bondAfter3, 300);
+  assert.equal(isBondBelowAlertThreshold(bondAfter3, 500), true);
+  assert.equal(isBondBelowAlertThreshold(0, 500), true);
 });
 
 test("gate handoff matching alerts only active bonded institutional on-foot couriers at that institution & gate", () => {

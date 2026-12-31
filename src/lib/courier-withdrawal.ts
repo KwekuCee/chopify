@@ -16,7 +16,7 @@ import {
   isOrderUnlockedForEodWithdrawal,
 } from "./two-tier-dispatch";
 
-export const COURIER_WITHDRAWAL_MOMO_FEE_BPS = 100; // 1.00%
+export const COURIER_WITHDRAWAL_MOMO_FEE_BPS = 0; // 0% — 20% platform fee is deducted from Security Bond
 export const MIN_COURIER_PAYOUT_PESEWAS = 100; // GH¢1.00
 export const DEFAULT_COURIER_DAILY_GOAL_PESEWAS = 5000; // GH¢50.00
 export const DEFAULT_COURIER_SERVICE_CHARGE_PER_DROP_PESEWAS = 150; // legacy fallback
@@ -43,7 +43,7 @@ export const COURIER_QUICK_TEMPLATES = [
 
 export type CourierWithdrawalFeeBreakdown = {
   grossPesewas: number;
-  serviceChargeDeductedPesewas: number; // Always 0 — bond + GH¢1.50/drop handle service charge separately
+  serviceChargeDeductedPesewas: number; // Always 0 — 20% platform fee is deducted from Security Bond
   transferFeeBps: number;
   transferFeePesewas: number;
   netPayoutPesewas: number;
@@ -54,7 +54,7 @@ export function computeCourierWithdrawalFeeAndNet(
   feeBps: number = COURIER_WITHDRAWAL_MOMO_FEE_BPS,
 ): CourierWithdrawalFeeBreakdown {
   const safeGross = Math.max(0, Math.round(Number.isFinite(grossPesewas) ? grossPesewas : 0));
-  const safeBps = Math.max(0, Math.min(1000, Math.round(Number.isFinite(feeBps) ? feeBps : 100)));
+  const safeBps = Math.max(0, Math.min(1000, Math.round(Number.isFinite(feeBps) ? feeBps : 0)));
   if (safeGross === 0) {
     return {
       grossPesewas: 0,
@@ -64,7 +64,6 @@ export function computeCourierWithdrawalFeeAndNet(
       netPayoutPesewas: 0,
     };
   }
-  // 1% MoMo transfer fee, rounded to nearest integer pesewa
   const transferFeePesewas = Math.round((safeGross * safeBps) / 10_000);
   const netPayoutPesewas = Math.max(0, safeGross - transferFeePesewas);
   return {
@@ -138,11 +137,13 @@ export type CourierWithdrawableSummary = {
   eligibleTipIds: string[];
   eligibleTipsPesewas: number;
   pendingInProgressDeliveryFeesPesewas: number;
+  escrowInProgressPesewas: number;
   earnedTodayLockedUntilEodPesewas: number;
   courierCommissionBps: number;
-  platformCommissionPesewas: number;
+  platformCommissionPesewas: number; // Deducted from Security Bond per completed drop
+  bondCommissionDeductedPesewas: number;
   grossWithdrawablePesewas: number;
-  serviceChargeDeductedPesewas: number;
+  serviceChargeDeductedPesewas: number; // Always 0 at withdrawal (already deducted from Security Bond)
   transferFeeBps: number;
   transferFeePesewas: number;
   netWithdrawablePesewas: number;
@@ -271,7 +272,7 @@ export function computeCourierWithdrawableSummary(params: {
     platformCommissionPesewas += Math.round((share.grossPesewas * bps) / 10_000);
   }
 
-  // Delivered today but still waiting for the 6:00 PM Ghana time EOD unlock
+  // Completed orders locked until the daily 6:00 PM – 12:00 AM Ghana withdrawal window opens
   let earnedTodayLockedUntilEodPesewas = 0;
   if (enforceEodCutoff) {
     for (const o of orders) {
@@ -281,13 +282,16 @@ export function computeCourierWithdrawableSummary(params: {
       if (share.payoutStatus === "paid" || share.payoutStatus === "processing") continue;
       const completedAt = o.deliveredAt || o.updatedAt || o.createdAt;
       if (!isOrderUnlockedForEodWithdrawal(completedAt, nowIso, unlockHourGhana)) {
-        const bps =
-          typeof o.courierCommissionBpsSnapshot === "number" &&
-          Number.isFinite(o.courierCommissionBpsSnapshot)
-            ? clampCourierCommissionBps(o.courierCommissionBpsSnapshot)
-            : safeCommissionBps;
-        const comm = Math.round((share.grossPesewas * bps) / 10_000);
-        earnedTodayLockedUntilEodPesewas += Math.max(0, share.grossPesewas - comm);
+        // Full delivery fee is withdrawable once the 6 PM window opens (20% was already deducted from Security Bond)
+        earnedTodayLockedUntilEodPesewas += share.grossPesewas;
+      }
+    }
+    for (const t of tips) {
+      if (t.courierAccountId !== courierId || t.status !== "paid_pending_payout") continue;
+      const amt = Math.max(0, Math.round(t.amountPesewas));
+      if (amt <= 0) continue;
+      if (!isOrderUnlockedForEodWithdrawal(t.paidAt || t.createdAt, nowIso, unlockHourGhana)) {
+        earnedTodayLockedUntilEodPesewas += amt;
       }
     }
   }
@@ -315,13 +319,10 @@ export function computeCourierWithdrawableSummary(params: {
     0,
   );
 
-  // Net courier delivery earnings after configurable platform commission (default 20%) + 100% of tips
-  const postCommissionDeliveryPesewas = Math.max(
-    0,
-    eligibleDeliveryFeesPesewas - platformCommissionPesewas,
-  );
-  const grossAfterCommissionPesewas = postCommissionDeliveryPesewas + eligibleTipsPesewas;
-  const feeBreakdown = computeCourierWithdrawalFeeAndNet(grossAfterCommissionPesewas);
+  // 20% platform commission is already deducted from the courier's Security Bond per delivery,
+  // and MoMo withdrawal fee is 0% — so couriers withdraw 100% of their earned delivery fees + tips.
+  const grossWithdrawablePesewas = eligibleDeliveryFeesPesewas + eligibleTipsPesewas;
+  const feeBreakdown = computeCourierWithdrawalFeeAndNet(grossWithdrawablePesewas, 0);
 
   let totalAlreadyPaidPesewas = 0;
   let totalProcessingPesewas = 0;
@@ -340,15 +341,19 @@ export function computeCourierWithdrawableSummary(params: {
     eligibleTipIds: eligibleTips.map((t) => t.id),
     eligibleTipsPesewas,
     pendingInProgressDeliveryFeesPesewas,
+    escrowInProgressPesewas: pendingInProgressDeliveryFeesPesewas,
     earnedTodayLockedUntilEodPesewas,
     courierCommissionBps: safeCommissionBps,
     platformCommissionPesewas,
-    grossWithdrawablePesewas: eligibleDeliveryFeesPesewas + eligibleTipsPesewas,
-    serviceChargeDeductedPesewas: platformCommissionPesewas,
+    bondCommissionDeductedPesewas: platformCommissionPesewas,
+    grossWithdrawablePesewas,
+    serviceChargeDeductedPesewas: 0,
     transferFeeBps: feeBreakdown.transferFeeBps,
     transferFeePesewas: feeBreakdown.transferFeePesewas,
     netWithdrawablePesewas: feeBreakdown.netPayoutPesewas,
-    canWithdraw: feeBreakdown.netPayoutPesewas >= MIN_COURIER_PAYOUT_PESEWAS,
+    canWithdraw:
+      (!enforceEodCutoff || eodStatus.isOpenForToday) &&
+      feeBreakdown.netPayoutPesewas >= MIN_COURIER_PAYOUT_PESEWAS,
     eodUnlockedForToday: eodStatus.isOpenForToday,
     eodStatusLabel: eodStatus.label,
     totalAlreadyPaidPesewas,

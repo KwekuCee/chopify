@@ -39,6 +39,7 @@ import {
   Search,
   Plus,
   Menu,
+  History,
 } from "lucide-react";
 import { useChopGate, type AdminTab, type CourierTab, type VendorTab } from "./provider";
 import { AuthDialog } from "./auth-dialog";
@@ -190,7 +191,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // Warm primary mobile tab route chunks in the background so tapping any tab opens instantly.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const targets = ["/", "/orders", "/checkout", "/account"] as const;
+    const targets = ["/", "/orders", "/history", "/checkout", "/account"] as const;
     const warm = () => {
       for (const to of targets) {
         void router.preloadRoute({ to }).catch(() => {});
@@ -361,6 +362,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
         activeNotificationCount > 0
           ? `Track orders, ${activeNotificationCount} active`
           : "Track orders",
+    },
+    {
+      key: "history",
+      to: "/history" as const,
+      label: "History",
+      icon: History,
+      active: path === "/history",
+      badge: 0,
+      ariaLabel: "Order history",
     },
     {
       key: "basket",
@@ -876,7 +886,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </Link>
                 <Link to="/orders" className={path === "/orders" ? "active" : ""}>
                   <ReceiptText size={20} />
-                  My orders
+                  Track orders
+                </Link>
+                <Link to="/history" className={path === "/history" ? "active" : ""}>
+                  <History size={20} />
+                  History
                 </Link>
                 <Link to="/account" className={path === "/account" ? "active" : ""}>
                   <UserRound size={20} />
@@ -955,6 +969,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
                             <Link to="/orders">
                               <ReceiptText size={15} className="mr-2 text-primary" />
                               Track My Orders
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <Link to="/history">
+                              <History size={15} className="mr-2 text-primary" />
+                              Order History
                             </Link>
                           </DropdownMenuItem>
                           <DropdownMenuItem asChild className="cursor-pointer">

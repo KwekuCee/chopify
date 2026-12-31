@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
   BellRing,
   Bike,
@@ -76,16 +77,11 @@ export function CourierTierProfileFields({
 
   return (
     <div className="md:col-span-2 space-y-3 rounded-2xl border border-border bg-muted/35 p-4">
-      <div>
-        <span className="auth-phone-label block">Courier dispatch role</span>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          Choose whether you ride outside Accra (motorcycles/bikes) or deliver on foot inside a
-          partner institution.
-        </p>
-      </div>
+      <span className="auth-phone-label block">Dispatch role</span>
 
       <div className="grid gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Courier role">
-        <button
+        <motion.button
+          whileTap={{ scale: 0.98 }}
           type="button"
           role="radio"
           aria-checked={courierTier === "outside_rider"}
@@ -93,27 +89,23 @@ export function CourierTierProfileFields({
             setCourierTier("outside_rider");
             if (vehicleType === "foot") setVehicleType("motorbike");
           }}
-          className={`flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+          className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
             courierTier === "outside_rider"
               ? "border-primary bg-primary/5 ring-1 ring-primary/25"
               : "border-border bg-background hover:border-foreground/30"
           }`}
         >
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Bike size={18} />
           </span>
           <span className="min-w-0">
-            <strong className="block text-xs font-extrabold text-foreground">
-              Outside Motorcycle / Vehicle Rider
-            </strong>
-            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-              Picks up from Accra kitchens, delivers direct to outside homes or hands off at
-              institution gates.
-            </span>
+            <strong className="block text-xs font-extrabold text-foreground">Outside Rider</strong>
+            <span className="block text-[11px] text-muted-foreground">Motorbike · Bike</span>
           </span>
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
+          whileTap={{ scale: 0.98 }}
           type="button"
           role="radio"
           aria-checked={courierTier === "institutional_foot"}
@@ -121,32 +113,29 @@ export function CourierTierProfileFields({
             setCourierTier("institutional_foot");
             setVehicleType("foot");
           }}
-          className={`flex items-start gap-3 rounded-xl border p-3 text-left transition ${
+          className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${
             courierTier === "institutional_foot"
               ? "border-primary bg-primary/5 ring-1 ring-primary/25"
               : "border-border bg-background hover:border-foreground/30"
           }`}
         >
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300">
             <Footprints size={18} />
           </span>
           <span className="min-w-0">
             <strong className="block text-xs font-extrabold text-foreground">
-              Institutional On-Foot Courier
+              On-Foot Courier
             </strong>
-            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-              Stationed inside Parliament, Ministries, or Ridge. Receives gate alerts and walks
-              orders to offices.
-            </span>
+            <span className="block text-[11px] text-muted-foreground">Inside institutions</span>
           </span>
-        </button>
+        </motion.button>
       </div>
 
       {courierTier === "institutional_foot" ? (
         <div className="space-y-3 pt-1">
           <div>
             <label className="auth-phone-label" htmlFor={`${idPrefix}-institution`}>
-              Assigned institution / campus
+              Institution
             </label>
             <select
               id={`${idPrefix}-institution`}
@@ -161,7 +150,7 @@ export function CourierTierProfileFields({
             >
               {SUPPORTED_INSTITUTIONS.map((inst) => (
                 <option key={inst.id} value={inst.id}>
-                  {inst.name} ({inst.gates.map((g) => g.name).join(" · ")})
+                  {inst.name}
                 </option>
               ))}
             </select>
@@ -169,16 +158,14 @@ export function CourierTierProfileFields({
 
           <div>
             <span className="auth-phone-label block">
-              Authorized pickup gates ({selectedInstitution.shortName})
+              Pickup gates ({selectedInstitution.shortName})
             </span>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              You will be alerted whenever an outside rider arrives at these gates.
-            </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {selectedInstitution.gates.map((gate) => {
                 const active = assignedGateIds.includes(gate.id);
                 return (
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
                     key={gate.id}
                     type="button"
                     aria-pressed={active}
@@ -191,7 +178,7 @@ export function CourierTierProfileFields({
                   >
                     <Building2 size={13} />
                     {gate.name}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -199,12 +186,12 @@ export function CourierTierProfileFields({
 
           <div>
             <label className="auth-phone-label" htmlFor={`${idPrefix}-access-note`}>
-              Campus / office access badge or security clearance note
+              Access badge / pass
             </label>
             <input
               id={`${idPrefix}-access-note`}
               className="auth-text-input mt-1"
-              placeholder="e.g. Parliamentary Service staff ID / Job 600 pass"
+              placeholder="Staff ID or gate pass"
               value={institutionAccessNote}
               onChange={(e) => setInstitutionAccessNote(e.target.value)}
             />
@@ -212,15 +199,13 @@ export function CourierTierProfileFields({
         </div>
       ) : (
         <div className="space-y-2 pt-1">
-          <span className="auth-phone-label block">Accra operating zones</span>
-          <p className="text-[11px] text-muted-foreground">
-            Select the Accra neighborhoods where you pick up from kitchens and deliver orders.
-          </p>
+          <span className="auth-phone-label block">Operating zones</span>
           <div className="flex flex-wrap gap-1.5">
             {ACCRA_OPERATING_ZONES.map((zone) => {
               const active = operatingZones.includes(zone);
               return (
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
                   key={zone}
                   type="button"
                   aria-pressed={active}
@@ -232,7 +217,7 @@ export function CourierTierProfileFields({
                   }`}
                 >
                   {zone}
-                </button>
+                </motion.button>
               );
             })}
           </div>
@@ -292,16 +277,9 @@ export function InstitutionalGateHandoffFeed({
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300">
             <Footprints size={16} />
           </span>
-          <div>
-            <h2 className="text-sm font-extrabold text-foreground">
-              Institutional Gate Drops (Leg 2)
-            </h2>
-            <p className="text-[11px] text-muted-foreground">
-              Outside motorcycle riders waiting at your institution gate
-            </p>
-          </div>
+          <h2 className="text-sm font-extrabold text-foreground">Gate Handoffs</h2>
         </div>
-        <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+        <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
           {gateDrops.length} active
         </span>
       </div>
@@ -538,10 +516,6 @@ export function OutsideRiderGateAndGpsControls({
             </div>
           ) : (
             <>
-              <p className="text-[11px] text-muted-foreground">
-                At <strong>{institution.name}</strong>? Pick your exact gate to alert active on-foot
-                couriers inside to pick up and deliver to the customer&apos;s office.
-              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label="Arrival gate"
@@ -555,7 +529,8 @@ export function OutsideRiderGateAndGpsControls({
                     </option>
                   ))}
                 </select>
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
                   type="button"
                   className="primary-button min-h-[36px] px-3 text-xs"
                   disabled={alertingGate}
@@ -566,13 +541,12 @@ export function OutsideRiderGateAndGpsControls({
                     ? "Alerting…"
                     : order.handoffStage === "arrived_at_gate"
                       ? "Re-alert Foot Couriers"
-                      : "Arrived at Gate — Alert Foot Couriers"}
-                </button>
+                      : "Alert Gate Couriers"}
+                </motion.button>
               </div>
               {order.handoffStage === "arrived_at_gate" && (
                 <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                  Waiting for an on-foot courier at {order.gateName || "the gate"} (
-                  {order.gateHandoffAlertedCount ?? 0} alerted).
+                  {order.gateName || "Gate"} · {order.gateHandoffAlertedCount ?? 0} alerted
                 </p>
               )}
             </>

@@ -736,6 +736,7 @@ export type CourierSecuritySnapshot = {
   securityBondPesewas: number;
   securityBondStatus: CourierSecurityBondStatus;
   securityBondReference?: string;
+  lowBondAlertThresholdPesewas?: number;
   probationCompletedDrops: number;
   probationLimitDrops: number;
   probationGraduated: boolean;

@@ -1259,13 +1259,7 @@ function Checkout() {
 
             <div className="mt-4 rounded-xl border border-border bg-muted/35 p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="auth-phone-label block">Location &amp; dispatch mode</span>
-                  <p className="text-[11px] text-muted-foreground">
-                    Auto-detect if you are inside an institution with on-foot couriers, or choose
-                    manually.
-                  </p>
-                </div>
+                <span className="auth-phone-label block">Dispatch mode</span>
                 <button
                   type="button"
                   className="outline-button min-h-[34px] px-2.5 text-xs"
@@ -1273,7 +1267,7 @@ function Checkout() {
                   onClick={handleDetectLocation}
                 >
                   <LocateFixed size={13} />
-                  {detectingGps ? "Detecting GPS…" : "Detect My Location"}
+                  {detectingGps ? "Detecting…" : "Detect Location"}
                 </button>
               </div>
 
@@ -1296,20 +1290,19 @@ function Checkout() {
                     userEditedDestinationRef.current = true;
                     setDispatchTier("institutional_two_tier");
                   }}
-                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition ${
                     dispatchTier === "institutional_two_tier"
                       ? "border-primary bg-background ring-1 ring-primary/25"
                       : "border-border bg-background/70 hover:border-foreground/30"
                   }`}
                 >
-                  <Footprints size={16} className="mt-0.5 shrink-0 text-primary" />
+                  <Footprints size={16} className="shrink-0 text-primary" />
                   <span className="min-w-0">
                     <strong className="block text-xs font-extrabold text-foreground">
-                      Institutional Office (2-Tier)
+                      Institutional Office
                     </strong>
-                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                      Rider delivers to gate → Campus on-foot courier brings it to your office (
-                      {money(windowFootFeePesewas)} included in delivery fee).
+                    <span className="block text-[11px] text-muted-foreground tabular-nums">
+                      2-Tier · {money(windowFootFeePesewas)} foot incl.
                     </span>
                   </span>
                 </button>
@@ -1323,20 +1316,19 @@ function Checkout() {
                     setDispatchTier("direct_outside");
                     setDeliveryType("office");
                   }}
-                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition ${
                     dispatchTier === "direct_outside"
                       ? "border-primary bg-background ring-1 ring-primary/25"
                       : "border-border bg-background/70 hover:border-foreground/30"
                   }`}
                 >
-                  <Bike size={16} className="mt-0.5 shrink-0 text-primary" />
+                  <Bike size={16} className="shrink-0 text-primary" />
                   <span className="min-w-0">
                     <strong className="block text-xs font-extrabold text-foreground">
-                      Outside Direct Delivery (1-Tier)
+                      Outside Direct
                     </strong>
-                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                      Home, apartment, or Accra street address · Direct motorcycle drop (
-                      {money(configuredOutsideFeePesewas)}).
+                    <span className="block text-[11px] text-muted-foreground tabular-nums">
+                      1-Tier · {money(configuredOutsideFeePesewas)}
                     </span>
                   </span>
                 </button>
@@ -1414,10 +1406,8 @@ function Checkout() {
                   >
                     <Building2 size={22} />
                     <span>
-                      <strong>Deliver directly to my office / desk</strong>
-                      <small>
-                        2-Tier handoff at {activeGate.name} → On-foot courier brings to your office.
-                      </small>
+                      <strong>Deliver to my office</strong>
+                      <small>{activeGate.name} → Office drop</small>
                     </span>
                     <span className="radio-dot" />
                   </button>
@@ -1690,10 +1680,10 @@ function Checkout() {
             <div className="mt-2.5 space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="block text-[11px] font-bold uppercase tracking-wide text-foreground">
-                  Moolre Unified Escrow ({money(effectiveFoodTotalPesewas + deliveryFeePesewas)})
+                  Moolre Escrow
                 </span>
-                <span className="text-[10.5px] font-semibold text-primary">
-                  Held until delivered · 6:00 PM EOD payouts
+                <span className="text-[10.5px] font-semibold text-primary tabular-nums">
+                  {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} total
                 </span>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -1707,11 +1697,10 @@ function Checkout() {
                   }`}
                 >
                   <strong className="block text-xs font-bold text-foreground">
-                    Pay food + delivery via Moolre (Recommended)
+                    All via Moolre
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
-                    {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} total · GH¢0 cash at
-                    drop
+                    {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} · GH¢0 cash
                   </span>
                 </button>
                 <button
@@ -1724,7 +1713,7 @@ function Checkout() {
                   }`}
                 >
                   <strong className="block text-xs font-bold text-foreground">
-                    Pay delivery in cash at drop
+                    Cash delivery fee
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
                     {money(effectiveFoodTotalPesewas)} Moolre · {money(deliveryFeePesewas)} cash

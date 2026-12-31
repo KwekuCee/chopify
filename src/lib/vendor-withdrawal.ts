@@ -32,6 +32,9 @@ export type VendorWithdrawalBreakdown = {
   netWithdrawablePesewas: number;
   escrowInProgressPesewas: number;
   earnedTodayLockedUntilEodPesewas: number;
+  lockedDeliveredOrderCount?: number;
+  lockedDeliveredGrossPesewas?: number;
+  lockedDeliveredCommissionPesewas?: number;
   eodUnlockedForToday: boolean;
   eodStatusLabel: string;
   commissionBps: number;
@@ -160,6 +163,9 @@ export function computeVendorMoolreWithdrawalBreakdown(
 
   let escrowInProgressPesewas = 0;
   let earnedTodayLockedUntilEodPesewas = 0;
+  let lockedDeliveredOrderCount = 0;
+  let lockedDeliveredGrossPesewas = 0;
+  let lockedDeliveredCommissionPesewas = 0;
 
   for (const order of orders) {
     if (vendorId && order.vendorId !== vendorId) continue;
@@ -188,6 +194,9 @@ export function computeVendorMoolreWithdrawalBreakdown(
       )
     ) {
       earnedTodayLockedUntilEodPesewas += split.vendorNetPesewas;
+      lockedDeliveredOrderCount += 1;
+      lockedDeliveredGrossPesewas += split.grossFoodPesewas;
+      lockedDeliveredCommissionPesewas += split.commissionPesewas;
     }
   }
 
@@ -201,6 +210,9 @@ export function computeVendorMoolreWithdrawalBreakdown(
     netWithdrawablePesewas,
     escrowInProgressPesewas,
     earnedTodayLockedUntilEodPesewas,
+    lockedDeliveredOrderCount,
+    lockedDeliveredGrossPesewas,
+    lockedDeliveredCommissionPesewas,
     eodUnlockedForToday: eodStatus.isOpenForToday,
     eodStatusLabel: eodStatus.label,
     commissionBps: safeDefaultBps,

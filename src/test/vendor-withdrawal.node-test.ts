@@ -277,3 +277,54 @@ test("findOrphanedVendorWithdrawalGroups isolates stuck CHOPPAY processing order
     ["stuck-1", "stuck-2"],
   );
 });
+
+test("vendor withdrawal deducts configured platform fee (20% of GH¢5,000 = GH¢1,000 kept, GH¢4,000 net) and enforces 6 PM – midnight GMT", () => {
+  const bigOrder = makeOrder({
+    id: "big-1",
+    orderNumber: "CH-5000",
+    foodTotalPesewas: 500_000, // GH¢5,000.00
+    createdAt: "2026-12-24T12:00:00.000Z",
+    deliveredAt: "2026-12-24T12:45:00.000Z",
+  });
+
+  // At 3:00 PM GMT: locked until 6:00 PM GMT, breakdown still shows exact 20%/80% math
+  const beforeWindow = computeVendorMoolreWithdrawalBreakdown(
+    [bigOrder],
+    "daily",
+    2000, // 20%
+    "2026-12-24T15:00:00.000Z",
+    "vendor-a",
+    { enforceEodEscrow: true, unlockHourGhana: 18 },
+  );
+  assert.equal(beforeWindow.eodUnlockedForToday, false);
+  assert.equal(beforeWindow.netWithdrawablePesewas, 0);
+  assert.equal(beforeWindow.lockedDeliveredGrossPesewas, 500_000);
+  assert.equal(beforeWindow.lockedDeliveredCommissionPesewas, 100_000); // GH¢1,000 kept
+  assert.equal(beforeWindow.earnedTodayLockedUntilEodPesewas, 400_000); // GH¢4,000 net
+
+  // At 6:30 PM GMT: active! Withdraws GH¢4,000 net, GH¢1,000 platform fee retained
+  const duringWindow = computeVendorMoolreWithdrawalBreakdown(
+    [bigOrder],
+    "daily",
+    2000,
+    "2026-12-24T18:30:00.000Z",
+    "vendor-a",
+    { enforceEodEscrow: true, unlockHourGhana: 18 },
+  );
+  assert.equal(duringWindow.eodUnlockedForToday, true);
+  assert.equal(duringWindow.grossFoodPesewas, 500_000);
+  assert.equal(duringWindow.commissionPesewas, 100_000);
+  assert.equal(duringWindow.netWithdrawablePesewas, 400_000);
+
+  // Next day at 00:05 GMT: locked again!
+  const afterMidnight = computeVendorMoolreWithdrawalBreakdown(
+    [bigOrder],
+    "all",
+    2000,
+    "2026-12-25T00:05:00.000Z",
+    "vendor-a",
+    { enforceEodEscrow: true, unlockHourGhana: 18 },
+  );
+  assert.equal(afterMidnight.eodUnlockedForToday, false);
+  assert.equal(afterMidnight.netWithdrawablePesewas, 0);
+});

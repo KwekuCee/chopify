@@ -289,13 +289,13 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
           </span>
           <div className="min-w-0">
             <strong className="block truncate text-foreground">
-              {isTwoTier ? "Live 2-Tier Institutional Tracking" : "Live Courier Route & ETA"}
+              {isTwoTier ? "Live 2-Tier Route" : "Live Route"}
             </strong>
             <span className="block truncate text-[11px] text-muted-foreground">
               {liveCourierCoords
-                ? `Live courier GPS${order.courierLocationUpdatedAt ? ` · updated ${new Date(order.courierLocationUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`
+                ? "Live GPS"
                 : isTwoTier && gate
-                  ? `Leg 1 → ${gate.name} · Leg 2 → On-foot to office`
+                  ? `${gate.name} → Office`
                   : `${order.vendorName} → ${order.dropPoint}`}
             </span>
           </div>

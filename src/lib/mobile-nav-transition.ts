@@ -115,7 +115,7 @@ export function getNavPosition(input: {
     };
   }
 
-  if (path.startsWith("/checkout")) {
+  if (path.startsWith("/history")) {
     return {
       group: "customer",
       index: 2,
@@ -124,10 +124,19 @@ export function getNavPosition(input: {
     };
   }
 
-  if (path.startsWith("/account")) {
+  if (path.startsWith("/checkout")) {
     return {
       group: "customer",
       index: 3,
+      routeKey: path,
+      transitionKey: path,
+    };
+  }
+
+  if (path.startsWith("/account")) {
+    return {
+      group: "customer",
+      index: 4,
       routeKey: path,
       transitionKey: path,
     };

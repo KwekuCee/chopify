@@ -419,8 +419,24 @@ export function computeTwoTierDeliverySplit(params: {
 }
 
 /**
- * Computes the exact ISO timestamp when a completed order becomes withdrawable via Moolre:
- * 6:00 PM (18:00) Ghana time (Africa/Accra = UTC+0 year-round, no DST) on the day of completion.
+ * Returns true strictly during the daily active withdrawal window in Ghana time
+ * (Africa/Accra = UTC+0): from `unlockHourGhana` (default 18 = 6:00 PM) through
+ * 23:59:59 (midnight). At 00:00 the next day, withdrawals lock again until 6:00 PM.
+ */
+export function isDailyWithdrawalWindowOpenGhana(
+  nowIso: string = new Date().toISOString(),
+  unlockHourGhana: number = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+): boolean {
+  const safeHour = Math.max(0, Math.min(23, Math.floor(unlockHourGhana)));
+  const nowMs = Date.parse(nowIso);
+  const ref = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
+  const ghanaHour = ref.getUTCHours();
+  return ghanaHour >= safeHour && ghanaHour <= 23;
+}
+
+/**
+ * Computes the exact ISO timestamp when today's withdrawal window opens in Ghana time
+ * (6:00 PM / 18:00 GMT).
  */
 export function computeEodUnlockIsoForGhanaDay(
   completedAtIso: string,
@@ -435,9 +451,9 @@ export function computeEodUnlockIsoForGhanaDay(
 }
 
 /**
- * Returns true once Ghana time (`nowIso`) has reached or passed the 6:00 PM EOD cutoff
- * for the Ghana calendar day on which the order completed.
- * Prior-day completed orders are immediately unlocked at any hour today.
+ * Returns true ONLY when the order is completed AND the daily Ghana withdrawal window
+ * (6:00 PM – 12:00 AM GMT) is currently open. From midnight until 5:59 PM the next day,
+ * the Withdraw button locks again for all unpaid completed orders until 6:00 PM.
  */
 export function isOrderUnlockedForEodWithdrawal(
   completedAtIso: string | null | undefined,
@@ -445,10 +461,11 @@ export function isOrderUnlockedForEodWithdrawal(
   unlockHourGhana: number = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
 ): boolean {
   if (!completedAtIso) return false;
-  const unlockMs = Date.parse(computeEodUnlockIsoForGhanaDay(completedAtIso, unlockHourGhana));
+  const completedMs = Date.parse(completedAtIso);
   const nowMs = Date.parse(nowIso);
-  if (!Number.isFinite(unlockMs) || !Number.isFinite(nowMs)) return false;
-  return nowMs >= unlockMs;
+  if (!Number.isFinite(completedMs) || !Number.isFinite(nowMs)) return false;
+  if (completedMs > nowMs + 60_000) return false;
+  return isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana);
 }
 
 export function getGhanaEodWindowStatus(
@@ -458,6 +475,7 @@ export function getGhanaEodWindowStatus(
   isOpenForToday: boolean;
   unlockHourGhana: number;
   unlockAtIso: string;
+  closesAtIso: string;
   remainingMinutes: number;
   label: string;
 } {
@@ -473,7 +491,16 @@ export function getGhanaEodWindowStatus(
     0,
     0,
   );
-  const isOpenForToday = ref.getTime() >= unlockMs;
+  const closesMs = Date.UTC(
+    ref.getUTCFullYear(),
+    ref.getUTCMonth(),
+    ref.getUTCDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  const isOpenForToday = isDailyWithdrawalWindowOpenGhana(ref.toISOString(), safeHour);
   const remainingMinutes = isOpenForToday ? 0 : Math.ceil((unlockMs - ref.getTime()) / 60_000);
   const hour12 = safeHour === 0 ? 12 : safeHour > 12 ? safeHour - 12 : safeHour;
   const meridiem = safeHour >= 12 ? "PM" : "AM";
@@ -484,8 +511,9 @@ export function getGhanaEodWindowStatus(
       isOpenForToday: true,
       unlockHourGhana: safeHour,
       unlockAtIso: new Date(unlockMs).toISOString(),
+      closesAtIso: new Date(closesMs).toISOString(),
       remainingMinutes: 0,
-      label: `EOD Moolre payout window open (since ${timeText})`,
+      label: `Open · ${timeText} – 12:00 AM`,
     };
   }
 
@@ -496,9 +524,35 @@ export function getGhanaEodWindowStatus(
     isOpenForToday: false,
     unlockHourGhana: safeHour,
     unlockAtIso: new Date(unlockMs).toISOString(),
+    closesAtIso: new Date(closesMs).toISOString(),
     remainingMinutes,
-    label: `Today's earnings unlock at ${timeText} (in ${countdown})`,
+    label: `Opens at ${timeText} (${countdown})`,
   };
+}
+
+/**
+ * Computes the exact integer-pesewa platform fee deducted from a courier's
+ * Security Bond upon completing a delivery (default 20% of the courier's delivery fee share).
+ * Example: GH¢20.00 (2000p) delivery at 20% (2000 bps) -> GH¢4.00 (400p) deducted from Security Bond.
+ */
+export function computeCourierBondCommissionPesewas(
+  courierGrossSharePesewas: number,
+  courierCommissionBps: number = DEFAULT_COURIER_COMMISSION_BPS,
+): number {
+  const safeGross = Math.max(0, Math.round(courierGrossSharePesewas || 0));
+  const safeBps = clampCourierCommissionBps(courierCommissionBps);
+  return Math.round((safeGross * safeBps) / 10_000);
+}
+
+export const DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS = 500; // GH¢5.00 default custom alert
+
+export function isBondBelowAlertThreshold(
+  bondBalancePesewas: number,
+  alertThresholdPesewas: number = DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS,
+): boolean {
+  const safeBalance = Math.max(0, Math.round(bondBalancePesewas || 0));
+  const safeThreshold = Math.max(0, Math.round(alertThresholdPesewas || 0));
+  return safeBalance <= safeThreshold;
 }
 
 export function resolveCourierTier(

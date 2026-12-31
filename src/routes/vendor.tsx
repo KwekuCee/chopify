@@ -3311,51 +3311,68 @@ function VendorPortal() {
                   const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
                   const keepPctLabel =
                     Math.round(((10000 - activeBucket.commissionBps) / 100) * 10) / 10;
-                  const canWithdrawNow = activeBucket.netWithdrawablePesewas >= 100;
+                  const unlockLabel =
+                    unlockHourGhana > 12
+                      ? `${unlockHourGhana - 12}:00 PM`
+                      : `${unlockHourGhana}:00 AM`;
+                  const isWindowOpen = activeBucket.eodUnlockedForToday;
+                  const canWithdrawNow = isWindowOpen && activeBucket.netWithdrawablePesewas >= 100;
+                  const displayOrderCount = isWindowOpen
+                    ? activeBucket.orderCount
+                    : (activeBucket.lockedDeliveredOrderCount ?? activeBucket.orderCount);
+                  const displayGrossPesewas = isWindowOpen
+                    ? activeBucket.grossFoodPesewas
+                    : (activeBucket.lockedDeliveredGrossPesewas ?? activeBucket.grossFoodPesewas);
+                  const displayCommissionPesewas = isWindowOpen
+                    ? activeBucket.commissionPesewas
+                    : (activeBucket.lockedDeliveredCommissionPesewas ??
+                      activeBucket.commissionPesewas);
+                  const displayNetPesewas = isWindowOpen
+                    ? activeBucket.netWithdrawablePesewas
+                    : activeBucket.earnedTodayLockedUntilEodPesewas;
 
                   return (
                     <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-50/40 p-4 space-y-4 dark:bg-emerald-950/15">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <strong className="block text-sm text-foreground">
-                            Moolre EOD Withdrawal ({keepPctLabel}% net to your MoMo)
+                          <strong className="block text-sm font-extrabold text-foreground">
+                            Moolre Payouts
                           </strong>
-                          <span className="small muted">
-                            Only delivered Moolre orders unlock for withdrawal daily at{" "}
-                            <strong>
-                              {unlockHourGhana > 12
-                                ? `${unlockHourGhana - 12}:00 PM`
-                                : `${unlockHourGhana}:00 AM`}{" "}
-                              Ghana time
-                            </strong>{" "}
-                            · <strong>{feePct}%</strong> adjustable vendor commission deducted.
-                            Destination:{" "}
-                            <strong>
-                              {account.vendorProfile?.momoNumber || account.phone || "Not set"}
-                            </strong>
+                          <span className="text-xs text-muted-foreground">
+                            {account.vendorProfile?.momoNumber || account.phone || "MoMo not set"}
                             {account.vendorProfile?.momoAccountName
                               ? ` · ${account.vendorProfile.momoAccountName}`
-                              : ""}{" "}
-                            (edit in Shop profile)
+                              : ""}
                           </span>
                         </div>
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            isWindowOpen
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                          }`}
+                        >
+                          {isWindowOpen ? "Open · 6 PM – 12 AM GMT" : `Opens ${unlockLabel} GMT`}
+                        </span>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                      <div className="grid grid-cols-2 gap-2 text-xs">
                         <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between">
-                          <span className="text-muted-foreground">
-                            In Moolre Escrow (active orders)
-                          </span>
+                          <span className="text-muted-foreground">In Escrow</span>
                           <strong className="tabular-nums text-foreground">
                             {money(activeBucket.escrowInProgressPesewas)}
                           </strong>
                         </div>
                         <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 flex items-center justify-between">
                           <span className="text-amber-900 dark:text-amber-200">
-                            {activeBucket.eodStatusLabel}
+                            {isWindowOpen ? "Ready Now" : `Locked (${unlockLabel})`}
                           </span>
                           <strong className="tabular-nums text-amber-900 dark:text-amber-200">
-                            {money(activeBucket.earnedTodayLockedUntilEodPesewas)}
+                            {money(
+                              isWindowOpen
+                                ? activeBucket.netWithdrawablePesewas
+                                : activeBucket.earnedTodayLockedUntilEodPesewas,
+                            )}
                           </strong>
                         </div>
                       </div>
@@ -3366,11 +3383,17 @@ function VendorPortal() {
                         aria-label="Withdrawal period"
                       >
                         {[
-                          { id: "daily" as const, label: "Daily (Today)", data: buckets.daily },
-                          { id: "weekly" as const, label: "Weekly (7 days)", data: buckets.weekly },
-                          { id: "all" as const, label: "All available", data: buckets.all },
+                          { id: "daily" as const, label: "Today", data: buckets.daily },
+                          { id: "weekly" as const, label: "7 Days", data: buckets.weekly },
+                          { id: "all" as const, label: "All", data: buckets.all },
                         ].map((opt) => {
                           const selected = withdrawPeriod === opt.id;
+                          const bucketAmt = opt.data.eodUnlockedForToday
+                            ? opt.data.netWithdrawablePesewas
+                            : opt.data.earnedTodayLockedUntilEodPesewas;
+                          const bucketOrders = opt.data.eodUnlockedForToday
+                            ? opt.data.orderCount
+                            : (opt.data.lockedDeliveredOrderCount ?? opt.data.orderCount);
                           return (
                             <button
                               key={opt.id}
@@ -3390,15 +3413,14 @@ function VendorPortal() {
                                 {opt.label}
                               </span>
                               <strong className="mt-0.5 block text-base font-extrabold tabular-nums">
-                                {money(opt.data.netWithdrawablePesewas)}
+                                {money(bucketAmt)}
                               </strong>
                               <span
                                 className={`block text-[11px] ${
                                   selected ? "text-emerald-100" : "text-muted-foreground"
                                 }`}
                               >
-                                {opt.data.orderCount} Moolre order
-                                {opt.data.orderCount === 1 ? "" : "s"}
+                                {bucketOrders} {bucketOrders === 1 ? "order" : "orders"}
                               </span>
                             </button>
                           );
@@ -3407,31 +3429,29 @@ function VendorPortal() {
 
                       <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 text-xs sm:grid-cols-4">
                         <div>
-                          <span className="block text-muted-foreground">Verified orders</span>
-                          <strong className="text-sm tabular-nums">
-                            {activeBucket.orderCount}
-                          </strong>
+                          <span className="block text-muted-foreground">Orders</span>
+                          <strong className="text-sm tabular-nums">{displayOrderCount}</strong>
                         </div>
                         <div>
-                          <span className="block text-muted-foreground">Gross Moolre food</span>
+                          <span className="block text-muted-foreground">Gross Sales</span>
                           <strong className="text-sm tabular-nums">
-                            {money(activeBucket.grossFoodPesewas)}
+                            {money(displayGrossPesewas)}
                           </strong>
                         </div>
                         <div>
                           <span className="block text-muted-foreground">
-                            System charge ({feePct}%)
+                            Platform Fee ({feePct}%)
                           </span>
-                          <strong className="text-sm tabular-nums">
-                            -{money(activeBucket.commissionPesewas)}
+                          <strong className="text-sm tabular-nums text-destructive">
+                            −{money(displayCommissionPesewas)}
                           </strong>
                         </div>
                         <div>
                           <span className="block text-emerald-700 dark:text-emerald-300 font-semibold">
-                            You receive ({keepPctLabel}%)
+                            You Withdraw ({keepPctLabel}%)
                           </span>
                           <strong className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                            {money(activeBucket.netWithdrawablePesewas)}
+                            {money(displayNetPesewas)}
                           </strong>
                         </div>
                       </div>
@@ -3534,12 +3554,14 @@ function VendorPortal() {
                           >
                             <ArrowUpRight size={16} />
                             {requestingPayout
-                              ? "Sending straight to MoMo…"
+                              ? "Sending via Moolre…"
                               : canWithdrawNow
-                                ? `Withdraw full ${money(activeBucket.netWithdrawablePesewas)} to MoMo`
-                                : activeBucket.orderCount === 0
-                                  ? `No verified Moolre orders (${withdrawPeriod})`
-                                  : `Below GH¢1.00 minimum (${money(activeBucket.netWithdrawablePesewas)})`}
+                                ? `Withdraw ${money(activeBucket.netWithdrawablePesewas)}`
+                                : !isWindowOpen
+                                  ? `Locked · Opens ${unlockLabel} GMT`
+                                  : activeBucket.orderCount === 0
+                                    ? "Nothing withdrawable yet"
+                                    : `Min GH¢1.00 (${money(activeBucket.netWithdrawablePesewas)})`}
                           </button>
                         </div>
                       </div>

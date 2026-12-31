@@ -1206,3 +1206,10 @@ export const updateCourierOrderLiveLocationFn = createServerFn({ method: "POST" 
     const { updateCourierOrderLiveLocation } = await import("./ops.server");
     return updateCourierOrderLiveLocation(extractBearerToken(), data);
   });
+
+export const updateCourierBondAlertThresholdFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { thresholdPesewas: number }) => data)
+  .handler(async ({ data }) => {
+    const { updateCourierBondAlertThreshold } = await import("./ops.server");
+    return updateCourierBondAlertThreshold(extractBearerToken(), data);
+  });

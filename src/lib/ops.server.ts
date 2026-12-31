@@ -74,17 +74,21 @@ import {
 } from "./courier-withdrawal";
 import {
   clampCourierCommissionBps,
+  computeCourierBondCommissionPesewas,
   computeTwoTierDeliverySplit,
   DEFAULT_COURIER_COMMISSION_BPS,
   DEFAULT_EOD_UNLOCK_HOUR_GHANA,
   DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
   DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
+  DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS,
   DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS,
   DEFAULT_VENDOR_COMMISSION_BPS,
   detectInstitutionFromCoords,
   getGateById,
   getInstitutionById,
+  isBondBelowAlertThreshold,
   isCourierMatchedForGateHandoff,
+  isDailyWithdrawalWindowOpenGhana,
   isRiderNearGate,
   resolveCourierTier,
 } from "./two-tier-dispatch";
@@ -266,6 +270,7 @@ type CourierSecurityRecord = {
   securityBondPesewas: number;
   securityBondStatus: CourierSecurityBondStatus;
   securityBondReference: string;
+  lowBondAlertThresholdPesewas?: number;
   probationCompletedDrops: number;
   probationLimitDrops: number;
   probationGraduated: boolean;
@@ -1899,6 +1904,8 @@ function getCourierSecurityRecord(
     securityBondPesewas: existing?.securityBondPesewas ?? extra?.securityBondPesewas ?? 0,
     securityBondStatus: existing?.securityBondStatus ?? extra?.securityBondStatus ?? "unpaid",
     securityBondReference: existing?.securityBondReference ?? extra?.securityBondReference ?? "",
+    lowBondAlertThresholdPesewas:
+      existing?.lowBondAlertThresholdPesewas ?? DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS,
     probationCompletedDrops,
     probationLimitDrops,
     probationGraduated,
@@ -4347,6 +4354,8 @@ export async function getCourierPortalData(
       securityBondPesewas: sec.securityBondPesewas,
       securityBondStatus: sec.securityBondStatus,
       ...(sec.securityBondReference ? { securityBondReference: sec.securityBondReference } : {}),
+      lowBondAlertThresholdPesewas:
+        sec.lowBondAlertThresholdPesewas ?? DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS,
       probationCompletedDrops: sec.probationCompletedDrops,
       probationLimitDrops: sec.probationLimitDrops,
       probationGraduated: sec.probationGraduated,
@@ -5377,71 +5386,146 @@ async function completeDeliveredOrderForCourier(
     sanitizeCourierPhotoUrl(caller.account?.courierProfile?.profilePhotoUrl) ??
     updatedOrder.assignedCourierPhotoUrl ??
     null;
-  // Moolre-prepaid orders deduct configurable % courier commission at EOD payout, not flat GH¢1.50 from bond.
-  const isMoolrePrepaidDelivery =
-    updatedOrder.deliveryFeePrepaid === true && updatedOrder.deliveryFeePaymentMode === "moolre";
-  const chargePesewas = isMoolrePrepaidDelivery
-    ? 0
-    : Math.max(0, db.settings.serviceChargePesewas || COURIER_DELIVERY_SERVICE_CHARGE_PESEWAS);
+  // Deduct configurable % courier platform commission (default 20%) directly from each participating
+  // courier's Security Bond upon delivery completion (e.g. 20% of GH¢20 = GH¢4 deducted from bond).
+  const commissionBps = clampCourierCommissionBps(
+    updatedOrder.courierCommissionBpsSnapshot ??
+      db.settings.courierCommissionBps ??
+      DEFAULT_COURIER_COMMISSION_BPS,
+  );
+  const commissionPctText = `${(commissionBps / 100).toFixed(commissionBps % 100 === 0 ? 0 : 1)}%`;
+
+  const bondCharges: Array<{
+    targetCourierId: string;
+    grossPesewas: number;
+    chargePesewas: number;
+  }> = [];
+  const hasDistinctFootCourier =
+    Boolean(updatedOrder.footCourierId) &&
+    updatedOrder.footCourierId !== updatedOrder.assignedCourierId;
+
+  if (hasDistinctFootCourier) {
+    if (updatedOrder.assignedCourierId && updatedOrder.assignedCourierId !== "admin") {
+      const riderGross =
+        typeof updatedOrder.outsideRiderGrossPesewas === "number"
+          ? updatedOrder.outsideRiderGrossPesewas
+          : updatedOrder.deliveryFeePesewas;
+      bondCharges.push({
+        targetCourierId: updatedOrder.assignedCourierId,
+        grossPesewas: riderGross,
+        chargePesewas: computeCourierBondCommissionPesewas(riderGross, commissionBps),
+      });
+    }
+    if (updatedOrder.footCourierId && updatedOrder.footCourierId !== "admin") {
+      const footGross =
+        typeof updatedOrder.footCourierGrossPesewas === "number"
+          ? updatedOrder.footCourierGrossPesewas
+          : updatedOrder.deliveryWindow === "outside_break"
+            ? (db.settings.footCourierOffBreakFeePesewas ??
+              DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS)
+            : (db.settings.footCourierBreakFeePesewas ?? DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS);
+      bondCharges.push({
+        targetCourierId: updatedOrder.footCourierId,
+        grossPesewas: footGross,
+        chargePesewas: computeCourierBondCommissionPesewas(footGross, commissionBps),
+      });
+    }
+  } else if (courierId && courierId !== "admin") {
+    const gross = updatedOrder.deliveryFeePesewas;
+    bondCharges.push({
+      targetCourierId: courierId,
+      grossPesewas: gross,
+      chargePesewas: computeCourierBondCommissionPesewas(gross, commissionBps),
+    });
+  }
+
   let supabaseHandledOrderUpdate = false;
   let serviceChargeRecorded = false;
-  if (!wasDelivered && courierId && courierId !== "admin" && isRegisteredCourier) {
-    const sec = getCourierSecurityRecord(db, courierId);
-    if (hasSupabaseAdminConfig()) {
-      const rpcRes = await settleCourierDeliveryCharge({
-        orderId: updatedOrder.id,
-        expectedUpdatedAt: previousUpdatedAt,
-        orderData: serializeOrder(updatedOrder),
-        courierAccountId: courierId,
-        chargePesewas,
-      });
-      supabaseHandledOrderUpdate = true;
-      serviceChargeRecorded = !(isRecord(rpcRes) && rpcRes["alreadyDelivered"] === true);
-      if (isRecord(rpcRes)) {
-        const nextBond =
-          typeof rpcRes["bondBalancePesewas"] === "number"
-            ? rpcRes["bondBalancePesewas"]
-            : sec.securityBondPesewas;
-        const nextStatusRaw = rpcRes["bondStatus"];
-        const nextStatus = courierBondStatuses.has(nextStatusRaw as CourierSecurityBondStatus)
-          ? (nextStatusRaw as CourierSecurityBondStatus)
-          : nextBond < chargePesewas
-            ? "unpaid"
-            : sec.securityBondStatus;
-        db.courierSecurity[courierId] = {
-          ...sec,
-          securityBondPesewas: nextBond,
-          securityBondStatus: nextStatus,
-        };
-      }
-    } else if (chargePesewas > 0) {
-      const bondRef = `delivery:${updatedOrder.orderNumber}`;
-      const alreadyDeducted = db.courierBondLedger.some(
-        (entry) =>
-          entry.courierId === courierId &&
-          entry.kind === "service_charge_deducted" &&
-          (entry.reference === bondRef || entry.reference === `delivery:${updatedOrder.id}`),
+  if (!wasDelivered && bondCharges.length > 0) {
+    for (let idx = 0; idx < bondCharges.length; idx++) {
+      const { targetCourierId, chargePesewas } = bondCharges[idx]!;
+      const isTargetRegistered = accounts.some(
+        (account) => account.id === targetCourierId && account.role === "courier",
       );
-      if (!alreadyDeducted) {
-        const { deductedPesewas, nextBalancePesewas, depletedBelowCharge } =
-          deductBondServiceCharge(sec.securityBondPesewas, chargePesewas);
-        db.courierSecurity[courierId] = {
-          ...sec,
-          securityBondPesewas: nextBalancePesewas,
-          securityBondStatus: depletedBelowCharge ? "unpaid" : sec.securityBondStatus,
-        };
-        if (deductedPesewas > 0) {
-          db.courierBondLedger.unshift({
-            id: `bond-${randomUUID().slice(0, 8)}`,
-            courierId,
-            kind: "service_charge_deducted",
-            amountPesewas: -deductedPesewas,
-            balanceAfterPesewas: nextBalancePesewas,
-            reference: bondRef,
-            note: `GH¢${(deductedPesewas / 100).toFixed(2)} service charge deducted from Security Bond for ${updatedOrder.orderNumber}.`,
-            createdAt: completedAt,
-          });
-          serviceChargeRecorded = true;
+      if (!isTargetRegistered) continue;
+      const sec = getCourierSecurityRecord(db, targetCourierId);
+      if (hasSupabaseAdminConfig() && idx === 0) {
+        const rpcRes = await settleCourierDeliveryCharge({
+          orderId: updatedOrder.id,
+          expectedUpdatedAt: previousUpdatedAt,
+          orderData: serializeOrder(updatedOrder),
+          courierAccountId: targetCourierId,
+          chargePesewas,
+        });
+        supabaseHandledOrderUpdate = true;
+        serviceChargeRecorded = !(isRecord(rpcRes) && rpcRes["alreadyDelivered"] === true);
+        if (isRecord(rpcRes)) {
+          const nextBond =
+            typeof rpcRes["bondBalancePesewas"] === "number"
+              ? rpcRes["bondBalancePesewas"]
+              : sec.securityBondPesewas;
+          const nextStatusRaw = rpcRes["bondStatus"];
+          const nextStatus = courierBondStatuses.has(nextStatusRaw as CourierSecurityBondStatus)
+            ? (nextStatusRaw as CourierSecurityBondStatus)
+            : nextBond <= 0
+              ? "unpaid"
+              : sec.securityBondStatus;
+          db.courierSecurity[targetCourierId] = {
+            ...sec,
+            securityBondPesewas: nextBond,
+            securityBondStatus: nextStatus,
+          };
+        }
+      } else if (chargePesewas > 0) {
+        const bondRef = `delivery:${updatedOrder.orderNumber}:${targetCourierId.slice(0, 6)}`;
+        const alreadyDeducted = db.courierBondLedger.some(
+          (entry) =>
+            entry.courierId === targetCourierId &&
+            entry.kind === "service_charge_deducted" &&
+            (entry.reference === bondRef ||
+              entry.reference === `delivery:${updatedOrder.orderNumber}` ||
+              entry.reference === `delivery:${updatedOrder.id}`),
+        );
+        if (!alreadyDeducted) {
+          const { deductedPesewas, nextBalancePesewas } = deductBondServiceCharge(
+            sec.securityBondPesewas,
+            chargePesewas,
+          );
+          db.courierSecurity[targetCourierId] = {
+            ...sec,
+            securityBondPesewas: nextBalancePesewas,
+            securityBondStatus: nextBalancePesewas <= 0 ? "unpaid" : sec.securityBondStatus,
+          };
+          if (deductedPesewas > 0) {
+            db.courierBondLedger.unshift({
+              id: `bond-${randomUUID().slice(0, 8)}`,
+              courierId: targetCourierId,
+              kind: "service_charge_deducted",
+              amountPesewas: -deductedPesewas,
+              balanceAfterPesewas: nextBalancePesewas,
+              reference: bondRef,
+              note: `${commissionPctText} platform fee (GH¢${(deductedPesewas / 100).toFixed(2)}) deducted from Security Bond for ${updatedOrder.orderNumber}.`,
+              createdAt: completedAt,
+            });
+            serviceChargeRecorded = true;
+          }
+          const alertThreshold =
+            sec.lowBondAlertThresholdPesewas ?? DEFAULT_LOW_BOND_ALERT_THRESHOLD_PESEWAS;
+          if (isBondBelowAlertThreshold(nextBalancePesewas, alertThreshold)) {
+            const courierAcc = accounts.find((a) => a.id === targetCourierId);
+            db.smsAlerts.unshift({
+              id: `sms-${randomUUID().slice(0, 8)}`,
+              orderId: updatedOrder.id,
+              orderNumber: updatedOrder.orderNumber,
+              recipientRole: "courier",
+              recipientPhone: courierAcc?.phone || "",
+              recipientName: courierAcc?.fullName || "Courier",
+              message: `Low Security Bond alert: GH¢${(nextBalancePesewas / 100).toFixed(2)} left (threshold GH¢${(alertThreshold / 100).toFixed(2)}). Top up via Moolre to keep taking drops.`,
+              status: "queued",
+              provider: "chopify",
+              createdAt: completedAt,
+            });
+          }
         }
       }
     }
@@ -6523,7 +6607,13 @@ export async function requestVendorPayout(
   const nowIso = new Date().toISOString();
   const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
 
-  // Fast full-balance Moolre withdrawal flow (escrow unlocked on delivery, EOD daily at 6:00 PM Ghana time)
+  // Daily withdrawal window: active strictly 6:00 PM – 12:00 AM Ghana time, locks again at midnight.
+  if (!isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana)) {
+    const h12 = unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana;
+    const ampm = unlockHourGhana >= 12 ? "PM" : "AM";
+    throw new Error(`Withdrawals open daily from ${h12}:00 ${ampm} to 12:00 AM Ghana time.`);
+  }
+
   const usePeriodFlow = Boolean(input.period || input.withdrawAll);
   const resolvedPeriod: VendorWithdrawalPeriod = input.period ?? "all";
   const breakdown = computeVendorMoolreWithdrawalBreakdown(
@@ -6546,7 +6636,7 @@ export async function requestVendorPayout(
     if (breakdown.orderCount === 0 || breakdown.netWithdrawablePesewas <= 0) {
       if (breakdown.earnedTodayLockedUntilEodPesewas > 0) {
         throw new Error(
-          `Today's completed earnings (GH¢${(breakdown.earnedTodayLockedUntilEodPesewas / 100).toFixed(2)}) unlock automatically at ${unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana}:00 ${unlockHourGhana >= 12 ? "PM" : "AM"} Ghana time.`,
+          `Withdrawals open daily at ${unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana}:00 ${unlockHourGhana >= 12 ? "PM" : "AM"} Ghana time.`,
         );
       }
       if (breakdown.escrowInProgressPesewas > 0) {
@@ -12569,7 +12659,13 @@ export async function withdrawCourierMoolreEarnings(
   const db = readOpsDb();
   await loadLiveOrders(db);
 
+  const nowIso = new Date().toISOString();
   const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
+  if (!isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana)) {
+    const h12 = unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana;
+    const ampm = unlockHourGhana >= 12 ? "PM" : "AM";
+    throw new Error(`Withdrawals open daily from ${h12}:00 ${ampm} to 12:00 AM Ghana time.`);
+  }
   const courierCommissionBps = clampCourierCommissionBps(
     db.settings.courierCommissionBps ?? DEFAULT_COURIER_COMMISSION_BPS,
   );
@@ -12580,13 +12676,14 @@ export async function withdrawCourierMoolreEarnings(
     payouts: db.courierPayouts,
     courierCommissionBps,
     enforceEodCutoff: true,
+    nowIso,
     unlockHourGhana,
   });
 
   if (summary.grossWithdrawablePesewas < MIN_COURIER_PAYOUT_PESEWAS || !summary.canWithdraw) {
     if (summary.earnedTodayLockedUntilEodPesewas > 0 && summary.grossWithdrawablePesewas === 0) {
       throw new Error(
-        `Today's completed delivery earnings (GH¢${(summary.earnedTodayLockedUntilEodPesewas / 100).toFixed(2)} gross) unlock automatically at ${unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana}:00 ${unlockHourGhana >= 12 ? "PM" : "AM"} Ghana time.`,
+        `Withdrawals open daily at ${unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana}:00 ${unlockHourGhana >= 12 ? "PM" : "AM"} Ghana time.`,
       );
     }
     if (summary.escrowInProgressPesewas > 0 && summary.grossWithdrawablePesewas === 0) {
@@ -12594,9 +12691,7 @@ export async function withdrawCourierMoolreEarnings(
         `GH¢${(summary.escrowInProgressPesewas / 100).toFixed(2)} is in Moolre escrow until delivery is completed.`,
       );
     }
-    throw new Error(
-      `Minimum withdrawal is GH¢${(MIN_COURIER_PAYOUT_PESEWAS / 100).toFixed(2)}. Only delivered, EOD-unlocked Moolre-paid orders and tips are withdrawable.`,
-    );
+    throw new Error(`Minimum withdrawal is GH¢${(MIN_COURIER_PAYOUT_PESEWAS / 100).toFixed(2)}.`);
   }
 
   const rawMomo = (caller.account.courierProfile?.momoNumber || caller.account.phone || "").trim();
@@ -12610,7 +12705,6 @@ export async function withdrawCourierMoolreEarnings(
     normalizeMomoNetwork(caller.account.courierProfile?.momoNetwork) ||
     "mtn";
 
-  const nowIso = new Date().toISOString();
   const payoutId = `cpay-${randomUUID()}`;
   const reference = `CHOPCOURIER${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
 
@@ -12626,9 +12720,9 @@ export async function withdrawCourierMoolreEarnings(
     deliveryFeesPesewas: summary.eligibleDeliveryFeesPesewas,
     tipsPesewas: summary.eligibleTipsPesewas,
     grossPesewas: summary.grossWithdrawablePesewas,
-    serviceChargeDeductedPesewas: summary.platformCommissionPesewas,
-    transferFeeBps: summary.transferFeeBps,
-    transferFeePesewas: summary.transferFeePesewas,
+    serviceChargeDeductedPesewas: 0,
+    transferFeeBps: 0,
+    transferFeePesewas: 0,
     netPayoutPesewas: summary.netWithdrawablePesewas,
     destinationMomoNumber: normalizedMomo,
     destinationNetwork: network,
@@ -13754,4 +13848,26 @@ export async function adminManageBlueGatePickup(
   appendAudit(db, "Admin", pickup.bookingNumber, "Blue Gate updated", `Status: ${pickup.status}`);
   writeOpsDb(db);
   return { ok: true };
+}
+
+export async function updateCourierBondAlertThreshold(
+  token: string | null | undefined,
+  input: { thresholdPesewas: number },
+): Promise<{ lowBondAlertThresholdPesewas: number }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || caller.role !== "courier" || !caller.account) {
+    throw new Error("Sign in as a Courier to update your Security Bond alert level.");
+  }
+  const safeThreshold = Math.max(
+    0,
+    Math.min(50_000, Math.round(Number(input.thresholdPesewas) || 0)),
+  );
+  const db = readOpsDb();
+  const sec = getCourierSecurityRecord(db, caller.account.id);
+  db.courierSecurity[caller.account.id] = {
+    ...sec,
+    lowBondAlertThresholdPesewas: safeThreshold,
+  };
+  writeOpsDb(db);
+  return { lowBondAlertThresholdPesewas: safeThreshold };
 }
