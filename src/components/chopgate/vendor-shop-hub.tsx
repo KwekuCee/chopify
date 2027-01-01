@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   BadgeCheck,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   ExternalLink,
   Flame,
@@ -93,6 +95,7 @@ export function VendorShopHub({
   const [saving, setSaving] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [prepOpen, setPrepOpen] = useState(false);
 
   // Prep & capacity drafts
   const [maxActiveDraft, setMaxActiveDraft] = useState(
@@ -155,14 +158,16 @@ export function VendorShopHub({
   const saveControls = async (
     patch: Parameters<typeof updateVendorKitchenControlsFn>[0]["data"],
     okMessage?: string,
-  ) => {
+  ): Promise<boolean> => {
     setSaving(true);
     try {
       await updateVendorKitchenControlsFn({ data: patch });
       await onMutated();
       if (okMessage) toast.success(okMessage);
+      return true;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save shop setting.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -205,7 +210,10 @@ export function VendorShopHub({
           base64Data,
         },
       });
-      await saveControls({ bannerUrl: res.publicUrl }, "Storefront banner updated.");
+      if (!res?.imageUrl) {
+        throw new Error("Banner upload returned no image URL.");
+      }
+      await saveControls({ bannerUrl: res.imageUrl }, "Storefront banner updated.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Banner upload failed.");
     } finally {
@@ -233,7 +241,10 @@ export function VendorShopHub({
           base64Data,
         },
       });
-      await saveControls({ logoUrl: res.publicUrl }, "Shop logo updated.");
+      if (!res?.imageUrl) {
+        throw new Error("Logo upload returned no image URL.");
+      }
+      await saveControls({ logoUrl: res.imageUrl }, "Shop logo updated.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Logo upload failed.");
     } finally {
@@ -341,6 +352,7 @@ export function VendorShopHub({
             <img
               src={controls.bannerUrl}
               alt={`${shopName} banner`}
+              referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
             <label className="cg-vendor-banner-upload-btn">
@@ -371,6 +383,7 @@ export function VendorShopHub({
                 <img
                   src={controls.logoUrl}
                   alt={`${shopName} logo`}
+                  referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
               ) : (
@@ -532,97 +545,132 @@ export function VendorShopHub({
 
       {section === "menu" && (
         <div className="space-y-4">
-          {/* 7. Prep Time & Capacity + 4. Auto-restock */}
+          {/* 7. Prep Time & Capacity + 4. Auto-restock (collapsible, auto-collapses on save) */}
           <section className="cg-vendor-card space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-extrabold text-foreground">
-                <Clock3 size={16} className="text-primary" />
-                Prep time &amp; capacity
-              </h3>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() =>
-                  void saveControls(
-                    { autoRestockDaily: !(controls.autoRestockDaily ?? true) },
-                    !(controls.autoRestockDaily ?? true)
-                      ? "Auto-restock daily enabled."
-                      : "Auto-restock daily off.",
-                  )
-                }
-                className={`cg-vendor-pill-toggle ${(controls.autoRestockDaily ?? true) ? "is-on" : ""}`}
-              >
-                Auto-restock: {(controls.autoRestockDaily ?? true) ? "ON" : "OFF"}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {[15, 25, 40, 60].map((mins) => (
-                <button
-                  key={mins}
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void saveControls({ prepMinutes: mins }, `Prep time ${mins} min.`)}
-                  className={`min-h-[36px] rounded-xl border px-3 text-xs font-extrabold tabular-nums transition ${
-                    controls.prepMinutes === mins
-                      ? "border-[var(--vendor-green)] bg-[var(--vendor-green)] text-white"
-                      : "border-[#dce7df] bg-[#f6faf7] text-foreground hover:bg-[#e8f1eb]"
-                  }`}
-                >
-                  {mins} min
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1 text-[11px] font-bold text-muted-foreground">
-                <span>Max active orders</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  placeholder="Unlimited"
-                  className="auth-text-input !h-10 !text-sm tabular-nums"
-                  value={maxActiveDraft}
-                  onChange={(e) => setMaxActiveDraft(e.target.value)}
-                />
-              </label>
-              <label className="space-y-1 text-[11px] font-bold text-muted-foreground">
-                <span>Max plates / batch</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  placeholder="Unlimited"
-                  className="auth-text-input !h-10 !text-sm tabular-nums"
-                  value={maxPlatesDraft}
-                  onChange={(e) => setMaxPlatesDraft(e.target.value)}
-                />
-              </label>
-            </div>
-
             <button
               type="button"
-              disabled={saving}
-              className="primary-button min-h-[42px] w-full text-xs font-extrabold"
-              onClick={() => {
-                const activeTrim = maxActiveDraft.trim();
-                const plateTrim = maxPlatesDraft.trim();
-                void saveControls(
-                  {
-                    maxActiveOrders: activeTrim
-                      ? Math.max(1, Math.min(100, Math.round(Number(activeTrim))))
-                      : null,
-                    maxPlatesPerBatch: plateTrim
-                      ? Math.max(1, Math.min(500, Math.round(Number(plateTrim))))
-                      : null,
-                  },
-                  "Capacity limits saved.",
-                );
-              }}
+              aria-expanded={prepOpen}
+              onClick={() => setPrepOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left"
             >
-              Save capacity limits
+              <span className="flex min-w-0 items-center gap-2 text-sm font-extrabold text-foreground">
+                <Clock3 size={16} className="shrink-0 text-primary" />
+                <span className="truncate">
+                  Prep time &amp; capacity · {controls.prepMinutes} min
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-primary">
+                <span>{prepOpen ? "Hide" : "Edit"}</span>
+                {prepOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </span>
             </button>
+
+            {!prepOpen ? (
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {controls.maxActiveOrders
+                  ? `${controls.maxActiveOrders} max active`
+                  : "Unlimited active orders"}
+                {" · "}
+                {controls.maxPlatesPerBatch
+                  ? `${controls.maxPlatesPerBatch} plates / batch`
+                  : "Unlimited batch"}
+                {" · "}
+                Auto-restock {(controls.autoRestockDaily ?? true) ? "ON" : "OFF"}
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                  <span className="text-xs font-bold text-muted-foreground">Default prep time</span>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      void saveControls(
+                        { autoRestockDaily: !(controls.autoRestockDaily ?? true) },
+                        !(controls.autoRestockDaily ?? true)
+                          ? "Auto-restock daily enabled."
+                          : "Auto-restock daily off.",
+                      )
+                    }
+                    className={`cg-vendor-pill-toggle ${(controls.autoRestockDaily ?? true) ? "is-on" : ""}`}
+                  >
+                    Auto-restock: {(controls.autoRestockDaily ?? true) ? "ON" : "OFF"}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[15, 25, 40, 60].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        void saveControls({ prepMinutes: mins }, `Prep time ${mins} min.`)
+                      }
+                      className={`min-h-[36px] rounded-xl border px-3 text-xs font-extrabold tabular-nums transition ${
+                        controls.prepMinutes === mins
+                          ? "border-[var(--vendor-green)] bg-[var(--vendor-green)] text-white"
+                          : "border-[#dce7df] bg-[#f6faf7] text-foreground hover:bg-[#e8f1eb]"
+                      }`}
+                    >
+                      {mins} min
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1 text-[11px] font-bold text-muted-foreground">
+                    <span>Max active orders</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      placeholder="Unlimited"
+                      className="auth-text-input !h-10 !text-sm tabular-nums"
+                      value={maxActiveDraft}
+                      onChange={(e) => setMaxActiveDraft(e.target.value)}
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] font-bold text-muted-foreground">
+                    <span>Max plates / batch</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      placeholder="Unlimited"
+                      className="auth-text-input !h-10 !text-sm tabular-nums"
+                      value={maxPlatesDraft}
+                      onChange={(e) => setMaxPlatesDraft(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={saving}
+                  className="primary-button min-h-[42px] w-full text-xs font-extrabold"
+                  onClick={() => {
+                    const activeTrim = maxActiveDraft.trim();
+                    const plateTrim = maxPlatesDraft.trim();
+                    void saveControls(
+                      {
+                        maxActiveOrders: activeTrim
+                          ? Math.max(1, Math.min(100, Math.round(Number(activeTrim))))
+                          : null,
+                        maxPlatesPerBatch: plateTrim
+                          ? Math.max(1, Math.min(500, Math.round(Number(plateTrim))))
+                          : null,
+                      },
+                      "Capacity limits saved.",
+                    ).then((ok) => {
+                      if (ok) setPrepOpen(false);
+                    });
+                  }}
+                >
+                  Save capacity limits
+                </button>
+              </>
+            )}
           </section>
 
           {/* 6. Meal-period schedule quick chips */}

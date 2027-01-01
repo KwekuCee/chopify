@@ -195,7 +195,10 @@ export function VendorSettingsHub({
           base64Data,
         },
       });
-      await saveControls({ hygieneCertUrl: res.publicUrl }, "Certificate uploaded.");
+      if (!res?.imageUrl) {
+        throw new Error("Certificate upload returned no image URL.");
+      }
+      await saveControls({ hygieneCertUrl: res.imageUrl }, "Certificate uploaded.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Certificate upload failed.");
     } finally {

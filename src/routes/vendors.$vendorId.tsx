@@ -245,20 +245,16 @@ function Menu() {
   const packagingFeePesewas = shopMeta?.defaultPackagingFeePesewas ?? 0;
   const reviewReplies = shopMeta?.reviewReplies ?? {};
 
-  const safeBannerUrl =
-    shopMeta?.bannerUrl &&
-    (shopMeta.bannerUrl.startsWith("https://") ||
-      shopMeta.bannerUrl.startsWith("http://") ||
-      (shopMeta.bannerUrl.startsWith("/") && !shopMeta.bannerUrl.startsWith("//")))
-      ? shopMeta.bannerUrl
-      : "";
-  const safeLogoUrl =
-    shopMeta?.logoUrl &&
-    (shopMeta.logoUrl.startsWith("https://") ||
-      shopMeta.logoUrl.startsWith("http://") ||
-      (shopMeta.logoUrl.startsWith("/") && !shopMeta.logoUrl.startsWith("//")))
-      ? shopMeta.logoUrl
-      : "";
+  const isSafeRasterImage = (url: string | undefined) =>
+    Boolean(
+      url &&
+      (url.startsWith("https://") ||
+        url.startsWith("http://") ||
+        (url.startsWith("/") && !url.startsWith("//")) ||
+        /^data:image\/(webp|png|jpeg|jpg|gif);base64,[A-Za-z0-9+/=]+$/.test(url)),
+    );
+  const safeBannerUrl = isSafeRasterImage(shopMeta?.bannerUrl) ? (shopMeta?.bannerUrl ?? "") : "";
+  const safeLogoUrl = isSafeRasterImage(shopMeta?.logoUrl) ? (shopMeta?.logoUrl ?? "") : "";
 
   const isRefreshingFreshMenu =
     (opsPending && !publicOps) ||

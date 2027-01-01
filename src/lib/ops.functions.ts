@@ -1303,9 +1303,9 @@ const updateVendorKitchenControlsSchema = z.object({
   payoutAlertsEnabled: z.boolean().optional(),
   lowRatingAlertsEnabled: z.boolean().optional(),
   compactReceiptMode: z.enum(["a6", "80mm", "58mm"]).optional(),
-  bannerUrl: z.string().max(1000).optional(),
-  logoUrl: z.string().max(1000).optional(),
-  hygieneCertUrl: z.string().max(1000).optional(),
+  bannerUrl: z.string().max(250_000).optional(),
+  logoUrl: z.string().max(250_000).optional(),
+  hygieneCertUrl: z.string().max(250_000).optional(),
   staffMembers: z
     .array(
       z.object({

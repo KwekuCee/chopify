@@ -910,12 +910,26 @@ function VendorPortal() {
   const walletSummary = vendorPortalData?.walletSummary;
   const walletEntries = vendorPortalData?.walletEntries ?? [];
   const vendorPayouts = vendorPortalData?.payouts ?? [];
+  const moolreBucketAll = vendorPortalData?.moolreWithdrawalBuckets?.all;
+  const walletAvailablePesewas = Math.max(
+    walletSummary?.availablePesewas ?? 0,
+    moolreBucketAll?.netWithdrawablePesewas ?? 0,
+  );
+  const walletPendingPesewas = Math.max(
+    walletSummary?.pendingPesewas ?? 0,
+    (moolreBucketAll?.earnedTodayLockedUntilEodPesewas ?? 0) +
+      (moolreBucketAll?.escrowInProgressPesewas ?? 0),
+  );
+  const walletCommissionRetainedPesewas = Math.max(
+    walletSummary?.totalCommissionRetainedPesewas ?? 0,
+    moolreBucketAll?.commissionPesewas ?? 0,
+  );
   const ratePct = Number((rateBps / 100).toFixed(2));
   const keepPct = Number((100 - ratePct).toFixed(2));
   const showWalletSection =
     activePayoutMode === "korapay_next_day" ||
-    (walletSummary?.availablePesewas ?? 0) > 0 ||
-    (walletSummary?.pendingPesewas ?? 0) > 0 ||
+    walletAvailablePesewas > 0 ||
+    walletPendingPesewas > 0 ||
     vendorPayouts.length > 0;
 
   const openAndPrintA6Ticket = (singleOrderId: string) => {
@@ -1551,8 +1565,24 @@ function VendorPortal() {
               }
             });
           }}
-          walletDisplayPesewas={walletSummary ? walletSummary.availablePesewas : batchFoodPesewas}
-          walletLabel={walletSummary ? "Available balance" : "Batch value"}
+          walletDisplayPesewas={
+            walletAvailablePesewas > 0
+              ? walletAvailablePesewas
+              : walletPendingPesewas > 0
+                ? walletPendingPesewas
+                : walletSummary || moolreBucketAll
+                  ? 0
+                  : batchFoodPesewas
+          }
+          walletLabel={
+            walletAvailablePesewas > 0
+              ? "Available balance"
+              : walletPendingPesewas > 0
+                ? "Pending payout"
+                : walletSummary || moolreBucketAll
+                  ? "Available balance"
+                  : "Batch value"
+          }
           pendingOrdersCount={
             batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment")
               .length
@@ -2636,9 +2666,13 @@ function VendorPortal() {
                 }
               }}
               onEditIdentity={() => setTab("profile")}
-              onMutated={() =>
-                void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
-              }
+              onMutated={async () => {
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                  queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                  queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                ]);
+              }}
             >
               <VendorSoldOutQuickList
                 items={vendorItems}
@@ -3276,7 +3310,7 @@ function VendorPortal() {
                 </div>
               </section>
 
-              {showWalletSection && walletSummary && (
+              {showWalletSection && (
                 <section className="space-y-4">
                   <div className="cg-vendor-wallet-hero">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -3285,10 +3319,18 @@ function VendorPortal() {
                           Moolre Kitchen Wallet · Keep {keepPct}%
                         </span>
                         <div className="mt-1 text-3xl sm:text-4xl font-extrabold text-white tabular-nums tracking-tight">
-                          {money(walletSummary.availablePesewas)}
+                          {money(
+                            walletAvailablePesewas > 0
+                              ? walletAvailablePesewas
+                              : walletPendingPesewas,
+                          )}
                         </div>
                         <span className="mt-1 block text-xs font-medium text-[var(--vendor-yellow)]">
-                          Available to withdraw · 0% transfer fee
+                          {walletAvailablePesewas > 0
+                            ? "Available to withdraw · 0% transfer fee"
+                            : walletPendingPesewas > 0
+                              ? "Pending payout · releases after delivery / 6:00 PM GMT"
+                              : "Available to withdraw · 0% transfer fee"}
                         </span>
                       </div>
                       <button
@@ -3331,10 +3373,16 @@ function VendorPortal() {
                     <div className="mt-4 grid grid-cols-3 gap-2">
                       <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
                         <span className="block text-[10px] font-semibold text-white/70">
-                          Pending
+                          {walletAvailablePesewas === 0 && walletPendingPesewas > 0
+                            ? "Ready now"
+                            : "Pending"}
                         </span>
                         <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
-                          {money(walletSummary.pendingPesewas)}
+                          {money(
+                            walletAvailablePesewas === 0 && walletPendingPesewas > 0
+                              ? 0
+                              : walletPendingPesewas,
+                          )}
                         </strong>
                       </div>
                       <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
@@ -3342,7 +3390,7 @@ function VendorPortal() {
                           Fee ({ratePct}%)
                         </span>
                         <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-[var(--vendor-yellow)] tabular-nums">
-                          {money(walletSummary.totalCommissionRetainedPesewas)}
+                          {money(walletCommissionRetainedPesewas)}
                         </strong>
                       </div>
                       <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
@@ -3350,7 +3398,7 @@ function VendorPortal() {
                           Withdrawn
                         </span>
                         <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
-                          {money(walletSummary.totalWithdrawnPesewas)}
+                          {money(walletSummary?.totalWithdrawnPesewas ?? 0)}
                         </strong>
                       </div>
                     </div>
@@ -3455,12 +3503,18 @@ function VendorPortal() {
                               { id: "all" as const, label: "All", data: buckets.all },
                             ].map((opt) => {
                               const selected = withdrawPeriod === opt.id;
-                              const bucketAmt = opt.data.eodUnlockedForToday
+                              const unlockedOrLocked = opt.data.eodUnlockedForToday
                                 ? opt.data.netWithdrawablePesewas
                                 : opt.data.earnedTodayLockedUntilEodPesewas;
+                              const bucketAmt =
+                                unlockedOrLocked > 0
+                                  ? unlockedOrLocked
+                                  : opt.data.escrowInProgressPesewas;
                               const bucketOrders = opt.data.eodUnlockedForToday
                                 ? opt.data.orderCount
                                 : (opt.data.lockedDeliveredOrderCount ?? opt.data.orderCount);
+                              const showingEscrowOnly =
+                                unlockedOrLocked === 0 && opt.data.escrowInProgressPesewas > 0;
                               return (
                                 <button
                                   key={opt.id}
@@ -3487,7 +3541,9 @@ function VendorPortal() {
                                       selected ? "text-white/80" : "text-[#64748b]"
                                     }`}
                                   >
-                                    {bucketOrders} {bucketOrders === 1 ? "order" : "orders"}
+                                    {showingEscrowOnly
+                                      ? "In escrow"
+                                      : `${bucketOrders} ${bucketOrders === 1 ? "order" : "orders"}`}
                                   </span>
                                 </button>
                               );
@@ -3840,37 +3896,6 @@ function VendorPortal() {
                   </div>
                 </section>
               )}
-
-              <div className="metric-grid">
-                <div className="metric-card">
-                  <span>This week’s orders (Cash &amp; Instant MoMo)</span>
-                  <b>{weeklyOrdersCount}</b>
-                </div>
-                <div className="metric-card">
-                  <span>Food value subtotal</span>
-                  <b>{money(weeklyFoodPesewas)}</b>
-                </div>
-                <div className="metric-card">
-                  <span>
-                    {weeklySurplusCreditPesewas > 0
-                      ? "Platform credit owed to you"
-                      : `Commission due (${ratePct}%)`}
-                  </span>
-                  <b>
-                    {weeklySurplusCreditPesewas > 0
-                      ? money(weeklySurplusCreditPesewas)
-                      : money(weeklyCommissionPesewas)}
-                  </b>
-                  <p>
-                    {weeklyDiscountOffsetPesewas > 0
-                      ? `Includes −${money(weeklyDiscountOffsetPesewas)} Chopify discount offset`
-                      : commissionStatement
-                        ? `Statement ${commissionStatement.periodStart}–${commissionStatement.periodEnd} · Due Monday 10:00`
-                        : vendorSettlement?.note ||
-                          "Statement issues Friday 17:30 · Due Monday 10:00"}
-                  </p>
-                </div>
-              </div>
 
               <section className="checkout-section">
                 <div className="section-heading">

@@ -13784,10 +13784,13 @@ export async function recordCourierCashSettlement(
   return record;
 }
 
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(webp|png|jpeg|jpg|gif);base64,[A-Za-z0-9+/=]+$/;
+
 function isSafeVendorMediaUrl(raw: string | undefined): boolean {
   if (!raw) return true;
   const trimmed = raw.trim();
   if (!trimmed) return true;
+  if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) return trimmed.length <= 250_000;
   if (trimmed.startsWith("/")) return !trimmed.startsWith("//");
   try {
     const parsed = new URL(trimmed);
