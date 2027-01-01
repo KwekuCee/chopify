@@ -45,7 +45,7 @@ export function useKeyboardViewport(): void {
       if (!vv) {
         root.style.setProperty("--cg-keyboard-inset", "0px");
         root.style.setProperty("--cg-vvh", `${window.innerHeight}px`);
-        delete root.dataset.cgKeyboardOpen;
+        delete root.dataset["cgKeyboardOpen"];
         return;
       }
 
@@ -58,9 +58,9 @@ export function useKeyboardViewport(): void {
       root.style.setProperty("--cg-keyboard-inset", `${inset}px`);
       root.style.setProperty("--cg-vvh", `${Math.round(vv.height)}px`);
       if (inset > 0) {
-        root.dataset.cgKeyboardOpen = "1";
+        root.dataset["cgKeyboardOpen"] = "1";
       } else {
-        delete root.dataset.cgKeyboardOpen;
+        delete root.dataset["cgKeyboardOpen"];
       }
     };
 
@@ -126,7 +126,7 @@ export function useKeyboardViewport(): void {
       window.visualViewport?.removeEventListener("scroll", syncViewportVars);
       root.style.removeProperty("--cg-keyboard-inset");
       root.style.removeProperty("--cg-vvh");
-      delete root.dataset.cgKeyboardOpen;
+      delete root.dataset["cgKeyboardOpen"];
     };
   }, []);
 }

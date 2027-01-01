@@ -270,7 +270,7 @@ export function ContactSupportModal() {
                     className="outline-button text-xs py-1.5 px-3"
                     onClick={() => {
                       setSubject(topic.subject);
-                      setFieldErrors((prev) => ({ ...prev, subject: undefined }));
+                      setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.subject; return next; })()));
                       if (topic.category && !supportDefaultCategory) {
                         setCategory(topic.category);
                       }
@@ -357,7 +357,7 @@ export function ContactSupportModal() {
                 onChange={(e) => {
                   setSenderEmail(e.target.value);
                   if (fieldErrors.senderEmail) {
-                    setFieldErrors((prev) => ({ ...prev, senderEmail: undefined }));
+                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.senderEmail; return next; })()));
                   }
                 }}
               />
@@ -383,7 +383,7 @@ export function ContactSupportModal() {
                 onChange={(e) => {
                   setSubject(e.target.value);
                   if (fieldErrors.subject) {
-                    setFieldErrors((prev) => ({ ...prev, subject: undefined }));
+                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.subject; return next; })()));
                   }
                 }}
               />
@@ -411,7 +411,7 @@ export function ContactSupportModal() {
                 onChange={(e) => {
                   setMessage(e.target.value);
                   if (fieldErrors.message) {
-                    setFieldErrors((prev) => ({ ...prev, message: undefined }));
+                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.message; return next; })()));
                   }
                 }}
               />

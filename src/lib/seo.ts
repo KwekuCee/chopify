@@ -22,7 +22,7 @@ export const CHOPIFY_FAQ_ITEMS: FaqItem[] = [
   {
     question: "When and where is lunch delivered?",
     answer:
-      "All scheduled lunch batch orders arrive at 12:30 PM at Parliament House Gate 1 and designated office drop hubs across Ministries, Osu, and Ridge in Accra.",
+      "Scheduled lunch batches target the 12:30 PM handover at Parliament House in Accra. Check the available delivery destination and time at checkout; preparation and delivery times may vary.",
   },
   {
     question: "How much does Chopify charge for delivery?",
@@ -32,20 +32,17 @@ export const CHOPIFY_FAQ_ITEMS: FaqItem[] = [
   {
     question: "How can I pay for my order?",
     answer:
-      "You can pay via Mobile Money (MTN, Telecel, AT), bank card via Moolre, or Cash on Delivery for food orders up to GH¢300.00.",
+      "Choose from the payment options shown at checkout, including Mobile Money and cash where available. Cash food orders are limited to GH¢300.00. Only a confirmed payment counts as paid.",
   },
   {
     question: "How do I track my order or verify handover?",
     answer:
-      "You receive live Web Push notifications (even when signed out), SMS updates, and verified email confirmations, along with a secure 4-digit handover code to present to your dispatch rider upon collection.",
+      "Open Orders to follow kitchen preparation and delivery status. Present your secure 4-digit handover code to the courier when collecting your food. SMS, WhatsApp, email, and Web Push notifications depend on your settings, browser permission, and service availability.",
   },
 ];
 
 export const ACCRA_SERVICE_AREAS = [
   "Parliament House, Accra",
-  "Ministries, Accra",
-  "Osu, Accra",
-  "Ridge, Accra",
 ];
 
 export function toAbsoluteUrl(pathOrUrl?: string): string | undefined {
@@ -65,7 +62,8 @@ export function buildCanonicalUrl(path?: string): string {
   if (!clean || clean === "/") {
     return `${SITE_URL}/`;
   }
-  const withLeadingSlash = clean.startsWith("/") ? clean : `/${clean}`;
+  const pathOnly = clean.split(/[?#]/, 1)[0] ?? "/";
+  const withLeadingSlash = pathOnly.startsWith("/") ? pathOnly : `/${pathOnly}`;
   const withoutTrailingSlash =
     withLeadingSlash.length > 1 ? withLeadingSlash.replace(/\/+$/, "") : withLeadingSlash;
   return `${SITE_URL}${withoutTrailingSlash}`;
@@ -133,99 +131,50 @@ export function buildPageHead(options: BuildPageHeadOptions): RouteHeadResult {
   if (options.jsonLd && options.jsonLd.length > 0) {
     result.scripts = options.jsonLd.map((schema) => ({
       type: "application/ld+json",
-      children: JSON.stringify(schema),
+      children: JSON.stringify(schema).replace(/</g, "\\u003c"),
     }));
   }
   return result;
 }
 
-/**
- * Valid Schema.org JSON-LD graph for the Chopify homepage.
- * Uses official Schema.org types (LocalBusiness + FoodEstablishment additionalType and Service)
- * so both Google Rich Results and AI answer engines parse operational facts cleanly.
- */
+/** Public business identity and service facts; no invented address, hours or ratings. */
 export function buildHomeJsonLd(imageUrl?: string): Record<string, unknown> {
-  const areaServed = ACCRA_SERVICE_AREAS.map((name) => ({
-    "@type": "AdministrativeArea",
-    name,
-  }));
-
-  const offerCatalog = {
-    "@type": "OfferCatalog",
-    name: "Lunch Batch Delivery",
-    itemListElement: [
-      {
-        "@type": "Offer",
-        itemOffered: {
-          "@type": "Service",
-          name: "Batch Lunch Drop Delivery",
-          description:
-            "Synchronized 12:30 PM lunch drop to Parliament House Gate 1 and corporate offices in Ministries, Osu, and Ridge.",
-        },
-        price: "5.00",
-        priceCurrency: "GHS",
-      },
-    ],
-  };
-
-  const absoluteImage = toAbsoluteUrl(imageUrl) ?? `${SITE_URL}/images/jollof.webp`;
-
   return {
     "@context": "https://schema.org",
     "@graph": [
       {
-        "@type": "LocalBusiness",
+        "@type": "Organization",
         "@id": `${SITE_URL}/#business`,
-        additionalType: "https://schema.org/FoodEstablishment",
         name: DEFAULT_BRAND_NAME,
         url: `${SITE_URL}/`,
-        logo: `${SITE_URL}/favicon.png`,
-        image: absoluteImage,
-        telephone: SUPPORT_WHATSAPP_NUMBER,
-        contactPoint: [
-          {
-            "@type": "ContactPoint",
-            contactType: "customer support",
-            telephone: SUPPORT_WHATSAPP_NUMBER,
-            email: "support@chopify.shop",
-            url: buildSupportWhatsappUrl(),
-            areaServed: "GH",
-            availableLanguage: "English",
-          },
-        ],
-        description:
-          "Pre-order Ghanaian lunch favourites at local kitchen prices delivered directly to Parliament House and central Accra corporate hubs.",
-        address: {
-          "@type": "PostalAddress",
-          addressLocality: "Accra",
-          addressRegion: "Greater Accra",
-          addressCountry: "GH",
-        },
-        areaServed,
-        currenciesAccepted: "GHS",
-        paymentAccepted: "Cash on Delivery, Mobile Money, Card via Moolre",
-        priceRange: "GH¢15 - GH¢65",
-        hasOfferCatalog: offerCatalog,
-        openingHoursSpecification: [
-          {
-            "@type": "OpeningHoursSpecification",
-            dayOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
-            opens: "08:00",
-            closes: "11:30",
-          },
-        ],
+        logo: `${SITE_URL}/images/chopify-logo.png`,
+        contactPoint: [{
+          "@type": "ContactPoint",
+          contactType: "customer support",
+          telephone: SUPPORT_WHATSAPP_NUMBER,
+          email: "support@chopify.shop",
+          url: buildSupportWhatsappUrl(),
+          availableLanguage: "English",
+        }],
+      },
+      {
+        "@type": "WebSite",
+        "@id": `${SITE_URL}/#website`,
+        name: DEFAULT_BRAND_NAME,
+        url: `${SITE_URL}/`,
+        inLanguage: "en-GH",
+        publisher: { "@id": `${SITE_URL}/#business` },
       },
       {
         "@type": "Service",
         "@id": `${SITE_URL}/#delivery-service`,
-        serviceType: "Food Delivery Service",
-        name: `${DEFAULT_BRAND_NAME} Lunch Batch Delivery`,
+        serviceType: "Scheduled lunch delivery",
+        name: `${DEFAULT_BRAND_NAME} Lunch Delivery`,
         url: `${SITE_URL}/`,
-        provider: {
-          "@id": `${SITE_URL}/#business`,
-        },
-        areaServed,
-        hasOfferCatalog: offerCatalog,
+        description: "Order Ghanaian meals from partner kitchens for scheduled lunch delivery to Parliament House in Accra. Available destinations, fees and times are shown at checkout.",
+        provider: { "@id": `${SITE_URL}/#business` },
+        areaServed: ACCRA_SERVICE_AREAS.map((name) => ({ "@type": "Place", name })),
+        ...(toAbsoluteUrl(imageUrl) ? { image: toAbsoluteUrl(imageUrl) } : {}),
       },
     ],
   };
@@ -281,17 +230,10 @@ export function buildVendorJsonLd(input: {
     description: input.description,
     servesCuisine: input.cuisine,
     ...(absoluteImage ? { image: absoluteImage } : {}),
-    address: {
-      "@type": "PostalAddress",
-      addressLocality: "Accra",
-      addressRegion: "Greater Accra",
-      addressCountry: "GH",
-    },
     areaServed: ACCRA_SERVICE_AREAS.map((name) => ({
       "@type": "AdministrativeArea",
       name,
     })),
-    priceRange: "GH¢15 - GH¢65",
     acceptsReservations: false,
     hasMenu: vendorUrl,
     ...(input.reviewCount && input.reviewCount > 0 && input.rating && input.rating > 0

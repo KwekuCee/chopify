@@ -1,0 +1,21 @@
+# Chopify
+
+> Chopify connects customers with partner kitchens for scheduled Ghanaian lunch delivery in Accra, including Parliament House. Confirm available destinations, fees, payment options and times at checkout.
+
+## Public information
+
+- [Explore kitchens](https://chopify.shop/): Browse current kitchens and Ghanaian meals.
+- [How it works](https://chopify.shop/how-it-works): Ordering, payment, delivery and handover explained.
+- [Help and support](https://chopify.shop/help): Delivery questions and customer, vendor and courier support.
+- [Privacy policy](https://chopify.shop/privacy): Information about account and order data.
+- [Terms of service](https://chopify.shop/terms): Ordering and partner terms.
+
+## Service facts
+
+- Scheduled lunch pre-orders have an 11:30 AM cut-off and target 12:30 PM handover, in Accra time (GMT).
+- Standard delivery during the noon–1 PM break is GH¢5.00 per order. Outside-break pooled rates and any other charges are shown at checkout.
+- Present the four-digit handover code when collecting your order. Track the current status in Orders.
+- Notifications depend on settings, browser permission and provider availability; delivery times are not guaranteed.
+- Contact support at support@chopify.shop or use the Help page.
+
+This file is a navigation aid, not a guarantee of inclusion in AI answers. Live menus and checkout take precedence over this summary.

@@ -156,7 +156,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       {
         name: "description",
         content:
-          "Pre-order Ghanaian lunch favourites at local kitchen prices for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.",
+          "Order Ghanaian meals from partner kitchens for scheduled lunch delivery in Accra. Check available destinations, fees and times at checkout.",
       },
       { name: "author", content: BRAND_NAME },
       { property: "og:site_name", content: BRAND_NAME },
@@ -169,23 +169,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "apple-mobile-web-app-title", content: BRAND_NAME },
     ],
     scripts: [
-      {
-        type: "application/ld+json",
-        children: JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "WebApplication",
-          name: BRAND_NAME,
-          url: "https://chopify.shop/",
-          applicationCategory: "FoodDeliveryApplication",
-          operatingSystem: "Any",
-          description:
-            "Pre-order Ghanaian lunch favourites at walk-in shop prices by 11:30 AM for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge in Accra.",
-          areaServed: {
-            "@type": "AdministrativeArea",
-            name: "Accra, Ghana",
-          },
-        }),
-      },
       {
         children: `(function(){try{var p=(window.location.pathname||"/").toLowerCase();var q=new URLSearchParams(window.location.search);var force=q.get("welcome")==="1"||q.get("splash")==="1";var skipAuto=q.get("autostart")==="1";var excluded=p==="/admin"||p.indexOf("/admin/")===0||p==="/privacy"||p.indexOf("/privacy/")===0||p==="/terms"||p.indexOf("/terms/")===0||p==="/help"||p.indexOf("/help/")===0||p==="/reset-password"||p.indexOf("/reset-password/")===0;var played=false;try{played=window.sessionStorage.getItem("${MOBILE_BOOT_SPLASH_SESSION_KEY}")==="1";}catch(_){}var show=force||(!skipAuto&&window.innerWidth<=${MOBILE_WELCOME_MAX_WIDTH}&&!excluded&&!played);if(!show){document.documentElement.dataset.cgSplash="skip";}else{window.setTimeout(function(){if(!document.documentElement.dataset.cgSplash){document.documentElement.dataset.cgSplash="skip";}},6000);}}catch(_){document.documentElement.dataset.cgSplash="skip";}})();`,
       },

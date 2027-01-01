@@ -62,3 +62,30 @@ For KoraPay checkout, add `KORAPAY_SECRET_KEY` and the production HTTPS site URL
 as `PUBLIC_APP_URL` in Vercel. The app posts signed KoraPay events to
 `/api/korapay/webhook`; keep all KoraPay and Supabase service-role credentials
 server-only.
+
+## Search and AI-answer discovery
+
+Public route metadata uses the fixed `https://chopify.shop` address. Each public
+page has a unique title, description, canonical URL and absolute social image.
+Private pages and unavailable kitchen pages use `noindex`; robots directives
+are crawl guidance, not access control.
+
+The existing static `public/sitemap.xml` lists the five stable public pages. It
+does not list demo kitchen IDs or invent content modification dates. Real kitchen
+pages remain linked from the homepage. `public/llms.txt` points answer engines to
+public information, and visible delivery answers match the existing FAQ schema.
+No ranking or AI citation is guaranteed.
+
+After deploying these changes to Vercel:
+
+1. Make the domain redirect and the canonical address agree. The live check on
+   January 1, 2027 found `chopify.shop` redirects to `www.chopify.shop`; the app
+   intentionally retains the owner's chosen non-www address. Set the non-www
+   domain as the destination in Vercel, or explicitly choose www and update the
+   fixed SEO address and crawler files together.
+2. Verify ownership of the domain in Google Search Console and submit
+   `https://chopify.shop/sitemap.xml`. Review indexing and actual search queries;
+   metadata alone does not prove indexing. Submit the sitemap in Bing Webmaster
+   Tools as well.
+3. Keep real menus, delivery coverage, fees and public support information current.
+   Do not publish proposed hubs, invented reviews or unverified business addresses.

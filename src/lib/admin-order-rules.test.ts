@@ -13,7 +13,7 @@ test("cancelled orders cannot be confirmed or reopened", () => {
   const cancelledMomo = {
     status: "cancelled" as const,
     paymentMode: "momo" as const,
-    paymentProvider: "direct" as const,
+    paymentProvider: "manual_momo" as const,
     momoConfirmed: false,
   };
 
@@ -32,7 +32,7 @@ test("unconfirmed direct MoMo orders that are active can be confirmed", () => {
   const pendingDirectMomo = {
     status: "awaiting_payment" as const,
     paymentMode: "momo" as const,
-    paymentProvider: "direct" as const,
+    paymentProvider: "manual_momo" as const,
     momoConfirmed: false,
   };
   assert.equal(canAdminModifyOrder(pendingDirectMomo), true);

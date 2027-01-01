@@ -6,8 +6,8 @@ import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, CHOPIFY_FAQ_ITEMS } from "@/
 export const Route = createFileRoute("/how-it-works")({
   head: () =>
     pageHead(
-      `How ${BRAND_NAME} Works · Accra Lunch Batch Ordering`,
-      "Pre-order fresh Ghanaian lunch before 11:30 AM at walk-in shop prices for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.",
+      `How ${BRAND_NAME} Lunch Delivery Works`,
+      "Learn how to order Ghanaian lunch, choose an available delivery destination, pay, track your order and collect it with a handover code.",
       foodImages["waakye"],
       "/how-it-works",
       {

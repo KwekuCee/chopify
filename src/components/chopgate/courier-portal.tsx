@@ -1208,7 +1208,7 @@ export function CourierPortal() {
             <CourierVerificationStepper
               profileCompleted={Boolean(account?.profileCompleted)}
               livenessStatus={sec?.livenessStatus}
-              courierStatus={courierStatus}
+              courierStatus={courierStatus ?? "pending"}
               bondSatisfied={bondSatisfied}
               requiredBondPesewas={requiredBondPesewas}
               onOpenProfile={() => setCourierTab("profile")}
@@ -1238,7 +1238,7 @@ export function CourierPortal() {
               <CourierProfileHub
                 account={account}
                 sec={sec}
-                courierStatus={courierStatus}
+                courierStatus={courierStatus ?? "pending"}
                 isCourierVerifiedBadge={isCourierVerifiedBadge}
                 ratingAverage={courierData?.ratingAverage ?? null}
                 ratingCount={courierData?.ratingCount ?? 0}

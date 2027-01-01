@@ -45,7 +45,7 @@ import { loadFavouriteDishes, toggleFavouriteDish } from "@/lib/customer-favouri
 import { DELIVERY_FEE_PESEWAS, money } from "@/lib/money";
 import { getMyConnectedOrdersFn, getPublicOpsConfigFn } from "@/lib/ops.functions";
 import { z } from "zod";
-import { buildHomeJsonLd } from "@/lib/seo";
+import { buildHomeJsonLd, CHOPIFY_FAQ_ITEMS } from "@/lib/seo";
 import {
   getRoleDashboardLoadingLabel,
   resolveAuthenticatedRole,
@@ -65,8 +65,8 @@ export const Route = createFileRoute("/")({
   },
   head: () =>
     pageHead(
-      "Accra Lunch Delivery · Parliament House, Ministries, Osu & Ridge",
-      "Pre-order Ghanaian lunch favourites at local kitchen prices by 11:30 AM for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.",
+      "Ghanaian Lunch Delivery in Accra",
+      "Order Ghanaian meals from partner kitchens for scheduled lunch delivery to Parliament House in Accra. Explore menus, delivery fees and order tracking.",
       foodImages["jollof"],
       "/",
       { jsonLd: [buildHomeJsonLd(foodImages["jollof"])] },
@@ -269,8 +269,8 @@ function Home() {
       pricePesewas: item.price_pesewas,
       imageKey: item.image_key,
     });
-    const isNowSaved = next.some((d) => d.dishId === item.id);
-    setFavDishIds(next.map((d) => d.dishId));
+    const isNowSaved = next.saved;
+    setFavDishIds(next.list.map((d) => d.dishId));
     toast.success(isNowSaved ? `Saved ${item.name}` : `Removed ${item.name} from favourites`);
   };
 
@@ -737,6 +737,19 @@ function Home() {
             </div>
           )}
         </section>
+      </section>
+
+      <section className="simple-page faq-list" aria-label="Lunch delivery answers">
+        <h2>Lunch delivery, clearly explained</h2>
+        <p>Chopify connects you with partner kitchens for scheduled Ghanaian lunch delivery in Accra.</p>
+        {CHOPIFY_FAQ_ITEMS.map(({ question, answer }) => (
+          <details key={question}>
+            <summary>{question}</summary>
+            <p>{answer}</p>
+          </details>
+        ))}
+        <Link to="/how-it-works" className="text-button">How Chopify works <ArrowRight size={16} /></Link>
+        <Link to="/help" className="text-button">Help and contact support <ArrowRight size={16} /></Link>
       </section>
 
       <DishDetailSheet

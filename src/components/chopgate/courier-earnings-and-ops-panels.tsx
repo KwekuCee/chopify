@@ -227,7 +227,7 @@ export function CourierMoolreWithdrawalCard({
       </div>
 
       <motion.button
-        whileTap={summary.canWithdraw ? { scale: 0.98 } : undefined}
+        whileTap={summary.canWithdraw ? { scale: 0.98 } : {}}
         type="button"
         className="primary-button w-full"
         disabled={withdrawing || !summary.canWithdraw}

@@ -115,8 +115,8 @@ export type CheckoutDestinationPrefill = {
  */
 export function resolveCheckoutPrefillFromSavedOffice(input: {
   spots: SavedDeliverySpot[] | null | undefined;
-  primarySpotId?: string | null;
-  legacySavedOfficeAddress?: string | null;
+  primarySpotId?: string | null | undefined;
+  legacySavedOfficeAddress?: string | null | undefined;
   handoverPoints?: Array<{ id: string; name: string }>;
 }): CheckoutDestinationPrefill | null {
   const primary = getPrimarySavedDeliverySpot(input.spots, input.primarySpotId);

@@ -20,7 +20,7 @@ type ResetPasswordSearch = {
 
 export const Route = createFileRoute("/reset-password")({
   validateSearch: (search: Record<string, unknown>): ResetPasswordSearch => {
-    const raw = typeof search.token === "string" ? search.token.trim() : "";
+    const raw = typeof search["token"] === "string" ? search["token"].trim() : "";
     return raw ? { token: raw } : {};
   },
   head: () =>
@@ -158,7 +158,7 @@ function ResetPasswordPage() {
       completedRef.current = true;
       setNewPassword("");
       setConfirmPassword("");
-      setStatus({ state: "completed", role: session.role });
+      setStatus({ state: "completed", role: session.account.role });
       if (typeof window !== "undefined") {
         window.history.replaceState({}, "", "/reset-password");
       }

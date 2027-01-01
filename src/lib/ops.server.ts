@@ -159,6 +159,7 @@ import {
   getSupabaseAdminClient,
   hasSupabaseAdminConfig,
   isSupabaseMissingTableError,
+  formatSupabaseDbError,
   resolveSupabaseAdminEnv,
 } from "./supabase-admin.server";
 import {
@@ -5667,12 +5668,11 @@ async function completeDeliveredOrderForCourier(
               id: `sms-${randomUUID().slice(0, 8)}`,
               orderId: updatedOrder.id,
               orderNumber: updatedOrder.orderNumber,
-              recipientRole: "courier",
-              recipientPhone: courierAcc?.phone || "",
-              recipientName: courierAcc?.fullName || "Courier",
+              title: "Low security bond",
+              recipientCount: courierAcc?.phone ? 1 : 0,
+              recipientsMasked: courierAcc?.phone ? [`${courierAcc.phone.slice(0, 6)}•••${courierAcc.phone.slice(-3)}`] : [],
+              channel: "preview",
               message: `Low Security Bond alert: GH¢${(nextBalancePesewas / 100).toFixed(2)} left (threshold GH¢${(alertThreshold / 100).toFixed(2)}). Top up via Moolre to keep taking drops.`,
-              status: "queued",
-              provider: "chopify",
               createdAt: completedAt,
             });
           }
@@ -11196,11 +11196,11 @@ async function processBlueGateEscalations(
         });
       }
       if (backupPhone) {
-        void sendNotifySmsBatch(
-          [backupPhone],
-          `Chopify BACKUP: Blue Gate pickup ${pickup.bookingNumber} (${pickup.itemDescription}) is unclaimed after ${BLUE_GATE_BACKUP_MINUTES} min. Open Courier Portal to claim.`,
-          { senderId: db.settings.notifySenderId || "Chopify", label: "blue-gate-backup" },
-        ).catch(() => {});
+        void sendNotifySmsBatch({
+          recipients: [backupPhone],
+          message: `Chopify BACKUP: Blue Gate pickup ${pickup.bookingNumber} (${pickup.itemDescription}) is unclaimed after ${BLUE_GATE_BACKUP_MINUTES} min. Open Courier Portal to claim.`,
+          senderId: db.settings.notifySenderId || "Chopify",
+        }).catch(() => {});
       }
       appendAudit(
         db,
@@ -12950,10 +12950,10 @@ export async function withdrawCourierMoolreEarnings(
       lockedOrderUpdatedAt.set(order.id, stamp);
       return true;
     } catch {
-      order.footCourierPayoutStatus = prevFoot;
-      order.deliveryFeePayoutStatus = prevDelivery;
-      order.deliveryFeePayoutRef = prevRef;
-      order.updatedAt = prevOrderUpdated;
+      if (prevFoot !== undefined) order.footCourierPayoutStatus = prevFoot; else delete order.footCourierPayoutStatus;
+      if (prevDelivery !== undefined) order.deliveryFeePayoutStatus = prevDelivery; else delete order.deliveryFeePayoutStatus;
+      if (prevRef !== undefined) order.deliveryFeePayoutRef = prevRef; else delete order.deliveryFeePayoutRef;
+      if (prevOrderUpdated !== undefined) order.updatedAt = prevOrderUpdated; else delete order.updatedAt;
       return false;
     }
   };
@@ -13161,7 +13161,7 @@ export async function courierArrivedAtInstitutionGate(
     if (!hasValidCourierBond(db, sec)) return false;
     return isCourierMatchedForGateHandoff({
       status: c.status,
-      isOnline: c.isOnline,
+      isOnline: c.isOnline ?? false,
       bondEligible: true,
       courierTier: account.courierProfile?.courierTier ?? null,
       vehicleType: account.courierProfile?.vehicleType ?? null,
@@ -13438,10 +13438,10 @@ export async function retryCourierPayout(
       lockedUpdatedAt.set(order.id, stamp);
       return true;
     } catch {
-      order.footCourierPayoutStatus = prevFoot;
-      order.deliveryFeePayoutStatus = prevDeliv;
-      order.deliveryFeePayoutRef = prevRef;
-      order.updatedAt = prevUpd;
+      if (prevFoot !== undefined) order.footCourierPayoutStatus = prevFoot; else delete order.footCourierPayoutStatus;
+      if (prevDeliv !== undefined) order.deliveryFeePayoutStatus = prevDeliv; else delete order.deliveryFeePayoutStatus;
+      if (prevRef !== undefined) order.deliveryFeePayoutRef = prevRef; else delete order.deliveryFeePayoutRef;
+      if (prevUpd !== undefined) order.updatedAt = prevUpd; else delete order.updatedAt;
       return false;
     }
   };
@@ -13656,11 +13656,10 @@ export async function reportCourierOrderIncident(
   const detail = (input.note?.trim() || validType.label).slice(0, 180);
   const incident: OpsIncident = {
     id: `inc-${randomUUID().slice(0, 8)}`,
-    orderNumber: order.orderNumber,
+    ticket: order.orderNumber,
     category: "delay",
-    note: `${validType.label}: ${detail}`,
-    reportedBy: caller.account.fullName || "Courier",
-    resolved: false,
+    summary: `${validType.label}: ${detail} (reported by ${caller.account.fullName || "Courier"})`,
+    status: "open",
     createdAt: nowIso,
   };
   db.incidents.unshift(incident);
@@ -14027,7 +14026,7 @@ export async function updateVendorKitchenControls(
     ...prev,
     prepMinutes: nextPrep,
     ordersPaused: typeof input.ordersPaused === "boolean" ? input.ordersPaused : prev.ordersPaused,
-    busyMode: typeof input.busyMode === "boolean" ? input.busyMode : prev.busyMode,
+    ...(typeof input.busyMode === "boolean" ? { busyMode: input.busyMode } : {}),
     maxPlatesPerBatch: nextMaxPlates,
     ...(nextMaxActive !== undefined ? { maxActiveOrders: nextMaxActive } : {}),
     ...(typeof input.autoRestockDaily === "boolean"
@@ -14170,7 +14169,7 @@ export async function adminEditVendor(
 
   const supabase = getSupabaseAdminClient();
   if (supabase) {
-    const vendorPatch: Record<string, unknown> = {};
+    const vendorPatch: Database["public"]["Tables"]["vendors"]["Update"] = {};
     if (input.shopName?.trim()) vendorPatch["name"] = input.shopName.trim().slice(0, 120);
     if (input.cuisine?.trim()) vendorPatch["cuisine"] = input.cuisine.trim().slice(0, 80);
     if (
@@ -14447,7 +14446,7 @@ export async function adminManageBlueGatePickup(
   input: {
     pickupId: string;
     action: "update" | "delete";
-    status?: BlueGatePickupStatus;
+    status?: import("./blue-gate-dispatch").BlueGatePickupStatus;
     assignedCourierId?: string | null;
     deliveryDestination?: string;
     itemDescription?: string;

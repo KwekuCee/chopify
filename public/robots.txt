@@ -2,7 +2,7 @@ User-agent: Googlebot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -15,12 +15,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: Bingbot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -33,12 +36,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: Applebot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -51,12 +57,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: Twitterbot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -69,12 +78,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: GPTBot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -87,12 +99,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: ChatGPT-User
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -105,12 +120,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: PerplexityBot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -123,12 +141,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: ClaudeBot
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -141,12 +162,15 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 User-agent: *
 Allow: /
 Disallow: /admin
 Disallow: /admin/*
-Disallow: /vendor
+Disallow: /vendor$
 Disallow: /vendor/*
 Disallow: /courier
 Disallow: /courier/*
@@ -159,5 +183,8 @@ Disallow: /checkout/*
 Disallow: /orders
 Disallow: /orders/*
 Disallow: /api/*
+Disallow: /_serverFn/
+Disallow: /history
+Disallow: /reset-password
 
 Sitemap: https://chopify.shop/sitemap.xml

@@ -350,8 +350,8 @@ export function VendorLocationPicker({ value, onChange, placeholder, selectedLab
       <VendorLocationAutocompleteInner
         value={value}
         onChange={onChange}
-        placeholder={placeholder}
-        selectedLabel={selectedLabel}
+        {...(placeholder !== undefined ? { placeholder } : {})}
+        {...(selectedLabel !== undefined ? { selectedLabel } : {})}
       />
     </APIProvider>
   );

@@ -535,7 +535,7 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
             confirmPassword={confirmPassword}
             onConfirmPasswordChange={setConfirmPassword}
             passwordAlreadySet={account.passwordSet}
-            hidePasswordFields={account.passwordSet || account.socialLoginEnabled}
+            hidePasswordFields={Boolean(account.passwordSet || account.socialLoginEnabled)}
           />
 
           <div className="grid gap-3 md:grid-cols-2">

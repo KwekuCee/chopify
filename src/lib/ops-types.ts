@@ -70,7 +70,7 @@ export type ConnectedOrderItem = {
 };
 
 export type DeliveryProofMethod = "pin" | "photo";
-export type OrderPaymentProvider = "korapay" | "manual_momo" | "cash";
+export type OrderPaymentProvider = "korapay" | "moolre" | "manual_momo" | "cash";
 export type VendorPayoutMode = "instant_momo" | "korapay_next_day";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
 
@@ -216,12 +216,12 @@ export type ConnectedOrder = {
   courierPickupChecklist?: Record<string, boolean>;
   courierQuickNotes?: CourierOrderQuickNote[];
   commissionBpsSnapshot?: number;
-  dispatchTier?: DispatchTierMode;
+  dispatchTier?: DispatchTierMode | "direct_outside";
   institutionId?: string | null;
   institutionName?: string | null;
   gateId?: string | null;
   gateName?: string | null;
-  handoffStage?: TwoTierHandoffStage;
+  handoffStage?: TwoTierHandoffStage | "vendor_to_gate";
   footCourierId?: string | null;
   footCourierName?: string | null;
   footCourierPhone?: string | null;

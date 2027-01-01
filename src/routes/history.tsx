@@ -39,8 +39,8 @@ type HistoryOrderItem = {
   dropPoint: string;
   status: string;
   createdAt: string;
-  deliveryMode?: "institutional_two_tier" | "direct_one_tier";
-  deliveryGate?: string;
+  deliveryMode?: "institutional_two_tier" | "direct_one_tier" | "direct_outside" | undefined;
+  deliveryGate?: string | undefined;
 };
 
 type HistoryFilter = "all" | "active" | "completed" | "cancelled";
@@ -161,8 +161,8 @@ function OrderHistoryPage() {
         dropPoint: connected?.dropPoint || o.drop_point || PILOT_SITE,
         status: connected?.status ?? o.status,
         createdAt: o.created_at,
-        deliveryMode: connected?.deliveryMode,
-        deliveryGate: connected?.deliveryGate,
+        deliveryMode: connected?.dispatchTier,
+        deliveryGate: connected?.gateName ?? undefined,
       });
     }
 
@@ -177,15 +177,15 @@ function OrderHistoryPage() {
             id: it.id,
             name: it.name,
             quantity: it.quantity,
-            price_pesewas: it.pricePesewas,
+            price_pesewas: it.price_pesewas,
           })),
           foodTotalPesewas: co.foodTotalPesewas,
           deliveryFeePesewas: co.deliveryFeePesewas,
           dropPoint: co.dropPoint || PILOT_SITE,
           status: co.status,
           createdAt: co.createdAt,
-          deliveryMode: co.deliveryMode,
-          deliveryGate: co.deliveryGate,
+          deliveryMode: co.dispatchTier,
+          deliveryGate: co.gateName ?? undefined,
         });
       }
     }
@@ -215,13 +215,13 @@ function OrderHistoryPage() {
   }, [allOrders, filter]);
 
   function handleReorder(order: HistoryOrderItem) {
-    const dishes = catalog?.dishes ?? [];
+    const dishes = catalog?.items ?? [];
     let addedCount = 0;
     for (const line of order.items) {
       const match =
         dishes.find((d) => d.id === line.id) ??
         dishes.find(
-          (d) => d.vendorId === order.vendorId && d.name.toLowerCase() === line.name.toLowerCase(),
+          (d) => d.vendor_id === order.vendorId && d.name.toLowerCase() === line.name.toLowerCase(),
         );
       if (match) {
         for (let i = 0; i < Math.max(1, line.quantity); i += 1) {
@@ -342,7 +342,7 @@ function OrderHistoryPage() {
             })}
           </div>
 
-          <DataLoadGate loading={isLoadingOrders} fallback={<PageFieldsBlurPlaceholder />}>
+          <DataLoadGate loading={isLoadingOrders} label="Loading order history…">
             {filteredOrders.length === 0 ? (
               <motion.div
                 initial={{ opacity: 0, y: 8 }}

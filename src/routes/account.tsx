@@ -749,7 +749,7 @@ function Account() {
                 confirmPassword={confirmPassword}
                 onConfirmPasswordChange={setConfirmPassword}
                 passwordAlreadySet={account.passwordSet}
-                hidePasswordFields={account.passwordSet || account.socialLoginEnabled}
+                hidePasswordFields={Boolean(account.passwordSet || account.socialLoginEnabled)}
               />
 
               {profileError && (

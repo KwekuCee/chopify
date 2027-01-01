@@ -8,3 +8,5 @@
 - [ ] Finalize public brand name (`BRAND_NAME` in `src/lib/catalog.ts`, currently `Chopify`).
 
 - [x] Reference-led food-browsing polish: image categories, quick-add dish cards, combined search, reduced-motion support; desktop/phone layouts and interaction tests checked.
+
+- [ ] SEO/AEO: correct crawler rules and sitemap, trustworthy metadata and service answers, public AI reference file, and verification.

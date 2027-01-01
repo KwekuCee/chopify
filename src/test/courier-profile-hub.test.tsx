@@ -15,6 +15,7 @@ const mockAccount: AccountProfile = {
   passwordSet: true,
   createdAt: "2026-12-01T09:00:00.000Z",
   courierProfile: {
+    orientationAccepted: true,
     vehicleType: "motorbike",
     plateNumber: "M-24-GR 4812",
     ghanaCardId: "GHA-123456789-0",
@@ -145,6 +146,16 @@ describe("Inline identity & verified checkmark on red hero cards", () => {
         setPassword={vi.fn()}
         confirmPassword=""
         setConfirmPassword={vi.fn()}
+        courierTier="outside_rider"
+        setCourierTier={vi.fn()}
+        assignedInstitutionId=""
+        setAssignedInstitutionId={vi.fn()}
+        assignedGateIds={[]}
+        setAssignedGateIds={vi.fn()}
+        institutionAccessNote=""
+        setInstitutionAccessNote={vi.fn()}
+        operatingZones={[]}
+        setOperatingZones={vi.fn()}
         vehicleType="motorbike"
         setVehicleType={vi.fn()}
         plateNumber="M-24-GR 4812"

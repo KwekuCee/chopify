@@ -453,10 +453,7 @@ export function OutsideRiderGateAndGpsControls({
       const res = await courierArrivedAtInstitutionGateFn({
         data: {
           orderId: order.id,
-          gateId: gate?.id,
-          gateName: gate?.name,
-          lat: gate?.lat,
-          lng: gate?.lng,
+          ...(gate ? { gateId: gate.id, gateName: gate.name, lat: gate.lat, lng: gate.lng } : {}),
         },
       });
       await onMutated();

@@ -508,7 +508,7 @@ export function AdminVendorsSection({
   const activeCount = vendors.filter((v) => v.status === "active").length;
   const pendingCount = vendors.filter((v) => v.status === "pending").length;
   const pausedCount = vendors.filter(
-    (v) => v.status === "paused" || v.status === "suspended",
+    (v) => v.status === "paused",
   ).length;
   const ratedVendors = vendors.filter((v) => (v.ratingCount ?? 0) > 0 && v.ratingAverage != null);
   const avgRating =
@@ -523,7 +523,7 @@ export function AdminVendorsSection({
     return vendors.filter((v) => {
       if (filter === "active" && v.status !== "active") return false;
       if (filter === "pending" && v.status !== "pending") return false;
-      if (filter === "paused" && v.status !== "paused" && v.status !== "suspended") return false;
+      if (filter === "paused" && v.status !== "paused") return false;
       if (!q) return true;
       return `${v.name} ${v.ownerName} ${v.cuisine} ${v.phone} ${v.shopAddress}`
         .toLowerCase()

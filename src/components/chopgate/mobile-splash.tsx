@@ -101,7 +101,7 @@ function readStartupQueryFlags() {
 
 function dismissPreHydrationBootSplash(state: "hydrated" | "skip") {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.cgSplash = state;
+  document.documentElement.dataset["cgSplash"] = state;
 }
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -781,7 +781,7 @@ export function MobileSplashScreen() {
                 aria-hidden="true"
                 animate={
                   reducedMotion
-                    ? undefined
+                    ? {}
                     : {
                         x: [0, 22, -16, 0],
                         y: [0, -18, 14, 0],
@@ -795,7 +795,7 @@ export function MobileSplashScreen() {
                 aria-hidden="true"
                 animate={
                   reducedMotion
-                    ? undefined
+                    ? {}
                     : {
                         x: [0, -20, 14, 0],
                         y: [0, 18, -12, 0],
@@ -809,7 +809,7 @@ export function MobileSplashScreen() {
                 aria-hidden="true"
                 animate={
                   reducedMotion
-                    ? undefined
+                    ? {}
                     : {
                         x: [0, 12, -12, 0],
                         y: [0, -12, 10, 0],

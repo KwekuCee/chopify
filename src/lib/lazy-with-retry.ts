@@ -25,8 +25,8 @@ export async function importWithRetry<T>(
   }
 }
 
-export function lazyWithRetry<P extends object>(
-  importer: () => Promise<{ default: ComponentType<P> }>,
+export function lazyWithRetry<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
 ) {
   return lazy(() => importWithRetry(importer));
 }

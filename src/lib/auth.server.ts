@@ -4078,7 +4078,7 @@ export async function saveAccountOnboarding(
   const { phoneConflict, emailConflict } = await checkPhoneOrEmailConflict({
     excludeId: account.id,
     role: account.role,
-    phone: nextPhone || undefined,
+    ...(nextPhone ? { phone: nextPhone } : {}),
     emailLower: nextEmail.toLowerCase(),
   });
   if (phoneConflict) {
@@ -4683,14 +4683,14 @@ function mapSessionRowToRecord(row: PortalDeviceSessionRow): DeviceSessionRecord
 function buildDeviceSessionRecord(
   account: Pick<StoredAccount, "id" | "role">,
   meta?: RequestDeviceMeta,
-  sessionId = randomUUID(),
+  sessionId: string = randomUUID(),
 ): DeviceSessionRecord {
   const now = new Date().toISOString();
   const parsed = parseDeviceInfoFromUserAgent(meta?.userAgent);
   const locationLabel = formatSessionLocation({
-    city: meta?.city,
-    region: meta?.region,
-    country: meta?.country,
+    city: meta?.city ?? null,
+    region: meta?.region ?? null,
+    country: meta?.country ?? null,
   });
   const ipHint = maskClientIp(meta?.ip);
   return {
@@ -5352,7 +5352,7 @@ export async function changeAccountPassword(
 
   const hasExistingPassword = Boolean(account.passwordSet && account.passwordHash);
   const validation = validateNewPasswordInput({
-    currentPassword: input.currentPassword,
+    ...(input.currentPassword !== undefined ? { currentPassword: input.currentPassword } : {}),
     newPassword: input.newPassword,
     confirmPassword: input.confirmPassword,
     requireCurrentPassword: hasExistingPassword,

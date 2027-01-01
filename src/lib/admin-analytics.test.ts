@@ -24,11 +24,10 @@ function makeOrder(overrides: Partial<ConnectedOrder> = {}): ConnectedOrder {
     dropPoint: "Parliament Main Gate",
     deliveryContactPhone: "0240000001",
     handoverCode: "4821",
-    items: [{ id: "i-1", name: "Jollof & Chicken", quantity: 1, pricePesewas: 4000 }],
+    items: [{ id: "i-1", name: "Jollof & Chicken", quantity: 1, price_pesewas: 4000 }],
     foodTotalPesewas: 4000,
     deliveryFeePesewas: 500,
     serviceChargePesewas: 150,
-    totalPesewas: 4650,
     paymentMode: "momo",
     momoConfirmed: true,
     status: "delivered",
@@ -41,10 +40,10 @@ function makeOrder(overrides: Partial<ConnectedOrder> = {}): ConnectedOrder {
 
 test("computeFulfillmentProgress handles live, pending, and delivered scopes accurately", () => {
   const orders: ConnectedOrder[] = [
-    makeOrder({ id: "1", status: "delivered", totalPesewas: 5000 }),
-    makeOrder({ id: "2", status: "ready", totalPesewas: 4000 }),
-    makeOrder({ id: "3", status: "placed", totalPesewas: 3000 }),
-    makeOrder({ id: "4", status: "cancelled", totalPesewas: 9999 }),
+    makeOrder({ id: "1", status: "delivered", foodTotalPesewas: 5000 }),
+    makeOrder({ id: "2", status: "ready", foodTotalPesewas: 4000 }),
+    makeOrder({ id: "3", status: "placed", foodTotalPesewas: 3000 }),
+    makeOrder({ id: "4", status: "cancelled", foodTotalPesewas: 9999 }),
   ];
 
   const live = computeFulfillmentProgress(orders, 10, "live");
@@ -79,19 +78,19 @@ test("computeOrderTrendSeries builds exact 7-day series anchored to latest date"
       id: "1",
       createdAt: "2026-12-28T09:00:00.000Z",
       status: "delivered",
-      totalPesewas: 5000,
+      foodTotalPesewas: 5000,
     }),
     makeOrder({
       id: "2",
       createdAt: "2026-12-28T11:00:00.000Z",
       status: "preparing",
-      totalPesewas: 3000,
+      foodTotalPesewas: 3000,
     }),
     makeOrder({
       id: "3",
       createdAt: "2026-12-26T10:00:00.000Z",
       status: "cancelled",
-      totalPesewas: 2000,
+      foodTotalPesewas: 2000,
     }),
   ];
 

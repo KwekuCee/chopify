@@ -104,7 +104,7 @@ export function AdminBlueGatePanel({
                 const res = await runBlueGateEscalationSweepAdminFn();
                 await onRefresh();
                 toast.success(
-                  `Sweep: ${res.initialSent} alert, ${res.realertsSent} re-alert, ${res.backupsCalled} backup.`,
+                  `Sweep: ${res.initialAlerts} alert, ${res.realerts} re-alert, ${res.backupEscalations} backup.`,
                 );
               } catch (err) {
                 toast.error(

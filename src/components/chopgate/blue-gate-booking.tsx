@@ -301,7 +301,7 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setOutsideRiderName(e.target.value);
               setFieldErrors((prev) =>
-                prev.outsideRiderName ? { ...prev, outsideRiderName: undefined } : prev,
+                prev.outsideRiderName ? (() => { const next = { ...prev }; delete next.outsideRiderName; return next; })() : prev,
               );
             }}
           />
@@ -323,7 +323,7 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setOutsideRiderPhone(e.target.value);
               setFieldErrors((prev) =>
-                prev.outsideRiderPhone ? { ...prev, outsideRiderPhone: undefined } : prev,
+                prev.outsideRiderPhone ? (() => { const next = { ...prev }; delete next.outsideRiderPhone; return next; })() : prev,
               );
             }}
           />
@@ -365,7 +365,7 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setItemDescription(e.target.value);
               setFieldErrors((prev) =>
-                prev.itemDescription ? { ...prev, itemDescription: undefined } : prev,
+                prev.itemDescription ? (() => { const next = { ...prev }; delete next.itemDescription; return next; })() : prev,
               );
             }}
           />
@@ -399,7 +399,7 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setCustomerPhone(e.target.value);
               setFieldErrors((prev) =>
-                prev.customerPhone ? { ...prev, customerPhone: undefined } : prev,
+                prev.customerPhone ? (() => { const next = { ...prev }; delete next.customerPhone; return next; })() : prev,
               );
             }}
           />
@@ -420,7 +420,7 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setDeliveryDestination(e.target.value);
               setFieldErrors((prev) =>
-                prev.deliveryDestination ? { ...prev, deliveryDestination: undefined } : prev,
+                prev.deliveryDestination ? (() => { const next = { ...prev }; delete next.deliveryDestination; return next; })() : prev,
               );
             }}
           />

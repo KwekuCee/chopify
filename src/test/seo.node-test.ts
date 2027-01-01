@@ -127,31 +127,18 @@ describe("Schema.org JSON-LD builders", () => {
     assert.equal(parsed["@context"], "https://schema.org");
     assert.ok(Array.isArray(parsed["@graph"]));
 
-    const business = parsed["@graph"].find((node) => node["@type"] === "LocalBusiness");
+    const business = parsed["@graph"].find((node) => node["@type"] === "Organization");
     const service = parsed["@graph"].find((node) => node["@type"] === "Service");
     assert.ok(business);
     assert.ok(service);
     assert.equal(business["name"], "Chopify");
-    assert.equal(business["logo"], `${SITE_URL}/favicon.png`);
-    assert.equal(business["image"], `${SITE_URL}/images/jollof.webp`);
-    assert.equal(business["currenciesAccepted"], "GHS");
-    assert.equal(business["priceRange"], "GH¢15 - GH¢65");
+    assert.equal(business["logo"], `${SITE_URL}/images/chopify-logo.png`);
+    assert.equal(service["image"], `${SITE_URL}/images/jollof.webp`);
     assert.ok(!raw.includes('"@type":"FoodDeliveryService"'));
-
-    const areas = business["areaServed"] as Array<{ name: string }>;
-    assert.deepEqual(
-      areas.map((a) => a.name),
-      ["Parliament House, Accra", "Ministries, Accra", "Osu, Accra", "Ridge, Accra"],
-    );
-
-    const hours = business["openingHoursSpecification"] as Array<{
-      opens: string;
-      closes: string;
-      dayOfWeek: string[];
-    }>;
-    assert.equal(hours[0]?.opens, "08:00");
-    assert.equal(hours[0]?.closes, "11:30");
-    assert.equal(hours[0]?.dayOfWeek.length, 5);
+    assert.ok(!raw.includes("priceRange"));
+    assert.ok(!raw.includes("openingHoursSpecification"));
+    const areas = service["areaServed"] as Array<{ name: string }>;
+    assert.deepEqual(areas.map((area) => area.name), ["Parliament House, Accra"]);
   });
 
   it("builds valid FAQPage JSON-LD aligned with live Web Push, SMS, and email tracking", () => {
@@ -168,7 +155,7 @@ describe("Schema.org JSON-LD builders", () => {
       .text;
     assert.ok(trackingAnswer);
     assert.ok(trackingAnswer.includes("Web Push"));
-    assert.ok(!/whatsapp/i.test(trackingAnswer));
+    assert.ok(trackingAnswer.includes("depend on"));
   });
 
   it("builds sequential 1-indexed BreadcrumbList JSON-LD", () => {
@@ -235,7 +222,7 @@ describe("public/robots.txt and public/sitemap.xml", () => {
     for (const blocked of [
       "/admin",
       "/admin/*",
-      "/vendor",
+      "/vendor$",
       "/vendor/*",
       "/courier",
       "/courier/*",

@@ -31,8 +31,8 @@ type HelpFieldErrors = {
 export const Route = createFileRoute("/help")({
   head: () =>
     pageHead(
-      `Help & FAQ · ${BRAND_NAME} Accra Lunch Delivery`,
-      "Answers on Chopify 11:30 AM cut-off, 12:30 PM Parliament House & Accra office drops, GH¢5.00 delivery fees, MoMo/Moolre payments, and order tracking.",
+      `${BRAND_NAME} Help & Delivery Questions`,
+      "Get answers about Chopify lunch ordering, delivery fees, payment options and handover codes. Contact support about customer, vendor or courier issues.",
       foodImages["jollof"],
       "/help",
       {
@@ -242,7 +242,7 @@ function Help() {
                 onChange={(event) => {
                   setSenderEmail(event.target.value);
                   if (fieldErrors.senderEmail) {
-                    setFieldErrors((prev) => ({ ...prev, senderEmail: undefined }));
+                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.senderEmail; return next; })()));
                   }
                 }}
               />
@@ -263,7 +263,7 @@ function Help() {
                 onChange={(event) => {
                   setSubject(event.target.value);
                   if (fieldErrors.subject) {
-                    setFieldErrors((prev) => ({ ...prev, subject: undefined }));
+                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.subject; return next; })()));
                   }
                 }}
               />
@@ -283,7 +283,7 @@ function Help() {
                 onChange={(event) => {
                   setDescription(event.target.value);
                   if (fieldErrors.description) {
-                    setFieldErrors((prev) => ({ ...prev, description: undefined }));
+                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.description; return next; })()));
                   }
                 }}
                 maxLength={2000}

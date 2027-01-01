@@ -91,7 +91,7 @@ export const Route = createFileRoute("/vendors/$vendorId")({
     const vendorPath = `/vendors/${vendor?.id ?? params.vendorId}`;
     const vendorName = vendor?.name ?? "Kitchen menu";
     const description = vendor
-      ? `Pre-order ${vendor.cuisine} lunch from ${vendor.name} at walk-in shop prices for 12:30 PM delivery to Parliament House, Ministries, Osu, and Ridge.`
+      ? `Pre-order ${vendor.cuisine} lunch from ${vendor.name} at walk-in shop prices for scheduled lunch delivery in Accra. Check available destinations and delivery fees at checkout.`
       : "Explore fresh Ghanaian lunch dishes at local kitchen prices delivered to Parliament House and central Accra offices.";
     const jsonLd = vendor
       ? [
@@ -113,6 +113,7 @@ export const Route = createFileRoute("/vendors/$vendorId")({
 
     return pageHead(vendorName, description, heroImage, vendorPath, {
       ...(jsonLd ? { jsonLd } : {}),
+      ...(!vendor ? { noindex: true } : {}),
     });
   },
   component: Menu,
@@ -272,8 +273,8 @@ function Menu() {
       pricePesewas: item.price_pesewas,
       imageKey: item.image_key,
     });
-    const isNowSaved = next.some((d) => d.dishId === item.id);
-    setFavDishIds(next.map((d) => d.dishId));
+    const isNowSaved = next.saved;
+    setFavDishIds(next.list.map((d) => d.dishId));
     toast.success(isNowSaved ? `Saved ${item.name}` : `Removed ${item.name} from favourites`);
   };
 

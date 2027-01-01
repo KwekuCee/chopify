@@ -15,14 +15,19 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as CourierRouteImport } from './routes/courier'
 import { Route as HelpRouteImport } from './routes/help'
+import { Route as HistoryRouteImport } from './routes/history'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
 import { Route as OrdersRouteImport } from './routes/orders'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RiderRouteImport } from './routes/rider'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VendorRouteImport } from './routes/vendor'
+import { Route as ApiAppVersionRouteImport } from './routes/api.app-version'
 import { Route as VendorsVendorIdRouteImport } from './routes/vendors.$vendorId'
-import { Route as ApiKorapayWebhookRouteImport } from './routes/api.korapay.webhook'
+import { Route as ApiMoolreWebhookRouteImport } from './routes/api.moolre.webhook'
+import { Route as ApiOpsReconcileRouteImport } from './routes/api.ops.reconcile'
+import { Route as ApiWasenderWebhookRouteImport } from './routes/api.wasender.webhook'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -54,6 +59,11 @@ const HelpRoute = HelpRouteImport.update({
   path: '/help',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HistoryRoute = HistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const HowItWorksRoute = HowItWorksRouteImport.update({
   id: '/how-it-works',
   path: '/how-it-works',
@@ -67,6 +77,11 @@ const OrdersRoute = OrdersRouteImport.update({
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RiderRoute = RiderRouteImport.update({
@@ -84,14 +99,29 @@ const VendorRoute = VendorRouteImport.update({
   path: '/vendor',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAppVersionRoute = ApiAppVersionRouteImport.update({
+  id: '/api/app-version',
+  path: '/api/app-version',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VendorsVendorIdRoute = VendorsVendorIdRouteImport.update({
   id: '/vendors/$vendorId',
   path: '/vendors/$vendorId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiKorapayWebhookRoute = ApiKorapayWebhookRouteImport.update({
-  id: '/api/korapay/webhook',
-  path: '/api/korapay/webhook',
+const ApiMoolreWebhookRoute = ApiMoolreWebhookRouteImport.update({
+  id: '/api/moolre/webhook',
+  path: '/api/moolre/webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiOpsReconcileRoute = ApiOpsReconcileRouteImport.update({
+  id: '/api/ops/reconcile',
+  path: '/api/ops/reconcile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWasenderWebhookRoute = ApiWasenderWebhookRouteImport.update({
+  id: '/api/wasender/webhook',
+  path: '/api/wasender/webhook',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -102,14 +132,19 @@ export interface FileRoutesByFullPath {
   '/checkout': typeof CheckoutRoute
   '/courier': typeof CourierRoute
   '/help': typeof HelpRoute
+  '/history': typeof HistoryRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
   '/privacy': typeof PrivacyRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/rider': typeof RiderRoute
   '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
+  '/api/app-version': typeof ApiAppVersionRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
-  '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
+  '/api/moolre/webhook': typeof ApiMoolreWebhookRoute
+  '/api/ops/reconcile': typeof ApiOpsReconcileRoute
+  '/api/wasender/webhook': typeof ApiWasenderWebhookRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -118,14 +153,19 @@ export interface FileRoutesByTo {
   '/checkout': typeof CheckoutRoute
   '/courier': typeof CourierRoute
   '/help': typeof HelpRoute
+  '/history': typeof HistoryRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
   '/privacy': typeof PrivacyRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/rider': typeof RiderRoute
   '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
+  '/api/app-version': typeof ApiAppVersionRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
-  '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
+  '/api/moolre/webhook': typeof ApiMoolreWebhookRoute
+  '/api/ops/reconcile': typeof ApiOpsReconcileRoute
+  '/api/wasender/webhook': typeof ApiWasenderWebhookRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -135,14 +175,19 @@ export interface FileRoutesById {
   '/checkout': typeof CheckoutRoute
   '/courier': typeof CourierRoute
   '/help': typeof HelpRoute
+  '/history': typeof HistoryRoute
   '/how-it-works': typeof HowItWorksRoute
   '/orders': typeof OrdersRoute
   '/privacy': typeof PrivacyRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/rider': typeof RiderRoute
   '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
+  '/api/app-version': typeof ApiAppVersionRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
-  '/api/korapay/webhook': typeof ApiKorapayWebhookRoute
+  '/api/moolre/webhook': typeof ApiMoolreWebhookRoute
+  '/api/ops/reconcile': typeof ApiOpsReconcileRoute
+  '/api/wasender/webhook': typeof ApiWasenderWebhookRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -153,14 +198,19 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/courier'
     | '/help'
+    | '/history'
     | '/how-it-works'
     | '/orders'
     | '/privacy'
+    | '/reset-password'
     | '/rider'
     | '/terms'
     | '/vendor'
+    | '/api/app-version'
     | '/vendors/$vendorId'
-    | '/api/korapay/webhook'
+    | '/api/moolre/webhook'
+    | '/api/ops/reconcile'
+    | '/api/wasender/webhook'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -169,14 +219,19 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/courier'
     | '/help'
+    | '/history'
     | '/how-it-works'
     | '/orders'
     | '/privacy'
+    | '/reset-password'
     | '/rider'
     | '/terms'
     | '/vendor'
+    | '/api/app-version'
     | '/vendors/$vendorId'
-    | '/api/korapay/webhook'
+    | '/api/moolre/webhook'
+    | '/api/ops/reconcile'
+    | '/api/wasender/webhook'
   id:
     | '__root__'
     | '/'
@@ -185,14 +240,19 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/courier'
     | '/help'
+    | '/history'
     | '/how-it-works'
     | '/orders'
     | '/privacy'
+    | '/reset-password'
     | '/rider'
     | '/terms'
     | '/vendor'
+    | '/api/app-version'
     | '/vendors/$vendorId'
-    | '/api/korapay/webhook'
+    | '/api/moolre/webhook'
+    | '/api/ops/reconcile'
+    | '/api/wasender/webhook'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -202,14 +262,19 @@ export interface RootRouteChildren {
   CheckoutRoute: typeof CheckoutRoute
   CourierRoute: typeof CourierRoute
   HelpRoute: typeof HelpRoute
+  HistoryRoute: typeof HistoryRoute
   HowItWorksRoute: typeof HowItWorksRoute
   OrdersRoute: typeof OrdersRoute
   PrivacyRoute: typeof PrivacyRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   RiderRoute: typeof RiderRoute
   TermsRoute: typeof TermsRoute
   VendorRoute: typeof VendorRoute
+  ApiAppVersionRoute: typeof ApiAppVersionRoute
   VendorsVendorIdRoute: typeof VendorsVendorIdRoute
-  ApiKorapayWebhookRoute: typeof ApiKorapayWebhookRoute
+  ApiMoolreWebhookRoute: typeof ApiMoolreWebhookRoute
+  ApiOpsReconcileRoute: typeof ApiOpsReconcileRoute
+  ApiWasenderWebhookRoute: typeof ApiWasenderWebhookRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -256,6 +321,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HelpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/history': {
+      id: '/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof HistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/how-it-works': {
       id: '/how-it-works'
       path: '/how-it-works'
@@ -275,6 +347,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/rider': {
@@ -298,6 +377,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VendorRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/app-version': {
+      id: '/api/app-version'
+      path: '/api/app-version'
+      fullPath: '/api/app-version'
+      preLoaderRoute: typeof ApiAppVersionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vendors/$vendorId': {
       id: '/vendors/$vendorId'
       path: '/vendors/$vendorId'
@@ -305,11 +391,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VendorsVendorIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/korapay/webhook': {
-      id: '/api/korapay/webhook'
-      path: '/api/korapay/webhook'
-      fullPath: '/api/korapay/webhook'
-      preLoaderRoute: typeof ApiKorapayWebhookRouteImport
+    '/api/moolre/webhook': {
+      id: '/api/moolre/webhook'
+      path: '/api/moolre/webhook'
+      fullPath: '/api/moolre/webhook'
+      preLoaderRoute: typeof ApiMoolreWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ops/reconcile': {
+      id: '/api/ops/reconcile'
+      path: '/api/ops/reconcile'
+      fullPath: '/api/ops/reconcile'
+      preLoaderRoute: typeof ApiOpsReconcileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/wasender/webhook': {
+      id: '/api/wasender/webhook'
+      path: '/api/wasender/webhook'
+      fullPath: '/api/wasender/webhook'
+      preLoaderRoute: typeof ApiWasenderWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -322,14 +422,19 @@ const rootRouteChildren: RootRouteChildren = {
   CheckoutRoute: CheckoutRoute,
   CourierRoute: CourierRoute,
   HelpRoute: HelpRoute,
+  HistoryRoute: HistoryRoute,
   HowItWorksRoute: HowItWorksRoute,
   OrdersRoute: OrdersRoute,
   PrivacyRoute: PrivacyRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   RiderRoute: RiderRoute,
   TermsRoute: TermsRoute,
   VendorRoute: VendorRoute,
+  ApiAppVersionRoute: ApiAppVersionRoute,
   VendorsVendorIdRoute: VendorsVendorIdRoute,
-  ApiKorapayWebhookRoute: ApiKorapayWebhookRoute,
+  ApiMoolreWebhookRoute: ApiMoolreWebhookRoute,
+  ApiOpsReconcileRoute: ApiOpsReconcileRoute,
+  ApiWasenderWebhookRoute: ApiWasenderWebhookRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
