@@ -42,8 +42,8 @@ SELECT
   default_packaging_fee_pesewas,
   min_order_pesewas,
   banner_url,
-  logo_url,
-  updated_at
+  updated_at,
+  logo_url
 FROM public.vendor_shop_settings;
 
 GRANT SELECT ON public.public_vendor_shop_settings TO anon, authenticated, service_role;
@@ -98,12 +98,24 @@ CREATE INDEX IF NOT EXISTS chopgate_live_orders_unclaimed_active_idx
   WHERE assigned_courier_id IS NULL
     AND status IN ('placed', 'accepted', 'preparing', 'ready');
 
--- 4. Keep courier_tier synced with vehicle_type on existing profiles
-UPDATE public.chopgate_account_profiles
-SET courier_tier = 'outside_rider'
-WHERE role = 'courier'
-  AND vehicle_type IN ('motorbike', 'bicycle')
-  AND courier_tier IS DISTINCT FROM 'outside_rider';
+-- 4. Keep courier_tier synced with vehicle_type on existing couriers
+DO $$
+BEGIN
+  IF to_regclass('public.couriers') IS NOT NULL
+     AND EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'couriers' AND column_name = 'courier_tier'
+     )
+     AND EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'couriers' AND column_name = 'vehicle_type'
+     ) THEN
+    UPDATE public.couriers
+    SET courier_tier = 'outside_rider'
+    WHERE vehicle_type IN ('motorbike', 'bicycle')
+      AND courier_tier IS DISTINCT FROM 'outside_rider';
+  END IF;
+END $$;
 
 -- Notify PostgREST schema cache reload (safe no-op if unavailable)
 NOTIFY pgrst, 'reload schema';
