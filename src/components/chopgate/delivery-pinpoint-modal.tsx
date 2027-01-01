@@ -1,0 +1,341 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  APIProvider,
+  AdvancedMarker,
+  Map as GoogleMap,
+  Pin,
+  useMap,
+  useMapsLibrary,
+} from "@vis.gl/react-google-maps";
+import { Crosshair, MapPin, Search, X } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import type { VendorLocationValue } from "@/components/chopgate/vendor-location-picker";
+
+type LatLngLiteral = { lat: number; lng: number };
+
+const ACCRA_CENTER: LatLngLiteral = { lat: 5.5602, lng: -0.1818 };
+
+type PlaceResult = {
+  id?: string;
+  formattedAddress?: string;
+  displayName?: string;
+  location?: { lat: () => number; lng: () => number };
+  fetchFields: (opts: { fields: string[] }) => Promise<void>;
+};
+
+type AutocompleteSuggestionItem = {
+  placePrediction?: {
+    placeId?: string;
+    text: { text: string };
+    toPlace: () => PlaceResult;
+  } | null;
+};
+
+type PlacesLibraryShape = {
+  AutocompleteSessionToken: new () => unknown;
+  AutocompleteSuggestion: {
+    fetchAutocompleteSuggestions: (request: {
+      input: string;
+      includedRegionCodes?: string[];
+      sessionToken?: unknown;
+    }) => Promise<{ suggestions: AutocompleteSuggestionItem[] }>;
+  };
+};
+
+function PinpointMapInner({
+  pin,
+  onMovePin,
+  onPickPlace,
+}: {
+  pin: LatLngLiteral;
+  onMovePin: (next: LatLngLiteral) => void;
+  onPickPlace: (val: VendorLocationValue) => void;
+}) {
+  const map = useMap();
+  const placesLib = useMapsLibrary("places") as PlacesLibraryShape | null;
+  const sessionTokenRef = useRef<unknown>(null);
+  const [query, setQuery] = useState("");
+  const [suggestions, setSuggestions] = useState<AutocompleteSuggestionItem[]>([]);
+
+  useEffect(() => {
+    if (!placesLib) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      if (!sessionTokenRef.current) {
+        sessionTokenRef.current = new placesLib.AutocompleteSessionToken();
+      }
+      placesLib.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+        input: trimmed,
+        includedRegionCodes: ["gh"],
+        sessionToken: sessionTokenRef.current,
+      })
+        .then((res) => {
+          if (!cancelled) setSuggestions(res.suggestions ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setSuggestions([]);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [placesLib, query]);
+
+  const handleSelectSuggestion = useCallback(
+    async (item: AutocompleteSuggestionItem) => {
+      const prediction = item.placePrediction;
+      if (!prediction) return;
+      try {
+        const place = prediction.toPlace();
+        await place.fetchFields({
+          fields: ["id", "displayName", "formattedAddress", "location"],
+        });
+        const lat = place.location?.lat() ?? null;
+        const lng = place.location?.lng() ?? null;
+        const address =
+          place.formattedAddress || place.displayName || prediction.text.text || query.trim();
+        if (lat != null && lng != null) {
+          const nextPin = { lat, lng };
+          onMovePin(nextPin);
+          map?.panTo(nextPin);
+          map?.setZoom(16);
+        }
+        onPickPlace({
+          address,
+          placeId: place.id || prediction.placeId || "",
+          lat,
+          lng,
+        });
+        setQuery(address);
+        setSuggestions([]);
+        sessionTokenRef.current = null;
+      } catch {
+        setSuggestions([]);
+      }
+    },
+    [map, onMovePin, onPickPlace, query],
+  );
+
+  return (
+    <div className="space-y-2.5">
+      <div className="relative">
+        <Search
+          size={15}
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+        />
+        <input
+          className="auth-text-input !h-10 !pl-9 !pr-8 !text-xs"
+          placeholder="Search street, landmark, or building in Accra…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setQuery("");
+              setSuggestions([]);
+            }}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          >
+            <X size={14} />
+          </button>
+        )}
+        {suggestions.length > 0 && (
+          <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-xl border border-border bg-card shadow-lg divide-y divide-border/60">
+            {suggestions.map((s, idx) => {
+              const label = s.placePrediction?.text.text ?? "";
+              if (!label) return null;
+              return (
+                <li key={s.placePrediction?.placeId || `${label}-${idx}`}>
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectSuggestion(s)}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs hover:bg-muted/60"
+                  >
+                    <MapPin size={13} className="shrink-0 text-[#166534]" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-xl border border-emerald-900/15 bg-emerald-50/40">
+        <GoogleMap
+          mapId="DEMO_MAP_ID"
+          internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
+          defaultCenter={pin}
+          defaultZoom={15}
+          gestureHandling="greedy"
+          streetViewControl={false}
+          mapTypeControl={false}
+          fullscreenControl={false}
+          className="h-full w-full"
+          onClick={(e) => {
+            const ll = e.detail?.latLng;
+            if (!ll) return;
+            onMovePin({ lat: ll.lat, lng: ll.lng });
+          }}
+        >
+          <AdvancedMarker
+            position={pin}
+            draggable={true}
+            title="Drag to your exact delivery spot"
+            onDragEnd={(e) => {
+              const ll = e.latLng;
+              if (!ll) return;
+              const lat = typeof ll.lat === "function" ? ll.lat() : Number(ll.lat);
+              const lng = typeof ll.lng === "function" ? ll.lng() : Number(ll.lng);
+              if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                onMovePin({ lat, lng });
+              }
+            }}
+          >
+            <Pin background="#166534" borderColor="#eab308" glyphColor="#ffffff" />
+          </AdvancedMarker>
+        </GoogleMap>
+      </div>
+    </div>
+  );
+}
+
+export function DeliveryPinpointModal({
+  open,
+  onOpenChange,
+  value,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  value: VendorLocationValue;
+  onConfirm: (next: VendorLocationValue) => void;
+}) {
+  const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
+  const [pin, setPin] = useState<LatLngLiteral>(() =>
+    value.lat != null && value.lng != null ? { lat: value.lat, lng: value.lng } : ACCRA_CENTER,
+  );
+  const [draftAddress, setDraftAddress] = useState(value.address);
+  const [draftPlaceId, setDraftPlaceId] = useState(value.placeId);
+  const [locating, setLocating] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setPin(
+      value.lat != null && value.lng != null ? { lat: value.lat, lng: value.lng } : ACCRA_CENTER,
+    );
+    setDraftAddress(value.address);
+    setDraftPlaceId(value.placeId);
+  }, [open, value.lat, value.lng, value.address, value.placeId]);
+
+  const handleUseCurrentGps = () => {
+    if (!navigator.geolocation) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setPin(next);
+        if (!draftAddress.trim()) {
+          setDraftAddress(`Pinned GPS (${next.lat.toFixed(5)}, ${next.lng.toFixed(5)})`);
+        }
+      },
+      () => setLocating(false),
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg rounded-2xl p-4 sm:p-5 space-y-3">
+        <DialogTitle className="text-base font-extrabold text-foreground">
+          Pinpoint your delivery location
+        </DialogTitle>
+        <p className="text-xs text-muted-foreground -mt-1">
+          Search via Google Maps or tap / drag the green pin directly onto your gate or building.
+        </p>
+
+        {apiKey ? (
+          <APIProvider apiKey={apiKey} libraries={["places", "marker"]} language="en" region="GH">
+            <PinpointMapInner
+              pin={pin}
+              onMovePin={(next) => setPin(next)}
+              onPickPlace={(picked) => {
+                setDraftAddress(picked.address);
+                setDraftPlaceId(picked.placeId);
+              }}
+            />
+          </APIProvider>
+        ) : (
+          <p className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+            Google Maps API key not configured. Enter your exact street address below.
+          </p>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="pinpoint-addr-label" className="text-[11px] font-bold text-foreground">
+              Delivery address / landmark
+            </label>
+            <button
+              type="button"
+              onClick={handleUseCurrentGps}
+              disabled={locating}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#166534] hover:underline"
+            >
+              <Crosshair size={12} />
+              {locating ? "Locating…" : "Use my GPS"}
+            </button>
+          </div>
+          <input
+            id="pinpoint-addr-label"
+            className="auth-text-input !h-10 !text-xs"
+            placeholder="e.g. House 14, Oxford St, near total station"
+            value={draftAddress}
+            onChange={(e) => setDraftAddress(e.target.value)}
+          />
+          <p className="text-[10.5px] text-muted-foreground tabular-nums">
+            Pin coordinates: {pin.lat.toFixed(5)}, {pin.lng.toFixed(5)}
+          </p>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            className="outline-button min-h-[40px] px-4 text-xs font-bold"
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="primary-button min-h-[40px] px-5 text-xs font-extrabold"
+            onClick={() => {
+              const finalAddr =
+                draftAddress.trim() ||
+                `Pinned location (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`;
+              onConfirm({
+                address: finalAddr,
+                placeId: draftPlaceId,
+                lat: pin.lat,
+                lng: pin.lng,
+              });
+              onOpenChange(false);
+            }}
+          >
+            Confirm pinpoint
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

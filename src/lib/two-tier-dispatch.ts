@@ -561,9 +561,9 @@ export function resolveCourierTier(
     vehicleType?: string | null;
   } | null,
 ): CourierTier {
-  if (profile?.courierTier === "institutional_foot") return "institutional_foot";
-  if (profile?.courierTier === "outside_rider") return "outside_rider";
-  if ((profile?.vehicleType || "").trim().toLowerCase() === "foot") {
+  const vt = (profile?.vehicleType || "").trim().toLowerCase();
+  if (vt === "motorbike" || vt === "bicycle") return "outside_rider";
+  if (profile?.courierTier === "institutional_foot" || vt === "foot") {
     return "institutional_foot";
   }
   return "outside_rider";

@@ -842,7 +842,7 @@ async function claimLiveOrderAtomically(
     .from("chopgate_live_orders")
     .update(toLiveOrderRow(order))
     .eq("id", order.id)
-    .eq("status", "ready")
+    .in("status", ["placed", "accepted", "preparing", "ready"])
     .is("assigned_courier_id", null)
     .eq("updated_at", expectedUpdatedAt)
     .select("id")
@@ -2276,6 +2276,7 @@ function buildPublicVendorShopMeta(
       ...(ctrl?.bannerUrl && isSafeVendorMediaUrl(ctrl.bannerUrl)
         ? { bannerUrl: ctrl.bannerUrl }
         : {}),
+      ...(ctrl?.logoUrl && isSafeVendorMediaUrl(ctrl.logoUrl) ? { logoUrl: ctrl.logoUrl } : {}),
       prepMinutes: ctrl?.prepMinutes ?? 25,
       busyMode: Boolean(ctrl?.busyMode),
       ordersPaused: Boolean(ctrl?.ordersPaused),
@@ -4593,11 +4594,11 @@ export async function getCourierPortalData(
             ) {
               return true;
             }
+            const claimableStatuses = new Set(["placed", "accepted", "preparing", "ready"]);
             return (
               activeCourierTier !== "institutional_foot" &&
-              order.status === "ready" &&
-              !order.assignedCourierId &&
-              (courierSecurity?.probationGraduated || order.deliveryType !== "office")
+              claimableStatuses.has(order.status) &&
+              !order.assignedCourierId
             );
           })
           .map((order) =>
@@ -4811,20 +4812,14 @@ export async function claimCourierOrder(
 
     const order = db.orders.find((o) => o.id === orderId);
     if (!order) throw new Error("Order not found.");
-    if (order.status !== "ready") {
-      throw new Error("Orders can be claimed after the kitchen marks them ready for pickup.");
+    if (!["placed", "accepted", "preparing", "ready"].includes(order.status)) {
+      throw new Error("This order is no longer open for claiming.");
     }
     if (order.assignedCourierId) {
       throw new Error(`Already claimed by ${order.assignedCourierName || "another courier"}.`);
     }
 
     if (caller.role === "courier" && caller.account && sec) {
-      if (!sec.probationGraduated && order.deliveryType === "office") {
-        throw new Error(
-          `Probation couriers must complete ${sec.probationLimitDrops} verified gate handovers before claiming office deliveries.`,
-        );
-      }
-
       const activeRuns = getCourierActiveRunOrders(db, caller.account.id);
       const alreadyMine = activeRuns.some((o) => o.id === order.id);
       const maxRuns = sec.probationGraduated
@@ -13831,6 +13826,7 @@ export async function updateVendorKitchenControls(
     lowRatingAlertsEnabled?: boolean;
     compactReceiptMode?: "a6" | "80mm" | "58mm";
     bannerUrl?: string;
+    logoUrl?: string;
     hygieneCertUrl?: string;
     staffMembers?: VendorStaffMember[];
   },
@@ -13870,6 +13866,9 @@ export async function updateVendorKitchenControls(
 
   if (input.bannerUrl !== undefined && !isSafeVendorMediaUrl(input.bannerUrl)) {
     throw new Error("Invalid storefront banner URL.");
+  }
+  if (input.logoUrl !== undefined && !isSafeVendorMediaUrl(input.logoUrl)) {
+    throw new Error("Invalid shop logo URL.");
   }
   if (input.hygieneCertUrl !== undefined && !isSafeVendorMediaUrl(input.hygieneCertUrl)) {
     throw new Error("Invalid hygiene certificate URL.");
@@ -14063,6 +14062,7 @@ export async function updateVendorKitchenControls(
       : {}),
     ...(nextReceiptMode !== undefined ? { compactReceiptMode: nextReceiptMode } : {}),
     ...(typeof input.bannerUrl === "string" ? { bannerUrl: input.bannerUrl.trim() } : {}),
+    ...(typeof input.logoUrl === "string" ? { logoUrl: input.logoUrl.trim() } : {}),
     ...(typeof input.hygieneCertUrl === "string"
       ? { hygieneCertUrl: input.hygieneCertUrl.trim() }
       : {}),

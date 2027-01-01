@@ -563,74 +563,16 @@ function formatWhatsappDigits(phone: string | null | undefined): string {
 
 export function LiveRouteMapView({
   order,
-  catalogItems,
 }: {
   order: TrackingOrderView;
   catalogItems?: MenuItem[] | undefined;
 }) {
-  const meta = getTrackingMeta(order.status);
-  const thumb = resolveOrderThumb(order, catalogItems);
-  const itemSummary =
-    order.items.length > 0
-      ? order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")
-      : order.vendorName;
-
   const courierPhoneClean = (order.assignedCourierPhone || "").replace(/\s+/g, "");
   const whatsappPhone = formatWhatsappDigits(order.assignedCourierPhone);
 
   return (
     <div className="space-y-3">
-      {/* Order Summary: Kitchen + Receiver */}
-      <div className="rounded-xl border border-border bg-background p-4 space-y-3.5">
-        <div className="flex items-center gap-3">
-          {thumb ? (
-            <img
-              src={thumb}
-              alt={order.vendorName}
-              className="cg-track-thumb"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <span className="cg-track-thumb cg-track-thumb-fallback">
-              <Utensils size={18} />
-            </span>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="cg-track-id tabular-nums">#{order.orderNumber}</span>
-              <span className={`cg-track-badge tone-${meta.badgeTone}`}>{meta.shortLabel}</span>
-            </div>
-            <strong className="cg-track-title">{itemSummary}</strong>
-            <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-              <Clock3 size={12} />
-              <span>{order.requestedDeliveryTime || "12:30 PM"}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="cg-sender-receiver">
-          <div>
-            <span className="cg-sr-icon">
-              <Store size={13} />
-            </span>
-            <div className="min-w-0">
-              <small>Kitchen</small>
-              <strong className="truncate">{order.vendorName}</strong>
-            </div>
-          </div>
-          <div>
-            <span className="cg-sr-icon end">
-              {order.deliveryType === "office" ? <Building2 size={13} /> : <MapPin size={13} />}
-            </span>
-            <div className="min-w-0">
-              <small>Receiver · {order.customerName || "You"}</small>
-              <strong className="truncate">{order.dropPoint}</strong>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Live Google Maps Route, ETA & 2-Tier Gate Tracking */}
+      {/* Branded Live Google Map */}
       {order.status !== "cancelled" && <LiveDeliveryMap order={order} />}
 
       {/* Assigned Dispatch Courier Strip (Light surface, Phone call + WhatsApp chat) */}
@@ -904,87 +846,35 @@ export function DeliveryDetailsPanel({
           </div>
           <dl className="cg-kv-list">
             <div>
-              <dt>Kitchen</dt>
-              <dd>{order.vendorName}</dd>
-            </div>
-            {order.assignedCourierName && (
-              <div>
-                <dt>Courier</dt>
-                <dd className="flex flex-col items-end gap-1">
-                  <div className="inline-flex items-center justify-end gap-1.5">
-                    <span>{order.assignedCourierName}</span>
-                    {(order.assignedCourierRatingCount ?? 0) > 0 &&
-                    order.assignedCourierRating != null ? (
-                      <span className="courier-rating-inline tabular-nums">
-                        <Star size={11} fill="currentColor" />
-                        {order.assignedCourierRating.toFixed(1)} ({order.assignedCourierRatingCount}
-                        )
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-normal text-muted-foreground">
-                        Verified rider
-                      </span>
-                    )}
-                  </div>
-                  {(courierPhoneClean || whatsappPhone) && (
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      {courierPhoneClean && (
-                        <a
-                          href={`tel:${courierPhoneClean}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
-                        >
-                          <Phone size={11} />
-                          {order.assignedCourierPhone}
-                        </a>
-                      )}
-                      {whatsappPhone && (
-                        <a
-                          href={`https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
-                            `Hi ${order.assignedCourierName}, checking on Chopify order ${order.orderNumber}.`,
-                          )}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300"
-                        >
-                          <MessageCircle size={11} />
-                          WhatsApp
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </dd>
-              </div>
-            )}
-            <div>
-              <dt>Drop point</dt>
-              <dd>{order.dropPoint || PILOT_SITE}</dd>
-            </div>
-            <div>
-              <dt>Window</dt>
-              <dd>
-                {order.deliveryWindow === "outside_break"
-                  ? `${order.requestedDeliveryTime || "Outside break"} (Outside break)`
-                  : `${order.requestedDeliveryTime || "12:30 PM"} lunch break`}
-              </dd>
-            </div>
-            <div>
               <dt>Items</dt>
               <dd>{itemSummary}</dd>
             </div>
             <div>
               <dt>Total</dt>
-              <dd className="tabular-nums">
-                {money(totalPesewas)} (
+              <dd className="tabular-nums">{money(totalPesewas)}</dd>
+            </div>
+            <div>
+              <dt>Payment</dt>
+              <dd>
                 {order.paymentProvider === "korapay"
                   ? order.momoConfirmed
-                    ? "Moolre verified + cash delivery"
-                    : "Moolre pending + cash delivery"
+                    ? "Payment confirmed"
+                    : "Payment pending"
                   : order.paymentMode === "momo"
-                    ? "MoMo + cash delivery"
+                    ? order.momoConfirmed
+                      ? "Payment confirmed"
+                      : "MoMo pending"
                     : "Cash at delivery"}
-                )
               </dd>
             </div>
+            {order.handoverCode && (
+              <div>
+                <dt>PIN</dt>
+                <dd className="font-extrabold tracking-widest tabular-nums">
+                  {order.handoverCode}
+                </dd>
+              </div>
+            )}
             {order.status === "delivered" && order.deliveryProofMethod && (
               <div>
                 <dt>Proof of delivery</dt>

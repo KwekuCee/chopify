@@ -92,6 +92,7 @@ export function VendorShopHub({
   const [section, setSection] = useState<ShopSection>("menu");
   const [saving, setSaving] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   // Prep & capacity drafts
   const [maxActiveDraft, setMaxActiveDraft] = useState(
@@ -209,6 +210,34 @@ export function VendorShopHub({
       toast.error(err instanceof Error ? err.message : "Banner upload failed.");
     } finally {
       setUploadingBanner(false);
+    }
+  };
+
+  const handleUploadLogo = async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Choose a JPG, PNG, or WebP image.");
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error("Image must be under 4 MB.");
+      return;
+    }
+    setUploadingLogo(true);
+    try {
+      const base64Data = await readFileAsBase64(file);
+      const res = await uploadVendorDishImageFn({
+        data: {
+          vendorId,
+          fileName: file.name,
+          contentType: file.type,
+          base64Data,
+        },
+      });
+      await saveControls({ logoUrl: res.publicUrl }, "Shop logo updated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Logo upload failed.");
+    } finally {
+      setUploadingLogo(false);
     }
   };
 
@@ -334,9 +363,31 @@ export function VendorShopHub({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--vendor-green)] text-[var(--vendor-yellow)]">
-              <Store size={22} />
-            </span>
+            <label
+              className="group relative flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-2xl border border-[#dce7df] bg-[var(--vendor-green)] text-[var(--vendor-yellow)]"
+              title={controls.logoUrl ? "Change shop logo" : "Upload shop logo"}
+            >
+              {controls.logoUrl ? (
+                <img
+                  src={controls.logoUrl}
+                  alt={`${shopName} logo`}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Store size={22} />
+              )}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                disabled={uploadingLogo}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadLogo(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h2 className="truncate text-base font-extrabold text-foreground">{shopName}</h2>
@@ -357,6 +408,21 @@ export function VendorShopHub({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <label className="outline-button min-h-[38px] cursor-pointer px-3 text-xs font-bold">
+              <Upload size={13} />
+              {uploadingLogo ? "Uploading…" : controls.logoUrl ? "Change logo" : "Logo"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                disabled={uploadingLogo}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUploadLogo(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
             {!controls.bannerUrl && (
               <label className="outline-button min-h-[38px] cursor-pointer px-3 text-xs font-bold">
                 <Upload size={13} />

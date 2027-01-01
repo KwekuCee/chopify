@@ -58,6 +58,7 @@ import {
   RecentDeliveryCard,
   type TrackingOrderView,
 } from "@/components/chopgate/delivery-tracker";
+import { OrderRatingSheet } from "@/components/chopgate/order-rating-sheet";
 import { createClientIdempotencyKey, useActionLock } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { useEffect, useRef, useState } from "react";
@@ -120,6 +121,40 @@ function Orders() {
   const [verifyingMoolreOrderId, setVerifyingMoolreOrderId] = useState<string | null>(null);
   const [paymentErrors, setPaymentErrors] = useState<Record<string, string>>({});
   const [tipErrors, setTipErrors] = useState<Record<string, string>>({});
+  const [dismissedCourierRatingIds, setDismissedCourierRatingIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = JSON.parse(window.localStorage.getItem("cg_dismissed_courier_ratings") || "[]");
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dismissedVendorRatingIds, setDismissedVendorRatingIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = JSON.parse(window.localStorage.getItem("cg_dismissed_vendor_ratings") || "[]");
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dismissedTipOrderIds, setDismissedTipOrderIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = JSON.parse(window.localStorage.getItem("cg_dismissed_tips") || "[]");
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const persistDismissed = (key: string, next: string[]) => {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next.slice(-100)));
+    } catch {
+      // ignore storage errors
+    }
+  };
   const actionLock = useActionLock();
   const lastMoolreVerifyAtRef = useRef<Record<string, number>>({});
 
@@ -356,11 +391,15 @@ function Orders() {
       o.status === "delivered" &&
       Boolean(o.assignedCourierId) &&
       o.assignedCourierId !== "admin" &&
-      o.courierRating == null,
+      o.courierRating == null &&
+      !dismissedCourierRatingIds.includes(o.id),
   );
   const promptCourierOrder = unratedCourierOrders[0] ?? null;
   const unratedVendorOrders = mergedOrders.filter(
-    (o) => o.status === "delivered" && o.vendorRating == null,
+    (o) =>
+      o.status === "delivered" &&
+      o.vendorRating == null &&
+      !dismissedVendorRatingIds.includes(o.id),
   );
   const promptVendorOrder = !promptCourierOrder ? (unratedVendorOrders[0] ?? null) : null;
 
@@ -754,207 +793,6 @@ function Orders() {
                 ))}
               </div>
             </div>
-
-            {/* Inline prompt for unrated delivered orders with an assigned courier */}
-            {promptCourierOrder && (
-              <section className="cg-rate-prompt" aria-label="Rate your recent courier">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {promptCourierOrder.assignedCourierPhotoUrl ? (
-                      <img
-                        src={promptCourierOrder.assignedCourierPhotoUrl}
-                        alt={promptCourierOrder.assignedCourierName || "Your courier"}
-                        className="h-11 w-11 shrink-0 rounded-full object-cover border border-border"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <span className="cg-details-icon" aria-hidden="true">
-                        <Bike size={18} />
-                      </span>
-                    )}
-                    <div className="min-w-0">
-                      <strong className="block text-sm">
-                        Rate your courier:{" "}
-                        {promptCourierOrder.assignedCourierName || "Dispatch rider"}
-                      </strong>
-                      <span className="block text-xs text-muted-foreground truncate">
-                        Order #{promptCourierOrder.orderNumber} · {promptCourierOrder.vendorName}
-                      </span>
-                    </div>
-                  </div>
-                  {unratedCourierOrders.length > 1 && (
-                    <span className="subtle-tag tabular-nums">
-                      +{unratedCourierOrders.length - 1} more to rate
-                    </span>
-                  )}
-                </div>
-                <div className="cg-rate-prompt-controls">
-                  <div className="rating-row" aria-label="Rate your courier from 1 to 5 stars">
-                    {[1, 2, 3, 4, 5].map((star) => {
-                      const selectedStars = courierRatingDraft[promptCourierOrder.id] ?? 0;
-                      return (
-                        <button
-                          key={star}
-                          type="button"
-                          className={star <= selectedStars ? "selected" : ""}
-                          aria-label={`Rate courier ${star} out of 5 stars`}
-                          onClick={() =>
-                            setCourierRatingDraft((prev) => ({
-                              ...prev,
-                              [promptCourierOrder.id]: star,
-                            }))
-                          }
-                        >
-                          <Star size={19} fill={star <= selectedStars ? "currentColor" : "none"} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <input
-                    className="auth-text-input flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px]"
-                    aria-label="Optional courier feedback"
-                    placeholder="Optional comment about this delivery..."
-                    maxLength={240}
-                    value={courierCommentDraft[promptCourierOrder.id] ?? ""}
-                    onChange={(e) =>
-                      setCourierCommentDraft((prev) => ({
-                        ...prev,
-                        [promptCourierOrder.id]: e.target.value,
-                      }))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="primary-button shrink-0"
-                    disabled={
-                      submittingCourierRatingId === promptCourierOrder.id ||
-                      (courierRatingDraft[promptCourierOrder.id] ?? 0) < 1
-                    }
-                    onClick={() => void submitCourierRating(promptCourierOrder)}
-                  >
-                    {submittingCourierRatingId === promptCourierOrder.id
-                      ? "Submitting..."
-                      : "Submit rating"}
-                  </button>
-                </div>
-              </section>
-            )}
-
-            {/* Inline prompt for unrated kitchen/meal once courier rating is done */}
-            {promptVendorOrder && (
-              <section className="cg-rate-prompt" aria-label="Rate your recent kitchen">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="cg-details-icon" aria-hidden="true">
-                      <Utensils size={18} />
-                    </span>
-                    <div className="min-w-0">
-                      <strong className="block text-sm">
-                        How was your meal from {promptVendorOrder.vendorName}?
-                      </strong>
-                      <span className="block text-xs text-muted-foreground truncate">
-                        Order #{promptVendorOrder.orderNumber} · Rate the kitchen &amp; dishes
-                      </span>
-                    </div>
-                  </div>
-                  {unratedVendorOrders.length > 1 && (
-                    <span className="subtle-tag tabular-nums">
-                      +{unratedVendorOrders.length - 1} more to rate
-                    </span>
-                  )}
-                </div>
-                <div className="cg-rate-prompt-controls">
-                  <div className="rating-row" aria-label="Rate the kitchen from 1 to 5 stars">
-                    {[1, 2, 3, 4, 5].map((star) => {
-                      const selectedStars = vendorRatingDraft[promptVendorOrder.id] ?? 0;
-                      return (
-                        <button
-                          key={star}
-                          type="button"
-                          className={star <= selectedStars ? "selected" : ""}
-                          aria-label={`Rate kitchen ${star} out of 5 stars`}
-                          onClick={() =>
-                            setVendorRatingDraft((prev) => ({
-                              ...prev,
-                              [promptVendorOrder.id]: star,
-                            }))
-                          }
-                        >
-                          <Star size={19} fill={star <= selectedStars ? "currentColor" : "none"} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <input
-                    className="auth-text-input flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px]"
-                    aria-label="Optional kitchen review"
-                    placeholder="Optional review for other diners..."
-                    maxLength={280}
-                    value={vendorCommentDraft[promptVendorOrder.id] ?? ""}
-                    onChange={(e) =>
-                      setVendorCommentDraft((prev) => ({
-                        ...prev,
-                        [promptVendorOrder.id]: e.target.value,
-                      }))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="primary-button shrink-0"
-                    disabled={
-                      submittingVendorRatingId === promptVendorOrder.id ||
-                      (vendorRatingDraft[promptVendorOrder.id] ?? 0) < 1
-                    }
-                    onClick={() => void submitVendorRating(promptVendorOrder)}
-                  >
-                    {submittingVendorRatingId === promptVendorOrder.id
-                      ? "Submitting..."
-                      : "Submit rating"}
-                  </button>
-                </div>
-                {promptVendorOrder.items.length > 0 && (
-                  <div className="mt-2.5 space-y-1.5 border-t border-border/70 pt-2.5">
-                    <span className="block text-[11px] font-semibold text-muted-foreground">
-                      Optional dish ratings
-                    </span>
-                    {Array.from(
-                      new Map(promptVendorOrder.items.map((item) => [item.id, item])).values(),
-                    ).map((item) => {
-                      const dishScore = dishRatingDraft[promptVendorOrder.id]?.[item.id] ?? 0;
-                      return (
-                        <div key={item.id} className="cg-dish-rate-row">
-                          <span className="truncate text-xs">{item.name}</span>
-                          <div className="rating-row compact" aria-label={`Rate ${item.name}`}>
-                            {[1, 2, 3, 4, 5].map((star) => (
-                              <button
-                                key={star}
-                                type="button"
-                                className={star <= dishScore ? "selected" : ""}
-                                aria-label={`Rate ${item.name} ${star} out of 5 stars`}
-                                onClick={() =>
-                                  setDishRatingDraft((prev) => ({
-                                    ...prev,
-                                    [promptVendorOrder.id]: {
-                                      ...(prev[promptVendorOrder.id] ?? {}),
-                                      [item.id]: star,
-                                    },
-                                  }))
-                                }
-                              >
-                                <Star
-                                  size={14}
-                                  fill={star <= dishScore ? "currentColor" : "none"}
-                                />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
 
             {/* Clickable Active & Recent Deliveries with inline expandable details directly beneath the clicked order */}
             {(() => {
@@ -1579,90 +1417,6 @@ function Orders() {
                               </button>
                             )}
 
-                            {focusedOrder.status === "delivered" &&
-                              focusedOrder.assignedCourierId &&
-                              focusedOrder.assignedCourierId !== "admin" && (
-                                <div className="cg-kv-card space-y-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="block text-xs font-semibold">
-                                      Rate your courier
-                                      {focusedOrder.assignedCourierName
-                                        ? ` · ${focusedOrder.assignedCourierName}`
-                                        : ""}
-                                    </span>
-                                    {focusedOrder.courierRating != null && (
-                                      <span className="courier-rating-inline text-xs tabular-nums">
-                                        <Star size={12} fill="currentColor" />
-                                        {focusedOrder.courierRating} / 5
-                                      </span>
-                                    )}
-                                  </div>
-                                  {focusedOrder.courierRating != null ? (
-                                    <p className="small muted">
-                                      You rated this delivery{" "}
-                                      <strong>{focusedOrder.courierRating} star(s)</strong>.
-                                      {focusedOrder.courierRatingComment
-                                        ? ` “${focusedOrder.courierRatingComment}”`
-                                        : ""}
-                                    </p>
-                                  ) : (
-                                    <>
-                                      <div className="rating-row" aria-label="Rate your courier">
-                                        {[1, 2, 3, 4, 5].map((star) => {
-                                          const draft = courierRatingDraft[focusedOrder.id] ?? 0;
-                                          return (
-                                            <button
-                                              type="button"
-                                              key={star}
-                                              className={star <= draft ? "selected" : ""}
-                                              onClick={() =>
-                                                setCourierRatingDraft((prev) => ({
-                                                  ...prev,
-                                                  [focusedOrder.id]: star,
-                                                }))
-                                              }
-                                              aria-label={`${star} courier stars`}
-                                            >
-                                              <Star
-                                                size={19}
-                                                fill={star <= draft ? "currentColor" : "none"}
-                                              />
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                      <div className="ops-form mt-2">
-                                        <input
-                                          aria-label="Optional courier feedback"
-                                          placeholder="Optional comment for your courier..."
-                                          maxLength={240}
-                                          value={courierCommentDraft[focusedOrder.id] ?? ""}
-                                          onChange={(e) =>
-                                            setCourierCommentDraft((prev) => ({
-                                              ...prev,
-                                              [focusedOrder.id]: e.target.value,
-                                            }))
-                                          }
-                                        />
-                                        <button
-                                          type="button"
-                                          className="outline-button shrink-0"
-                                          disabled={
-                                            submittingCourierRatingId === focusedOrder.id ||
-                                            (courierRatingDraft[focusedOrder.id] ?? 0) < 1
-                                          }
-                                          onClick={() => void submitCourierRating(focusedOrder)}
-                                        >
-                                          {submittingCourierRatingId === focusedOrder.id
-                                            ? "Saving..."
-                                            : "Submit"}
-                                        </button>
-                                      </div>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-
                             {focusedConnected &&
                               (focusedOrder.status !== "delivered" ||
                                 (Array.isArray(focusedConnected.courierQuickNotes) &&
@@ -1715,6 +1469,7 @@ function Orders() {
                               )}
 
                             {focusedConnected &&
+                              !dismissedTipOrderIds.includes(focusedConnected.id) &&
                               isCourierTipWindowOpen({
                                 status: focusedOrder.status,
                                 updatedAt: focusedConnected.updatedAt ?? focusedOrder.updatedAt,
@@ -1730,21 +1485,39 @@ function Orders() {
                                         ? ` · ${focusedConnected.assignedCourierName}`
                                         : ""}
                                     </span>
-                                    {focusedConnected.courierTipStatus &&
-                                      focusedConnected.courierTipPesewas != null && (
-                                        <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">
-                                          {money(focusedConnected.courierTipPesewas)} ·{" "}
-                                          {focusedConnected.courierTipStatus === "disbursed"
-                                            ? "Sent to courier MoMo"
-                                            : focusedConnected.courierTipStatus ===
-                                                "paid_pending_payout"
-                                              ? "Paid · in courier withdrawable balance"
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      {focusedConnected.courierTipStatus &&
+                                        focusedConnected.courierTipPesewas != null && (
+                                          <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">
+                                            {money(focusedConnected.courierTipPesewas)} ·{" "}
+                                            {focusedConnected.courierTipStatus === "disbursed"
+                                              ? "Sent"
                                               : focusedConnected.courierTipStatus ===
-                                                  "pending_payment"
-                                                ? "Awaiting Moolre"
-                                                : "Payout failed"}
-                                        </span>
-                                      )}
+                                                  "paid_pending_payout"
+                                                ? "Paid"
+                                                : focusedConnected.courierTipStatus ===
+                                                    "pending_payment"
+                                                  ? "Pending"
+                                                  : "Failed"}
+                                          </span>
+                                        )}
+                                      <button
+                                        type="button"
+                                        aria-label="Close tip card"
+                                        onClick={() =>
+                                          setDismissedTipOrderIds((prev) => {
+                                            const next = Array.from(
+                                              new Set([...prev, focusedConnected.id]),
+                                            );
+                                            persistDismissed("cg_dismissed_tips", next);
+                                            return next;
+                                          })
+                                        }
+                                        className="flex h-7 w-7 items-center justify-center rounded-full border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                                      >
+                                        <X size={13} />
+                                      </button>
+                                    </div>
                                   </div>
                                   <div className="flex flex-wrap gap-1.5">
                                     {COURIER_TIP_PRESETS_PESEWAS.map((preset) => {
@@ -1965,158 +1738,6 @@ function Orders() {
                                     })()}
                                 </div>
                               )}
-
-                            {focusedOrder.status === "delivered" && (
-                              <div className="cg-kv-card space-y-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="block text-xs font-semibold">
-                                    Rate kitchen &amp; dishes · {focusedOrder.vendorName}
-                                  </span>
-                                  {focusedOrder.vendorRating != null && (
-                                    <span className="courier-rating-inline text-xs tabular-nums">
-                                      <Star size={12} fill="currentColor" />
-                                      {focusedOrder.vendorRating} / 5
-                                    </span>
-                                  )}
-                                </div>
-                                {focusedOrder.vendorRating != null ? (
-                                  <div className="space-y-1.5">
-                                    <p className="small muted">
-                                      You rated {focusedOrder.vendorName}{" "}
-                                      <strong>{focusedOrder.vendorRating} star(s)</strong>.
-                                      {focusedOrder.vendorRatingComment
-                                        ? ` “${focusedOrder.vendorRatingComment}”`
-                                        : ""}
-                                    </p>
-                                    {focusedOrder.dishRatings &&
-                                      Object.keys(focusedOrder.dishRatings).length > 0 && (
-                                        <div className="space-y-1 pt-1">
-                                          {Array.from(
-                                            new Map(
-                                              focusedOrder.items.map((i) => [i.id, i]),
-                                            ).values(),
-                                          )
-                                            .filter((i) => focusedOrder.dishRatings?.[i.id] != null)
-                                            .map((item) => (
-                                              <div key={item.id} className="cg-dish-rate-row">
-                                                <span className="truncate text-xs text-muted-foreground">
-                                                  {item.name}
-                                                </span>
-                                                <span className="courier-rating-inline text-[11px] tabular-nums">
-                                                  <Star size={11} fill="currentColor" />
-                                                  {focusedOrder.dishRatings?.[item.id]} / 5
-                                                </span>
-                                              </div>
-                                            ))}
-                                        </div>
-                                      )}
-                                  </div>
-                                ) : (
-                                  <>
-                                    <div className="rating-row" aria-label="Rate this kitchen">
-                                      {[1, 2, 3, 4, 5].map((star) => {
-                                        const draft = vendorRatingDraft[focusedOrder.id] ?? 0;
-                                        return (
-                                          <button
-                                            type="button"
-                                            key={star}
-                                            className={star <= draft ? "selected" : ""}
-                                            onClick={() =>
-                                              setVendorRatingDraft((prev) => ({
-                                                ...prev,
-                                                [focusedOrder.id]: star,
-                                              }))
-                                            }
-                                            aria-label={`${star} kitchen stars`}
-                                          >
-                                            <Star
-                                              size={19}
-                                              fill={star <= draft ? "currentColor" : "none"}
-                                            />
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                    {focusedOrder.items.length > 0 && (
-                                      <div className="space-y-1.5 pt-1">
-                                        <span className="block text-[11px] font-semibold text-muted-foreground">
-                                          Optional: rate each dish
-                                        </span>
-                                        {Array.from(
-                                          new Map(
-                                            focusedOrder.items.map((i) => [i.id, i]),
-                                          ).values(),
-                                        ).map((item) => {
-                                          const dishScore =
-                                            dishRatingDraft[focusedOrder.id]?.[item.id] ?? 0;
-                                          return (
-                                            <div key={item.id} className="cg-dish-rate-row">
-                                              <span className="truncate text-xs">{item.name}</span>
-                                              <div
-                                                className="rating-row compact"
-                                                aria-label={`Rate ${item.name}`}
-                                              >
-                                                {[1, 2, 3, 4, 5].map((star) => (
-                                                  <button
-                                                    key={star}
-                                                    type="button"
-                                                    className={star <= dishScore ? "selected" : ""}
-                                                    aria-label={`Rate ${item.name} ${star} stars`}
-                                                    onClick={() =>
-                                                      setDishRatingDraft((prev) => ({
-                                                        ...prev,
-                                                        [focusedOrder.id]: {
-                                                          ...(prev[focusedOrder.id] ?? {}),
-                                                          [item.id]: star,
-                                                        },
-                                                      }))
-                                                    }
-                                                  >
-                                                    <Star
-                                                      size={14}
-                                                      fill={
-                                                        star <= dishScore ? "currentColor" : "none"
-                                                      }
-                                                    />
-                                                  </button>
-                                                ))}
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                    <div className="ops-form mt-2">
-                                      <input
-                                        aria-label="Optional kitchen review"
-                                        placeholder="Share how the meal tasted..."
-                                        maxLength={280}
-                                        value={vendorCommentDraft[focusedOrder.id] ?? ""}
-                                        onChange={(e) =>
-                                          setVendorCommentDraft((prev) => ({
-                                            ...prev,
-                                            [focusedOrder.id]: e.target.value,
-                                          }))
-                                        }
-                                      />
-                                      <button
-                                        type="button"
-                                        className="outline-button shrink-0"
-                                        disabled={
-                                          submittingVendorRatingId === focusedOrder.id ||
-                                          (vendorRatingDraft[focusedOrder.id] ?? 0) < 1
-                                        }
-                                        onClick={() => void submitVendorRating(focusedOrder)}
-                                      >
-                                        {submittingVendorRatingId === focusedOrder.id
-                                          ? "Saving..."
-                                          : "Submit"}
-                                      </button>
-                                    </div>
-                                  </>
-                                )}
-                              </div>
-                            )}
 
                             <div className="flex flex-wrap gap-2 min-w-0">
                               {(() => {
@@ -2354,6 +1975,37 @@ function Orders() {
           </Link>
         </div>
       )}
+
+      <OrderRatingSheet
+        courierOrder={promptCourierOrder}
+        vendorOrder={promptVendorOrder}
+        courierRatingDraft={courierRatingDraft}
+        setCourierRatingDraft={setCourierRatingDraft}
+        courierCommentDraft={courierCommentDraft}
+        setCourierCommentDraft={setCourierCommentDraft}
+        submittingCourierRatingId={submittingCourierRatingId}
+        onSubmitCourierRating={submitCourierRating}
+        vendorRatingDraft={vendorRatingDraft}
+        setVendorRatingDraft={setVendorRatingDraft}
+        vendorCommentDraft={vendorCommentDraft}
+        setVendorCommentDraft={setVendorCommentDraft}
+        submittingVendorRatingId={submittingVendorRatingId}
+        onSubmitVendorRating={submitVendorRating}
+        onDismissCourier={(orderId) =>
+          setDismissedCourierRatingIds((prev) => {
+            const next = Array.from(new Set([...prev, orderId]));
+            persistDismissed("cg_dismissed_courier_ratings", next);
+            return next;
+          })
+        }
+        onDismissVendor={(orderId) =>
+          setDismissedVendorRatingIds((prev) => {
+            const next = Array.from(new Set([...prev, orderId]));
+            persistDismissed("cg_dismissed_vendor_ratings", next);
+            return next;
+          })
+        }
+      />
     </div>
   );
 }

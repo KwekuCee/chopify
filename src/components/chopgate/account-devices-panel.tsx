@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Laptop, Smartphone, Tablet, RefreshCw, LogOut, ShieldCheck } from "lucide-react";
+import {
+  Laptop,
+  Smartphone,
+  Tablet,
+  RefreshCw,
+  LogOut,
+  ShieldCheck,
+  ChevronDown,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   getMyDeviceSessionsFn,
@@ -35,6 +43,7 @@ function formatSignedInStamp(iso: string): string {
 export function AccountDevicesPanel() {
   const { account, signOutSession } = useChopGate();
   const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
 
@@ -111,142 +120,162 @@ export function AccountDevicesPanel() {
 
   return (
     <section className="checkout-section mt-4" aria-label="Signed-in devices">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <div className="flex items-center gap-2 min-w-0">
           <ShieldCheck size={17} className="text-primary shrink-0" />
-          <h2 className="text-[15px] font-bold tracking-tight text-foreground m-0">
+          <h2 className="text-[15px] font-bold tracking-tight text-foreground m-0 truncate">
             Signed-in devices
           </h2>
         </div>
-
-        <button
-          type="button"
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11.5px] font-semibold text-foreground transition-colors hover:bg-muted/60"
-          disabled={isFetching}
-          onClick={() => void refetch()}
-        >
-          <RefreshCw size={13} className={isFetching ? "animate-spin" : ""} />
-          Refresh
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground mb-3">
-        <span>
-          <strong className="font-semibold text-foreground tabular-nums">
-            {activeSessions.length}
-          </strong>{" "}
-          active {activeSessions.length === 1 ? "device" : "devices"}
-          <span aria-hidden="true"> · </span>
-          <span className="tabular-nums">{sessions.length}</span> recent{" "}
-          {sessions.length === 1 ? "sign-in" : "sign-ins"}
-        </span>
-
-        {otherActiveCount > 0 && (
-          <button
-            type="button"
-            className="text-[12px] font-semibold text-primary hover:underline min-h-[32px]"
-            disabled={revokingAll}
-            onClick={() => void handleRevokeOthers()}
-          >
-            {revokingAll ? "Signing out..." : `Sign out all other devices (${otherActiveCount})`}
-          </button>
-        )}
-      </div>
-
-      {isLoading ? (
-        <div className="py-6 text-center text-[12.5px] text-muted-foreground">
-          Loading signed-in devices…
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+            {activeSessions.length} active
+          </span>
+          <ChevronDown
+            size={17}
+            className={`text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+          />
         </div>
-      ) : sessions.length === 0 ? (
-        <div className="py-5 text-[12.5px] text-muted-foreground">
-          No device sign-ins recorded yet.
-        </div>
-      ) : (
-        <div className="divide-y divide-border border-t border-b border-border/80">
-          {sessions.map((session) => {
-            const isSignedOut = Boolean(session.revokedAt);
-            const statusText = isSignedOut
-              ? "Signed out"
-              : session.isActiveNow
-                ? "Active now"
-                : `Active · ${formatRelativeSessionTime(session.lastActiveAt)}`;
+      </button>
 
-            return (
-              <div
-                key={session.id}
-                className="flex flex-wrap items-center justify-between gap-3 py-3"
+      {open && (
+        <div className="mt-3 pt-3 border-t border-border/70">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <span className="text-[12px] text-muted-foreground">
+              <strong className="font-semibold text-foreground tabular-nums">
+                {activeSessions.length}
+              </strong>{" "}
+              active {activeSessions.length === 1 ? "device" : "devices"}
+              <span aria-hidden="true"> · </span>
+              <span className="tabular-nums">{sessions.length}</span> recent{" "}
+              {sessions.length === 1 ? "sign-in" : "sign-ins"}
+            </span>
+            <div className="flex items-center gap-2">
+              {otherActiveCount > 0 && (
+                <button
+                  type="button"
+                  className="text-[12px] font-semibold text-primary hover:underline min-h-[32px]"
+                  disabled={revokingAll}
+                  onClick={() => void handleRevokeOthers()}
+                >
+                  {revokingAll ? "Signing out..." : `Sign out others (${otherActiveCount})`}
+                </button>
+              )}
+              <button
+                type="button"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11.5px] font-semibold text-foreground transition-colors hover:bg-muted/60"
+                disabled={isFetching}
+                onClick={() => void refetch()}
               >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <span
-                    className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                      isSignedOut
-                        ? "bg-muted text-muted-foreground"
-                        : session.isCurrent
-                          ? "bg-primary/10 text-primary"
-                          : "bg-secondary text-foreground"
-                    }`}
+                <RefreshCw size={13} className={isFetching ? "animate-spin" : ""} />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {isLoading ? (
+            <div className="py-6 text-center text-[12.5px] text-muted-foreground">
+              Loading signed-in devices…
+            </div>
+          ) : sessions.length === 0 ? (
+            <div className="py-5 text-[12.5px] text-muted-foreground">
+              No device sign-ins recorded yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-border border-t border-b border-border/80">
+              {sessions.map((session) => {
+                const isSignedOut = Boolean(session.revokedAt);
+                const statusText = isSignedOut
+                  ? "Signed out"
+                  : session.isActiveNow
+                    ? "Active now"
+                    : `Active · ${formatRelativeSessionTime(session.lastActiveAt)}`;
+
+                return (
+                  <div
+                    key={session.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
-                    <DeviceIcon type={session.deviceType} />
-                  </span>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <strong className="text-[13px] font-semibold text-foreground truncate">
-                        {session.deviceName}
-                      </strong>
-                      {session.isCurrent && (
-                        <span className="text-[11px] font-semibold text-primary">This device</span>
-                      )}
-                    </div>
-
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                       <span
-                        className={
+                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                           isSignedOut
-                            ? "text-muted-foreground"
-                            : session.isActiveNow
-                              ? "font-semibold text-emerald-700"
-                              : "font-medium text-foreground/80"
-                        }
+                            ? "bg-muted text-muted-foreground"
+                            : session.isCurrent
+                              ? "bg-primary/10 text-primary"
+                              : "bg-secondary text-foreground"
+                        }`}
                       >
-                        {statusText}
+                        <DeviceIcon type={session.deviceType} />
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{session.locationLabel}</span>
-                      {session.ipHint && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px] tabular-nums">
-                            {session.ipHint}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <strong className="text-[13px] font-semibold text-foreground truncate">
+                            {session.deviceName}
+                          </strong>
+                          {session.isCurrent && (
+                            <span className="text-[11px] font-semibold text-primary">
+                              This device
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
+                          <span
+                            className={
+                              isSignedOut
+                                ? "text-muted-foreground"
+                                : session.isActiveNow
+                                  ? "font-semibold text-emerald-700"
+                                  : "font-medium text-foreground/80"
+                            }
+                          >
+                            {statusText}
                           </span>
-                        </>
-                      )}
+                          <span aria-hidden="true">·</span>
+                          <span>{session.locationLabel}</span>
+                          {session.ipHint && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-[11px] tabular-nums">
+                                {session.ipHint}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <p className="mt-0.5 text-[11px] text-muted-foreground/85 tabular-nums">
+                          Signed in {formatSignedInStamp(session.signedInAt)}
+                          {isSignedOut && session.revokedAt
+                            ? ` · Ended ${formatRelativeSessionTime(session.revokedAt)}`
+                            : ""}
+                        </p>
+                      </div>
                     </div>
 
-                    <p className="mt-0.5 text-[11px] text-muted-foreground/85 tabular-nums">
-                      Signed in {formatSignedInStamp(session.signedInAt)}
-                      {isSignedOut && session.revokedAt
-                        ? ` · Ended ${formatRelativeSessionTime(session.revokedAt)}`
-                        : ""}
-                    </p>
+                    {!isSignedOut && !session.isCurrent && (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-[11.5px] font-semibold text-foreground transition-colors hover:bg-muted/60"
+                        disabled={revokingId === session.id}
+                        aria-label={`Sign out ${session.deviceName}`}
+                        onClick={() => void handleRevokeOne(session)}
+                      >
+                        <LogOut size={13} />
+                        {revokingId === session.id ? "Signing out..." : "Sign out"}
+                      </button>
+                    )}
                   </div>
-                </div>
-
-                {!isSignedOut && !session.isCurrent && (
-                  <button
-                    type="button"
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-[11.5px] font-semibold text-foreground transition-colors hover:bg-muted/60"
-                    disabled={revokingId === session.id}
-                    aria-label={`Sign out ${session.deviceName}`}
-                    onClick={() => void handleRevokeOne(session)}
-                  >
-                    <LogOut size={13} />
-                    {revokingId === session.id ? "Signing out..." : "Sign out"}
-                  </button>
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -31,6 +31,7 @@ import {
   VendorLocationPicker,
   type VendorLocationValue,
 } from "@/components/chopgate/vendor-location-picker";
+import { DeliveryPinpointModal } from "@/components/chopgate/delivery-pinpoint-modal";
 import {
   DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS,
   DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS,
@@ -170,6 +171,7 @@ function Checkout() {
   });
   const [detectingGps, setDetectingGps] = useState(false);
   const [gpsStatusNote, setGpsStatusNote] = useState<string | null>(null);
+  const [pinpointOpen, setPinpointOpen] = useState(false);
 
   const outsideTimeInvalid =
     deliveryWindow === "outside_break" &&
@@ -575,8 +577,9 @@ function Checkout() {
                 institutionName: activeInstitution.name,
                 gateId: activeGate.id,
                 gateName: activeGate.name,
-                customerLat: activeGate.lat,
-                customerLng: activeGate.lng,
+                customerLat: outsideLocation.lat ?? activeGate.lat,
+                customerLng: outsideLocation.lng ?? activeGate.lng,
+                ...(outsideLocation.placeId ? { customerPlaceId: outsideLocation.placeId } : {}),
               }
             : {
                 customerLat: outsideLocation.lat,
@@ -1432,6 +1435,23 @@ function Checkout() {
                       if (officeAddressError) setOfficeAddressError(null);
                     }}
                   />
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPinpointOpen(true)}
+                      className="outline-button min-h-[38px] px-3 text-xs font-bold"
+                    >
+                      <MapPin size={14} className="text-[#166534]" />
+                      {outsideLocation.lat != null && outsideLocation.lng != null
+                        ? "Adjust pinpoint on map"
+                        : "Pinpoint exact location on map"}
+                    </button>
+                    {outsideLocation.lat != null && outsideLocation.lng != null && (
+                      <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                        Pinned: {outsideLocation.lat.toFixed(5)}, {outsideLocation.lng.toFixed(5)}
+                      </span>
+                    )}
+                  </div>
                   {officeAddressError && (
                     <p id="checkout-office-error" className="cg-field-error" role="alert">
                       {officeAddressError}
@@ -1520,6 +1540,23 @@ function Checkout() {
                       </strong>
                     </p>
                   )}
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPinpointOpen(true)}
+                      className="outline-button min-h-[36px] px-3 text-xs font-bold"
+                    >
+                      <MapPin size={14} className="text-[#166534]" />
+                      {outsideLocation.lat != null && outsideLocation.lng != null
+                        ? "Adjust pinpoint on map"
+                        : "Pinpoint building on map"}
+                    </button>
+                    {outsideLocation.lat != null && outsideLocation.lng != null && (
+                      <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                        Pinned: {outsideLocation.lat.toFixed(5)}, {outsideLocation.lng.toFixed(5)}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="md:col-span-2">
                   <label className="auth-phone-label" htmlFor="checkout-delivery-phone">
@@ -1955,6 +1992,19 @@ function Checkout() {
             ? requestedDeliveryTime
             : (publicOps?.settings.handoverLabel ?? "12:30 PM")
         }
+      />
+      <DeliveryPinpointModal
+        open={pinpointOpen}
+        onOpenChange={setPinpointOpen}
+        value={outsideLocation}
+        onConfirm={(next) => {
+          userEditedDestinationRef.current = true;
+          setOutsideLocation(next);
+          if (next.address.trim()) {
+            setOfficeAddress(next.address);
+          }
+          if (officeAddressError) setOfficeAddressError(null);
+        }}
       />
     </div>
   );

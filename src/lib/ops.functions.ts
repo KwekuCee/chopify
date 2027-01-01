@@ -1304,6 +1304,7 @@ const updateVendorKitchenControlsSchema = z.object({
   lowRatingAlertsEnabled: z.boolean().optional(),
   compactReceiptMode: z.enum(["a6", "80mm", "58mm"]).optional(),
   bannerUrl: z.string().max(1000).optional(),
+  logoUrl: z.string().max(1000).optional(),
   hygieneCertUrl: z.string().max(1000).optional(),
   staffMembers: z
     .array(
@@ -1349,6 +1350,7 @@ export const updateVendorKitchenControlsFn = createServerFn({ method: "POST" })
       lowRatingAlertsEnabled?: boolean;
       compactReceiptMode?: "a6" | "80mm" | "58mm";
       bannerUrl?: string;
+      logoUrl?: string;
       hygieneCertUrl?: string;
       staffMembers?: VendorStaffMember[];
     }) => {

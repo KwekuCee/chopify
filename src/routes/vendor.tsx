@@ -1776,6 +1776,7 @@ function VendorPortal() {
                   priceParityDeclared={priceParityDeclared}
                   setPriceParityDeclared={setPriceParityDeclared}
                   savingShop={savingShop}
+                  isVerified={Boolean(account.profileCompleted && !vendorIsPending)}
                   onSave={handleSaveVendorShop}
                 />
               </section>

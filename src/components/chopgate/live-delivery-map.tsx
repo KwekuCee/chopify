@@ -7,16 +7,7 @@ import {
   useMap,
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
-import {
-  Bike,
-  Building2,
-  Clock3,
-  Footprints,
-  MapPin,
-  Navigation,
-  Phone,
-  Store,
-} from "lucide-react";
+import { Bike, Building2, Clock3, Footprints, MapPin, Phone, Store } from "lucide-react";
 import { SUPPORTED_INSTITUTIONS, getGateById, getInstitutionById } from "@/lib/two-tier-dispatch";
 
 export type LiveMapOrderData = {
@@ -48,6 +39,8 @@ type LatLngLiteral = { lat: number; lng: number };
 
 const ACCRA_DEFAULT_KITCHEN: LatLngLiteral = { lat: 5.5602, lng: -0.1818 }; // Osu / Oxford St Accra
 const ACCRA_DEFAULT_DROP: LatLngLiteral = { lat: 5.5561, lng: -0.1969 }; // Parliament House
+const BRAND_GREEN = "#166534";
+const BRAND_GOLD = "#eab308";
 
 type ComputedRouteLike = {
   durationMillis?: number;
@@ -120,6 +113,28 @@ function LiveRouteOverlay({
       polylinesRef.current = [];
     };
 
+    const drawRoute = (route: ComputedRouteLike) => {
+      clearPolylines();
+      if (typeof route.createPolylines === "function") {
+        const lines = route.createPolylines({
+          strokeColor: BRAND_GREEN,
+          strokeOpacity: 0.92,
+          strokeWeight: 5,
+        });
+        for (const line of lines) {
+          line.setMap(map);
+        }
+        polylinesRef.current = lines;
+      }
+      if (route.viewport) {
+        map.fitBounds(route.viewport, 44);
+      }
+      onRouteInfo({
+        eta: route.localizedValues?.duration || formatDurationFallback(route.durationMillis),
+        distance: route.localizedValues?.distance || formatDistanceFallback(route.distanceMeters),
+      });
+    };
+
     routesLib.Route.computeRoutes({
       origin: { lat: origin.lat, lng: origin.lng },
       destination: { lat: destination.lat, lng: destination.lng },
@@ -130,26 +145,7 @@ function LiveRouteOverlay({
       .then((res) => {
         if (cancelled) return;
         const route = res?.routes?.[0];
-        if (!route) return;
-        clearPolylines();
-        if (typeof route.createPolylines === "function") {
-          const lines = route.createPolylines({
-            strokeColor: "#b81d24",
-            strokeOpacity: 0.9,
-            strokeWeight: 5,
-          });
-          for (const line of lines) {
-            line.setMap(map);
-          }
-          polylinesRef.current = lines;
-        }
-        if (route.viewport) {
-          map.fitBounds(route.viewport, 44);
-        }
-        onRouteInfo({
-          eta: route.localizedValues?.duration || formatDurationFallback(route.durationMillis),
-          distance: route.localizedValues?.distance || formatDistanceFallback(route.distanceMeters),
-        });
+        if (route) drawRoute(route);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -157,7 +153,6 @@ function LiveRouteOverlay({
         if (/RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT|Quota|429/i.test(msg)) {
           window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
         }
-        // Fallback: retry with DRIVING if TWO_WHEELER is unsupported in a zone
         if (/TWO_WHEELER|INVALID_ARGUMENT/i.test(msg)) {
           routesLib.Route.computeRoutes({
             origin: { lat: origin.lat, lng: origin.lng },
@@ -168,24 +163,7 @@ function LiveRouteOverlay({
             .then((res2) => {
               if (cancelled) return;
               const route2 = res2?.routes?.[0];
-              if (!route2) return;
-              clearPolylines();
-              if (typeof route2.createPolylines === "function") {
-                const lines = route2.createPolylines({
-                  strokeColor: "#b81d24",
-                  strokeOpacity: 0.9,
-                  strokeWeight: 5,
-                });
-                for (const line of lines) line.setMap(map);
-                polylinesRef.current = lines;
-              }
-              if (route2.viewport) map.fitBounds(route2.viewport, 44);
-              onRouteInfo({
-                eta:
-                  route2.localizedValues?.duration || formatDurationFallback(route2.durationMillis),
-                distance:
-                  route2.localizedValues?.distance || formatDistanceFallback(route2.distanceMeters),
-              });
+              if (route2) drawRoute(route2);
             })
             .catch(() => {});
         }
@@ -261,12 +239,18 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
     [order.courierLiveLat, order.courierLiveLng],
   );
 
+  // Route courier -> vendor before pickup; once picked up/at gate, route courier -> customer (or gate for 2-tier)
+  const headingToKitchen =
+    Boolean(liveCourierCoords) &&
+    ["placed", "accepted", "preparing", "ready"].includes(order.status);
+
   const routeOrigin = liveCourierCoords ?? kitchenPoint;
-  const routeDestination =
-    order.dispatchTier === "institutional_two_tier" &&
-    gate &&
-    order.handoffStage !== "foot_courier_claimed" &&
-    order.handoffStage !== "delivered"
+  const routeDestination = headingToKitchen
+    ? kitchenPoint
+    : order.dispatchTier === "institutional_two_tier" &&
+        gate &&
+        order.handoffStage !== "foot_courier_claimed" &&
+        order.handoffStage !== "delivered"
       ? { lat: gate.lat, lng: gate.lng }
       : dropPointCoords;
 
@@ -280,70 +264,50 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
 
   const isTwoTier = order.dispatchTier === "institutional_two_tier";
 
-  return (
-    <div className="rounded-xl border border-border bg-card overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3.5 py-2.5 text-xs">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Navigation size={14} />
-          </span>
-          <div className="min-w-0">
-            <strong className="block truncate text-foreground">
-              {isTwoTier ? "Live 2-Tier Route" : "Live Route"}
-            </strong>
-            <span className="block truncate text-[11px] text-muted-foreground">
-              {liveCourierCoords
-                ? "Live GPS"
-                : isTwoTier && gate
-                  ? `${gate.name} → Office`
-                  : `${order.vendorName} → ${order.dropPoint}`}
-            </span>
-          </div>
-        </div>
-        {(routeInfo.eta || routeInfo.distance) && (
-          <div className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary tabular-nums">
-            <Clock3 size={12} />
-            <span>
-              {routeInfo.eta ? `ETA ${routeInfo.eta}` : ""}
-              {routeInfo.eta && routeInfo.distance ? " · " : ""}
-              {routeInfo.distance ?? ""}
-            </span>
-          </div>
-        )}
-      </div>
+  const legLabel = headingToKitchen
+    ? "Heading to kitchen"
+    : order.status === "picked_up"
+      ? "On the way to you"
+      : order.status === "at_gate"
+        ? "At drop point"
+        : order.status === "delivered"
+          ? "Delivered"
+          : "Planned route";
 
+  return (
+    <div className="rounded-xl border border-emerald-900/15 bg-card overflow-hidden">
       {isTwoTier && (
-        <div className="grid grid-cols-2 divide-x divide-border border-b border-border bg-background text-[11px]">
+        <div className="grid grid-cols-2 divide-x divide-border border-b border-border bg-emerald-50/40 text-[11px]">
           <div className="px-3 py-2 flex items-center gap-2">
-            <Bike size={14} className="shrink-0 text-primary" />
+            <Bike size={14} className="shrink-0 text-[#166534]" />
             <div className="min-w-0">
-              <span className="block font-bold text-foreground">Leg 1 · Outside Rider</span>
+              <span className="block font-bold text-foreground">Leg 1 · Rider</span>
               <span className="block truncate text-muted-foreground">
                 {order.handoffStage === "arrived_at_gate"
-                  ? `Arrived at ${order.gateName || gate?.name || "gate"}`
+                  ? `At ${order.gateName || gate?.name || "gate"}`
                   : order.handoffStage === "foot_courier_claimed" ||
                       order.handoffStage === "delivered"
-                    ? `Handed off at ${order.gateName || gate?.name || "gate"}`
-                    : order.assignedCourierName || "Dispatching to kitchen"}
+                    ? `Handed off at gate`
+                    : order.assignedCourierName || "Dispatching"}
               </span>
             </div>
           </div>
           <div className="px-3 py-2 flex items-center gap-2">
-            <Footprints size={14} className="shrink-0 text-amber-700 dark:text-amber-400" />
+            <Footprints size={14} className="shrink-0 text-amber-700" />
             <div className="min-w-0 flex-1">
-              <span className="block font-bold text-foreground">Leg 2 · On-Foot Courier</span>
+              <span className="block font-bold text-foreground">Leg 2 · On-Foot</span>
               <span className="block truncate text-muted-foreground">
                 {order.footCourierName
-                  ? `${order.footCourierName}${order.status === "delivered" ? " · Delivered" : " · Walking to office"}`
+                  ? `${order.footCourierName}${order.status === "delivered" ? " · Delivered" : " · Walking"}`
                   : order.handoffStage === "arrived_at_gate"
-                    ? `Alerted at ${order.gateName || gate?.name || "gate"}`
-                    : "Alerts automatically at gate"}
+                    ? "Alerted at gate"
+                    : "Alerts at gate"}
               </span>
             </div>
             {order.footCourierPhone && (
               <a
                 href={`tel:${order.footCourierPhone}`}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border text-primary hover:bg-muted"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border text-[#166534] hover:bg-muted"
                 aria-label="Call on-foot courier"
               >
                 <Phone size={12} />
@@ -355,7 +319,7 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
 
       {apiKey ? (
         <div
-          className="relative h-[260px] sm:h-[300px] w-full bg-muted/40"
+          className="relative h-[260px] sm:h-[300px] w-full bg-emerald-50/40"
           data-testid="live-delivery-google-map"
         >
           <APIProvider apiKey={apiKey} libraries={["routes", "marker"]} language="en" region="GH">
@@ -377,7 +341,7 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
               />
 
               <AdvancedMarker position={kitchenPoint} title={`Kitchen: ${order.vendorName}`}>
-                <Pin background="#b81d24" borderColor="#ffffff" glyphColor="#ffffff" />
+                <Pin background={BRAND_GREEN} borderColor="#ffffff" glyphColor={BRAND_GOLD} />
               </AdvancedMarker>
 
               {isTwoTier && gate && (
@@ -385,7 +349,7 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
                   position={{ lat: gate.lat, lng: gate.lng }}
                   title={`Gate: ${gate.name}`}
                 >
-                  <Pin background="#1d4ed8" borderColor="#ffffff" glyphColor="#ffffff" />
+                  <Pin background="#0f766e" borderColor="#ffffff" glyphColor="#ffffff" />
                 </AdvancedMarker>
               )}
 
@@ -394,41 +358,56 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
                   position={liveCourierCoords}
                   title={`Courier: ${order.assignedCourierName || "Live courier"}`}
                 >
-                  <Pin background="#f59e0b" borderColor="#111827" glyphColor="#111827" />
+                  <Pin background={BRAND_GOLD} borderColor={BRAND_GREEN} glyphColor="#142318" />
                 </AdvancedMarker>
               )}
 
               <AdvancedMarker position={dropPointCoords} title={`Drop: ${order.dropPoint}`}>
-                <Pin background="#047857" borderColor="#ffffff" glyphColor="#ffffff" />
+                <Pin background="#14532d" borderColor={BRAND_GOLD} glyphColor="#ffffff" />
               </AdvancedMarker>
             </GoogleMap>
           </APIProvider>
+
+          {/* Compact Chopify-branded floating ETA badge */}
+          <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5 rounded-xl bg-[#166534]/95 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md">
+            <span className="h-2 w-2 rounded-full bg-[#eab308]" />
+            <span>{legLabel}</span>
+            {(routeInfo.eta || routeInfo.distance) && (
+              <>
+                <span className="opacity-60">·</span>
+                <Clock3 size={11} className="text-[#eab308]" />
+                <span className="tabular-nums text-[#fef08a]">
+                  {routeInfo.eta ?? routeInfo.distance}
+                </span>
+              </>
+            )}
+          </div>
         </div>
       ) : (
         <div className="p-4 text-xs text-muted-foreground flex items-center gap-2">
-          <MapPin size={14} className="text-primary shrink-0" />
+          <MapPin size={14} className="text-[#166534] shrink-0" />
           <span>
-            Live route: <strong>{order.vendorName}</strong> → <strong>{order.dropPoint}</strong>
+            {order.vendorName} → {order.dropPoint}
           </span>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border bg-muted/20 px-3.5 py-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border bg-emerald-50/30 px-3.5 py-2 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1">
-          <Store size={11} className="text-[#b81d24]" /> Kitchen
+          <Store size={11} className="text-[#166534]" /> Kitchen
         </span>
         {isTwoTier && gate && (
           <span className="inline-flex items-center gap-1">
-            <Building2 size={11} className="text-[#1d4ed8]" /> {gate.name}
+            <Building2 size={11} className="text-[#0f766e]" /> {gate.name}
           </span>
         )}
         {liveCourierCoords && (
           <span className="inline-flex items-center gap-1">
-            <Bike size={11} className="text-[#d97706]" /> Live Rider
+            <Bike size={11} className="text-[#ca8a04]" /> Rider
           </span>
         )}
         <span className="inline-flex items-center gap-1">
-          <MapPin size={11} className="text-[#047857]" /> Drop Pin
+          <MapPin size={11} className="text-[#14532d]" /> Drop Pin
         </span>
       </div>
     </div>

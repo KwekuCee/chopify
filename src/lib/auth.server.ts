@@ -4133,15 +4133,17 @@ export async function saveAccountOnboarding(
       input.courierProfile.profilePhotoUrl !== undefined
         ? sanitizeCourierPhotoUrl(input.courierProfile.profilePhotoUrl)
         : sanitizeCourierPhotoUrl(account.courierProfile?.profilePhotoUrl);
+    const incomingVehicle = input.courierProfile.vehicleType;
     const resolvedTier: "outside_rider" | "institutional_foot" =
-      input.courierProfile.courierTier === "institutional_foot" ||
-      input.courierProfile.vehicleType === "foot"
-        ? "institutional_foot"
-        : "outside_rider";
+      incomingVehicle === "motorbike" || incomingVehicle === "bicycle"
+        ? "outside_rider"
+        : input.courierProfile.courierTier === "institutional_foot" || incomingVehicle === "foot"
+          ? "institutional_foot"
+          : "outside_rider";
     const resolvedVehicle: "bicycle" | "motorbike" | "foot" =
       resolvedTier === "institutional_foot"
         ? "foot"
-        : input.courierProfile.vehicleType === "bicycle"
+        : incomingVehicle === "bicycle"
           ? "bicycle"
           : "motorbike";
     const cleanedGateIds = Array.isArray(input.courierProfile.assignedGateIds)

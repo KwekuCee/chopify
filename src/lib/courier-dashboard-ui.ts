@@ -146,15 +146,21 @@ export function filterCourierRuns<
   },
 ): T[] {
   const q = options.query.trim().toLowerCase();
+  const isClaimable = (o: T) =>
+    !o.assignedCourierId &&
+    (o.liveStatus === "placed" ||
+      o.liveStatus === "accepted" ||
+      o.liveStatus === "preparing" ||
+      o.liveStatus === "ready");
   return orders.filter((o) => {
     const matchesTab =
       options.filter === "alerts"
-        ? o.liveStatus === "ready" && !o.assignedCourierId
+        ? isClaimable(o)
         : options.filter === "mine"
           ? o.state === "pending" && o.assignedCourierId === options.accountId
           : options.filter === "delivered"
             ? o.state === "delivered"
-            : Boolean(o.assignedCourierId) || o.liveStatus === "ready";
+            : Boolean(o.assignedCourierId) || isClaimable(o);
     if (!matchesTab) return false;
     if (!q) return true;
     return (

@@ -252,13 +252,13 @@ function Menu() {
       (shopMeta.bannerUrl.startsWith("/") && !shopMeta.bannerUrl.startsWith("//")))
       ? shopMeta.bannerUrl
       : "";
-
-  const customHeroItem = visibleItems.find(
-    (i) => i.image_key && (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
-  );
-  const heroPhoto =
-    safeBannerUrl ||
-    (customHeroItem ? resolveDishImage(customHeroItem.image_key) : vendorImage(vendor.id));
+  const safeLogoUrl =
+    shopMeta?.logoUrl &&
+    (shopMeta.logoUrl.startsWith("https://") ||
+      shopMeta.logoUrl.startsWith("http://") ||
+      (shopMeta.logoUrl.startsWith("/") && !shopMeta.logoUrl.startsWith("//")))
+      ? shopMeta.logoUrl
+      : "";
 
   const isRefreshingFreshMenu =
     (opsPending && !publicOps) ||
@@ -285,16 +285,22 @@ function Menu() {
     <DataLoadGate loading={isRefreshingFreshMenu} label="Updating kitchen details…">
       <div className="customer-layout cg-vendor-page">
         <section className="home-content">
-          {/* Reference 1 Center Screen: Full-bleed curved cover with floating back button & overlapping white sheet */}
+          {/* Actual vendor banner (never dish/AI photo) with clean branded green cover when empty */}
           <div className="cg-vendor-hero-wrap">
-            <div className="cg-vendor-hero-cover">
-              <img
-                src={heroPhoto}
-                alt={`Lunch from ${vendor.name}`}
-                referrerPolicy="no-referrer"
-                fetchPriority="high"
-                decoding="async"
-              />
+            <div
+              className={`cg-vendor-hero-cover ${
+                safeBannerUrl ? "" : "bg-gradient-to-br from-[#0f5132] via-[#146c43] to-[#198754]"
+              }`}
+            >
+              {safeBannerUrl && (
+                <img
+                  src={safeBannerUrl}
+                  alt={`${vendor.name} storefront banner`}
+                  referrerPolicy="no-referrer"
+                  fetchPriority="high"
+                  decoding="async"
+                />
+              )}
               <div className="cg-vendor-hero-scrim" />
               <div className="cg-vendor-hero-top">
                 <Link to="/" className="cg-sheet-circle-btn" aria-label="Back to all kitchens">
@@ -314,15 +320,25 @@ function Menu() {
 
             <div className="cg-vendor-sheet-head">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <h1 className="text-[22px] sm:text-[26px] font-extrabold tracking-tight text-foreground leading-tight">
-                    {vendor.name}
-                  </h1>
-                  {vendor.description && (
-                    <p className="mt-1 text-[13px] text-muted-foreground leading-relaxed">
-                      {vendor.description}
-                    </p>
+                <div className="flex items-start gap-3 min-w-0">
+                  {safeLogoUrl && (
+                    <img
+                      src={safeLogoUrl}
+                      alt={`${vendor.name} logo`}
+                      className="h-12 w-12 shrink-0 rounded-xl border border-border bg-white object-cover shadow-sm"
+                      referrerPolicy="no-referrer"
+                    />
                   )}
+                  <div className="min-w-0">
+                    <h1 className="text-[22px] sm:text-[26px] font-extrabold tracking-tight text-foreground leading-tight">
+                      {vendor.name}
+                    </h1>
+                    {vendor.description && (
+                      <p className="mt-1 text-[13px] text-muted-foreground leading-relaxed">
+                        {vendor.description}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <div className="cg-vendor-rating-box tabular-nums">
                   <Star

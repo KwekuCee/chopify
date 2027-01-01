@@ -353,6 +353,7 @@ export type VendorKitchenControlState = {
   lowRatingAlertsEnabled?: boolean;
   compactReceiptMode?: "a6" | "80mm" | "58mm";
   bannerUrl?: string;
+  logoUrl?: string;
   hygieneCertUrl?: string;
   staffMembers?: VendorStaffMember[];
   updatedAt?: string;
@@ -610,6 +611,7 @@ export type RegisteredVendorSummary = {
 
 export type PublicVendorShopMeta = {
   bannerUrl?: string;
+  logoUrl?: string;
   prepMinutes: number;
   busyMode: boolean;
   ordersPaused: boolean;

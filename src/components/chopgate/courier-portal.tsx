@@ -603,10 +603,12 @@ export function CourierPortal() {
 
   const unclaimedConnectedOrders = connectedRunOrders.filter(
     (o) =>
-      o.liveStatus === "ready" &&
       !o.assignedCourierId &&
       o.state === "pending" &&
-      (!isCourierAccount || probationGraduated || o.deliveryType !== "office"),
+      (o.liveStatus === "placed" ||
+        o.liveStatus === "accepted" ||
+        o.liveStatus === "preparing" ||
+        o.liveStatus === "ready"),
   );
   const pendingOrders = runOrders.filter((o) => o.state === "pending");
   const activeClaimedOrders = pendingOrders.filter(
