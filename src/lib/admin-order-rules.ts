@@ -19,7 +19,7 @@ export function canAdminConfirmMomo(
 ): boolean {
   if (isOrderTerminalCancelled(order)) return false;
   if (order.paymentMode !== "momo") return false;
-  if (order.paymentProvider === "korapay") return false;
+  if (order.paymentProvider === "korapay" || order.paymentProvider === "moolre") return false;
   return !order.momoConfirmed;
 }
 

@@ -58,7 +58,7 @@ export const Route = createFileRoute("/api/ops/reconcile")({
           const { count } = await supabase
             .from("otp_challenges")
             .delete({ count: "exact" })
-            .lt("expires_at", nowIso);
+            .lt("expires_at", Date.now());
           expiredOtpsDeleted = count ?? 0;
         } catch {
           // Non-fatal cleanup error.

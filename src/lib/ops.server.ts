@@ -86,6 +86,7 @@ import {
   detectInstitutionFromCoords,
   getGateById,
   getInstitutionById,
+  haversineMeters,
   isBondBelowAlertThreshold,
   isCourierMatchedForGateHandoff,
   isDailyWithdrawalWindowOpenGhana,
@@ -175,6 +176,7 @@ import {
   isMoolreConfigured,
   requestVendorPayoutRpc,
   resolveVendorPayoutRpc,
+  deductCourierBondCommission,
   setVendorSettlementStatus,
   settleCourierDeliveryCharge,
   upsertVendorCommissionStatement,
@@ -2258,7 +2260,7 @@ export async function placeConnectedOrderAndNotify(
     momoPaymentReference?: string;
     notes: string;
     deliveryType: "handover_point" | "office";
-    dispatchTier?: "institutional_two_tier" | "direct_outside";
+    dispatchTier?: "institutional_two_tier" | "direct_outside" | "direct_one_tier";
     institutionId?: string | null;
     institutionName?: string;
     gateId?: string | null;
@@ -4495,15 +4497,20 @@ export async function getCourierPortalData(
               order.dispatchTier === "institutional_two_tier" &&
               order.handoffStage === "arrived_at_gate" &&
               !order.footCourierId &&
-              isCourierMatchedForGateHandoff(
-                {
-                  courierProfile: activeCourierAccount?.courierProfile,
-                  isOnline: true,
-                  status: courierStatus,
-                },
-                order.institutionId,
-                order.gateId,
-              )
+              Boolean(order.institutionId) &&
+              isCourierMatchedForGateHandoff({
+                status: courierStatus,
+                isOnline: true,
+                bondEligible: bondSatisfied,
+                courierTier: activeCourierAccount?.courierProfile?.courierTier ?? null,
+                vehicleType: activeCourierAccount?.courierProfile?.vehicleType ?? null,
+                assignedInstitutionId:
+                  activeCourierAccount?.courierProfile?.assignedInstitutionId ?? null,
+                assignedGateIds: activeCourierAccount?.courierProfile?.assignedGateIds ?? null,
+                preferredZone: activeCourierAccount?.courierProfile?.preferredZone ?? null,
+                targetInstitutionId: order.institutionId ?? "",
+                targetGateId: order.gateId ?? null,
+              })
             ) {
               return true;
             }
@@ -5475,6 +5482,75 @@ async function completeDeliveredOrderForCourier(
             securityBondPesewas: nextBond,
             securityBondStatus: nextStatus,
           };
+        }
+      } else if (hasSupabaseAdminConfig() && idx > 0 && chargePesewas > 0) {
+        const bondRef = `delivery:${updatedOrder.orderNumber}:${targetCourierId.slice(0, 6)}`;
+        let secondLegHandled = false;
+        try {
+          const rpcRes = await deductCourierBondCommission({
+            courierAccountId: targetCourierId,
+            chargePesewas,
+            reference: bondRef,
+            note: `${commissionPctText} platform fee (GH¢${(chargePesewas / 100).toFixed(2)}) deducted from Security Bond for ${updatedOrder.orderNumber} (gate handoff leg).`,
+          });
+          secondLegHandled = true;
+          if (isRecord(rpcRes)) {
+            const nextBond =
+              typeof rpcRes["bondBalancePesewas"] === "number"
+                ? rpcRes["bondBalancePesewas"]
+                : sec.securityBondPesewas;
+            const nextStatusRaw = rpcRes["bondStatus"];
+            const nextStatus = courierBondStatuses.has(nextStatusRaw as CourierSecurityBondStatus)
+              ? (nextStatusRaw as CourierSecurityBondStatus)
+              : nextBond <= 0
+                ? "unpaid"
+                : sec.securityBondStatus;
+            db.courierSecurity[targetCourierId] = {
+              ...sec,
+              securityBondPesewas: nextBond,
+              securityBondStatus: nextStatus,
+            };
+            if (rpcRes["alreadyDeducted"] !== true) {
+              serviceChargeRecorded = true;
+            }
+          }
+        } catch (rpcErr) {
+          const msg = rpcErr instanceof Error ? rpcErr.message : String(rpcErr);
+          if (!/does not exist|could not find the function|schema cache/i.test(msg)) {
+            throw rpcErr;
+          }
+        }
+        if (!secondLegHandled) {
+          const alreadyDeducted = db.courierBondLedger.some(
+            (entry) =>
+              entry.courierId === targetCourierId &&
+              entry.kind === "service_charge_deducted" &&
+              entry.reference === bondRef,
+          );
+          if (!alreadyDeducted) {
+            const { deductedPesewas, nextBalancePesewas } = deductBondServiceCharge(
+              sec.securityBondPesewas,
+              chargePesewas,
+            );
+            db.courierSecurity[targetCourierId] = {
+              ...sec,
+              securityBondPesewas: nextBalancePesewas,
+              securityBondStatus: nextBalancePesewas <= 0 ? "unpaid" : sec.securityBondStatus,
+            };
+            if (deductedPesewas > 0) {
+              db.courierBondLedger.unshift({
+                id: `bond-${randomUUID().slice(0, 8)}`,
+                courierId: targetCourierId,
+                kind: "service_charge_deducted",
+                amountPesewas: -deductedPesewas,
+                balanceAfterPesewas: nextBalancePesewas,
+                reference: bondRef,
+                note: `${commissionPctText} platform fee (GH¢${(deductedPesewas / 100).toFixed(2)}) deducted from Security Bond for ${updatedOrder.orderNumber} (gate handoff leg).`,
+                createdAt: completedAt,
+              });
+              serviceChargeRecorded = true;
+            }
+          }
         }
       } else if (chargePesewas > 0) {
         const bondRef = `delivery:${updatedOrder.orderNumber}:${targetCourierId.slice(0, 6)}`;
@@ -7400,7 +7476,7 @@ export async function updateAdminOrder(
   if (typeof input.momoConfirmed === "boolean") {
     if (
       input.momoConfirmed === true &&
-      order.paymentProvider === "korapay" &&
+      (order.paymentProvider === "korapay" || order.paymentProvider === "moolre") &&
       !order.momoConfirmed
     ) {
       throw new Error("Moolre customer orders are verified automatically via signed webhook only.");
@@ -10395,6 +10471,39 @@ export async function reviewAccountDeletion(
     updatedAt: nowIso,
   };
 
+  const supabase = getSupabaseAdminClient();
+  if (supabase) {
+    const rpcRes = await supabase.rpc("admin_review_account_deletion", {
+      p_request_id: input.requestId,
+      p_decision: input.decision,
+      p_admin_notes: notes,
+    });
+    if (rpcRes.error) {
+      const rpcMsg = (rpcRes.error.message || "").toLowerCase();
+      const isMissingFn =
+        rpcRes.error.code === "PGRST202" ||
+        rpcRes.error.code === "42883" ||
+        rpcMsg.includes("could not find the function") ||
+        rpcMsg.includes("does not exist");
+      if (!isMissingFn) {
+        throw new Error(rpcRes.error.message || "Failed to review account deletion request.");
+      }
+      const updateRes = await supabase
+        .from("account_deletion_requests")
+        .update({
+          status: input.decision,
+          admin_notes: notes,
+          reviewed_by: "admin",
+          reviewed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", input.requestId);
+      if (updateRes.error && !isSupabaseMissingTableError(updateRes.error)) {
+        throw formatSupabaseDbError("account_deletion_requests", updateRes.error);
+      }
+    }
+  }
+
   if (input.decision === "approved") {
     await deidentifyAccountInStore(target.accountId);
     if (target.role === "courier") {
@@ -10407,31 +10516,6 @@ export async function reviewAccountDeletion(
         note: "Vendor account deleted and de-identified by Admin.",
         updatedAt: nowIso,
       };
-    }
-  }
-
-  const supabase = getSupabaseAdminClient();
-  if (supabase) {
-    try {
-      const rpcRes = await supabase.rpc("admin_review_account_deletion", {
-        p_request_id: input.requestId,
-        p_decision: input.decision,
-        p_admin_notes: notes,
-      });
-      if (rpcRes.error) {
-        await supabase
-          .from("account_deletion_requests")
-          .update({
-            status: input.decision,
-            admin_notes: notes,
-            reviewed_by: "admin",
-            reviewed_at: nowIso,
-            updated_at: nowIso,
-          })
-          .eq("id", input.requestId);
-      }
-    } catch {
-      // Safe fallback to local ops store
     }
   }
 
@@ -12733,28 +12817,92 @@ export async function withdrawCourierMoolreEarnings(
     updatedAt: nowIso,
   };
 
-  // Lock included orders & tips to prevent duplicate withdrawals while transfer runs.
+  // Durably lock included orders in Supabase FIRST to prevent duplicate withdrawals across instances.
   const orderIdSet = new Set(summary.eligibleOrderIds);
   const tipIdSet = new Set(summary.eligibleTipIds);
   const isFootLegForCaller = (o: ConnectedOrder) =>
     o.footCourierId === caller.account!.id && o.assignedCourierId !== caller.account!.id;
+  const lockedOrderIds = new Set<string>();
+  const lockedOrderUpdatedAt = new Map<string, string>();
+  const persistOrderLock = async (
+    order: ConnectedOrder,
+    nextStatus: "processing" | "paid" | "failed",
+    prevUpdatedAt: string,
+    setRef?: string,
+  ): Promise<boolean> => {
+    const stamp = new Date().toISOString();
+    const prevFoot = order.footCourierPayoutStatus;
+    const prevDelivery = order.deliveryFeePayoutStatus;
+    const prevRef = order.deliveryFeePayoutRef;
+    const prevOrderUpdated = order.updatedAt;
+    if (isFootLegForCaller(order)) {
+      order.footCourierPayoutStatus = nextStatus;
+    } else {
+      order.deliveryFeePayoutStatus = nextStatus;
+      if (setRef !== undefined) order.deliveryFeePayoutRef = setRef;
+    }
+    order.updatedAt = stamp;
+    try {
+      await updateLiveOrder(order, prevUpdatedAt);
+      lockedOrderUpdatedAt.set(order.id, stamp);
+      return true;
+    } catch {
+      order.footCourierPayoutStatus = prevFoot;
+      order.deliveryFeePayoutStatus = prevDelivery;
+      order.deliveryFeePayoutRef = prevRef;
+      order.updatedAt = prevOrderUpdated;
+      return false;
+    }
+  };
+
   for (const order of db.orders) {
     if (!orderIdSet.has(order.id)) continue;
-    if (isFootLegForCaller(order)) {
-      order.footCourierPayoutStatus = "processing";
-    } else {
-      order.deliveryFeePayoutStatus = "processing";
-      order.deliveryFeePayoutRef = reference;
+    const prevUpdated = order.updatedAt ?? order.createdAt;
+    const ok = await persistOrderLock(
+      order,
+      "processing",
+      prevUpdated,
+      isFootLegForCaller(order) ? undefined : reference,
+    );
+    if (ok) {
+      lockedOrderIds.add(order.id);
     }
-    order.updatedAt = nowIso;
   }
+  if (orderIdSet.size > 0 && lockedOrderIds.size === 0) {
+    throw new Error(
+      "These deliveries are already being processed for withdrawal. Refresh and try again.",
+    );
+  }
+
   for (const tip of db.courierTips) {
     if (!tipIdSet.has(tip.id)) continue;
     tip.payoutReference = reference;
     tip.updatedAt = nowIso;
   }
 
+  // Recalculate payout strictly from durably locked orders + eligible tips.
+  const lockedDeliveryFeesPesewas = db.orders
+    .filter((o) => lockedOrderIds.has(o.id))
+    .reduce((sum, o) => {
+      if (isFootLegForCaller(o)) {
+        return sum + Math.max(0, Math.round(o.footCourierGrossPesewas ?? 0));
+      }
+      const outside =
+        typeof o.outsideRiderGrossPesewas === "number" &&
+        Number.isFinite(o.outsideRiderGrossPesewas)
+          ? Math.max(0, Math.round(o.outsideRiderGrossPesewas))
+          : Math.max(0, Math.round(o.deliveryFeePesewas));
+      return sum + outside;
+    }, 0);
+  const lockedGrossPesewas = lockedDeliveryFeesPesewas + summary.eligibleTipsPesewas;
+  payout.orderIds = Array.from(lockedOrderIds);
+  payout.orderNumbers = db.orders.filter((o) => lockedOrderIds.has(o.id)).map((o) => o.orderNumber);
+  payout.deliveryFeesPesewas = lockedDeliveryFeesPesewas;
+  payout.grossPesewas = lockedGrossPesewas;
+  payout.netPayoutPesewas = lockedGrossPesewas;
+
   db.courierPayouts.unshift(payout);
+  writeOpsDb(db);
 
   if (isMoolreAutoPayoutsEnabled()) {
     const res = await disburseMoolreMobileMoney({
@@ -12764,7 +12912,7 @@ export async function withdrawCourierMoolreEarnings(
       network,
       customerName: payout.courierName,
       customerEmail: caller.account.email || "payouts@chopify.shop",
-      narration: `Chopify courier EOD earnings (${summary.eligibleOrderNumbers.length} drops)`,
+      narration: `Chopify courier EOD earnings (${payout.orderNumbers.length} drops)`,
     });
     if (res.ok) {
       payout.providerReference = res.providerReference;
@@ -12772,12 +12920,10 @@ export async function withdrawCourierMoolreEarnings(
         payout.status = "paid";
         payout.processedAt = new Date().toISOString();
         for (const order of db.orders) {
-          if (!orderIdSet.has(order.id)) continue;
-          if (isFootLegForCaller(order)) {
-            order.footCourierPayoutStatus = "paid";
-          } else {
-            order.deliveryFeePayoutStatus = "paid";
-          }
+          if (!lockedOrderIds.has(order.id)) continue;
+          const prevUpdated =
+            lockedOrderUpdatedAt.get(order.id) ?? order.updatedAt ?? order.createdAt;
+          await persistOrderLock(order, "paid", prevUpdated);
         }
         for (const tip of db.courierTips) {
           if (tipIdSet.has(tip.id)) {
@@ -12790,11 +12936,15 @@ export async function withdrawCourierMoolreEarnings(
       payout.status = "failed";
       payout.failureReason = res.message.slice(0, 240);
       for (const order of db.orders) {
-        if (!orderIdSet.has(order.id)) continue;
-        if (isFootLegForCaller(order)) {
-          order.footCourierPayoutStatus = "failed";
-        } else {
-          order.deliveryFeePayoutStatus = "failed";
+        if (!lockedOrderIds.has(order.id)) continue;
+        const prevUpdated =
+          lockedOrderUpdatedAt.get(order.id) ?? order.updatedAt ?? order.createdAt;
+        await persistOrderLock(order, "failed", prevUpdated);
+      }
+      for (const tip of db.courierTips) {
+        if (tipIdSet.has(tip.id)) {
+          tip.payoutReference = "";
+          tip.updatedAt = new Date().toISOString();
         }
       }
     }
@@ -12804,11 +12954,14 @@ export async function withdrawCourierMoolreEarnings(
     payout.failureReason =
       "Automatic Moolre MoMo transfers are not enabled on this server yet (MOOLRE_PAYOUTS_ENABLED). You can retry once live payout credentials are active.";
     for (const order of db.orders) {
-      if (!orderIdSet.has(order.id)) continue;
-      if (isFootLegForCaller(order)) {
-        order.footCourierPayoutStatus = "failed";
-      } else {
-        order.deliveryFeePayoutStatus = "failed";
+      if (!lockedOrderIds.has(order.id)) continue;
+      const prevUpdated = lockedOrderUpdatedAt.get(order.id) ?? order.updatedAt ?? order.createdAt;
+      await persistOrderLock(order, "failed", prevUpdated);
+    }
+    for (const tip of db.courierTips) {
+      if (tipIdSet.has(tip.id)) {
+        tip.payoutReference = "";
+        tip.updatedAt = new Date().toISOString();
       }
     }
   }
@@ -12823,7 +12976,7 @@ export async function withdrawCourierMoolreEarnings(
       : payout.status === "failed"
         ? "Courier Moolre EOD withdrawal failed"
         : "Courier Moolre EOD withdrawal processing",
-    `Gross GH¢${(payout.grossPesewas / 100).toFixed(2)}, ${(summary.courierCommissionBps / 100).toFixed(0)}% Chopify fee GH¢${(payout.serviceChargeDeductedPesewas / 100).toFixed(2)}, 1% MoMo fee GH¢${(payout.transferFeePesewas / 100).toFixed(2)}, net GH¢${(payout.netPayoutPesewas / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). ${payout.failureReason}`.trim(),
+    `Gross GH¢${(payout.grossPesewas / 100).toFixed(2)}, 0% MoMo withdrawal fee GH¢0.00 (platform fee deducted from Security Bond), net GH¢${(payout.netPayoutPesewas / 100).toFixed(2)} to ${normalizedMomo} (${network.toUpperCase()}). ${payout.failureReason}`.trim(),
   );
   writeOpsDb(db);
   return payout;
@@ -12865,7 +13018,8 @@ export async function courierArrivedAtInstitutionGate(
     throw new Error("This order is assigned to another outside rider.");
   }
 
-  const institution = getInstitutionById(order.institutionId) ?? getInstitutionById("parliament");
+  const institution =
+    getInstitutionById(order.institutionId) ?? getInstitutionById("parliament_house");
   const resolvedGate =
     (institution ? getGateById(institution.id, input.gateId ?? order.gateId) : null) ??
     institution?.gates[0] ??
@@ -12877,8 +13031,8 @@ export async function courierArrivedAtInstitutionGate(
   order.status = "at_gate";
   order.dispatchTier = "institutional_two_tier";
   order.handoffStage = "arrived_at_gate";
-  order.institutionId = institution?.id ?? order.institutionId ?? "parliament";
-  order.institutionName = institution?.name ?? order.institutionName ?? "Parliament House";
+  order.institutionId = institution?.id ?? order.institutionId ?? "parliament_house";
+  order.institutionName = institution?.name ?? order.institutionName ?? "Parliament House of Ghana";
   order.gateId = resolvedGate?.id ?? input.gateId ?? order.gateId ?? null;
   order.gateName = gateName;
   order.gateArrivedAt = nowIso;
@@ -12902,11 +13056,18 @@ export async function courierArrivedAtInstitutionGate(
     if (!account) return false;
     const sec = getCourierSecurityRecord(db, c.id, c);
     if (!hasValidCourierBond(db, sec)) return false;
-    return isCourierMatchedForGateHandoff(
-      { courierProfile: account.courierProfile, isOnline: c.isOnline, status: c.status },
-      order.institutionId,
-      order.gateId,
-    );
+    return isCourierMatchedForGateHandoff({
+      status: c.status,
+      isOnline: c.isOnline,
+      bondEligible: true,
+      courierTier: account.courierProfile?.courierTier ?? null,
+      vehicleType: account.courierProfile?.vehicleType ?? null,
+      assignedInstitutionId: account.courierProfile?.assignedInstitutionId ?? null,
+      assignedGateIds: account.courierProfile?.assignedGateIds ?? null,
+      preferredZone: account.courierProfile?.preferredZone ?? null,
+      targetInstitutionId: order.institutionId ?? "",
+      targetGateId: order.gateId ?? null,
+    });
   });
 
   const alertedIds = matchedFootCouriers.map((c) => c.id);
@@ -12972,6 +13133,27 @@ export async function claimTwoTierGateHandoff(
   if (!order) throw new Error("Order not found.");
   if (order.status === "delivered" || order.status === "cancelled") {
     throw new Error("This order is already completed or cancelled.");
+  }
+  if (order.dispatchTier !== "institutional_two_tier") {
+    throw new Error("This order does not use an institutional two-tier gate handoff.");
+  }
+  if (caller.role === "courier") {
+    if (order.assignedCourierId && order.assignedCourierId === caller.account.id) {
+      throw new Error("The outside rider cannot claim their own institutional gate handoff.");
+    }
+    if (resolveCourierTier(caller.account.courierProfile) !== "institutional_foot") {
+      throw new Error("Only registered institutional on-foot couriers can claim gate handoffs.");
+    }
+    if (order.handoffStage !== "arrived_at_gate") {
+      throw new Error("Wait until the outside rider arrives at the gate before claiming.");
+    }
+    const courierInst = (caller.account.courierProfile?.assignedInstitutionId || "")
+      .trim()
+      .toLowerCase();
+    const orderInst = (order.institutionId || "").trim().toLowerCase();
+    if (courierInst && orderInst && courierInst !== orderInst) {
+      throw new Error("This gate handoff belongs to a different institution.");
+    }
   }
   if (order.footCourierId && order.footCourierId !== caller.account.id) {
     throw new Error(`Already claimed by ${order.footCourierName || "another on-foot courier"}.`);
@@ -13061,14 +13243,23 @@ export async function updateCourierOrderLiveLocation(
   order.updatedAt = nowIso;
 
   let nearGate = false;
-  const distanceMeters: number | null = null;
+  let distanceMeters: number | null = null;
   if (order.dispatchTier === "institutional_two_tier" && order.institutionId) {
     const gate =
       getGateById(order.institutionId, order.gateId) ??
       getInstitutionById(order.institutionId)?.gates[0] ??
       null;
     if (gate) {
-      nearGate = isRiderNearGate(input.lat, input.lng, gate, 150);
+      distanceMeters = Math.round(
+        haversineMeters({ lat: input.lat, lng: input.lng }, { lat: gate.lat, lng: gate.lng }),
+      );
+      nearGate = isRiderNearGate({
+        riderLat: input.lat,
+        riderLng: input.lng,
+        gateLat: gate.lat,
+        gateLng: gate.lng,
+        thresholdMeters: 150,
+      });
     }
   }
 
@@ -13087,6 +13278,16 @@ export async function retryCourierPayout(
     throw new Error("Sign in as a Courier to retry a failed payout.");
   }
   const db = readOpsDb();
+  await loadLiveOrders(db);
+
+  const nowIso = new Date().toISOString();
+  const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
+  if (!isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana)) {
+    const h12 = unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana;
+    const ampm = unlockHourGhana >= 12 ? "PM" : "AM";
+    throw new Error(`Withdrawals open daily from ${h12}:00 ${ampm} to 12:00 AM Ghana time.`);
+  }
+
   const payout = db.courierPayouts.find(
     (p) => p.id === input.payoutId && p.courierAccountId === caller.account!.id,
   );
@@ -13099,15 +13300,69 @@ export async function retryCourierPayout(
   if (!receiverLocalMomo) {
     throw new Error("Saved destination MoMo number is invalid.");
   }
-  const nowIso = new Date().toISOString();
+
   payout.status = "processing";
   payout.failureReason = "";
   payout.updatedAt = nowIso;
   const orderIdSet = new Set(payout.orderIds);
   const tipIdSet = new Set(payout.tipIds);
+  const isFootLeg = (o: ConnectedOrder) =>
+    o.footCourierId === caller.account!.id && o.assignedCourierId !== caller.account!.id;
+  const retryRef = `CHOPCOURIER${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
+  const lockedUpdatedAt = new Map<string, string>();
+  const lockedOrderIds = new Set<string>();
+
+  const persistRetryOrderStatus = async (
+    order: ConnectedOrder,
+    nextStatus: "processing" | "paid" | "failed",
+    prevUpdatedAt: string,
+    setRef?: string,
+  ): Promise<boolean> => {
+    const stamp = new Date().toISOString();
+    const prevFoot = order.footCourierPayoutStatus;
+    const prevDeliv = order.deliveryFeePayoutStatus;
+    const prevRef = order.deliveryFeePayoutRef;
+    const prevUpd = order.updatedAt;
+    if (isFootLeg(order)) {
+      order.footCourierPayoutStatus = nextStatus;
+    } else {
+      order.deliveryFeePayoutStatus = nextStatus;
+      if (setRef !== undefined) order.deliveryFeePayoutRef = setRef;
+    }
+    order.updatedAt = stamp;
+    try {
+      await updateLiveOrder(order, prevUpdatedAt);
+      lockedUpdatedAt.set(order.id, stamp);
+      return true;
+    } catch {
+      order.footCourierPayoutStatus = prevFoot;
+      order.deliveryFeePayoutStatus = prevDeliv;
+      order.deliveryFeePayoutRef = prevRef;
+      order.updatedAt = prevUpd;
+      return false;
+    }
+  };
+
+  for (const order of db.orders) {
+    if (!orderIdSet.has(order.id)) continue;
+    const prevUpdated = order.updatedAt ?? order.createdAt;
+    const ok = await persistRetryOrderStatus(
+      order,
+      "processing",
+      prevUpdated,
+      isFootLeg(order) ? undefined : retryRef,
+    );
+    if (ok) lockedOrderIds.add(order.id);
+  }
+  for (const tip of db.courierTips) {
+    if (tipIdSet.has(tip.id)) {
+      tip.payoutReference = retryRef;
+      tip.updatedAt = nowIso;
+    }
+  }
+  writeOpsDb(db);
 
   if (isMoolreAutoPayoutsEnabled()) {
-    const retryRef = `CHOPCOURIER${randomUUID().replace(/-/g, "").slice(0, 16).toUpperCase()}`;
     payout.reference = retryRef;
     const res = await disburseMoolreMobileMoney({
       reference: retryRef,
@@ -13124,10 +13379,14 @@ export async function retryCourierPayout(
         payout.status = "paid";
         payout.processedAt = new Date().toISOString();
         for (const order of db.orders) {
-          if (orderIdSet.has(order.id)) {
-            order.deliveryFeePayoutStatus = "paid";
-            order.deliveryFeePayoutRef = retryRef;
-          }
+          if (!lockedOrderIds.has(order.id)) continue;
+          const prevUpdated = lockedUpdatedAt.get(order.id) ?? order.updatedAt ?? order.createdAt;
+          await persistRetryOrderStatus(
+            order,
+            "paid",
+            prevUpdated,
+            isFootLeg(order) ? undefined : retryRef,
+          );
         }
         for (const tip of db.courierTips) {
           if (tipIdSet.has(tip.id)) {
@@ -13139,11 +13398,33 @@ export async function retryCourierPayout(
     } else {
       payout.status = "failed";
       payout.failureReason = res.message.slice(0, 240);
+      for (const order of db.orders) {
+        if (!lockedOrderIds.has(order.id)) continue;
+        const prevUpdated = lockedUpdatedAt.get(order.id) ?? order.updatedAt ?? order.createdAt;
+        await persistRetryOrderStatus(order, "failed", prevUpdated);
+      }
+      for (const tip of db.courierTips) {
+        if (tipIdSet.has(tip.id)) {
+          tip.payoutReference = "";
+          tip.updatedAt = new Date().toISOString();
+        }
+      }
     }
   } else {
     payout.status = "failed";
     payout.failureReason =
       "Automatic Moolre MoMo transfers are not enabled on this server yet (MOOLRE_PAYOUTS_ENABLED).";
+    for (const order of db.orders) {
+      if (!lockedOrderIds.has(order.id)) continue;
+      const prevUpdated = lockedUpdatedAt.get(order.id) ?? order.updatedAt ?? order.createdAt;
+      await persistRetryOrderStatus(order, "failed", prevUpdated);
+    }
+    for (const tip of db.courierTips) {
+      if (tipIdSet.has(tip.id)) {
+        tip.payoutReference = "";
+        tip.updatedAt = new Date().toISOString();
+      }
+    }
   }
 
   payout.updatedAt = new Date().toISOString();
@@ -13151,12 +13432,12 @@ export async function retryCourierPayout(
   return payout;
 }
 
-export function syncCourierPayoutWebhookLocal(input: {
+export async function syncCourierPayoutWebhookLocal(input: {
   reference: string;
   providerReference: string;
   nextStatus: "paid" | "failed";
   reason: string;
-}): boolean {
+}): Promise<boolean> {
   const db = readOpsDb();
   const payout = db.courierPayouts.find(
     (entry) =>
@@ -13165,6 +13446,8 @@ export function syncCourierPayoutWebhookLocal(input: {
   );
   if (!payout) return false;
   if (payout.status === "paid") return true;
+
+  await loadLiveOrders(db);
 
   const nowIso = new Date().toISOString();
   payout.status = input.nextStatus;
@@ -13181,8 +13464,21 @@ export function syncCourierPayoutWebhookLocal(input: {
   const tipIdSet = new Set(payout.tipIds);
   for (const order of db.orders) {
     if (!orderIdSet.has(order.id)) continue;
-    order.deliveryFeePayoutStatus = input.nextStatus === "paid" ? "paid" : "failed";
+    const previousUpdatedAt = order.updatedAt ?? order.createdAt;
+    const isFootLeg =
+      order.footCourierId === payout.courierAccountId &&
+      order.assignedCourierId !== payout.courierAccountId;
+    if (isFootLeg) {
+      order.footCourierPayoutStatus = input.nextStatus === "paid" ? "paid" : "failed";
+    } else {
+      order.deliveryFeePayoutStatus = input.nextStatus === "paid" ? "paid" : "failed";
+    }
     order.updatedAt = nowIso;
+    try {
+      await updateLiveOrder(order, previousUpdatedAt);
+    } catch {
+      // Keep local sync moving even if another writer touched the order concurrently.
+    }
   }
   for (const tip of db.courierTips) {
     if (!tipIdSet.has(tip.id)) continue;
@@ -13191,6 +13487,7 @@ export function syncCourierPayoutWebhookLocal(input: {
       tip.disbursedAt = nowIso;
     } else {
       tip.failureReason = payout.failureReason;
+      tip.payoutReference = "";
     }
     tip.updatedAt = nowIso;
   }
@@ -13560,7 +13857,7 @@ export async function adminEditCourier(
     fullName?: string;
     phone?: string;
     preferredZone?: string;
-    vehicleType?: "bicycle" | "motorbike" | "walking";
+    vehicleType?: "bicycle" | "motorbike" | "foot" | "walking";
     plateNumber?: string;
     status?: "active" | "pending" | "suspended";
   },
@@ -13568,6 +13865,9 @@ export async function adminEditCourier(
   requireAdmin(token);
   const cleanId = input.courierId.trim();
   if (!cleanId) throw new Error("Courier ID is required.");
+
+  const normalizedVehicleType: "bicycle" | "motorbike" | "foot" | undefined =
+    input.vehicleType === "walking" ? "foot" : input.vehicleType;
 
   const db = readOpsDb();
   const cleanPhone = input.phone?.trim()
@@ -13581,7 +13881,7 @@ export async function adminEditCourier(
     if (input.fullName?.trim()) extra.fullName = input.fullName.trim().slice(0, 120);
     if (cleanPhone !== undefined) extra.phone = cleanPhone;
     if (input.preferredZone?.trim()) extra.preferredZone = input.preferredZone.trim().slice(0, 120);
-    if (input.vehicleType) extra.vehicleType = input.vehicleType;
+    if (normalizedVehicleType) extra.vehicleType = normalizedVehicleType;
     if (input.plateNumber !== undefined) extra.plateNumber = input.plateNumber.trim().slice(0, 40);
     if (input.status) extra.status = input.status;
     extra.updatedAt = new Date().toISOString();
@@ -13593,7 +13893,7 @@ export async function adminEditCourier(
         ...(input.preferredZone !== undefined
           ? { preferredZone: input.preferredZone.trim().slice(0, 120) }
           : {}),
-        ...(input.vehicleType ? { vehicleType: input.vehicleType } : {}),
+        ...(normalizedVehicleType ? { vehicleType: normalizedVehicleType } : {}),
         ...(input.plateNumber !== undefined
           ? { plateNumber: input.plateNumber.trim().slice(0, 40) }
           : {}),

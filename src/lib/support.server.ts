@@ -26,6 +26,38 @@ const VALID_CATEGORIES = new Set<SupportTicketCategory>([
 
 const VALID_STATUSES = new Set<SupportTicketStatus>(["open", "in_progress", "resolved", "closed"]);
 
+const SUPPORT_RATE_WINDOW_MS = 10 * 60 * 1000;
+const SUPPORT_RATE_COOLDOWN_MS = 30 * 1000;
+const SUPPORT_RATE_MAX_PER_EMAIL = 3;
+const SUPPORT_RATE_MAX_PER_IP = 6;
+const supportRateBuckets = new Map<string, number[]>();
+
+function checkSupportRateLimit(key: string, maxRequests: number, enforceCooldown: boolean): void {
+  const now = Date.now();
+  const prev = (supportRateBuckets.get(key) ?? []).filter(
+    (ts) => now - ts < SUPPORT_RATE_WINDOW_MS,
+  );
+  if (
+    enforceCooldown &&
+    prev.length > 0 &&
+    now - prev[prev.length - 1]! < SUPPORT_RATE_COOLDOWN_MS
+  ) {
+    throw new Error("Please wait 30 seconds before sending another support request.");
+  }
+  if (prev.length >= maxRequests) {
+    throw new Error("Too many support requests sent recently. Please try again in 10 minutes.");
+  }
+  prev.push(now);
+  supportRateBuckets.set(key, prev);
+  if (supportRateBuckets.size > 1000) {
+    for (const [k, timestamps] of supportRateBuckets.entries()) {
+      const fresh = timestamps.filter((ts) => now - ts < SUPPORT_RATE_WINDOW_MS);
+      if (fresh.length === 0) supportRateBuckets.delete(k);
+      else supportRateBuckets.set(k, fresh);
+    }
+  }
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -228,6 +260,7 @@ export async function submitSupportTicket(
     message: string;
     orderNumber?: string | undefined;
     orderId?: string | undefined;
+    requestIp?: string | undefined;
   },
 ): Promise<{
   ticket: SupportTicketRecord;
@@ -242,6 +275,12 @@ export async function submitSupportTicket(
   const senderEmail = (input.senderEmail || account?.email || "").trim().toLowerCase();
   if (!senderEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail)) {
     throw new Error("Enter a valid email address so our support team can reply to you.");
+  }
+
+  checkSupportRateLimit(`email:${senderEmail}`, SUPPORT_RATE_MAX_PER_EMAIL, true);
+  const cleanIp = (input.requestIp || "").split(",")[0]?.trim();
+  if (cleanIp) {
+    checkSupportRateLimit(`ip:${cleanIp}`, SUPPORT_RATE_MAX_PER_IP, false);
   }
 
   const senderName = (input.senderName || account?.fullName || "Chopify User").trim().slice(0, 120);

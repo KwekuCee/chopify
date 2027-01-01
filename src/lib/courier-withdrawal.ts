@@ -12,6 +12,7 @@ import {
   DEFAULT_COURIER_COMMISSION_BPS,
   EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
   clampCourierCommissionBps,
+  computeCourierBondCommissionPesewas,
   getGhanaEodWindowStatus,
   isOrderUnlockedForEodWithdrawal,
 } from "./two-tier-dispatch";
@@ -172,7 +173,30 @@ export function resolveCourierOrderGrossSharePesewas(
   courierId: string,
 ): { grossPesewas: number; payoutStatus: string | undefined; role: "rider" | "foot" | "none" } {
   if (!courierId) return { grossPesewas: 0, payoutStatus: undefined, role: "none" };
-  if (order.footCourierId && order.footCourierId === courierId) {
+  const isRider = order.assignedCourierId === courierId;
+  const isFoot = Boolean(order.footCourierId && order.footCourierId === courierId);
+  if (isRider && isFoot) {
+    const riderGross =
+      typeof order.outsideRiderGrossPesewas === "number" &&
+      Number.isFinite(order.outsideRiderGrossPesewas)
+        ? Math.max(0, Math.round(order.outsideRiderGrossPesewas))
+        : 0;
+    const footGross =
+      typeof order.footCourierGrossPesewas === "number" &&
+      Number.isFinite(order.footCourierGrossPesewas)
+        ? Math.max(0, Math.round(order.footCourierGrossPesewas))
+        : 0;
+    const combined =
+      riderGross + footGross > 0
+        ? riderGross + footGross
+        : Math.max(0, Math.round(order.deliveryFeePesewas));
+    return {
+      grossPesewas: combined,
+      payoutStatus: order.deliveryFeePayoutStatus,
+      role: "rider",
+    };
+  }
+  if (isFoot) {
     const gross =
       typeof order.footCourierGrossPesewas === "number" &&
       Number.isFinite(order.footCourierGrossPesewas)
@@ -184,7 +208,7 @@ export function resolveCourierOrderGrossSharePesewas(
       role: "foot",
     };
   }
-  if (order.assignedCourierId === courierId) {
+  if (isRider) {
     const gross =
       typeof order.outsideRiderGrossPesewas === "number" &&
       Number.isFinite(order.outsideRiderGrossPesewas)
@@ -390,6 +414,7 @@ export function computeCourierEarningsBreakdown(params: {
   tips: MinimalCourierTip[];
   ledger?: MinimalCourierLedgerEntry[];
   courierId: string;
+  courierCommissionBps?: number;
   serviceChargePerDropPesewas?: number;
   dailyGoalPesewas?: number;
   nowIso?: string;
@@ -399,16 +424,22 @@ export function computeCourierEarningsBreakdown(params: {
     tips,
     ledger = [],
     courierId,
-    serviceChargePerDropPesewas = DEFAULT_COURIER_SERVICE_CHARGE_PER_DROP_PESEWAS,
+    courierCommissionBps,
+    serviceChargePerDropPesewas,
     dailyGoalPesewas = DEFAULT_COURIER_DAILY_GOAL_PESEWAS,
     nowIso = new Date().toISOString(),
   } = params;
 
   const refDayStart = getGhanaDayStartMs(nowIso);
   const weekStart = refDayStart - 6 * 24 * 60 * 60 * 1000;
+  const effectiveCommissionBps = clampCourierCommissionBps(
+    courierCommissionBps ?? DEFAULT_COURIER_COMMISSION_BPS,
+  );
 
   const delivered = orders.filter(
-    (o) => o.assignedCourierId === courierId && o.status === "delivered",
+    (o) =>
+      o.status === "delivered" &&
+      (o.assignedCourierId === courierId || o.footCourierId === courierId),
   );
 
   const calcPeriod = (isInWindow: (iso: string) => boolean): CourierEarningsPeriodMetrics => {
@@ -416,7 +447,7 @@ export function computeCourierEarningsBreakdown(params: {
       isInWindow(o.deliveredAt || o.updatedAt || o.createdAt),
     );
     const deliveryFeesPesewas = matchingOrders.reduce(
-      (sum, o) => sum + Math.max(0, Math.round(o.deliveryFeePesewas)),
+      (sum, o) => sum + resolveCourierOrderGrossSharePesewas(o, courierId).grossPesewas,
       0,
     );
     const tipsPesewas = tips
@@ -432,15 +463,29 @@ export function computeCourierEarningsBreakdown(params: {
       .filter(
         (entry) =>
           entry.amountPesewas < 0 &&
-          entry.entryType === "delivery_fee" &&
+          (entry.entryType === "delivery_fee" ||
+            entry.entryType === "delivery_settle" ||
+            entry.entryType === "service_charge_deducted") &&
           isInWindow(entry.createdAt),
       )
       .reduce((sum, entry) => sum + Math.abs(Math.round(entry.amountPesewas)), 0);
 
-    const serviceChargesPesewas =
-      ledgerCharges > 0
-        ? ledgerCharges
-        : matchingOrders.length * Math.max(0, Math.round(serviceChargePerDropPesewas));
+    const fallbackCharges =
+      typeof serviceChargePerDropPesewas === "number" &&
+      Number.isFinite(serviceChargePerDropPesewas) &&
+      courierCommissionBps === undefined
+        ? matchingOrders.length * Math.max(0, Math.round(serviceChargePerDropPesewas))
+        : matchingOrders.reduce((sum, o) => {
+            const share = resolveCourierOrderGrossSharePesewas(o, courierId).grossPesewas;
+            const bps =
+              typeof o.courierCommissionBpsSnapshot === "number" &&
+              Number.isFinite(o.courierCommissionBpsSnapshot)
+                ? clampCourierCommissionBps(o.courierCommissionBpsSnapshot)
+                : effectiveCommissionBps;
+            return sum + computeCourierBondCommissionPesewas(share, bps);
+          }, 0);
+
+    const serviceChargesPesewas = ledgerCharges > 0 ? ledgerCharges : fallbackCharges;
 
     return {
       dropsCount: matchingOrders.length,

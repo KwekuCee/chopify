@@ -22,7 +22,6 @@ import {
   RIDER_MIN_TOPUP_PESEWAS,
   refundFee,
 } from "@/lib/money";
-import { supabase } from "@/lib/supabase-client";
 import { beginCourierBondPaymentFn, updateCourierBondAlertThresholdFn } from "@/lib/ops.functions";
 import { isDownloadableBondDepositEntry, type CourierBondReceiptData } from "@/lib/bond-receipt";
 import { createClientIdempotencyKey } from "@/lib/idempotency";
@@ -756,25 +755,18 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
               type="button"
               className="text-[11px] font-bold text-primary hover:underline disabled:opacity-40"
               disabled={activeClaimedOrdersCount > 0 || availablePesewas < 200}
-              onClick={async () => {
+              onClick={() => {
                 const fee = refundFee(availablePesewas);
                 const net = Math.max(0, availablePesewas - fee);
-                const courierRow = user
-                  ? await supabase.from("riders").select("id").eq("user_id", user.id).maybeSingle()
-                  : { data: null, error: null };
-                if (courierRow.error || !courierRow.data) {
-                  toast.info(`Refund calculated: ${money(net)} net; live courier record required.`);
+                if (activeClaimedOrdersCount > 0) {
+                  toast.info(
+                    "Complete your active delivery before requesting a Security Bond refund.",
+                  );
                   return;
                 }
-                const { error } = await supabase.from("rider_credit_refunds").insert({
-                  rider_id: courierRow.data.id,
-                  requested_pesewas: availablePesewas,
-                  admin_fee_pesewas: fee,
-                  net_pesewas: net,
-                  status: "requested",
-                });
-                if (error) toast.error(error.message);
-                else toast.success(`Refund request submitted: ${money(net)} net to MoMo.`);
+                toast.info(
+                  `Estimated refund: ${money(net)} net after ${money(fee)} processing fee. Submit a Security Bond refund request via Support or contact Admin to release funds to your MoMo.`,
+                );
               }}
             >
               {activeClaimedOrdersCount > 0

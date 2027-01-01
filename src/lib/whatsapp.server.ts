@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -92,16 +92,35 @@ export function resolveWasenderWebhookSecret(): string {
 }
 
 /**
- * Verifies the incoming X-Webhook-Signature header using constant-time SHA-256
- * digest comparison. Fails closed when either value is missing.
+ * Verifies the incoming X-Webhook-Signature header using constant-time HMAC-SHA256
+ * over rawBody (when provided and signature is a hex digest), or constant-time
+ * SHA-256 shared-secret comparison for legacy static header callbacks.
+ * Fails closed when either secret or signature is missing.
  */
 export function verifyWasenderWebhookSignature(
   signatureHeader: string | null | undefined,
   expectedSecret?: string,
+  rawBody?: string,
 ): boolean {
   const secret = (expectedSecret ?? resolveWasenderWebhookSecret()).trim();
   const provided = cleanSecret(signatureHeader ?? undefined);
   if (!secret || !provided) return false;
+
+  const normalizedHex = provided.toLowerCase().startsWith("sha256=")
+    ? provided.slice("sha256=".length).trim().toLowerCase()
+    : provided.trim().toLowerCase();
+
+  if (rawBody !== undefined && /^[0-9a-f]{64}$/.test(normalizedHex)) {
+    const expectedHmac = createHmac("sha256", secret).update(rawBody, "utf8").digest();
+    const providedHmac = Buffer.from(normalizedHex, "hex");
+    if (
+      expectedHmac.length === providedHmac.length &&
+      timingSafeEqual(expectedHmac, providedHmac)
+    ) {
+      return true;
+    }
+  }
+
   const expectedDigest = createHash("sha256").update(secret, "utf8").digest();
   const providedDigest = createHash("sha256").update(provided, "utf8").digest();
   return timingSafeEqual(expectedDigest, providedDigest);

@@ -72,7 +72,7 @@ export const Route = createFileRoute("/api/moolre/webhook")({
                     nextStatus: evt.status === "success" ? "paid" : "failed",
                     reason: evt.message,
                   });
-                  syncCourierPayoutWebhookLocal({
+                  await syncCourierPayoutWebhookLocal({
                     reference: result["reference"],
                     providerReference: evt.providerReference,
                     nextStatus: evt.status === "success" ? "paid" : "failed",

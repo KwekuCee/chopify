@@ -23,6 +23,35 @@ function setSessionCookie(token: string): void {
   setCookie(AUTH_SESSION_COOKIE_NAME, token, sessionCookieOptions());
 }
 
+function assertSameOriginIfCookieAuth(req: Request | undefined): void {
+  if (!req) return;
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+  const originHeader = req.headers.get("origin") || req.headers.get("referer");
+  if (!originHeader) return;
+  let originHost = "";
+  try {
+    originHost = new URL(originHeader).host.toLowerCase();
+  } catch {
+    throw new Error("Cross-origin request rejected.");
+  }
+  const expectedHosts = new Set<string>();
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
+  const hostHeader = req.headers.get("host")?.trim().toLowerCase();
+  if (forwardedHost) expectedHosts.add(forwardedHost);
+  if (hostHeader) expectedHosts.add(hostHeader);
+  if (req.url) {
+    try {
+      expectedHosts.add(new URL(req.url).host.toLowerCase());
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  if (expectedHosts.size > 0 && !expectedHosts.has(originHost)) {
+    throw new Error("Cross-origin request rejected.");
+  }
+}
+
 function extractBearerToken(): string | null {
   const req = getRequest();
   const header = req?.headers?.get("x-chopify-auth") || req?.headers?.get("authorization");
@@ -32,7 +61,11 @@ function extractBearerToken(): string | null {
     ?.split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${AUTH_SESSION_COOKIE_NAME}=`));
-  return sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
+  const token = sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
+  if (token) {
+    assertSameOriginIfCookieAuth(req);
+  }
+  return token;
 }
 
 function extractRequestDeviceMeta(): RequestDeviceMeta {

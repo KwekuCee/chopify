@@ -20,11 +20,6 @@ export const Route = createFileRoute("/api/wasender/webhook")({
           );
         }
 
-        const signature = request.headers.get("x-webhook-signature");
-        if (!verifyWasenderWebhookSignature(signature)) {
-          return Response.json({ error: "Invalid webhook signature." }, { status: 401 });
-        }
-
         let rawBody: string;
         try {
           rawBody = await request.text();
@@ -33,6 +28,11 @@ export const Route = createFileRoute("/api/wasender/webhook")({
         }
         if (rawBody.length > MAX_WEBHOOK_BYTES) {
           return Response.json({ error: "Webhook payload too large." }, { status: 413 });
+        }
+
+        const signature = request.headers.get("x-webhook-signature");
+        if (!verifyWasenderWebhookSignature(signature, undefined, rawBody)) {
+          return Response.json({ error: "Invalid webhook signature." }, { status: 401 });
         }
 
         let parsedBody: unknown;

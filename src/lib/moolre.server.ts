@@ -864,7 +864,19 @@ export function verifyMoolreWebhookRequest(
   if (signatureHeader && signatureHeader.trim()) {
     return isValidMoolreSignature(rawBody, signatureHeader, options);
   }
-  return isValidMoolreCallbackSecret(parsedBody, options?.secretOverride);
+  if (process.env["MOOLRE_REQUIRE_HMAC"] === "true") {
+    console.warn(
+      "[Moolre] Rejected unsigned webhook because MOOLRE_REQUIRE_HMAC=true (missing X-Moolre-Signature).",
+    );
+    return false;
+  }
+  const ok = isValidMoolreCallbackSecret(parsedBody, options?.secretOverride);
+  if (ok && process.env["NODE_ENV"] === "production") {
+    console.warn(
+      "[Moolre] Accepted callback using legacy data.secret fallback without X-Moolre-Signature. Enable HMAC signatures and set MOOLRE_REQUIRE_HMAC=true once configured.",
+    );
+  }
+  return ok;
 }
 
 export async function applyMoolrePaymentEvent(event: ParsedMoolreWebhookEvent): Promise<unknown> {
@@ -1162,6 +1174,20 @@ export async function settleCourierDeliveryCharge(input: {
     p_order_data: input.orderData,
     p_courier_account_id: input.courierAccountId,
     p_charge_pesewas: input.chargePesewas,
+  });
+}
+
+export async function deductCourierBondCommission(input: {
+  courierAccountId: string;
+  chargePesewas: number;
+  reference: string;
+  note: string;
+}): Promise<unknown> {
+  return callPaymentRpc("chopgate_deduct_courier_bond_commission", {
+    p_courier_account_id: input.courierAccountId,
+    p_charge_pesewas: input.chargePesewas,
+    p_reference: input.reference,
+    p_note: input.note,
   });
 }
 

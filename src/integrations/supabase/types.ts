@@ -334,11 +334,14 @@ export type Database = {
           code_hash: string;
           expires_at: number;
           full_name: string;
+          last_requested_at?: number | null;
           locked_until: number | null;
           phone: string;
+          request_count?: number;
           role: string;
           salt: string;
           updated_at: string;
+          window_start_at?: number | null;
         };
         ComputedFields: never;
         Insert: {
@@ -347,11 +350,14 @@ export type Database = {
           code_hash: string;
           expires_at: number;
           full_name?: string;
+          last_requested_at?: number | null;
           locked_until?: number | null;
           phone: string;
+          request_count?: number;
           role: string;
           salt: string;
           updated_at?: string;
+          window_start_at?: number | null;
         };
         Update: {
           attempts?: number;
@@ -359,11 +365,14 @@ export type Database = {
           code_hash?: string;
           expires_at?: number;
           full_name?: string;
+          last_requested_at?: number | null;
           locked_until?: number | null;
           phone?: string;
+          request_count?: number;
           role?: string;
           salt?: string;
           updated_at?: string;
+          window_start_at?: number | null;
         };
         Relationships: [];
       };
@@ -406,6 +415,9 @@ export type Database = {
       couriers: {
         Row: {
           account_id: string | null;
+          assigned_gate_ids?: Json;
+          assigned_institution_id?: string | null;
+          courier_tier?: string;
           credit_balance_pesewas: number;
           email: string;
           full_name: string;
@@ -413,8 +425,11 @@ export type Database = {
           guarantor_name: string;
           guarantor_phone: string;
           id: string;
+          institution_access_note?: string;
           liveness_status: string;
+          low_bond_alert_threshold_pesewas?: number;
           momo_number: string;
+          operating_zones?: Json;
           phone: string;
           plate_number: string;
           probation_completed_drops: number;
@@ -433,6 +448,9 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           account_id?: string | null;
+          assigned_gate_ids?: Json;
+          assigned_institution_id?: string | null;
+          courier_tier?: string;
           credit_balance_pesewas?: number;
           email?: string;
           full_name: string;
@@ -440,8 +458,11 @@ export type Database = {
           guarantor_name?: string;
           guarantor_phone?: string;
           id?: string;
+          institution_access_note?: string;
           liveness_status?: string;
+          low_bond_alert_threshold_pesewas?: number;
           momo_number?: string;
+          operating_zones?: Json;
           phone: string;
           plate_number?: string;
           probation_completed_drops?: number;
@@ -459,14 +480,20 @@ export type Database = {
         };
         Update: {
           account_id?: string | null;
+          assigned_gate_ids?: Json;
+          assigned_institution_id?: string | null;
+          courier_tier?: string;
           credit_balance_pesewas?: number;
           email?: string;
           full_name?: string;
           ghana_card_id?: string;
           guarantor_name?: string;
           guarantor_phone?: string;
+          institution_access_note?: string;
           liveness_status?: string;
+          low_bond_alert_threshold_pesewas?: number;
           momo_number?: string;
+          operating_zones?: Json;
           phone?: string;
           plate_number?: string;
           probation_completed_drops?: number;

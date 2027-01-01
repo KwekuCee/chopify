@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import { z } from "zod";
 import { AUTH_SESSION_COOKIE_NAME } from "./auth-types";
 import type { VendorMenuMode, WeekdayKey } from "./catalog";
 import { getServerIdempotencyStore } from "./idempotency";
@@ -14,6 +15,185 @@ import type {
   VendorPayoutMode,
 } from "./ops-types";
 
+const placeOrderSchema = z.object({
+  vendorId: z.string().trim().min(1).max(120),
+  items: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(120),
+        name: z.string().max(180).optional(),
+        quantity: z.number().int().min(1).max(50),
+        price_pesewas: z.number().int().min(0).max(10_000_000).optional(),
+        isCustom: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(50),
+  paymentMode: z.enum(["momo", "cash"]),
+  paymentProvider: z.enum(["moolre", "korapay", "manual_momo", "cash"]).optional(),
+  deliveryFeePaymentMode: z.enum(["moolre", "cash_on_delivery"]).optional(),
+  paymentScreenshotUrl: z.string().max(2_000_000).optional(),
+  momoPaymentReference: z.string().max(160).optional(),
+  notes: z.string().max(1000),
+  deliveryType: z.enum(["handover_point", "office"]),
+  dispatchTier: z.enum(["institutional_two_tier", "direct_outside", "direct_one_tier"]).optional(),
+  institutionId: z.string().max(120).nullable().optional(),
+  institutionName: z.string().max(160).optional(),
+  gateId: z.string().max(120).nullable().optional(),
+  gateName: z.string().max(160).optional(),
+  customerLat: z.number().finite().min(-90).max(90).nullable().optional(),
+  customerLng: z.number().finite().min(-180).max(180).nullable().optional(),
+  customerPlaceId: z.string().max(200).optional(),
+  handoverPointId: z.string().max(120).nullable().optional(),
+  officeAddress: z.string().max(300).optional(),
+  deliveryContactPhone: z.string().max(40).optional(),
+  deliveryWindow: z.enum(["break", "outside_break"]).optional(),
+  requestedDeliveryTime: z.string().max(60).optional(),
+  customerName: z.string().max(120).optional(),
+  orderNumber: z.string().max(40).optional(),
+  handoverCode: z.string().max(12).optional(),
+  promoCode: z.string().max(40).optional(),
+  applyReferralCredit: z.boolean().optional(),
+  idempotencyKey: z.string().max(160).optional(),
+});
+
+const updateAdminOrderSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  status: z
+    .enum([
+      "awaiting_payment",
+      "placed",
+      "accepted",
+      "preparing",
+      "ready",
+      "picked_up",
+      "at_gate",
+      "delivered",
+      "cancelled",
+      "locked",
+    ])
+    .optional(),
+  momoConfirmed: z.boolean().optional(),
+  assignedCourierId: z.string().max(120).nullable().optional(),
+  dropPoint: z.string().max(200).optional(),
+  deliveryContactPhone: z.string().max(40).optional(),
+  notes: z.string().max(1000).optional(),
+  reason: z.string().max(400).optional(),
+});
+
+const reviewAccountDeletionSchema = z.object({
+  requestId: z.string().trim().min(1).max(120),
+  decision: z.enum(["approved", "rejected"]),
+  adminNotes: z.string().max(1000).optional(),
+});
+
+const submitSupportTicketSchema = z.object({
+  senderName: z.string().max(120).optional(),
+  senderPhone: z.string().max(40).optional(),
+  senderEmail: z.string().trim().min(3).max(200),
+  category: z.string().trim().min(1).max(60),
+  subject: z.string().trim().min(3).max(180),
+  message: z.string().trim().min(10).max(2000),
+  orderNumber: z.string().max(40).optional(),
+  orderId: z.string().max(120).optional(),
+  idempotencyKey: z.string().max(160).optional(),
+});
+
+const withdrawCourierSchema = z
+  .object({
+    momoNetwork: z.enum(["", "mtn", "telecel", "airteltigo"]).optional(),
+  })
+  .optional();
+
+const payoutIdSchema = z.object({
+  payoutId: z.string().trim().min(1).max(120),
+});
+
+const adminEditVendorSchema = z.object({
+  vendorId: z.string().trim().min(1).max(120),
+  shopName: z.string().max(160).optional(),
+  ownerName: z.string().max(120).optional(),
+  phone: z.string().max(40).optional(),
+  cuisine: z.string().max(120).optional(),
+  shopAddress: z.string().max(240).optional(),
+  momoNumber: z.string().max(40).optional(),
+  momoNetwork: z.enum(["", "mtn", "telecel", "airteltigo"]).optional(),
+  commissionBps: z.number().int().min(0).max(5000).optional(),
+  payoutMode: z.enum(["korapay_next_day", "instant_momo"]).optional(),
+  status: z.enum(["active", "paused", "pending"]).optional(),
+});
+
+const adminEditCourierSchema = z.object({
+  courierId: z.string().trim().min(1).max(120),
+  fullName: z.string().max(120).optional(),
+  phone: z.string().max(40).optional(),
+  preferredZone: z.string().max(120).optional(),
+  vehicleType: z.enum(["bicycle", "motorbike", "foot", "walking"]).optional(),
+  plateNumber: z.string().max(40).optional(),
+  status: z.enum(["active", "pending", "suspended"]).optional(),
+});
+
+const gateArrivalSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  gateId: z.string().max(120).optional(),
+  gateName: z.string().max(160).optional(),
+  lat: z.number().finite().min(-90).max(90).optional(),
+  lng: z.number().finite().min(-180).max(180).optional(),
+});
+
+const orderIdSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+});
+
+const liveLocationSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  lat: z.number().finite().min(-90).max(90),
+  lng: z.number().finite().min(-180).max(180),
+});
+
+const bondThresholdSchema = z.object({
+  thresholdPesewas: z.number().int().min(0).max(100_000),
+});
+
+function assertSameOriginIfCookieAuth(req: Request | undefined): void {
+  if (!req) return;
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+  const originHeader = req.headers.get("origin") || req.headers.get("referer");
+  if (!originHeader) return;
+  let originHost = "";
+  try {
+    originHost = new URL(originHeader).host.toLowerCase();
+  } catch {
+    throw new Error("Cross-origin request rejected.");
+  }
+  const expectedHosts = new Set<string>();
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
+  const hostHeader = req.headers.get("host")?.trim().toLowerCase();
+  if (forwardedHost) expectedHosts.add(forwardedHost);
+  if (hostHeader) expectedHosts.add(hostHeader);
+  if (req.url) {
+    try {
+      expectedHosts.add(new URL(req.url).host.toLowerCase());
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  if (expectedHosts.size > 0 && !expectedHosts.has(originHost)) {
+    throw new Error("Cross-origin request rejected.");
+  }
+}
+
+function extractRequestIp(): string | undefined {
+  const req = getRequest();
+  const raw =
+    req?.headers?.get("x-forwarded-for") ||
+    req?.headers?.get("cf-connecting-ip") ||
+    req?.headers?.get("x-real-ip") ||
+    undefined;
+  return raw ? raw.split(",")[0]?.trim() : undefined;
+}
+
 function extractBearerToken(): string | null {
   const req = getRequest();
   const header = req?.headers?.get("x-chopify-auth") || req?.headers?.get("authorization");
@@ -23,7 +203,11 @@ function extractBearerToken(): string | null {
     ?.split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${AUTH_SESSION_COOKIE_NAME}=`));
-  return sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
+  const token = sessionCookie?.slice(AUTH_SESSION_COOKIE_NAME.length + 1) || null;
+  if (token) {
+    assertSameOriginIfCookieAuth(req);
+  }
+  return token;
 }
 
 export const getPublicOpsConfigFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -43,13 +227,13 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
         isCustom?: boolean;
       }>;
       paymentMode: "momo" | "cash";
-      paymentProvider?: "korapay" | "manual_momo" | "cash";
+      paymentProvider?: "moolre" | "korapay" | "manual_momo" | "cash";
       deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
       paymentScreenshotUrl?: string;
       momoPaymentReference?: string;
       notes: string;
       deliveryType: "handover_point" | "office";
-      dispatchTier?: "institutional_two_tier" | "direct_outside";
+      dispatchTier?: "institutional_two_tier" | "direct_outside" | "direct_one_tier";
       institutionId?: string | null;
       institutionName?: string;
       gateId?: string | null;
@@ -68,7 +252,10 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
       promoCode?: string;
       applyReferralCredit?: boolean;
       idempotencyKey?: string;
-    }) => data,
+    }) => {
+      placeOrderSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const token = extractBearerToken();
@@ -458,7 +645,10 @@ export const updateAdminOrderFn = createServerFn({ method: "POST" })
       deliveryContactPhone?: string;
       notes?: string;
       reason?: string;
-    }) => data,
+    }) => {
+      updateAdminOrderSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const { updateAdminOrder } = await import("./ops.server");
@@ -637,7 +827,10 @@ export const reviewAccountDeletionFn = createServerFn({ method: "POST" })
       requestId: string;
       decision: "approved" | "rejected";
       adminNotes?: string | undefined;
-    }) => data,
+    }) => {
+      reviewAccountDeletionSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const { reviewAccountDeletion } = await import("./ops.server");
@@ -656,14 +849,18 @@ export const submitSupportTicketFn = createServerFn({ method: "POST" })
       orderNumber?: string | undefined;
       orderId?: string | undefined;
       idempotencyKey?: string;
-    }) => data,
+    }) => {
+      submitSupportTicketSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const token = extractBearerToken();
+    const requestIp = extractRequestIp();
     const { idempotencyKey, ...payload } = data;
     return getServerIdempotencyStore().run("support_ticket", idempotencyKey, async () => {
       const { submitSupportTicket } = await import("./support.server");
-      return submitSupportTicket(token, payload);
+      return submitSupportTicket(token, { ...payload, requestIp });
     });
   });
 
@@ -987,14 +1184,20 @@ export const checkKorapayOrderPaymentStatusFn = createServerFn({ method: "POST" 
   });
 
 export const withdrawCourierMoolreEarningsFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { momoNetwork?: MomoNetwork } | undefined) => data)
+  .inputValidator((data: { momoNetwork?: MomoNetwork } | undefined) => {
+    withdrawCourierSchema.parse(data);
+    return data;
+  })
   .handler(async ({ data }) => {
     const { withdrawCourierMoolreEarnings } = await import("./ops.server");
     return withdrawCourierMoolreEarnings(extractBearerToken(), data);
   });
 
 export const retryCourierPayoutFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { payoutId: string }) => data)
+  .inputValidator((data: { payoutId: string }) => {
+    payoutIdSchema.parse(data);
+    return data;
+  })
   .handler(async ({ data }) => {
     const { retryCourierPayout } = await import("./ops.server");
     return retryCourierPayout(extractBearerToken(), data);
@@ -1070,7 +1273,10 @@ export const adminEditVendorFn = createServerFn({ method: "POST" })
       commissionBps?: number;
       payoutMode?: VendorPayoutMode;
       status?: "active" | "paused" | "pending";
-    }) => data,
+    }) => {
+      adminEditVendorSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const { adminEditVendor } = await import("./ops.server");
@@ -1084,10 +1290,13 @@ export const adminEditCourierFn = createServerFn({ method: "POST" })
       fullName?: string;
       phone?: string;
       preferredZone?: string;
-      vehicleType?: "bicycle" | "motorbike" | "walking";
+      vehicleType?: "bicycle" | "motorbike" | "foot" | "walking";
       plateNumber?: string;
       status?: "active" | "pending" | "suspended";
-    }) => data,
+    }) => {
+      adminEditCourierSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const { adminEditCourier } = await import("./ops.server");
@@ -1185,8 +1394,10 @@ export const adminManageBlueGatePickupFn = createServerFn({ method: "POST" })
 
 export const courierArrivedAtInstitutionGateFn = createServerFn({ method: "POST" })
   .inputValidator(
-    (data: { orderId: string; gateId?: string; gateName?: string; lat?: number; lng?: number }) =>
-      data,
+    (data: { orderId: string; gateId?: string; gateName?: string; lat?: number; lng?: number }) => {
+      gateArrivalSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const { courierArrivedAtInstitutionGate } = await import("./ops.server");
@@ -1194,21 +1405,30 @@ export const courierArrivedAtInstitutionGateFn = createServerFn({ method: "POST"
   });
 
 export const claimTwoTierGateHandoffFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { orderId: string }) => data)
+  .inputValidator((data: { orderId: string }) => {
+    orderIdSchema.parse(data);
+    return data;
+  })
   .handler(async ({ data }) => {
     const { claimTwoTierGateHandoff } = await import("./ops.server");
     return claimTwoTierGateHandoff(extractBearerToken(), data);
   });
 
 export const updateCourierOrderLiveLocationFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { orderId: string; lat: number; lng: number }) => data)
+  .inputValidator((data: { orderId: string; lat: number; lng: number }) => {
+    liveLocationSchema.parse(data);
+    return data;
+  })
   .handler(async ({ data }) => {
     const { updateCourierOrderLiveLocation } = await import("./ops.server");
     return updateCourierOrderLiveLocation(extractBearerToken(), data);
   });
 
 export const updateCourierBondAlertThresholdFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { thresholdPesewas: number }) => data)
+  .inputValidator((data: { thresholdPesewas: number }) => {
+    bondThresholdSchema.parse(data);
+    return data;
+  })
   .handler(async ({ data }) => {
     const { updateCourierBondAlertThreshold } = await import("./ops.server");
     return updateCourierBondAlertThreshold(extractBearerToken(), data);

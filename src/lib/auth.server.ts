@@ -294,6 +294,11 @@ function getSessionSigningSecret(): string {
 
   const serviceRoleKey = cleanEnvSecret(process.env["SUPABASE_SERVICE_ROLE_KEY"]);
   if (serviceRoleKey) {
+    if (process.env["NODE_ENV"] === "production") {
+      console.warn(
+        "[Chopify Security] AUTH_SESSION_SECRET is not set; deriving session key from SUPABASE_SERVICE_ROLE_KEY. Set a dedicated AUTH_SESSION_SECRET env var.",
+      );
+    }
     return createHmac("sha256", serviceRoleKey)
       .update("chopify-portal-session-signing-v1")
       .digest("hex");
@@ -571,6 +576,11 @@ function mapStoredAccountToRow(
 }
 
 function mapOtpRow(row: OtpChallengeRow): OtpChallenge {
+  const extended = row as OtpChallengeRow & {
+    last_requested_at?: number | null;
+    window_start_at?: number | null;
+    request_count?: number | null;
+  };
   return {
     role: asUserPortalRole(row.role),
     phone: row.phone,
@@ -580,6 +590,13 @@ function mapOtpRow(row: OtpChallengeRow): OtpChallenge {
     expiresAt: row.expires_at,
     attempts: row.attempts,
     lockedUntil: row.locked_until,
+    ...(typeof extended.last_requested_at === "number"
+      ? { lastRequestedAt: extended.last_requested_at }
+      : {}),
+    ...(typeof extended.window_start_at === "number"
+      ? { windowStartAt: extended.window_start_at }
+      : {}),
+    ...(typeof extended.request_count === "number" ? { requestCount: extended.request_count } : {}),
   };
 }
 
@@ -603,10 +620,25 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
     const vp = account.vendorProfile;
     const { data: existingVendor } = await supabase
       .from("vendors")
-      .select("id, is_open")
+      .select("id, is_open, billing_status, rating, review_count, commission_bps")
       .eq("id", account.id)
       .maybeSingle();
     const preservedOpen = existingVendor ? Boolean(existingVendor.is_open) : false;
+    const preservedBillingStatus = existingVendor?.billing_status || "active";
+    const preservedRating =
+      typeof existingVendor?.rating === "number" && Number.isFinite(existingVendor.rating)
+        ? existingVendor.rating
+        : 5.0;
+    const preservedReviewCount =
+      typeof existingVendor?.review_count === "number" &&
+      Number.isFinite(existingVendor.review_count)
+        ? existingVendor.review_count
+        : 0;
+    const preservedCommissionBps =
+      typeof existingVendor?.commission_bps === "number" &&
+      Number.isFinite(existingVendor.commission_bps)
+        ? existingVendor.commission_bps
+        : 800;
     await supabase.from("vendors").upsert(
       {
         id: account.id,
@@ -630,10 +662,10 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
         hygiene_cert_expiry: vp.hygieneCertExpiry.trim() || null,
         is_demo: false,
         is_open: preservedOpen,
-        billing_status: "active",
-        rating: 5.0,
-        review_count: 0,
-        commission_bps: 800,
+        billing_status: preservedBillingStatus,
+        rating: preservedRating,
+        review_count: preservedReviewCount,
+        commission_bps: preservedCommissionBps,
         updated_at: account.updatedAt,
       },
       { onConflict: "id" },
@@ -705,6 +737,26 @@ async function syncPartnerTablesInSupabase(account: StoredAccount): Promise<void
     } else {
       await supabase.from("couriers").insert(payload);
     }
+
+    // Best-effort sync of v12 two-tier dispatch fields when columns exist.
+    const tierPayload: Record<string, unknown> = {
+      courier_tier: cp?.courierTier ?? "outside_rider",
+      assigned_institution_id: cp?.assignedInstitutionId ?? null,
+      assigned_gate_ids: cp?.assignedGateIds ?? [],
+      institution_access_note: cp?.institutionAccessNote ?? "",
+      operating_zones: cp?.operatingZones ?? [],
+    };
+    try {
+      const { error: tierErr } = await supabase
+        .from("couriers")
+        .update(tierPayload as never)
+        .eq("account_id", account.id);
+      if (tierErr && !/column .* does not exist|schema cache/i.test(tierErr.message || "")) {
+        console.warn("[Chopify] Courier two-tier column sync failed:", tierErr.message);
+      }
+    } catch {
+      // Safe no-op before v12 SQL migration is applied
+    }
   }
 }
 
@@ -775,21 +827,40 @@ async function saveChallengeToStore(key: string, challenge: OtpChallenge): Promi
     return;
   }
 
-  const { error } = await supabase.from("otp_challenges").upsert(
-    {
-      challenge_key: key,
-      role: challenge.role,
-      phone: challenge.phone,
-      full_name: challenge.fullName,
-      salt: challenge.salt,
-      code_hash: challenge.codeHash,
-      expires_at: challenge.expiresAt,
-      attempts: challenge.attempts,
-      locked_until: challenge.lockedUntil,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "challenge_key" },
-  );
+  const baseRow = {
+    challenge_key: key,
+    role: challenge.role,
+    phone: challenge.phone,
+    full_name: challenge.fullName,
+    salt: challenge.salt,
+    code_hash: challenge.codeHash,
+    expires_at: challenge.expiresAt,
+    attempts: challenge.attempts,
+    locked_until: challenge.lockedUntil,
+    updated_at: new Date().toISOString(),
+  };
+  const extendedRow = {
+    ...baseRow,
+    ...(typeof challenge.lastRequestedAt === "number"
+      ? { last_requested_at: challenge.lastRequestedAt }
+      : {}),
+    ...(typeof challenge.windowStartAt === "number"
+      ? { window_start_at: challenge.windowStartAt }
+      : {}),
+    ...(typeof challenge.requestCount === "number"
+      ? { request_count: challenge.requestCount }
+      : {}),
+  };
+
+  let { error } = await supabase
+    .from("otp_challenges")
+    .upsert(extendedRow as never, { onConflict: "challenge_key" });
+  if (error && /column .* does not exist|schema cache/i.test(error.message || "")) {
+    // Graceful fallback before v12 SQL migration adds OTP rate-limit columns
+    ({ error } = await supabase
+      .from("otp_challenges")
+      .upsert(baseRow, { onConflict: "challenge_key" }));
+  }
   if (error) {
     throw formatSupabaseDbError("otp_challenges", error);
   }
@@ -3996,15 +4067,22 @@ export async function saveAccountOnboarding(
 
   let nextCustomerPreferences = account.customerPreferences;
   if (input.customerPreferences) {
+    // Strip any reserved internal keys (e.g. __authMeta, __deviceSessions, __passwordResets)
+    const sanitizedIncomingPrefs: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input.customerPreferences as Record<string, unknown>)) {
+      if (!k.startsWith("__")) {
+        sanitizedIncomingPrefs[k] = v;
+      }
+    }
     const resolvedCustomerPhoto =
-      input.customerPreferences.profilePhotoUrl !== undefined
-        ? sanitizeCourierPhotoUrl(input.customerPreferences.profilePhotoUrl)
+      sanitizedIncomingPrefs["profilePhotoUrl"] !== undefined
+        ? sanitizeCourierPhotoUrl(String(sanitizedIncomingPrefs["profilePhotoUrl"] ?? ""))
         : sanitizeCourierPhotoUrl(account.customerPreferences?.profilePhotoUrl);
     nextCustomerPreferences = {
       ...(account.customerPreferences ?? {}),
-      ...input.customerPreferences,
+      ...(sanitizedIncomingPrefs as Partial<CustomerPreferences>),
       ...(resolvedCustomerPhoto ? { profilePhotoUrl: resolvedCustomerPhoto } : {}),
-    };
+    } as CustomerPreferences;
     if (!resolvedCustomerPhoto) {
       delete nextCustomerPreferences.profilePhotoUrl;
     }
@@ -4282,6 +4360,13 @@ export async function verifyAdminTotpLogin(input: {
     }
     throw new Error(
       "Invalid 6-digit authenticator code. Verify your device clock is automatic and check the latest 6-digit code in your Authenticator app.",
+    );
+  }
+
+  // Reject replayed TOTP codes from the same or an earlier 30s time step.
+  if (typeof admin.lastUsedStep === "number" && check.step <= admin.lastUsedStep) {
+    throw new Error(
+      "This 6-digit code was already used. Wait for the next code in your Authenticator app.",
     );
   }
 
@@ -5241,11 +5326,30 @@ export async function requestPasswordResetEmail(input: {
   if (prevRate) {
     const sinceLast = nowMs - prevRate.lastRequestedAt;
     if (sinceLast < 60_000) {
-      const waitSec = Math.ceil((60_000 - sinceLast) / 1000);
-      throw new Error(`Please wait ${waitSec}s before requesting another password reset link.`);
+      if (isAuthenticatedRequest) {
+        const waitSec = Math.ceil((60_000 - sinceLast) / 1000);
+        throw new Error(`Please wait ${waitSec}s before requesting another password reset link.`);
+      }
+      // Return neutral response for unauthenticated requests to prevent account enumeration
+      return {
+        ok: true,
+        sent: false,
+        channel: "neutral",
+        message:
+          "If an account with a registered email matches those details, a password reset link has been sent.",
+      };
     }
     if (nowMs - prevRate.windowStartAt < 3_600_000 && prevRate.count >= 5) {
-      throw new Error("Too many password reset requests. Please try again in an hour.");
+      if (isAuthenticatedRequest) {
+        throw new Error("Too many password reset requests. Please try again in an hour.");
+      }
+      return {
+        ok: true,
+        sent: false,
+        channel: "neutral",
+        message:
+          "If an account with a registered email matches those details, a password reset link has been sent.",
+      };
     }
   }
   const nextCount = prevRate && nowMs - prevRate.windowStartAt < 3_600_000 ? prevRate.count + 1 : 1;
