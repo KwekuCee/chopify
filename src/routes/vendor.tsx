@@ -528,6 +528,7 @@ function VendorPortal() {
     isLoading: vendorPortalLoading,
     isFetching: vendorPortalFetching,
     isError: vendorPortalError,
+    error: vendorPortalErrorObj,
     refetch: refetchVendorPortal,
   } = useQuery({
     queryKey: ["vendor-portal-data", vendorId || "guest"],
@@ -536,6 +537,7 @@ function VendorPortal() {
     staleTime: 10_000,
     refetchInterval: 15_000,
     refetchOnWindowFocus: false,
+    retry: 2,
     placeholderData: (previousData) => previousData,
   });
   const hasResolvedVendorPortalRef = useRef(false);
@@ -1577,7 +1579,12 @@ function VendorPortal() {
             <div className="cg-vendor-alert-banner flex-wrap justify-between gap-3" role="alert">
               <div className="flex items-center gap-2">
                 <AlertCircle size={16} className="shrink-0" />
-                <strong>Could not refresh kitchen data.</strong>
+                <strong>
+                  Could not refresh kitchen data.
+                  {vendorPortalErrorObj instanceof Error && vendorPortalErrorObj.message
+                    ? ` ${vendorPortalErrorObj.message}`
+                    : ""}
+                </strong>
               </div>
               <button
                 type="button"

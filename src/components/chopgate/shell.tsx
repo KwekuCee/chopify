@@ -941,6 +941,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           }`}
         >
           {!isCourierPath &&
+            !(isVendorPath && isSignedInVendor) &&
             (isCustomerPath && path === "/" ? (
               <header className="topbar cg-home-ref-topbar">
                 <div className="cg-home-ref-topbar-left">

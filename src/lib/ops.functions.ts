@@ -466,7 +466,7 @@ export const manageCourierSecurityFn = createServerFn({ method: "POST" })
     return manageCourierSecurity(extractBearerToken(), data);
   });
 
-export const getVendorPortalDataFn = createServerFn({ method: "GET" }).handler(async () => {
+export const getVendorPortalDataFn = createServerFn({ method: "POST" }).handler(async () => {
   const { getVendorPortalData } = await import("./ops.server");
   return getVendorPortalData(extractBearerToken());
 });

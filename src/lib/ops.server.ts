@@ -6051,19 +6051,27 @@ async function getCurrentVendorCommissionStatement(
 ): Promise<VendorCommissionStatement> {
   const statement = buildVendorCommissionStatement(orders, vendorId, new Date(), vendorRateBps);
   if (!hasSupabaseAdminConfig()) return statement;
-  const persisted = await upsertVendorCommissionStatement({ vendorId, ...statement });
-  const openStatement = await getVendorOpenCommissionStatement(vendorId);
-  const normalized = openStatement
-    ? normalizeVendorCommissionStatement(openStatement)
-    : normalizeVendorCommissionStatement(persisted);
-  return {
-    ...normalized,
-    grossCommissionPesewas: statement.grossCommissionPesewas ?? normalized.amountDuePesewas,
-    discountReimbursementPesewas: statement.discountReimbursementPesewas ?? 0,
-    vendorCreditSurplusPesewas: statement.vendorCreditSurplusPesewas ?? 0,
-    amountDuePesewas:
-      normalized.status === "paid" ? normalized.amountDuePesewas : statement.amountDuePesewas,
-  };
+  try {
+    const persisted = await upsertVendorCommissionStatement({ vendorId, ...statement });
+    const openStatement = await getVendorOpenCommissionStatement(vendorId);
+    const normalized = openStatement
+      ? normalizeVendorCommissionStatement(openStatement)
+      : normalizeVendorCommissionStatement(persisted);
+    return {
+      ...normalized,
+      grossCommissionPesewas: statement.grossCommissionPesewas ?? normalized.amountDuePesewas,
+      discountReimbursementPesewas: statement.discountReimbursementPesewas ?? 0,
+      vendorCreditSurplusPesewas: statement.vendorCreditSurplusPesewas ?? 0,
+      amountDuePesewas:
+        normalized.status === "paid" ? normalized.amountDuePesewas : statement.amountDuePesewas,
+    };
+  } catch (err) {
+    console.warn(
+      "[Chopify] Vendor commission statement RPC unavailable; using computed statement:",
+      err instanceof Error ? err.message : err,
+    );
+    return statement;
+  }
 }
 
 const VENDOR_PORTAL_RECONCILE_COOLDOWN_MS = 45_000;
@@ -6074,12 +6082,19 @@ export async function getVendorPortalData(
 ): Promise<VendorPortalData> {
   const db = readOpsDb();
   const claims = verifySessionToken(token);
-  const accounts = await listRegisteredAccountsInternal();
+  const accounts = await listRegisteredAccountsInternal().catch(() => []);
   await Promise.all([
-    loadLiveOrders(db),
-    loadCourierRatings(db),
-    loadVendorAndDishRatings(db),
-    claims?.role === "vendor" ? loadVendorWalletAndPayouts(db, claims.sub) : Promise.resolve(),
+    loadLiveOrders(db).catch((err) => {
+      console.warn(
+        "[Chopify] loadLiveOrders fallback in getVendorPortalData:",
+        err instanceof Error ? err.message : err,
+      );
+    }),
+    loadCourierRatings(db).catch(() => {}),
+    loadVendorAndDishRatings(db).catch(() => {}),
+    claims?.role === "vendor"
+      ? loadVendorWalletAndPayouts(db, claims.sub).catch(() => {})
+      : Promise.resolve(),
   ]);
   if (claims?.role === "vendor") {
     const nowMs = Date.now();
@@ -6206,7 +6221,7 @@ export async function getVendorPortalData(
   const myVendorAccount =
     claims?.role === "vendor" ? accounts.find((a) => a.id === claims.sub) : undefined;
   const savedSurveyFallback =
-    claims?.role === "vendor" ? db.vendorTechSurveys[claims.sub] : undefined;
+    claims?.role === "vendor" ? db.vendorTechSurveys?.[claims.sub] : undefined;
   const techExperienceScore =
     myVendorAccount?.vendorProfile?.techExperienceScore ?? savedSurveyFallback?.score ?? null;
   const techSurveyCompletedAt =
@@ -6220,7 +6235,7 @@ export async function getVendorPortalData(
 
   const vendorAuditTrail =
     claims?.role === "vendor"
-      ? filterVendorAuditTrail(db.auditLog, {
+      ? filterVendorAuditTrail(Array.isArray(db.auditLog) ? db.auditLog : [], {
           vendorId: claims.sub,
           vendorName: myVendor?.name || myVendorAccount?.vendorProfile?.shopName || "",
           ownerName: myVendorAccount?.fullName || "",
@@ -6231,7 +6246,10 @@ export async function getVendorPortalData(
 
   let myMenuItems: MenuItemRow[] | undefined;
   if (claims?.role === "vendor") {
-    const deletedItemsSet = new Set(db.deletedMenuItemIds);
+    const deletedItemsSet = new Set(
+      Array.isArray(db.deletedMenuItemIds) ? db.deletedMenuItemIds : [],
+    );
+    const overrides = db.menuItemOverrides ?? {};
     const vendorItemMap = new Map<string, MenuItemRow>();
     try {
       const reader = getSupabaseAdminClient() ?? publicSupabase;
@@ -6243,16 +6261,16 @@ export async function getVendorPortalData(
         .limit(200);
       for (const row of data ?? []) {
         if (deletedItemsSet.has(row.id)) continue;
-        const ov = db.menuItemOverrides[row.id];
+        const ov = overrides[row.id];
         vendorItemMap.set(row.id, ov ? { ...row, ...ov } : row);
       }
     } catch {
       // Fall back to local custom items
     }
-    for (const custom of db.customMenuItems) {
+    for (const custom of Array.isArray(db.customMenuItems) ? db.customMenuItems : []) {
       if (custom.vendor_id !== claims.sub || deletedItemsSet.has(custom.id)) continue;
       if (!vendorItemMap.has(custom.id)) {
-        const ov = db.menuItemOverrides[custom.id];
+        const ov = overrides[custom.id];
         vendorItemMap.set(custom.id, ov ? { ...custom, ...ov } : custom);
       }
     }
@@ -6291,7 +6309,7 @@ export async function getVendorPortalData(
           dishRatings: db.dishRatings
             .filter((r) => r.vendorId === claims.sub)
             .map((r) => ({ menuItemId: r.menuItemId, rating: r.rating })),
-          kitchenControls: db.vendorKitchenControls[claims.sub] ?? {
+          kitchenControls: db.vendorKitchenControls?.[claims.sub] ?? {
             prepMinutes: 25,
             ordersPaused: false,
             maxPlatesPerBatch: null,

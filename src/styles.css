@@ -12221,8 +12221,12 @@ select[aria-invalid="true"] {
 .cg-vendor-curved-header {
   position: relative;
   overflow: hidden;
-  padding: calc(18px + env(safe-area-inset-top, 0px)) 16px 20px;
-  border-radius: 0 0 28px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 222px;
+  padding: calc(36px + env(safe-area-inset-top, 0px)) 18px 26px;
+  border-radius: 0 0 32px 32px;
   color: #ffffff;
   background-color: var(--vendor-green-deep);
   background-image:
@@ -12251,8 +12255,9 @@ select[aria-invalid="true"] {
 
 @media (min-width: 768px) {
   .cg-vendor-curved-header {
-    border-radius: 26px;
-    padding: 22px 26px 24px;
+    min-height: 240px;
+    border-radius: 28px;
+    padding: 36px 28px 30px;
   }
 }
 
@@ -12395,7 +12400,7 @@ select[aria-invalid="true"] {
 }
 
 .cg-vendor-search-bar {
-  margin-top: 14px;
+  margin-top: 18px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -12425,7 +12430,7 @@ select[aria-invalid="true"] {
 }
 
 .cg-vendor-quick-actions {
-  margin-top: 12px;
+  margin-top: 20px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
