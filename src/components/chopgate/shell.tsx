@@ -158,10 +158,10 @@ const VENDOR_NAV_ITEMS: Array<{
   icon: typeof ClipboardList;
 }> = [
   { key: "orders", label: "Batch orders", shortLabel: "Orders", icon: ClipboardList },
-  { key: "menu", label: "Menu & parity", shortLabel: "Menu", icon: UtensilsCrossed },
+  { key: "menu", label: "Shop & menu", shortLabel: "Shop", icon: Store },
   { key: "statements", label: "Payouts & billing", shortLabel: "Payouts", icon: ReceiptText },
   { key: "audit", label: "Audit trail", shortLabel: "Audit", icon: FileSpreadsheet },
-  { key: "profile", label: "Shop profile & location", shortLabel: "Shop", icon: Store },
+  { key: "profile", label: "Settings", shortLabel: "Settings", icon: SlidersHorizontal },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {

@@ -585,8 +585,70 @@ export function AdminVendorsSection({
                           <div>
                             <span className="admin-hint block">Location &amp; Cert</span>
                             {v.shopAddress || "—"} · {v.hygieneCertNumber || "—"}
+                            {v.hygieneCertUrl &&
+                              (v.hygieneCertUrl.startsWith("https://") ||
+                                v.hygieneCertUrl.startsWith("http://")) && (
+                                <a
+                                  href={v.hygieneCertUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="ml-2 inline-block text-xs font-bold text-primary underline"
+                                >
+                                  View cert
+                                </a>
+                              )}
                           </div>
                         </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-bold ${
+                              v.holidayMode
+                                ? "bg-amber-500/15 text-amber-800"
+                                : v.ordersPaused
+                                  ? "bg-muted text-muted-foreground"
+                                  : v.busyMode
+                                    ? "bg-amber-500/15 text-amber-800"
+                                    : "bg-emerald-500/15 text-emerald-800"
+                            }`}
+                          >
+                            {v.holidayMode
+                              ? `Holiday${v.holidayUntil ? ` until ${v.holidayUntil}` : ""}`
+                              : v.ordersPaused
+                                ? "Paused by vendor"
+                                : v.busyMode
+                                  ? "Busy mode"
+                                  : "Open"}
+                          </span>
+                          <span className="rounded-full bg-muted px-2 py-0.5 font-semibold text-foreground tabular-nums">
+                            Prep {v.prepMinutes ?? 25}m
+                            {v.maxActiveOrders ? ` · Max ${v.maxActiveOrders} active` : ""}
+                            {v.maxPlatesPerBatch ? ` · Cap ${v.maxPlatesPerBatch} plates` : ""}
+                          </span>
+                          <span className="rounded-full bg-muted px-2 py-0.5 font-semibold text-foreground tabular-nums">
+                            Min {money(v.minOrderPesewas ?? 0)} · Pack{" "}
+                            {money(v.defaultPackagingFeePesewas ?? 0)}
+                          </span>
+                          <span className="rounded-full bg-muted px-2 py-0.5 font-semibold text-foreground tabular-nums">
+                            {v.activePromosCount ?? 0} promos · {v.activeAddonsCount ?? 0} add-ons ·{" "}
+                            {v.staffCount ?? 0} staff
+                          </span>
+                          {v.autoPauseMinutes ? (
+                            <span className="rounded-full bg-muted px-2 py-0.5 font-semibold text-foreground tabular-nums">
+                              Auto-pause {v.autoPauseMinutes}m
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {(v.landmarkNote || v.handoverInstructions) && (
+                          <div className="rounded-lg bg-muted/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                            {v.landmarkNote ? <span>Landmark: {v.landmarkNote}</span> : null}
+                            {v.landmarkNote && v.handoverInstructions ? " · " : ""}
+                            {v.handoverInstructions ? (
+                              <span>Handover: {v.handoverInstructions}</span>
+                            ) : null}
+                          </div>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5">
                           <button

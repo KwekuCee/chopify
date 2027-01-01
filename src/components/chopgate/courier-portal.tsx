@@ -138,6 +138,8 @@ type CourierDropOrder = {
   vendorId: string;
   vendorName: string;
   vendorAddress: string;
+  vendorLandmarkNote?: string | undefined;
+  vendorHandoverInstructions?: string | undefined;
   vendorLat: number | null;
   vendorLng: number | null;
   customerName: string;
@@ -523,6 +525,8 @@ export function CourierPortal() {
         vendorId: o.vendorId,
         vendorName: o.vendorName,
         vendorAddress: vMeta?.shopAddress ?? "Osu / Parliament Catchment, Accra",
+        vendorLandmarkNote: vMeta?.landmarkNote,
+        vendorHandoverInstructions: vMeta?.handoverInstructions,
         vendorLat: vMeta?.shopLat ?? null,
         vendorLng: vMeta?.shopLng ?? null,
         customerName: o.customerName,
@@ -2339,6 +2343,20 @@ export function CourierPortal() {
                                 )}
                                 isDelivered={order.state === "delivered"}
                               />
+
+                              {(order.vendorLandmarkNote || order.vendorHandoverInstructions) && (
+                                <div className="rounded-xl border border-[#d1fae5] bg-[#ecfdf5] px-3 py-2 text-xs text-[#14532d] space-y-0.5">
+                                  <strong className="block text-[10.5px] uppercase tracking-wide text-[#166534]">
+                                    Kitchen pickup instructions
+                                  </strong>
+                                  {order.vendorLandmarkNote && (
+                                    <p>Landmark: {order.vendorLandmarkNote}</p>
+                                  )}
+                                  {order.vendorHandoverInstructions && (
+                                    <p>Handover: {order.vendorHandoverInstructions}</p>
+                                  )}
+                                </div>
+                              )}
 
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/70 px-3 py-2 text-xs">
                                 <span className="font-semibold text-muted-foreground">

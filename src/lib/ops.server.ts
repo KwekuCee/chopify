@@ -232,6 +232,7 @@ import type {
   OpsSettings,
   OrderPaymentProvider,
   PublicOpsConfig,
+  PublicVendorShopMeta,
   PublicVendorReview,
   RegisteredCustomerSummary,
   RegisteredDispatchCourier,
@@ -239,14 +240,19 @@ import type {
   SmsDispatchAlert,
   SupportTicketRecord,
   SupportTicketStatus,
+  VendorAddonItem,
   VendorBillingSettlement,
   VendorCommissionStatement,
   VendorKitchenControlState,
+  VendorMealPeriod,
   VendorPayoutMode,
   VendorPayoutRecord,
   VendorPortalData,
+  VendorPromoRule,
   VendorRatingRecord,
   VendorRatingSummary,
+  VendorReviewReply,
+  VendorStaffMember,
   VendorWalletEntry,
 } from "./ops-types";
 
@@ -2046,8 +2052,13 @@ function getMergedCouriers(
   return [...authCouriers, ...extra.filter((c) => !c.phone || !seenPhones.has(c.phone))];
 }
 
-function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): RegisteredVendorSummary[] {
+function getMergedVendors(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+  options?: { includeCourierFields?: boolean; includeAdminFields?: boolean },
+): RegisteredVendorSummary[] {
   const deletedSet = new Set(db.deletedVendorIds);
+  const controlsMap = db.vendorKitchenControls ?? {};
   return accounts
     .filter(
       (a) =>
@@ -2058,6 +2069,7 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
     )
     .map<RegisteredVendorSummary>((a) => {
       const ratingStats = aggregateVendorRating(db.vendorRatings, a.id);
+      const ctrl = controlsMap[a.id];
       return {
         id: a.id,
         name: a.vendorProfile?.shopName || a.fullName || "New Partner Kitchen",
@@ -2086,6 +2098,35 @@ function getMergedVendors(db: OpsDatabase, accounts: AccountProfile[]): Register
           (db.partnerStatuses[a.id] as "active" | "paused" | "pending") ??
           (a.profileCompleted ? "active" : "pending"),
         source: "signup",
+        prepMinutes: ctrl?.prepMinutes ?? 25,
+        busyMode: Boolean(ctrl?.busyMode),
+        ordersPaused: Boolean(ctrl?.ordersPaused),
+        holidayMode: Boolean(ctrl?.holidayMode),
+        ...(ctrl?.holidayUntil ? { holidayUntil: ctrl.holidayUntil } : {}),
+        ...(options?.includeCourierFields || options?.includeAdminFields
+          ? {
+              ...(ctrl?.landmarkNote ? { landmarkNote: ctrl.landmarkNote } : {}),
+              ...(ctrl?.handoverInstructions
+                ? { handoverInstructions: ctrl.handoverInstructions }
+                : {}),
+            }
+          : {}),
+        ...(options?.includeAdminFields
+          ? {
+              minOrderPesewas: ctrl?.minOrderPesewas ?? 0,
+              defaultPackagingFeePesewas: ctrl?.defaultPackagingFeePesewas ?? 0,
+              maxActiveOrders: ctrl?.maxActiveOrders ?? null,
+              maxPlatesPerBatch: ctrl?.maxPlatesPerBatch ?? null,
+              activePromosCount: (ctrl?.promos ?? []).filter((p) => p.active).length,
+              activeAddonsCount: (ctrl?.addons ?? []).filter((x) => x.active).length,
+              staffCount: (ctrl?.staffMembers ?? []).length,
+              autoPauseMinutes: ctrl?.autoPauseMinutes ?? null,
+              compactReceiptMode: ctrl?.compactReceiptMode ?? "a6",
+              ...(ctrl?.hygieneCertUrl && isSafeVendorMediaUrl(ctrl.hygieneCertUrl)
+                ? { hygieneCertUrl: ctrl.hygieneCertUrl }
+                : {}),
+            }
+          : {}),
       };
     });
 }
@@ -2222,6 +2263,38 @@ function recalculateTodayOutsideBreakFees(db: OpsDatabase, now = new Date()): nu
   return fee;
 }
 
+function buildPublicVendorShopMeta(
+  db: OpsDatabase,
+  vendors: RegisteredVendorSummary[],
+): Record<string, PublicVendorShopMeta> {
+  const controlsMap = db.vendorKitchenControls ?? {};
+  const result: Record<string, PublicVendorShopMeta> = {};
+  for (const v of vendors) {
+    if (v.status !== "active") continue;
+    const ctrl = controlsMap[v.id];
+    result[v.id] = {
+      ...(ctrl?.bannerUrl && isSafeVendorMediaUrl(ctrl.bannerUrl)
+        ? { bannerUrl: ctrl.bannerUrl }
+        : {}),
+      prepMinutes: ctrl?.prepMinutes ?? 25,
+      busyMode: Boolean(ctrl?.busyMode),
+      ordersPaused: Boolean(ctrl?.ordersPaused),
+      holidayMode: Boolean(ctrl?.holidayMode),
+      ...(ctrl?.holidayUntil ? { holidayUntil: ctrl.holidayUntil } : {}),
+      operatingDays: ctrl?.operatingDays ?? ["mon", "tue", "wed", "thu", "fri", "sat"],
+      ...(ctrl?.breakHours ? { breakHours: ctrl.breakHours } : {}),
+      featuredItemIds: ctrl?.featuredItemIds ?? [],
+      mealPeriods: ctrl?.mealPeriods ?? {},
+      addons: (ctrl?.addons ?? []).filter((a) => a.active),
+      promos: (ctrl?.promos ?? []).filter((p) => p.active),
+      reviewReplies: ctrl?.reviewReplies ?? {},
+      defaultPackagingFeePesewas: ctrl?.defaultPackagingFeePesewas ?? 0,
+      minOrderPesewas: ctrl?.minOrderPesewas ?? 0,
+    };
+  }
+  return result;
+}
+
 export async function getPublicOpsConfig(): Promise<PublicOpsConfig> {
   const db = readOpsDb();
   await Promise.all([loadLiveOrders(db), loadVendorAndDishRatings(db)]);
@@ -2232,8 +2305,11 @@ export async function getPublicOpsConfig(): Promise<PublicOpsConfig> {
   return {
     settings: db.settings,
     handoverPoints: db.handoverPoints.filter((hp) => hp.active),
-    pausedVendorIds: vendors.filter((v) => v.status !== "active").map((v) => v.id),
+    pausedVendorIds: vendors
+      .filter((v) => v.status !== "active" || v.ordersPaused || v.holidayMode)
+      .map((v) => v.id),
     extraVendors: vendors.filter((v) => v.source === "signup" && v.status === "active"),
+    vendorShopMeta: buildPublicVendorShopMeta(db, vendors),
     vendorRatings,
     dishRatings,
     korapayConfigured: isMoolreConfigured(),
@@ -4314,7 +4390,10 @@ export async function getCourierPortalData(
     ),
   ]);
   const isCourierOrAdmin = claims?.role === "courier" || claims?.role === "admin";
-  const vendors = getMergedVendors(db, accounts);
+  const vendors = getMergedVendors(db, accounts, {
+    includeCourierFields: isCourierOrAdmin,
+    includeAdminFields: claims?.role === "admin",
+  });
   if (!isCourierOrAdmin) {
     return {
       authenticated: false,
@@ -7190,7 +7269,10 @@ export async function getAdminDashboardData(
   await processBlueGateEscalations(db, accounts);
   const notifyStatus = getNotifyConfigStatus();
   const waStatus = getWasenderStatus();
-  const mergedVendors = getMergedVendors(db, accounts);
+  const mergedVendors = getMergedVendors(db, accounts, {
+    includeCourierFields: true,
+    includeAdminFields: true,
+  });
   const vendorNameById = new Map(mergedVendors.map((v) => [v.id, v.name]));
   const enrichedPayouts: VendorPayoutRecord[] = db.vendorPayouts.map((p) => ({
     ...p,
@@ -13707,13 +13789,50 @@ export async function recordCourierCashSettlement(
   return record;
 }
 
+function isSafeVendorMediaUrl(raw: string | undefined): boolean {
+  if (!raw) return true;
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith("/")) return !trimmed.startsWith("//");
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export async function updateVendorKitchenControls(
   token: string | null | undefined,
   input: {
     prepMinutes?: number;
     ordersPaused?: boolean;
+    busyMode?: boolean;
     maxPlatesPerBatch?: number | null;
+    maxActiveOrders?: number | null;
+    autoRestockDaily?: boolean;
+    featuredItemIds?: string[];
+    mealPeriods?: Record<string, VendorMealPeriod[]>;
+    addons?: VendorAddonItem[];
+    promos?: VendorPromoRule[];
+    reviewReply?: { reviewId: string; reply: string };
     cutoffReminderMinutes?: number;
+    operatingDays?: string[];
+    breakHours?: string;
+    holidayMode?: boolean;
+    holidayUntil?: string | null;
+    landmarkNote?: string;
+    handoverInstructions?: string;
+    autoPauseMinutes?: number | null;
+    defaultPackagingFeePesewas?: number;
+    minOrderPesewas?: number;
+    repeatChimeSeconds?: number;
+    payoutAlertsEnabled?: boolean;
+    lowRatingAlertsEnabled?: boolean;
+    compactReceiptMode?: "a6" | "80mm" | "58mm";
+    bannerUrl?: string;
+    hygieneCertUrl?: string;
+    staffMembers?: VendorStaffMember[];
   },
 ): Promise<VendorKitchenControlState> {
   const caller = await getAccountFromToken(token);
@@ -13729,7 +13848,7 @@ export async function updateVendorKitchenControls(
     cutoffReminderMinutes: 15,
   };
   const nextPrep =
-    typeof input.prepMinutes === "number" && [15, 25, 40].includes(input.prepMinutes)
+    typeof input.prepMinutes === "number" && [15, 25, 40, 60].includes(input.prepMinutes)
       ? input.prepMinutes
       : prev.prepMinutes;
   const nextMaxPlates =
@@ -13738,17 +13857,216 @@ export async function updateVendorKitchenControls(
       : typeof input.maxPlatesPerBatch === "number" && Number.isFinite(input.maxPlatesPerBatch)
         ? Math.max(1, Math.min(500, Math.round(input.maxPlatesPerBatch)))
         : prev.maxPlatesPerBatch;
+  const nextMaxActive =
+    input.maxActiveOrders === null
+      ? null
+      : typeof input.maxActiveOrders === "number" && Number.isFinite(input.maxActiveOrders)
+        ? Math.max(1, Math.min(100, Math.round(input.maxActiveOrders)))
+        : prev.maxActiveOrders;
   const nextCutoff =
     typeof input.cutoffReminderMinutes === "number" && Number.isFinite(input.cutoffReminderMinutes)
       ? Math.max(5, Math.min(60, Math.round(input.cutoffReminderMinutes)))
       : prev.cutoffReminderMinutes;
 
+  if (input.bannerUrl !== undefined && !isSafeVendorMediaUrl(input.bannerUrl)) {
+    throw new Error("Invalid storefront banner URL.");
+  }
+  if (input.hygieneCertUrl !== undefined && !isSafeVendorMediaUrl(input.hygieneCertUrl)) {
+    throw new Error("Invalid hygiene certificate URL.");
+  }
+
+  const allowedDays = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+  const nextOperatingDays = Array.isArray(input.operatingDays)
+    ? Array.from(new Set(input.operatingDays.filter((d) => allowedDays.has(d)))).slice(0, 7)
+    : prev.operatingDays;
+
+  const allowedPeriods = new Set<VendorMealPeriod>(["breakfast", "lunch", "dinner"]);
+  const nextMealPeriods =
+    input.mealPeriods && typeof input.mealPeriods === "object"
+      ? Object.fromEntries(
+          Object.entries(input.mealPeriods)
+            .slice(0, 200)
+            .map(([itemId, periods]) => [
+              String(itemId).trim().slice(0, 120),
+              Array.isArray(periods)
+                ? Array.from(new Set(periods.filter((p) => allowedPeriods.has(p))))
+                : [],
+            ])
+            .filter(([itemId]) => Boolean(itemId)),
+        )
+      : prev.mealPeriods;
+
+  const nextFeatured = Array.isArray(input.featuredItemIds)
+    ? Array.from(
+        new Set(input.featuredItemIds.map((id) => String(id).trim().slice(0, 120)).filter(Boolean)),
+      ).slice(0, 30)
+    : prev.featuredItemIds;
+
+  const nextAddons: VendorAddonItem[] | undefined = Array.isArray(input.addons)
+    ? input.addons
+        .slice(0, 80)
+        .map((a) => ({
+          id:
+            String(a.id || "")
+              .trim()
+              .slice(0, 80) || crypto.randomUUID(),
+          name: String(a.name || "")
+            .trim()
+            .slice(0, 80),
+          group:
+            String(a.group || "Extras")
+              .trim()
+              .slice(0, 40) || "Extras",
+          pricePesewas: Math.max(0, Math.min(100_000, Math.round(Number(a.pricePesewas) || 0))),
+          required: Boolean(a.required),
+          active: a.active !== false,
+        }))
+        .filter((a) => a.name.length > 0)
+    : prev.addons;
+
+  const nextPromos: VendorPromoRule[] | undefined = Array.isArray(input.promos)
+    ? input.promos
+        .slice(0, 30)
+        .map((p) => {
+          const discountType: "percent" | "fixed" =
+            p.discountType === "fixed" ? "fixed" : "percent";
+          const rawVal = Math.round(Number(p.value) || 0);
+          return {
+            id:
+              String(p.id || "")
+                .trim()
+                .slice(0, 80) || crypto.randomUUID(),
+            title: String(p.title || "")
+              .trim()
+              .slice(0, 80),
+            discountType,
+            value:
+              discountType === "percent"
+                ? Math.max(1, Math.min(80, rawVal))
+                : Math.max(100, Math.min(500_000, rawVal)),
+            minOrderPesewas: Math.max(
+              0,
+              Math.min(500_000, Math.round(Number(p.minOrderPesewas) || 0)),
+            ),
+            active: p.active !== false,
+            endsAt: p.endsAt ? String(p.endsAt).trim().slice(0, 30) : null,
+          };
+        })
+        .filter((p) => p.title.length > 0)
+    : prev.promos;
+
+  const nextStaff: VendorStaffMember[] | undefined = Array.isArray(input.staffMembers)
+    ? input.staffMembers
+        .slice(0, 20)
+        .map((m) => ({
+          id:
+            String(m.id || "")
+              .trim()
+              .slice(0, 80) || crypto.randomUUID(),
+          name: String(m.name || "")
+            .trim()
+            .slice(0, 80),
+          contact: String(m.contact || "")
+            .trim()
+            .slice(0, 120),
+          role: (m.role === "cashier" ? "cashier" : "kitchen") as "kitchen" | "cashier",
+          active: m.active !== false,
+          invitedAt: String(m.invitedAt || new Date().toISOString()).slice(0, 40),
+        }))
+        .filter((m) => m.name.length > 0 && m.contact.length > 0)
+    : prev.staffMembers;
+
+  let nextReviewReplies: Record<string, VendorReviewReply> | undefined = prev.reviewReplies;
+  if (input.reviewReply && typeof input.reviewReply.reviewId === "string") {
+    const rid = input.reviewReply.reviewId.trim().slice(0, 120);
+    const rtext = (input.reviewReply.reply || "").trim().slice(0, 400);
+    if (rid) {
+      nextReviewReplies = { ...(prev.reviewReplies ?? {}) };
+      if (rtext) {
+        nextReviewReplies[rid] = { reply: rtext, repliedAt: new Date().toISOString() };
+      } else {
+        delete nextReviewReplies[rid];
+      }
+    }
+  }
+
+  const nextAutoPause =
+    input.autoPauseMinutes === null
+      ? null
+      : typeof input.autoPauseMinutes === "number" && Number.isFinite(input.autoPauseMinutes)
+        ? Math.max(5, Math.min(180, Math.round(input.autoPauseMinutes)))
+        : prev.autoPauseMinutes;
+
+  const nextPackagingFee =
+    typeof input.defaultPackagingFeePesewas === "number" &&
+    Number.isFinite(input.defaultPackagingFeePesewas)
+      ? Math.max(0, Math.min(50_000, Math.round(input.defaultPackagingFeePesewas)))
+      : prev.defaultPackagingFeePesewas;
+
+  const nextMinOrder =
+    typeof input.minOrderPesewas === "number" && Number.isFinite(input.minOrderPesewas)
+      ? Math.max(0, Math.min(200_000, Math.round(input.minOrderPesewas)))
+      : prev.minOrderPesewas;
+
+  const nextRepeatChime =
+    typeof input.repeatChimeSeconds === "number" &&
+    [10, 20, 30, 60].includes(input.repeatChimeSeconds)
+      ? input.repeatChimeSeconds
+      : prev.repeatChimeSeconds;
+
+  const nextReceiptMode =
+    input.compactReceiptMode === "58mm" ||
+    input.compactReceiptMode === "80mm" ||
+    input.compactReceiptMode === "a6"
+      ? input.compactReceiptMode
+      : prev.compactReceiptMode;
+
   const updated: VendorKitchenControlState = {
     ...prev,
     prepMinutes: nextPrep,
     ordersPaused: typeof input.ordersPaused === "boolean" ? input.ordersPaused : prev.ordersPaused,
+    busyMode: typeof input.busyMode === "boolean" ? input.busyMode : prev.busyMode,
     maxPlatesPerBatch: nextMaxPlates,
+    ...(nextMaxActive !== undefined ? { maxActiveOrders: nextMaxActive } : {}),
+    ...(typeof input.autoRestockDaily === "boolean"
+      ? { autoRestockDaily: input.autoRestockDaily }
+      : {}),
+    ...(nextFeatured !== undefined ? { featuredItemIds: nextFeatured } : {}),
+    ...(nextMealPeriods !== undefined ? { mealPeriods: nextMealPeriods } : {}),
+    ...(nextAddons !== undefined ? { addons: nextAddons } : {}),
+    ...(nextPromos !== undefined ? { promos: nextPromos } : {}),
+    ...(nextReviewReplies !== undefined ? { reviewReplies: nextReviewReplies } : {}),
     cutoffReminderMinutes: nextCutoff,
+    ...(nextOperatingDays !== undefined ? { operatingDays: nextOperatingDays } : {}),
+    ...(typeof input.breakHours === "string"
+      ? { breakHours: input.breakHours.trim().slice(0, 80) }
+      : {}),
+    ...(typeof input.holidayMode === "boolean" ? { holidayMode: input.holidayMode } : {}),
+    ...(input.holidayUntil !== undefined
+      ? { holidayUntil: input.holidayUntil ? String(input.holidayUntil).trim().slice(0, 20) : null }
+      : {}),
+    ...(typeof input.landmarkNote === "string"
+      ? { landmarkNote: input.landmarkNote.trim().slice(0, 180) }
+      : {}),
+    ...(typeof input.handoverInstructions === "string"
+      ? { handoverInstructions: input.handoverInstructions.trim().slice(0, 240) }
+      : {}),
+    ...(nextAutoPause !== undefined ? { autoPauseMinutes: nextAutoPause } : {}),
+    ...(nextPackagingFee !== undefined ? { defaultPackagingFeePesewas: nextPackagingFee } : {}),
+    ...(nextMinOrder !== undefined ? { minOrderPesewas: nextMinOrder } : {}),
+    ...(nextRepeatChime !== undefined ? { repeatChimeSeconds: nextRepeatChime } : {}),
+    ...(typeof input.payoutAlertsEnabled === "boolean"
+      ? { payoutAlertsEnabled: input.payoutAlertsEnabled }
+      : {}),
+    ...(typeof input.lowRatingAlertsEnabled === "boolean"
+      ? { lowRatingAlertsEnabled: input.lowRatingAlertsEnabled }
+      : {}),
+    ...(nextReceiptMode !== undefined ? { compactReceiptMode: nextReceiptMode } : {}),
+    ...(typeof input.bannerUrl === "string" ? { bannerUrl: input.bannerUrl.trim() } : {}),
+    ...(typeof input.hygieneCertUrl === "string"
+      ? { hygieneCertUrl: input.hygieneCertUrl.trim() }
+      : {}),
+    ...(nextStaff !== undefined ? { staffMembers: nextStaff } : {}),
     updatedAt: new Date().toISOString(),
   };
   db.vendorKitchenControls[caller.account.id] = updated;
@@ -13757,7 +14075,7 @@ export async function updateVendorKitchenControls(
     caller.account.vendorProfile?.shopName || caller.account.fullName || "Vendor",
     caller.account.id,
     "Kitchen controls updated",
-    `Prep ${updated.prepMinutes}m · ${updated.ordersPaused ? "Paused" : "Open"} · Cap ${updated.maxPlatesPerBatch ?? "Unlimited"}.`,
+    `Prep ${updated.prepMinutes}m · ${updated.holidayMode ? "Holiday" : updated.ordersPaused ? "Paused" : updated.busyMode ? "Busy" : "Open"} · Cap ${updated.maxPlatesPerBatch ?? "Unlimited"}.`,
   );
   writeOpsDb(db);
   return updated;

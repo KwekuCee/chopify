@@ -11,8 +11,12 @@ import type {
   MomoNetwork,
   OpsSettings,
   SupportTicketStatus,
+  VendorAddonItem,
   VendorBillingSettlement,
+  VendorMealPeriod,
   VendorPayoutMode,
+  VendorPromoRule,
+  VendorStaffMember,
 } from "./ops-types";
 
 const placeOrderSchema = z.object({
@@ -1238,14 +1242,119 @@ export const recordCourierCashSettlementFn = createServerFn({ method: "POST" })
     });
   });
 
+const updateVendorKitchenControlsSchema = z.object({
+  prepMinutes: z.number().int().min(15).max(60).optional(),
+  ordersPaused: z.boolean().optional(),
+  busyMode: z.boolean().optional(),
+  maxPlatesPerBatch: z.number().int().min(1).max(500).nullable().optional(),
+  maxActiveOrders: z.number().int().min(1).max(100).nullable().optional(),
+  autoRestockDaily: z.boolean().optional(),
+  featuredItemIds: z.array(z.string().max(120)).max(30).optional(),
+  mealPeriods: z
+    .record(z.string().max(120), z.array(z.enum(["breakfast", "lunch", "dinner"])).max(3))
+    .optional(),
+  addons: z
+    .array(
+      z.object({
+        id: z.string().max(80),
+        name: z.string().max(80),
+        group: z.string().max(40),
+        pricePesewas: z.number().int().min(0).max(100_000),
+        required: z.boolean(),
+        active: z.boolean(),
+      }),
+    )
+    .max(80)
+    .optional(),
+  promos: z
+    .array(
+      z.object({
+        id: z.string().max(80),
+        title: z.string().max(80),
+        discountType: z.enum(["percent", "fixed"]),
+        value: z.number().int().min(1).max(500_000),
+        minOrderPesewas: z.number().int().min(0).max(500_000),
+        active: z.boolean(),
+        endsAt: z.string().max(30).nullable().optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
+  reviewReply: z
+    .object({
+      reviewId: z.string().min(1).max(120),
+      reply: z.string().max(400),
+    })
+    .optional(),
+  cutoffReminderMinutes: z.number().int().min(5).max(60).optional(),
+  operatingDays: z
+    .array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]))
+    .max(7)
+    .optional(),
+  breakHours: z.string().max(80).optional(),
+  holidayMode: z.boolean().optional(),
+  holidayUntil: z.string().max(20).nullable().optional(),
+  landmarkNote: z.string().max(180).optional(),
+  handoverInstructions: z.string().max(240).optional(),
+  autoPauseMinutes: z.number().int().min(5).max(180).nullable().optional(),
+  defaultPackagingFeePesewas: z.number().int().min(0).max(50_000).optional(),
+  minOrderPesewas: z.number().int().min(0).max(200_000).optional(),
+  repeatChimeSeconds: z.number().int().min(10).max(60).optional(),
+  payoutAlertsEnabled: z.boolean().optional(),
+  lowRatingAlertsEnabled: z.boolean().optional(),
+  compactReceiptMode: z.enum(["a6", "80mm", "58mm"]).optional(),
+  bannerUrl: z.string().max(1000).optional(),
+  hygieneCertUrl: z.string().max(1000).optional(),
+  staffMembers: z
+    .array(
+      z.object({
+        id: z.string().max(80),
+        name: z.string().max(80),
+        contact: z.string().max(120),
+        role: z.enum(["kitchen", "cashier"]),
+        active: z.boolean(),
+        invitedAt: z.string().max(40),
+      }),
+    )
+    .max(20)
+    .optional(),
+});
+
 export const updateVendorKitchenControlsFn = createServerFn({ method: "POST" })
   .inputValidator(
     (data: {
       prepMinutes?: number;
       ordersPaused?: boolean;
+      busyMode?: boolean;
       maxPlatesPerBatch?: number | null;
+      maxActiveOrders?: number | null;
+      autoRestockDaily?: boolean;
+      featuredItemIds?: string[];
+      mealPeriods?: Record<string, VendorMealPeriod[]>;
+      addons?: VendorAddonItem[];
+      promos?: VendorPromoRule[];
+      reviewReply?: { reviewId: string; reply: string };
       cutoffReminderMinutes?: number;
-    }) => data,
+      operatingDays?: string[];
+      breakHours?: string;
+      holidayMode?: boolean;
+      holidayUntil?: string | null;
+      landmarkNote?: string;
+      handoverInstructions?: string;
+      autoPauseMinutes?: number | null;
+      defaultPackagingFeePesewas?: number;
+      minOrderPesewas?: number;
+      repeatChimeSeconds?: number;
+      payoutAlertsEnabled?: boolean;
+      lowRatingAlertsEnabled?: boolean;
+      compactReceiptMode?: "a6" | "80mm" | "58mm";
+      bannerUrl?: string;
+      hygieneCertUrl?: string;
+      staffMembers?: VendorStaffMember[];
+    }) => {
+      updateVendorKitchenControlsSchema.parse(data);
+      return data;
+    },
   )
   .handler(async ({ data }) => {
     const { updateVendorKitchenControls } = await import("./ops.server");

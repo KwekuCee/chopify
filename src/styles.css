@@ -12682,6 +12682,119 @@ select[aria-invalid="true"] {
   box-shadow: 0 4px 12px rgba(22, 101, 52, 0.26);
 }
 
+.cg-vendor-seg-btn.is-active-yellow {
+  background: var(--vendor-yellow);
+  color: var(--vendor-yellow-ink);
+  box-shadow: 0 4px 12px rgba(234, 179, 8, 0.3);
+}
+
+.cg-vendor-seg-btn.is-active-dark {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.cg-vendor-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #d6e0d9;
+  background: #f4f8f5;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.cg-vendor-pill-toggle.is-on {
+  border-color: var(--vendor-green-mid);
+  background: var(--vendor-green-mid);
+  color: #ffffff;
+}
+
+.cg-vendor-pill-toggle.is-yellow {
+  border-color: var(--vendor-yellow);
+  background: var(--vendor-yellow);
+  color: var(--vendor-yellow-ink);
+}
+
+.cg-vendor-yellow-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--vendor-yellow);
+  color: var(--vendor-yellow-ink);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.cg-vendor-banner-upload-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(15, 63, 34, 0.88);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.cg-vendor-settings-item {
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid #e2ebe5;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(15, 63, 34, 0.04);
+}
+
+.cg-vendor-settings-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.cg-vendor-settings-trigger:hover {
+  background: #f6faf7;
+}
+
+.cg-vendor-settings-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  background: #ecfdf5;
+  color: var(--vendor-green-mid);
+}
+
+.cg-vendor-settings-icon.is-yellow {
+  background: #fef9c3;
+  color: var(--vendor-yellow-ink);
+}
+
+.cg-vendor-settings-panel {
+  padding: 0 16px 16px;
+  border-top: 1px solid #eef4f0;
+  padding-top: 12px;
+}
+
 /* Order & dish card (mirroring .cg-courier-delivery-card) */
 .cg-vendor-order-card {
   min-width: 0;

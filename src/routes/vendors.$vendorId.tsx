@@ -11,6 +11,7 @@ import {
   Trash2,
   Heart,
   ShoppingBag,
+  Tag,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -219,20 +220,45 @@ function Menu() {
         dayKey: todayKey,
       }),
   );
+  const shopMeta = publicOps?.vendorShopMeta?.[vendorId];
+  const featuredSet = new Set(shopMeta?.featuredItemIds ?? []);
   const categories = extractVendorMenuCategories(visibleItems);
-  const displayedItems =
+  const filteredItems =
     activeCategory === "all"
       ? visibleItems
       : visibleItems.filter(
           (i) => (i.category || "").toLowerCase() === activeCategory.toLowerCase(),
         );
+  const displayedItems = [...filteredItems].sort((a, b) => {
+    const af = featuredSet.has(a.id) ? 1 : 0;
+    const bf = featuredSet.has(b.id) ? 1 : 0;
+    return bf - af;
+  });
+
+  const isHoliday = Boolean(shopMeta?.holidayMode);
+  const isPaused = Boolean(shopMeta?.ordersPaused) || isHoliday;
+  const isBusy = Boolean(shopMeta?.busyMode) && !isPaused;
+  const prepMinutes = shopMeta?.prepMinutes ?? 25;
+  const activePromos = (shopMeta?.promos ?? []).filter((p) => p.active);
+  const activeAddons = (shopMeta?.addons ?? []).filter((a) => a.active);
+  const minOrderPesewas = shopMeta?.minOrderPesewas ?? 0;
+  const packagingFeePesewas = shopMeta?.defaultPackagingFeePesewas ?? 0;
+  const reviewReplies = shopMeta?.reviewReplies ?? {};
+
+  const safeBannerUrl =
+    shopMeta?.bannerUrl &&
+    (shopMeta.bannerUrl.startsWith("https://") ||
+      shopMeta.bannerUrl.startsWith("http://") ||
+      (shopMeta.bannerUrl.startsWith("/") && !shopMeta.bannerUrl.startsWith("//")))
+      ? shopMeta.bannerUrl
+      : "";
 
   const customHeroItem = visibleItems.find(
     (i) => i.image_key && (i.image_key.startsWith("http") || i.image_key.startsWith("data:")),
   );
-  const heroPhoto = customHeroItem
-    ? resolveDishImage(customHeroItem.image_key)
-    : vendorImage(vendor.id);
+  const heroPhoto =
+    safeBannerUrl ||
+    (customHeroItem ? resolveDishImage(customHeroItem.image_key) : vendorImage(vendor.id));
 
   const isRefreshingFreshMenu =
     (opsPending && !publicOps) ||
@@ -274,7 +300,15 @@ function Menu() {
                 <Link to="/" className="cg-sheet-circle-btn" aria-label="Back to all kitchens">
                   <ArrowLeft size={18} />
                 </Link>
-                <span className="cg-vendor-status-pill">Open · {handoverLabel}</span>
+                <span className="cg-vendor-status-pill">
+                  {isHoliday
+                    ? `On holiday${shopMeta?.holidayUntil ? ` · ${shopMeta.holidayUntil}` : ""}`
+                    : isPaused
+                      ? "Paused"
+                      : isBusy
+                        ? `Busy · ${prepMinutes} min`
+                        : `Open · ${prepMinutes} min`}
+                </span>
               </div>
             </div>
 
@@ -313,7 +347,57 @@ function Menu() {
                   <ShieldCheck size={13} className="text-primary" />
                   Shop prices · {money(deliveryFee)} delivery
                 </span>
+                {minOrderPesewas > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">Min {money(minOrderPesewas)}</span>
+                  </>
+                )}
+                {packagingFeePesewas > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">Pack {money(packagingFeePesewas)}</span>
+                  </>
+                )}
+                {shopMeta?.breakHours && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Break {shopMeta.breakHours}</span>
+                  </>
+                )}
               </div>
+
+              {activePromos.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {activePromos.map((promo) => (
+                    <span
+                      key={promo.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--vendor-yellow,#facc15)] px-2.5 py-1 text-[11px] font-extrabold text-[#1a2e05] tabular-nums"
+                    >
+                      <Tag size={11} />
+                      {promo.title} ·{" "}
+                      {promo.discountType === "percent"
+                        ? `${promo.value}% off`
+                        : `${money(promo.value)} off`}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {activeAddons.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-bold text-muted-foreground">Extras:</span>
+                  {activeAddons.slice(0, 6).map((addon) => (
+                    <span
+                      key={addon.id}
+                      className="rounded-lg border border-border bg-muted/60 px-2 py-0.5 font-semibold text-foreground tabular-nums"
+                    >
+                      {addon.name}
+                      {addon.pricePesewas > 0 ? ` +${money(addon.pricePesewas)}` : ""}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -429,7 +513,14 @@ function Menu() {
 
                     <div className="cg-dish-card-body">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span className="truncate font-semibold">{item.category || "Lunch"}</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-semibold">
+                          {featuredSet.has(item.id) && (
+                            <span className="shrink-0 rounded-full bg-[#fef9c3] px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#713f12]">
+                              Featured
+                            </span>
+                          )}
+                          <span className="truncate">{item.category || "Lunch"}</span>
+                        </span>
                         {dishStat && dishStat.count > 0 && (
                           <span className="inline-flex shrink-0 items-center gap-0.5 font-bold text-foreground tabular-nums">
                             <Star
@@ -445,6 +536,18 @@ function Menu() {
                       <h3 className="mt-0.5 text-[15px] font-extrabold text-foreground leading-snug line-clamp-1">
                         {item.name}
                       </h3>
+                      {(shopMeta?.mealPeriods?.[item.id]?.length ?? 0) > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {(shopMeta?.mealPeriods?.[item.id] ?? []).map((mp) => (
+                            <span
+                              key={mp}
+                              className="rounded-md bg-[#ecfdf5] px-1.5 py-0.5 text-[9.5px] font-bold capitalize text-[#166534]"
+                            >
+                              {mp}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {item.description && (
                         <p className="mt-1 text-[12px] text-muted-foreground line-clamp-2 leading-relaxed">
                           {item.description}
@@ -471,10 +574,16 @@ function Menu() {
                         <button
                           type="button"
                           className="cg-dish-add-pill"
-                          disabled={!item.available}
+                          disabled={!item.available || isPaused}
                           onClick={() => setSelectedItem(item)}
                         >
-                          {item.available ? (inCartQty > 0 ? "Add more" : "Add") : "Sold out"}
+                          {!item.available
+                            ? "Sold out"
+                            : isPaused
+                              ? "Paused"
+                              : inCartQty > 0
+                                ? "Add more"
+                                : "Add"}
                           <Plus size={14} />
                         </button>
                       </div>
@@ -524,6 +633,14 @@ function Menu() {
                           year: "numeric",
                         })}
                       </span>
+                      {reviewReplies[review.id]?.reply && (
+                        <div className="mt-2 rounded-xl border border-[#d1fae5] bg-[#ecfdf5] px-3 py-2 text-xs text-[#14532d]">
+                          <strong className="block text-[10.5px] uppercase tracking-wide text-[#166534]">
+                            {vendor.name} replied
+                          </strong>
+                          <p className="mt-0.5">{reviewReplies[review.id]!.reply}</p>
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>

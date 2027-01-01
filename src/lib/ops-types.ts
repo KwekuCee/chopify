@@ -290,12 +290,71 @@ export type CourierCashSettlementRecord = {
   settledAt: string;
 };
 
+export type VendorMealPeriod = "breakfast" | "lunch" | "dinner";
+
+export type VendorAddonItem = {
+  id: string;
+  name: string;
+  group: string;
+  pricePesewas: number;
+  required: boolean;
+  active: boolean;
+};
+
+export type VendorPromoRule = {
+  id: string;
+  title: string;
+  discountType: "percent" | "fixed";
+  value: number;
+  minOrderPesewas: number;
+  active: boolean;
+  endsAt?: string | null;
+};
+
+export type VendorStaffMember = {
+  id: string;
+  name: string;
+  contact: string;
+  role: "kitchen" | "cashier";
+  active: boolean;
+  invitedAt: string;
+};
+
+export type VendorReviewReply = {
+  reply: string;
+  repliedAt: string;
+};
+
 export type VendorKitchenControlState = {
   prepMinutes: number;
   ordersPaused: boolean;
+  busyMode?: boolean;
   maxPlatesPerBatch: number | null;
+  maxActiveOrders?: number | null;
   soldOutItemIds: string[];
+  autoRestockDaily?: boolean;
+  featuredItemIds?: string[];
+  mealPeriods?: Record<string, VendorMealPeriod[]>;
+  addons?: VendorAddonItem[];
+  promos?: VendorPromoRule[];
+  reviewReplies?: Record<string, VendorReviewReply>;
   cutoffReminderMinutes: number;
+  operatingDays?: string[];
+  breakHours?: string;
+  holidayMode?: boolean;
+  holidayUntil?: string | null;
+  landmarkNote?: string;
+  handoverInstructions?: string;
+  autoPauseMinutes?: number | null;
+  defaultPackagingFeePesewas?: number;
+  minOrderPesewas?: number;
+  repeatChimeSeconds?: number;
+  payoutAlertsEnabled?: boolean;
+  lowRatingAlertsEnabled?: boolean;
+  compactReceiptMode?: "a6" | "80mm" | "58mm";
+  bannerUrl?: string;
+  hygieneCertUrl?: string;
+  staffMembers?: VendorStaffMember[];
   updatedAt?: string;
 };
 
@@ -530,6 +589,41 @@ export type RegisteredVendorSummary = {
   ratingCount?: number;
   status: "active" | "paused" | "pending";
   source: "seed" | "signup";
+  prepMinutes?: number;
+  busyMode?: boolean;
+  ordersPaused?: boolean;
+  holidayMode?: boolean;
+  holidayUntil?: string | null;
+  landmarkNote?: string;
+  handoverInstructions?: string;
+  minOrderPesewas?: number;
+  defaultPackagingFeePesewas?: number;
+  maxActiveOrders?: number | null;
+  maxPlatesPerBatch?: number | null;
+  activePromosCount?: number;
+  activeAddonsCount?: number;
+  staffCount?: number;
+  autoPauseMinutes?: number | null;
+  compactReceiptMode?: "a6" | "80mm" | "58mm";
+  hygieneCertUrl?: string;
+};
+
+export type PublicVendorShopMeta = {
+  bannerUrl?: string;
+  prepMinutes: number;
+  busyMode: boolean;
+  ordersPaused: boolean;
+  holidayMode: boolean;
+  holidayUntil?: string | null;
+  operatingDays: string[];
+  breakHours?: string;
+  featuredItemIds: string[];
+  mealPeriods: Record<string, VendorMealPeriod[]>;
+  addons: VendorAddonItem[];
+  promos: VendorPromoRule[];
+  reviewReplies: Record<string, VendorReviewReply>;
+  defaultPackagingFeePesewas: number;
+  minOrderPesewas: number;
 };
 
 export type RegisteredCustomerSummary = {
@@ -616,6 +710,7 @@ export type PublicOpsConfig = {
   handoverPoints: HandoverPoint[];
   pausedVendorIds: string[];
   extraVendors: RegisteredVendorSummary[];
+  vendorShopMeta?: Record<string, PublicVendorShopMeta>;
   vendorRatings?: Record<string, VendorRatingSummary>;
   dishRatings?: Record<string, DishRatingSummary>;
   korapayConfigured?: boolean;
