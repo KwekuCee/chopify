@@ -129,8 +129,8 @@ export function VendorKitchenControlBar({
           onClick={() => void updateControls({ ordersPaused: !controls.ordersPaused })}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
             controls.ordersPaused
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-              : "border-destructive/40 bg-destructive/10 text-destructive"
+              ? "border-[#16a34a]/40 bg-[#ecfdf5] text-[#14532d]"
+              : "border-[#eab308]/50 bg-[#fef9c3] text-[#1a2e05] hover:bg-[#fde047]"
           }`}
         >
           {controls.ordersPaused ? <PlayCircle size={14} /> : <PauseCircle size={14} />}
@@ -262,8 +262,8 @@ export function VendorSoldOutQuickList({
                 onClick={() => void toggle(item.id, isSoldOut)}
                 className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                   isSoldOut
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                    : "border-destructive/30 bg-destructive/10 text-destructive"
+                    ? "border-[#16a34a]/40 bg-[#ecfdf5] text-[#14532d]"
+                    : "border-[#d6e0d9] bg-[#f4f8f5] text-[#14532d] hover:bg-[#e8f0eb]"
                 }`}
               >
                 {isSoldOut ? "Restore" : "Sold out"}
@@ -475,35 +475,33 @@ export function VendorReconciliationCard({
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-xl border border-border bg-background p-2.5">
-          <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-2.5">
+          <span className="block text-[10px] font-semibold uppercase text-[#64748b]">
             Moolre food sales
           </span>
-          <b className="mt-1 block text-xs font-extrabold tabular-nums text-foreground">
+          <b className="mt-1 block text-xs font-extrabold tabular-nums text-[#0f172a]">
             {money(totals.grossFoodPesewas)}
           </b>
         </div>
-        <div className="rounded-xl border border-border bg-background p-2.5">
-          <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-2.5">
+          <span className="block text-[10px] font-semibold uppercase text-[#64748b]">
             Commission
           </span>
-          <b className="mt-1 block text-xs font-extrabold tabular-nums text-foreground">
+          <b className="mt-1 block text-xs font-extrabold tabular-nums text-[#713f12]">
             −{money(totals.commissionPesewas)}
           </b>
         </div>
-        <div className="rounded-xl border border-border bg-background p-2.5">
-          <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
-            Refunds
-          </span>
-          <b className="mt-1 block text-xs font-extrabold tabular-nums text-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-2.5">
+          <span className="block text-[10px] font-semibold uppercase text-[#64748b]">Refunds</span>
+          <b className="mt-1 block text-xs font-extrabold tabular-nums text-[#0f172a]">
             {money(totals.refundPesewas)}
           </b>
         </div>
-        <div className="rounded-xl border border-primary/30 bg-primary/5 p-2.5">
-          <span className="block text-[10px] font-semibold uppercase text-primary">
+        <div className="rounded-xl border border-[#16a34a]/35 bg-[#ecfdf5] p-2.5">
+          <span className="block text-[10px] font-semibold uppercase text-[#166534]">
             Net food payout
           </span>
-          <b className="mt-1 block text-xs font-extrabold tabular-nums text-foreground">
+          <b className="mt-1 block text-xs font-extrabold tabular-nums text-[#14532d]">
             {money(totals.netVendorPesewas)}
           </b>
         </div>

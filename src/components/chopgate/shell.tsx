@@ -701,7 +701,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </div>
             </aside>
           ) : isVendorPath ? (
-            <aside className="sidebar portal-sidebar">
+            <aside className="sidebar portal-sidebar portal-sidebar-vendor">
               <div className="brand">
                 <BrandLogo className="brand-logo" />
               </div>
@@ -1776,7 +1776,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </nav>
         ) : isVendorPath ? (
-          <nav className="mobile-nav mobile-nav-customer" aria-label="Vendor mobile navigation">
+          <nav
+            className="mobile-nav mobile-nav-customer mobile-nav-vendor"
+            aria-label="Vendor mobile navigation"
+          >
             {isSignedInVendor ? (
               VENDOR_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;

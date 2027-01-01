@@ -58,8 +58,8 @@ export function VendorQuickControlBar({
             onClick={onToggleKitchenOpen}
             className={`min-h-[42px] inline-flex items-center gap-2 rounded-xl border px-3.5 text-xs font-bold whitespace-nowrap transition-colors ${
               isKitchenOpen
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15"
-                : "border-amber-500/40 bg-amber-500/15 text-amber-800 hover:bg-amber-500/20"
+                ? "border-[#16a34a]/35 bg-[#ecfdf5] text-[#14532d] hover:bg-[#dcfce7]"
+                : "border-[#eab308]/50 bg-[#fef9c3] text-[#1a2e05] hover:bg-[#fde047]"
             }`}
           >
             {isKitchenOpen ? <PauseCircle size={15} /> : <PlayCircle size={15} />}
@@ -75,14 +75,14 @@ export function VendorQuickControlBar({
             onClick={() => setShowSoldOutStrip((prev) => !prev)}
             className={`min-h-[42px] inline-flex items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
               showSoldOutStrip
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border bg-card text-foreground hover:bg-muted/60"
+                ? "border-[#14532d] bg-[#ecfdf5] text-[#14532d]"
+                : "border-[#e2ebe5] bg-white text-[#0f172a] hover:bg-[#f4f8f5]"
             }`}
           >
             <Power size={14} />
             Quick 86 / Sold Out
             {soldOutCount > 0 && (
-              <span className="cg-mono-num text-[11px] font-bold text-amber-700">
+              <span className="cg-mono-num text-[11px] font-bold text-[#854d0e]">
                 ({soldOutCount} off)
               </span>
             )}
@@ -95,8 +95,8 @@ export function VendorQuickControlBar({
             onClick={onToggleKdsMode}
             className={`min-h-[42px] inline-flex items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
               kdsMode
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-foreground hover:bg-muted/60"
+                ? "border-[#14532d] bg-[#14532d] text-white"
+                : "border-[#e2ebe5] bg-white text-[#0f172a] hover:bg-[#f4f8f5]"
             }`}
           >
             <ChefHat size={15} />
@@ -135,8 +135,8 @@ export function VendorQuickControlBar({
                     onClick={() => onToggleDishAvailability(item)}
                     className={`min-h-[40px] inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
                       item.available
-                        ? "border-emerald-500/35 bg-emerald-500/8 text-foreground hover:bg-emerald-500/15"
-                        : "border-red-500/35 bg-red-500/10 text-red-700 line-through hover:bg-red-500/15"
+                        ? "border-[#16a34a]/35 bg-[#ecfdf5] text-[#14532d] hover:bg-[#dcfce7]"
+                        : "border-[#eab308]/45 bg-[#fef9c3] text-[#713f12] line-through hover:bg-[#fef08a]"
                     }`}
                   >
                     <span>{item.name}</span>
@@ -217,7 +217,7 @@ export function VendorKdsBoard({
                     <span className="text-[11px] font-bold uppercase tracking-wide text-primary">
                       {order.status.replace("_", " ")}
                     </span>
-                    <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-bold">
+                    <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-[#eab308]/45 bg-[#fef9c3] px-2 py-0.5 text-[11px] font-bold text-[#1a2e05]">
                       <KeyRound size={11} />
                       <span className="cg-mono-num">PIN {pickupPin}</span>
                     </div>
@@ -329,27 +329,27 @@ export function VendorKitchenInsightsCard({
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-border bg-muted/35 p-3">
-          <span className="text-[11px] font-medium text-muted-foreground">Net food earnings</span>
-          <strong className="mt-1 block cg-mono-num text-lg font-bold text-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-3">
+          <span className="text-[11px] font-semibold text-[#64748b]">Net food earnings</span>
+          <strong className="mt-1 block cg-mono-num text-lg font-extrabold text-[#14532d]">
             {money(insights.netFoodPesewas)}
           </strong>
         </div>
-        <div className="rounded-xl border border-border bg-muted/35 p-3">
-          <span className="text-[11px] font-medium text-muted-foreground">Avg order basket</span>
-          <strong className="mt-1 block cg-mono-num text-lg font-bold text-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-3">
+          <span className="text-[11px] font-semibold text-[#64748b]">Avg order basket</span>
+          <strong className="mt-1 block cg-mono-num text-lg font-extrabold text-[#0f172a]">
             {money(insights.avgBasketPesewas)}
           </strong>
         </div>
-        <div className="rounded-xl border border-border bg-muted/35 p-3">
-          <span className="text-[11px] font-medium text-muted-foreground">Repeat diners</span>
-          <strong className="mt-1 block cg-mono-num text-lg font-bold text-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-3">
+          <span className="text-[11px] font-semibold text-[#64748b]">Repeat diners</span>
+          <strong className="mt-1 block cg-mono-num text-lg font-extrabold text-[#0f172a]">
             {insights.repeatCustomerRatePct}%
           </strong>
         </div>
-        <div className="rounded-xl border border-border bg-muted/35 p-3">
-          <span className="text-[11px] font-medium text-muted-foreground">Delivered orders</span>
-          <strong className="mt-1 block cg-mono-num text-lg font-bold text-foreground">
+        <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-3">
+          <span className="text-[11px] font-semibold text-[#64748b]">Delivered orders</span>
+          <strong className="mt-1 block cg-mono-num text-lg font-extrabold text-[#14532d]">
             {insights.deliveredOrders} / {insights.totalOrders}
           </strong>
         </div>
@@ -465,7 +465,7 @@ export function VendorPayoutReceiptModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-muted/40 p-3.5 text-xs">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-3.5 text-xs">
           <div>
             <span className="text-muted-foreground block">Net payout amount</span>
             <strong className="cg-mono-num text-base font-bold text-foreground">

@@ -212,22 +212,24 @@ export function VendorSimpleDashboard({
   ];
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-12">
+    <div className="mx-auto max-w-2xl space-y-4 pb-12">
       <MotionFadeUp>
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 shadow-xs">
+        <header className="cg-vendor-green-card flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <span className="eyebrow">SIMPLE KITCHEN VIEW</span>
-            <h1 className="mt-1 text-2xl font-extrabold text-foreground">{vendorName}</h1>
-            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            <span className="cg-vendor-kicker">SIMPLE KITCHEN VIEW</span>
+            <h1 className="mt-1 text-2xl font-extrabold text-white">{vendorName}</h1>
+            <p className="mt-0.5 text-xs text-white/75 tabular-nums">
               {isLoading
                 ? "Loading live kitchen data…"
-                : `${summary.activeOrders.length} active ${summary.activeOrders.length === 1 ? "order" : "orders"} · ${totalPlates} ${totalPlates === 1 ? "plate" : "plates"} · ${money(batchFoodPesewas)} batch value`}
+                : `${summary.activeOrders.length} active ${summary.activeOrders.length === 1 ? "order" : "orders"} · ${totalPlates} ${totalPlates === 1 ? "plate" : "plates"} · ${money(batchFoodPesewas)}`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <div className="text-right">
-              <div className="text-xs font-medium text-muted-foreground">Money received</div>
-              <div className="text-2xl font-extrabold tabular-nums text-foreground">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-white/70">
+                Money received
+              </div>
+              <div className="text-2xl font-extrabold tabular-nums text-[var(--vendor-yellow)]">
                 <MotionValuePop valueKey={isLoading ? "loading" : moneyReceivedPesewas}>
                   {isLoading ? "—" : money(moneyReceivedPesewas)}
                 </MotionValuePop>
@@ -242,7 +244,7 @@ export function VendorSimpleDashboard({
                   disabled={isFetching}
                   aria-label="Refresh kitchen orders and earnings"
                   title="Refresh live data"
-                  className="outline-button min-h-[44px] min-w-[44px] justify-center px-3"
+                  className="cg-vendor-header-icon-btn"
                 >
                   <RefreshCw size={15} className={isFetching ? "animate-spin" : ""} />
                 </motion.button>
@@ -252,7 +254,7 @@ export function VendorSimpleDashboard({
                 whileTap={{ scale: 0.97 }}
                 disabled={switchingMode}
                 onClick={onSwitchToFull}
-                className="outline-button min-h-[44px] text-xs font-bold whitespace-nowrap"
+                className="cg-vendor-gold-btn !min-h-[42px] !py-2 !px-3.5 text-xs font-extrabold whitespace-nowrap"
               >
                 <LayoutDashboard size={15} />
                 {switchingMode ? "Switching…" : "Full dashboard"}
@@ -264,7 +266,7 @@ export function VendorSimpleDashboard({
 
       {/* Alert controls */}
       <MotionFadeUp delay={0.05}>
-        <div className="space-y-2.5 rounded-2xl border border-border bg-card p-3.5">
+        <div className="cg-vendor-card space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
             <motion.button
               type="button"
@@ -272,8 +274,8 @@ export function VendorSimpleDashboard({
               onClick={() => void toggleSound()}
               className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold transition ${
                 soundEnabled
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-muted text-foreground"
+                  ? "border-[var(--vendor-green)] bg-[var(--vendor-green)] text-white"
+                  : "border-[#d6e0d9] bg-[#f4f8f5] text-[#14532d]"
               }`}
             >
               {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
@@ -326,22 +328,22 @@ export function VendorSimpleDashboard({
                 onClick={() => setTab(item.id)}
                 className={`relative flex min-h-[88px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-3 text-center transition-colors ${
                   active
-                    ? "border-primary text-primary-foreground"
-                    : "border-border bg-card text-foreground hover:bg-muted/60"
+                    ? "border-[var(--vendor-green-deep)] text-white shadow-sm"
+                    : "border-[#e2ebe5] bg-white text-[#0f172a] hover:bg-[#f4f8f5]"
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId="simple-vendor-active-tab"
                     transition={CHOPIFY_SPRING}
-                    className="absolute inset-0 bg-primary"
+                    className="absolute inset-0 bg-[var(--vendor-green)]"
                     aria-hidden="true"
                   />
                 )}
                 <span
                   className={`relative z-10 font-extrabold tabular-nums ${
                     item.compactValue ? "text-base sm:text-lg" : "text-2xl"
-                  }`}
+                  } ${active ? "text-[var(--vendor-yellow)]" : "text-[#0f172a]"}`}
                 >
                   <MotionValuePop valueKey={`${item.id}-${item.value}`}>
                     {item.value}
@@ -352,7 +354,7 @@ export function VendorSimpleDashboard({
                 </span>
                 <span
                   className={`relative z-10 mt-0.5 text-[11px] leading-tight ${
-                    active ? "text-primary-foreground/85" : "text-muted-foreground"
+                    active ? "text-white/80" : "text-[#64748b]"
                   }`}
                 >
                   {item.id === "money"
@@ -415,7 +417,7 @@ export function VendorSimpleDashboard({
                       duration: 0.22,
                       ease: CHOPIFY_EASE,
                     }}
-                    className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-xs"
+                    className="cg-vendor-order-card space-y-3"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
@@ -518,7 +520,7 @@ export function VendorSimpleDashboard({
                     duration: 0.22,
                     ease: CHOPIFY_EASE,
                   }}
-                  className="space-y-3 rounded-2xl border border-border bg-card p-5 shadow-xs"
+                  className="cg-vendor-order-card space-y-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -589,47 +591,51 @@ export function VendorSimpleDashboard({
 
         {tab === "money" && (
           <section className="space-y-3" aria-label="Money received summary">
-            <div className="rounded-2xl border border-border bg-card p-6 text-center shadow-xs">
-              <div className="text-sm font-semibold text-muted-foreground">
+            <div className="cg-vendor-wallet-hero text-center">
+              <div className="text-xs font-bold uppercase tracking-wider text-white/75">
                 Total Money Received
               </div>
-              <div className="mt-1 text-4xl font-extrabold tabular-nums text-foreground">
+              <div className="mt-1.5 text-4xl font-extrabold tabular-nums text-[var(--vendor-yellow)]">
                 <MotionValuePop valueKey={moneyReceivedPesewas}>
                   {isLoading ? "…" : money(moneyReceivedPesewas)}
                 </MotionValuePop>
               </div>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Active batch food value ({totalPlates} {totalPlates === 1 ? "plate" : "plates"}):{" "}
-                <strong className="tabular-nums text-foreground">{money(batchFoodPesewas)}</strong>
+              <p className="mt-2 text-xs text-white/80">
+                Active batch ({totalPlates} {totalPlates === 1 ? "plate" : "plates"}):{" "}
+                <strong className="tabular-nums text-white">{money(batchFoodPesewas)}</strong>
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-2xl border border-border bg-card p-4">
-                <div className="text-xs font-semibold text-muted-foreground">Ready to withdraw</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
+              <div className="cg-vendor-card">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#64748b]">
+                  Ready to withdraw
+                </div>
+                <div className="mt-1 text-xl font-extrabold tabular-nums text-[#14532d]">
                   {money(availableBalancePesewas)}
                 </div>
               </div>
-              <div className="rounded-2xl border border-border bg-card p-4">
-                <div className="text-xs font-semibold text-muted-foreground">
+              <div className="cg-vendor-card">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#64748b]">
                   Pending (next day)
                 </div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
+                <div className="mt-1 text-xl font-extrabold tabular-nums text-[#0f172a]">
                   {money(pendingBalancePesewas)}
                 </div>
               </div>
-              <div className="rounded-2xl border border-border bg-card p-4">
-                <div className="text-xs font-semibold text-muted-foreground">
+              <div className="cg-vendor-card">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#64748b]">
                   Direct Cash &amp; MoMo
                 </div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
+                <div className="mt-1 text-xl font-extrabold tabular-nums text-[#0f172a]">
                   {money(directConfirmedPesewas)}
                 </div>
               </div>
-              <div className="rounded-2xl border border-border bg-card p-4">
-                <div className="text-xs font-semibold text-muted-foreground">Moolre net earned</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-foreground">
+              <div className="cg-vendor-card">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#64748b]">
+                  Moolre net earned
+                </div>
+                <div className="mt-1 text-xl font-extrabold tabular-nums text-[#14532d]">
                   {money(walletEarnedNetPesewas + summary.korapayFallbackPesewas)}
                 </div>
               </div>

@@ -137,11 +137,11 @@ import type {
 } from "@/lib/ops-types";
 import { toast } from "sonner";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
+import { DashboardHero } from "@/components/chopgate/dashboard";
 import {
-  DashboardHero,
-  DashboardMetric,
-  DashboardPageHeader,
-} from "@/components/chopgate/dashboard";
+  VendorCurvedHeader,
+  VendorOrderStageTrack,
+} from "@/components/chopgate/vendor-curved-header";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
 import { clearFormDraft, loadFormDraft, useFormDraftPersistence } from "@/lib/form-draft";
 import { createClientIdempotencyKey, useActionLock, useIdempotencyKey } from "@/lib/idempotency";
@@ -648,10 +648,12 @@ function VendorPortal() {
 
   if (!ready && !isSignedInVendor) {
     return (
-      <div className="simple-page dashboard-page dashboard-vendor">
-        <DataLoadGate loading={true} label="Opening kitchen workspace…">
-          <PageFieldsBlurPlaceholder rows={4} />
-        </DataLoadGate>
+      <div className="simple-page dashboard-page dashboard-vendor cg-vendor-shell">
+        <div className="cg-vendor-body">
+          <DataLoadGate loading={true} label="Opening kitchen workspace…">
+            <PageFieldsBlurPlaceholder rows={4} />
+          </DataLoadGate>
+        </div>
       </div>
     );
   }
@@ -659,57 +661,59 @@ function VendorPortal() {
   // Strict Vendor Auth Gate — never expose vendor menu/orders/controls when logged out
   if (!isSignedInVendor) {
     return (
-      <div className="simple-page dashboard-page dashboard-vendor">
-        <DashboardHero
-          tone="vendor"
-          icon={Store}
-          eyebrow="VENDOR PORTAL · SIGN IN REQUIRED"
-          title="Vendor Kitchen Portal"
-        />
+      <div className="simple-page dashboard-page dashboard-vendor cg-vendor-shell">
+        <div className="cg-vendor-body space-y-5">
+          <DashboardHero
+            tone="vendor"
+            icon={Store}
+            eyebrow="VENDOR PORTAL · SIGN IN REQUIRED"
+            title="Vendor Kitchen Portal"
+          />
 
-        <section className="checkout-section mt-6">
-          <div className="section-heading">
-            <h2>
-              <Store size={18} className="inline mr-2 text-primary" />
-              {account ? `Signed in as ${account.role}` : "Sign in to manage your kitchen"}
-            </h2>
-            <span className="subtle-tag">PRIVATE KITCHEN WORKSPACE</span>
-          </div>
-          <div className="ops-actions">
-            {account ? (
-              <button
-                type="button"
-                className="outline-button"
-                onClick={async () => {
-                  await signOutSession();
-                  openAuthForRole("vendor", "signin");
-                }}
-              >
-                Switch to Vendor account
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => openAuthForRole("vendor", "signin")}
-                >
-                  Sign in as Vendor
-                </button>
+          <section className="cg-vendor-card space-y-4">
+            <div className="section-heading mb-0">
+              <h2>
+                <Store size={18} className="inline mr-2 text-primary" />
+                {account ? `Signed in as ${account.role}` : "Sign in to manage your kitchen"}
+              </h2>
+              <span className="subtle-tag">PRIVATE KITCHEN</span>
+            </div>
+            <div className="ops-actions">
+              {account ? (
                 <button
                   type="button"
                   className="outline-button"
-                  onClick={() => openAuthForRole("vendor", "register")}
+                  onClick={async () => {
+                    await signOutSession();
+                    openAuthForRole("vendor", "signin");
+                  }}
                 >
-                  Register kitchen
+                  Switch to Vendor account
                 </button>
-              </>
-            )}
-            <Link to="/" className="outline-button">
-              Back to home
-            </Link>
-          </div>
-        </section>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={() => openAuthForRole("vendor", "signin")}
+                  >
+                    Sign in as Vendor
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button"
+                    onClick={() => openAuthForRole("vendor", "register")}
+                  >
+                    Register kitchen
+                  </button>
+                </>
+              )}
+              <Link to="/" className="outline-button">
+                Back to home
+              </Link>
+            </div>
+          </section>
+        </div>
       </div>
     );
   }
@@ -1393,481 +1397,57 @@ function VendorPortal() {
     !needsTechSurvey
   ) {
     return (
-      <div className="simple-page dashboard-page dashboard-vendor">
-        <VendorSimpleDashboard
-          vendorName={kitchenTitle}
-          summary={simpleSummary}
-          rateBps={rateBps}
-          busyOrderId={busySimpleOrderId}
-          isLoading={vendorPortalLoading}
-          isFetching={vendorPortalFetching}
-          switchingMode={switchingDashboardMode}
-          onRefresh={() => {
-            void refetchVendorPortal();
-          }}
-          onAcceptOrder={async (order) => {
-            setBusySimpleOrderId(order.id);
-            try {
-              await updateVendorConnectedOrderFn({
-                data: {
-                  orderId: order.id,
-                  status: "accepted",
-                  ...(order.paymentMode === "momo" && order.paymentProvider !== "korapay"
-                    ? { momoConfirmed: true }
-                    : {}),
-                },
-              });
-              void clearOrderAlertNow(order.orderNumber);
-              await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-              toast.success(`${order.orderNumber} accepted!`);
-            } catch (err) {
-              toast.error(err instanceof Error ? err.message : "Could not accept order.");
-            } finally {
-              setBusySimpleOrderId(null);
-            }
-          }}
-          onMarkReady={async (order) => {
-            setBusySimpleOrderId(order.id);
-            try {
-              await updateVendorConnectedOrderFn({
-                data: { orderId: order.id, status: "ready" },
-              });
-              await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-              toast.success(`${order.orderNumber} marked ready — couriers alerted!`);
-            } catch (err) {
-              toast.error(err instanceof Error ? err.message : "Could not mark order ready.");
-            } finally {
-              setBusySimpleOrderId(null);
-            }
-          }}
-          onSwitchToFull={() => void handleSwitchDashboardMode("full")}
-        />
-        <div className="mx-auto max-w-2xl space-y-4 pb-12">
-          <VendorKitchenControlBar
-            controls={
-              vendorPortalData?.kitchenControls ?? {
-                prepMinutes: 25,
-                ordersPaused: false,
-                maxPlatesPerBatch: null,
-                soldOutItemIds: [],
-                cutoffReminderMinutes: 15,
-              }
-            }
-            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
-            cutoffLabel={vendorPortalData?.settings.cutoffLabel || "10:30 AM"}
-            onMutated={() =>
-              void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
-            }
-          />
-          <VendorKitchenPrepTicketCard
+      <div className="simple-page dashboard-page dashboard-vendor cg-vendor-shell">
+        <div className="cg-vendor-body">
+          <VendorSimpleDashboard
             vendorName={kitchenTitle}
-            orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+            summary={simpleSummary}
+            rateBps={rateBps}
+            busyOrderId={busySimpleOrderId}
+            isLoading={vendorPortalLoading}
+            isFetching={vendorPortalFetching}
+            switchingMode={switchingDashboardMode}
+            onRefresh={() => {
+              void refetchVendorPortal();
+            }}
+            onAcceptOrder={async (order) => {
+              setBusySimpleOrderId(order.id);
+              try {
+                await updateVendorConnectedOrderFn({
+                  data: {
+                    orderId: order.id,
+                    status: "accepted",
+                    ...(order.paymentMode === "momo" && order.paymentProvider !== "korapay"
+                      ? { momoConfirmed: true }
+                      : {}),
+                  },
+                });
+                void clearOrderAlertNow(order.orderNumber);
+                await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                toast.success(`${order.orderNumber} accepted!`);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Could not accept order.");
+              } finally {
+                setBusySimpleOrderId(null);
+              }
+            }}
+            onMarkReady={async (order) => {
+              setBusySimpleOrderId(order.id);
+              try {
+                await updateVendorConnectedOrderFn({
+                  data: { orderId: order.id, status: "ready" },
+                });
+                await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                toast.success(`${order.orderNumber} marked ready — couriers alerted!`);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Could not mark order ready.");
+              } finally {
+                setBusySimpleOrderId(null);
+              }
+            }}
+            onSwitchToFull={() => void handleSwitchDashboardMode("full")}
           />
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <DataLoadGate
-      loading={vendorPortalLoading && !vendorPortalData}
-      label="Loading kitchen orders & menu…"
-    >
-      <div className="simple-page dashboard-page dashboard-vendor">
-        <VendorTechSurveyModal
-          open={needsTechSurvey}
-          submitting={savingSurvey}
-          onSubmit={(score) => void handleSaveTechSurvey(score)}
-        />
-        {tab === "profile" ? (
-          <DashboardHero
-            tone="vendor"
-            icon={Store}
-            identityName={kitchenTitle}
-            verified={vendorIsActive}
-            verifiedLabel="Verified kitchen"
-          >
-            <div className="ops-controls">
-              {(vendorPortalData?.ratingCount ?? 0) > 0 &&
-                vendorPortalData?.ratingAverage != null && (
-                  <span
-                    className="status-pill tabular-nums"
-                    title="Verified customer rating average"
-                  >
-                    <Star size={14} fill="currentColor" />
-                    {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
-                  </span>
-                )}
-              <button type="button" className="outline-button" onClick={() => void toggleSound()}>
-                {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                {soundEnabled ? "Order alarm: ON" : "Order alarm: Muted"}
-              </button>
-              <button
-                type="button"
-                className={vendorIsActive ? "outline-button" : "primary-button"}
-                disabled={vendorIsPending || actionLock.isBusy("vendor-toggle-open")}
-                onClick={() => {
-                  if (vendorIsPending) {
-                    toast.info(
-                      "Your kitchen is awaiting Admin approval before going live to customers.",
-                    );
-                    return;
-                  }
-                  void actionLock.runLocked("vendor-toggle-open", async () => {
-                    try {
-                      const res = await toggleVendorOwnOpenStatusFn({
-                        data: { vendorId, active: !vendorIsActive },
-                      });
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                      ]);
-                      toast.success(
-                        res.status === "active"
-                          ? "Kitchen is now OPEN to customers."
-                          : "Kitchen paused for today's slot.",
-                      );
-                    } catch (err) {
-                      toast.error(
-                        reportAndFormatError(
-                          "vendor.toggle-kitchen",
-                          err,
-                          "We couldn't update your kitchen status right now. Please try again.",
-                          "general",
-                        ),
-                      );
-                    }
-                  });
-                }}
-              >
-                {actionLock.isBusy("vendor-toggle-open") ? (
-                  <>
-                    <Clock3 size={15} />
-                    Updating…
-                  </>
-                ) : vendorIsPending ? (
-                  <>
-                    <Clock3 size={15} />
-                    Pending approval
-                  </>
-                ) : vendorIsActive ? (
-                  <>
-                    <PauseCircle size={15} />
-                    Pause kitchen
-                  </>
-                ) : (
-                  <>
-                    <PlayCircle size={15} />
-                    Open kitchen
-                  </>
-                )}
-              </button>
-            </div>
-          </DashboardHero>
-        ) : (
-          <DashboardPageHeader
-            title={
-              tab === "orders"
-                ? "Live orders"
-                : tab === "menu"
-                  ? "Menu & dishes"
-                  : tab === "statements"
-                    ? "Payouts & statements"
-                    : "Audit log"
-            }
-            description={kitchenTitle}
-          >
-            <div className="ops-controls">
-              {(vendorPortalData?.ratingCount ?? 0) > 0 &&
-                vendorPortalData?.ratingAverage != null && (
-                  <span
-                    className="status-pill tabular-nums"
-                    title="Verified customer rating average"
-                  >
-                    <Star size={14} fill="currentColor" />
-                    {vendorPortalData.ratingAverage.toFixed(1)} ({vendorPortalData.ratingCount})
-                  </span>
-                )}
-              <button type="button" className="outline-button" onClick={() => void toggleSound()}>
-                {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                {soundEnabled ? "Order alarm: ON" : "Order alarm: Muted"}
-              </button>
-              <button
-                type="button"
-                className={vendorIsActive ? "outline-button" : "primary-button"}
-                disabled={vendorIsPending || actionLock.isBusy("vendor-toggle-open")}
-                onClick={() => {
-                  if (vendorIsPending) {
-                    toast.info(
-                      "Your kitchen is awaiting Admin approval before going live to customers.",
-                    );
-                    return;
-                  }
-                  void actionLock.runLocked("vendor-toggle-open", async () => {
-                    try {
-                      const res = await toggleVendorOwnOpenStatusFn({
-                        data: { vendorId, active: !vendorIsActive },
-                      });
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                      ]);
-                      toast.success(
-                        res.status === "active"
-                          ? "Kitchen is now OPEN to customers."
-                          : "Kitchen paused for today's slot.",
-                      );
-                    } catch (err) {
-                      toast.error(
-                        reportAndFormatError(
-                          "vendor.toggle-kitchen",
-                          err,
-                          "We couldn't update your kitchen status right now. Please try again.",
-                          "general",
-                        ),
-                      );
-                    }
-                  });
-                }}
-              >
-                {actionLock.isBusy("vendor-toggle-open") ? (
-                  <>
-                    <Clock3 size={15} />
-                    Updating…
-                  </>
-                ) : vendorIsPending ? (
-                  <>
-                    <Clock3 size={15} />
-                    Pending approval
-                  </>
-                ) : vendorIsActive ? (
-                  <>
-                    <PauseCircle size={15} />
-                    Pause kitchen
-                  </>
-                ) : (
-                  <>
-                    <PlayCircle size={15} />
-                    Open kitchen
-                  </>
-                )}
-              </button>
-            </div>
-          </DashboardPageHeader>
-        )}
-
-        {vendorIsPending && (
-          <div className="preview-alert border-amber-500/50 bg-amber-50/70" role="status">
-            <strong>
-              <ShieldCheck size={15} className="inline mr-1.5 text-amber-700" />
-              Pending Admin approval — your kitchen is not public yet
-            </strong>
-          </div>
-        )}
-
-        {audioBlockedNotice && soundEnabled && (
-          <div className="preview-alert flex flex-wrap items-center justify-between gap-3">
-            <strong>Enable loud looping kitchen order alarm</strong>
-            <button
-              type="button"
-              className="primary-button shrink-0"
-              onClick={() => void unlockAudioAndRing()}
-            >
-              <Volume2 size={15} /> Enable sound
-            </button>
-          </div>
-        )}
-
-        {isIncompleteVendor && (
-          <div className="preview-alert">
-            <strong>Temporary vendor access — finish your shop &amp; location setup</strong>
-          </div>
-        )}
-
-        {tab === "orders" && showTicket && ticketOrders.length > 0 && (
-          <section id="printable-a6-ticket" className="a6-ticket-card a6-ticket-print-only">
-            <div className="a6-ticket-header">
-              <div>
-                <span className="eyebrow mb-1">{BRAND_NAME} · A6 ORDER TICKET</span>
-                <h2 className="text-sm font-bold leading-tight">{kitchenTitle}</h2>
-                <p className="text-[10px] muted">
-                  Handover {SLOT_HANDOVER_LABEL} · Cut-off {SLOT_CUTOFF_LABEL}
-                </p>
-              </div>
-            </div>
-            <div>
-              {ticketOrders.map((o) => (
-                <div className="a6-ticket-row" key={o.id}>
-                  <div className="flex items-center justify-between gap-2 font-semibold">
-                    <span>
-                      {o.orderNumber} · {o.customerLabel}
-                    </span>
-                    <span className="tabular-nums">{money(o.foodTotalPesewas)}</span>
-                  </div>
-                  <div className="mt-1">
-                    {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
-                  </div>
-                  <div className="mt-1 text-[10px] muted flex flex-wrap justify-between gap-2">
-                    <span>Drop: {o.dropPoint || PILOT_SITE}</span>
-                    <span>
-                      {o.paymentMode === "momo"
-                        ? o.momoConfirmed
-                          ? "MoMo Paid"
-                          : "MoMo Pending"
-                        : o.vendorCashSettled
-                          ? "Cash Settled"
-                          : "Cash on delivery"}
-                    </span>
-                  </div>
-                  {o.notes && (
-                    <div className="mt-1 text-[10px] font-medium text-primary">Note: {o.notes}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {tab === "profile" ? (
-          <div>
-            <section className="checkout-section space-y-5">
-              <div className="section-heading">
-                <h2>
-                  <Store size={18} className="inline mr-2 text-primary" />
-                  Vendor onboarding &amp; shop details
-                </h2>
-                <span className="subtle-tag">
-                  {vendorIsPending
-                    ? "PENDING APPROVAL"
-                    : account.profileCompleted
-                      ? "ACTIVE KITCHEN"
-                      : "ONBOARDING SETUP"}
-                </span>
-              </div>
-
-              <VendorOnboardingWizard
-                account={account}
-                fullName={fullName}
-                setFullName={setFullName}
-                phone={phone}
-                setPhone={setPhone}
-                email={email}
-                setEmail={setEmail}
-                password={password}
-                setPassword={setPassword}
-                confirmPassword={confirmPassword}
-                setConfirmPassword={setConfirmPassword}
-                shopName={shopName}
-                setShopName={setShopName}
-                cuisine={cuisine}
-                setCuisine={setCuisine}
-                shopDescription={shopDescription}
-                setShopDescription={setShopDescription}
-                shopMenuMode={shopMenuMode}
-                setShopMenuMode={setShopMenuMode}
-                dailyCapacity={dailyCapacity}
-                setDailyCapacity={setDailyCapacity}
-                openingHours={openingHours}
-                setOpeningHours={setOpeningHours}
-                momoNumber={momoNumber}
-                setMomoNumber={setMomoNumber}
-                momoAccountName={momoAccountName}
-                setMomoAccountName={setMomoAccountName}
-                momoNetwork={momoNetwork}
-                onMomoNetworkChange={(next) => {
-                  setMomoNetwork(next);
-                  if (next) setWithdrawNetwork(next);
-                }}
-                shopPayoutMode={shopPayoutMode}
-                setShopPayoutMode={setShopPayoutMode}
-                ghanaCardId={ghanaCardId}
-                setGhanaCardId={setGhanaCardId}
-                hygieneCertNumber={hygieneCertNumber}
-                setHygieneCertNumber={setHygieneCertNumber}
-                hygieneCertExpiry={hygieneCertExpiry}
-                setHygieneCertExpiry={setHygieneCertExpiry}
-                shopLocation={shopLocation}
-                setShopLocation={setShopLocation}
-                priceParityDeclared={priceParityDeclared}
-                setPriceParityDeclared={setPriceParityDeclared}
-                savingShop={savingShop}
-                onSave={handleSaveVendorShop}
-              />
-
-              <div className="rounded-xl border border-border bg-muted/35 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <strong className="block text-sm">Kitchen alarm &amp; screen tools</strong>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" className="outline-button" onClick={() => void testChime()}>
-                    <BellRing size={15} />
-                    Test alert chime
-                  </button>
-                  {wakeLockSupported && (
-                    <button type="button" className="outline-button" onClick={toggleKeepAwake}>
-                      <Smartphone size={15} />
-                      {keepAwake
-                        ? wakeLockActive
-                          ? "Screen awake: Active"
-                          : "Keep awake: ON"
-                        : "Keep awake: OFF"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="outline-button"
-                    onClick={() => openSupportModal("vendor")}
-                  >
-                    <Headphones size={15} />
-                    Contact Support
-                  </button>
-                </div>
-              </div>
-
-              {(vendorPortalData?.recentReviews?.length ?? 0) > 0 && (
-                <div className="mt-6 border-t border-border pt-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold">Recent verified customer reviews</h3>
-                    {(vendorPortalData?.ratingCount ?? 0) > 0 &&
-                      vendorPortalData?.ratingAverage != null && (
-                        <span className="courier-rating-inline text-xs tabular-nums">
-                          <Star size={12} fill="currentColor" />
-                          {vendorPortalData.ratingAverage.toFixed(1)} (
-                          {vendorPortalData.ratingCount}{" "}
-                          {vendorPortalData.ratingCount === 1 ? "rating" : "ratings"})
-                        </span>
-                      )}
-                  </div>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {(vendorPortalData?.recentReviews ?? []).map((review) => (
-                      <article key={review.id} className="cg-review-card">
-                        <div className="flex items-center justify-between gap-2">
-                          <strong className="text-sm">{review.customerName}</strong>
-                          <span className="courier-rating-inline text-xs tabular-nums">
-                            <Star size={12} fill="currentColor" />
-                            {review.rating}.0
-                          </span>
-                        </div>
-                        {review.comment ? (
-                          <p className="mt-1 text-sm text-foreground/90">“{review.comment}”</p>
-                        ) : (
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            Verified delivery rating
-                          </p>
-                        )}
-                      </article>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </section>
-            <AccountPasswordPanel />
-            <AccountDevicesPanel />
-          </div>
-        ) : tab === "orders" ? (
-          <div className="space-y-4">
+          <div className="mx-auto max-w-2xl space-y-4 pb-12">
             <VendorKitchenControlBar
               controls={
                 vendorPortalData?.kitchenControls ?? {
@@ -1888,2230 +1468,2627 @@ function VendorPortal() {
               vendorName={kitchenTitle}
               orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
             />
-            <VendorQuickControlBar
-              isKitchenOpen={vendorIsActive}
-              togglingKitchen={togglingKitchenQuick}
-              onToggleKitchenOpen={async () => {
-                if (vendorIsPending) {
-                  toast.info("Your kitchen is awaiting Admin approval before going live.");
-                  return;
-                }
-                setTogglingKitchenQuick(true);
-                try {
-                  const res = await toggleVendorOwnOpenStatusFn({
-                    data: { vendorId, active: !vendorIsActive },
-                  });
-                  await Promise.all([
-                    queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                    queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                    queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                  ]);
-                  toast.success(
-                    res.status === "active"
-                      ? "Kitchen resumed and open to customers."
-                      : "Kitchen paused for incoming orders.",
-                  );
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
-                } finally {
-                  setTogglingKitchenQuick(false);
-                }
-              }}
-              kdsMode={kdsMode}
-              onToggleKdsMode={() => setKdsMode((prev) => !prev)}
-              menuItems={vendorItems}
-              togglingItemId={togglingQuickItemId}
-              onToggleDishAvailability={async (item) => {
-                setTogglingQuickItemId(item.id);
-                try {
-                  await toggleItemAvailability(item.id, !item.available, item.name);
-                  await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-                } finally {
-                  setTogglingQuickItemId(null);
-                }
-              }}
-            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-            {kdsMode && (
-              <VendorKdsBoard
-                orders={vendorPortalData?.orders ?? []}
-                busyOrderId={kdsBusyOrderId}
-                onAdvanceStatus={async (orderId, nextStatus) => {
-                  setKdsBusyOrderId(orderId);
-                  try {
-                    await updateVendorConnectedOrderFn({
-                      data: { orderId, status: nextStatus },
-                    });
-                    await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-                    toast.success(
-                      nextStatus === "ready"
-                        ? "Order marked Ready for courier pickup!"
-                        : "Order moved to Preparing.",
-                    );
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Could not update order.");
-                  } finally {
-                    setKdsBusyOrderId(null);
-                  }
-                }}
-              />
-            )}
+  return (
+    <DataLoadGate
+      loading={vendorPortalLoading && !vendorPortalData}
+      label="Loading kitchen orders & menu…"
+    >
+      <div className="simple-page dashboard-page dashboard-vendor cg-vendor-shell">
+        <VendorTechSurveyModal
+          open={needsTechSurvey}
+          submitting={savingSurvey}
+          onSubmit={(score) => void handleSaveTechSurvey(score)}
+        />
+        <VendorCurvedHeader
+          kitchenTitle={kitchenTitle}
+          ownerName={account.fullName}
+          verified={vendorIsActive}
+          isPending={vendorIsPending}
+          cuisineLabel={account.vendorProfile?.cuisine || vendor?.cuisine}
+          slotLabel={vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL}
+          ratingAverage={vendorPortalData?.ratingAverage ?? null}
+          ratingCount={vendorPortalData?.ratingCount ?? 0}
+          soundEnabled={soundEnabled}
+          onToggleSound={() => void toggleSound()}
+          togglingKitchen={actionLock.isBusy("vendor-toggle-open")}
+          onToggleKitchen={() => {
+            if (vendorIsPending) {
+              toast.info("Your kitchen is awaiting Admin approval before going live to customers.");
+              return;
+            }
+            void actionLock.runLocked("vendor-toggle-open", async () => {
+              try {
+                const res = await toggleVendorOwnOpenStatusFn({
+                  data: { vendorId, active: !vendorIsActive },
+                });
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                  queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                  queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                ]);
+                toast.success(
+                  res.status === "active"
+                    ? "Kitchen is now OPEN to customers."
+                    : "Kitchen paused for today's slot.",
+                );
+              } catch (err) {
+                toast.error(
+                  reportAndFormatError(
+                    "vendor.toggle-kitchen",
+                    err,
+                    "We couldn't update your kitchen status right now. Please try again.",
+                    "general",
+                  ),
+                );
+              }
+            });
+          }}
+          walletDisplayPesewas={walletSummary ? walletSummary.availablePesewas : batchFoodPesewas}
+          walletLabel={walletSummary ? "Available balance" : "Batch value"}
+          pendingOrdersCount={
+            batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment")
+              .length
+          }
+          searchQuery={orderQuery}
+          onSearchChange={setOrderQuery}
+          showSearch={tab === "orders"}
+          onOpenWallet={() => setTab("statements")}
+          onOpenOrders={() => setTab("orders")}
+          onOpenSupport={() => openSupportModal("vendor")}
+          onOpenProfile={() => setTab("profile")}
+          activeTabLabel={
+            tab === "orders"
+              ? "Live Orders"
+              : tab === "menu"
+                ? "Menu & Dishes"
+                : tab === "statements"
+                  ? "Wallet & Payouts"
+                  : tab === "profile"
+                    ? "Kitchen Profile"
+                    : "Audit Trail"
+          }
+        />
 
-            <div className="metric-grid">
-              <DashboardMetric
-                icon={ReceiptText}
-                label={`Batch orders · ${SLOT_HANDOVER_LABEL}`}
-                value={<span className="tabular-nums">{activeBatchOrders.length}</span>}
-                detail={`Cook to ${SLOT_CUTOFF_LABEL} cut-off`}
-              />
-              <DashboardMetric
-                icon={ChefHat}
-                tone="gold"
-                label="Plates to prepare"
-                value={
-                  <span className="tabular-nums">
-                    {[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)} plates
-                  </span>
-                }
-                detail={
-                  [...prepCounts.values()].map((p) => `${p.quantity}× ${p.name}`).join(" · ") ||
-                  "No active plates"
-                }
-              />
-              <DashboardMetric
-                icon={Banknote}
-                tone="neutral"
-                label="Batch food value"
-                value={<span className="tabular-nums">{money(batchFoodPesewas)}</span>}
-                detail={`Shop price total · ${rateBps / 100}% commission on delivered orders`}
-              />
+        <div className="cg-vendor-body space-y-4">
+          {vendorIsPending && (
+            <div className="cg-vendor-alert-banner" role="status">
+              <ShieldCheck size={16} className="shrink-0" />
+              <strong>Pending Admin approval — your kitchen is not public yet</strong>
             </div>
+          )}
 
-            <div className="slot-strip">
-              <div>
-                <span className="soft-icon">
-                  <CheckCircle2 size={20} />
-                </span>
-                <span>
-                  <strong>
-                    Kitchen status: {vendorIsActive ? "Open" : "Paused"} · Billing{" "}
-                    {isPaidStatement ? "Paid" : vendorSettlement?.status?.toUpperCase() || "Active"}{" "}
-                    · {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} handover
-                  </strong>
-                  <small>
-                    Kitchen MoMo {vendorMomo} · Billing closes Friday 17:30 (grace Mon 10:30)
-                  </small>
-                </span>
-              </div>
-              <span className="cutoff-pill">
-                <Clock3 size={14} />
-                {countdown.label}
-              </span>
-            </div>
-
-            <section className="checkout-section batch-section-band">
-              <div className="section-heading">
-                <h2>
-                  <ChefHat size={18} className="inline mr-2 text-primary" />
-                  Item prep &amp; drop-bag labelling summary
-                </h2>
-                <span className="subtle-tag">SINGLE BATCH PREP</span>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="min-w-0 overflow-x-auto">
-                  <h3 className="text-xs font-semibold mb-2">Dishes to cook</h3>
-                  {prepCounts.size === 0 ? (
-                    <p className="muted small">No active dishes in this batch yet.</p>
-                  ) : (
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>Dish</th>
-                          <th>Qty</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[...prepCounts.entries()].map(([id, entry]) => (
-                          <tr key={id}>
-                            <td>{entry.name}</td>
-                            <td>
-                              <strong className="tabular-nums">{entry.quantity}</strong>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-                <div className="min-w-0 overflow-x-auto">
-                  <h3 className="text-xs font-semibold mb-2">Drop points to label bags</h3>
-                  {dropCounts.size === 0 ? (
-                    <p className="muted small">No drop bags yet.</p>
-                  ) : (
-                    <table className="ops-table">
-                      <thead>
-                        <tr>
-                          <th>Handover / Office</th>
-                          <th>Orders</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[...dropCounts.entries()].map(([drop, count]) => (
-                          <tr key={drop}>
-                            <td className="text-xs">{drop}</td>
-                            <td>
-                              <strong className="tabular-nums">{count}</strong>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            <div className="batch-orders-bar mt-7 mb-3 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2>Incoming lunch batch orders ({filteredBatchOrders.length})</h2>
-              </div>
-              <div className="flex w-full sm:w-72 items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5">
-                <Search size={14} className="muted shrink-0" />
-                <input
-                  aria-label="Search batch orders"
-                  className="min-w-0 flex-1 bg-transparent text-xs outline-none"
-                  placeholder="Search order #, customer, or drop..."
-                  value={orderQuery}
-                  onChange={(e) => setOrderQuery(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="category-chips">
-                {[
-                  { id: "all" as const, label: `All (${batchOrders.length})` },
-                  {
-                    id: "action" as const,
-                    label: `Action needed (${batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment").length})`,
-                  },
-                  {
-                    id: "cooking" as const,
-                    label: `Cooking (${batchOrders.filter((o) => o.status === "accepted" || o.status === "preparing").length})`,
-                  },
-                  {
-                    id: "ready" as const,
-                    label: `Ready (${batchOrders.filter((o) => o.status === "ready" || o.status === "picked_up" || o.status === "at_gate").length})`,
-                  },
-                  {
-                    id: "delivered" as const,
-                    label: `Delivered (${batchOrders.filter((o) => o.status === "delivered").length})`,
-                  },
-                ].map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    className={orderFilter === chip.id ? "selected" : ""}
-                    onClick={() => setOrderFilter(chip.id)}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
+          {audioBlockedNotice && soundEnabled && (
+            <div className="cg-vendor-alert-banner flex-wrap justify-between gap-3">
+              <strong>Enable loud looping kitchen order alarm</strong>
               <button
                 type="button"
-                className="outline-button shrink-0"
-                disabled={filteredBatchOrders.length === 0}
-                onClick={() => {
-                  const csv = buildCsvDocument(
-                    VENDOR_FILTERED_ORDERS_CSV_HEADERS,
-                    buildVendorFilteredOrdersCsvRows(filteredBatchOrders),
-                  );
-                  const dateStamp = new Date().toISOString().slice(0, 10);
-                  downloadCsvFile(`chopify-orders-${orderFilter}-${dateStamp}.csv`, csv);
-                  toast.success(
-                    `Exported ${filteredBatchOrders.length} filtered order${filteredBatchOrders.length === 1 ? "" : "s"} to CSV.`,
-                  );
-                }}
+                className="cg-vendor-cta-sm shrink-0"
+                onClick={() => void unlockAudioAndRing()}
               >
-                <Download size={14} /> Export CSV ({filteredBatchOrders.length})
+                <Volume2 size={15} /> Enable sound
               </button>
             </div>
+          )}
 
-            {filteredBatchOrders.length === 0 ? (
-              <div className="checkout-section">
-                <p className="small muted">No incoming orders in this view yet.</p>
+          {isIncompleteVendor && (
+            <div className="cg-vendor-alert-banner">
+              <AlertCircle size={16} className="shrink-0" />
+              <strong>Temporary vendor access — finish your shop &amp; location setup</strong>
+            </div>
+          )}
+
+          {tab === "orders" && showTicket && ticketOrders.length > 0 && (
+            <section id="printable-a6-ticket" className="a6-ticket-card a6-ticket-print-only">
+              <div className="a6-ticket-header">
+                <div>
+                  <span className="eyebrow mb-1">{BRAND_NAME} · A6 ORDER TICKET</span>
+                  <h2 className="text-sm font-bold leading-tight">{kitchenTitle}</h2>
+                  <p className="text-[10px] muted">
+                    Handover {SLOT_HANDOVER_LABEL} · Cut-off {SLOT_CUTOFF_LABEL}
+                  </p>
+                </div>
               </div>
-            ) : (
-              filteredBatchOrders.map((order) => {
-                const isExpanded = Boolean(expandedOrderIds[order.id]);
-                const customerShort = order.customerLabel.split(" · ")[0] || order.customerLabel;
-                const totalItems = order.items.reduce((sum, item) => sum + item.quantity, 0);
-                const firstDish = order.items[0]
-                  ? `${order.items[0].quantity}× ${order.items[0].name}${
-                      order.items.length > 1 ? ` +${order.items.length - 1} more` : ""
-                    }`
-                  : "Lunch order";
-                const statusTone =
-                  order.status === "delivered" ||
-                  order.status === "ready" ||
-                  order.status === "picked_up" ||
-                  order.status === "at_gate"
-                    ? "tone-ready"
-                    : order.status === "accepted" || order.status === "preparing"
-                      ? "tone-cooking"
-                      : order.status === "rejected"
-                        ? "tone-danger"
-                        : "tone-action";
-                const courierRatingCount = order.assignedCourierRatingCount ?? 0;
-
-                return (
-                  <article
-                    className={`ops-order ops-order-compact ${isExpanded ? "is-expanded" : ""}`}
-                    key={order.id}
-                  >
-                    <div className="ops-order-summary-row">
-                      <button
-                        type="button"
-                        className="ops-order-summary-trigger"
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleOrderExpanded(order.id)}
-                      >
-                        <span className="ops-order-summary-title">
-                          <span>
-                            Order for <strong>{customerShort}</strong>
-                          </span>
-                          <span className="ops-order-summary-id tabular-nums">
-                            {order.orderNumber}
-                          </span>
-                        </span>
-                        <span className="ops-order-summary-sub">
-                          {firstDish} ({totalItems} {totalItems === 1 ? "pack" : "packs"}) ·{" "}
-                          <strong className="tabular-nums">{money(order.foodTotalPesewas)}</strong>
-                        </span>
-                      </button>
-
-                      <div className="ops-order-summary-actions">
-                        {order.paymentMode === "momo" &&
-                          order.paymentProvider !== "korapay" &&
-                          !order.momoConfirmed &&
-                          (order.customerMarkedPaidAt || order.momoPaymentReference) && (
-                            <span className="subtle-tag">Customer marked paid</span>
-                          )}
-                        <span className={`status-pill ${statusTone}`}>
-                          {order.status === "awaiting_payment" && <AlertCircle size={12} />}
-                          {(order.status === "ready" ||
-                            order.status === "picked_up" ||
-                            order.status === "at_gate" ||
-                            order.status === "delivered") && <CheckCircle2 size={12} />}
-                          {order.status.replaceAll("_", " ").toUpperCase()}
-                        </span>
-                        {order.status !== "rejected" && (
-                          <button
-                            type="button"
-                            className="ops-order-print-btn"
-                            aria-label={`Print ticket for ${order.orderNumber}`}
-                            title="Print A6 ticket"
-                            onClick={() => openAndPrintA6Ticket(order.id)}
-                          >
-                            <Printer size={14} />
-                            <span>Print ticket</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="ops-order-chevron-btn"
-                          aria-expanded={isExpanded}
-                          aria-label={
-                            isExpanded
-                              ? `Collapse order ${order.orderNumber}`
-                              : `Expand order ${order.orderNumber}`
-                          }
-                          onClick={() => toggleOrderExpanded(order.id)}
-                        >
-                          <ChevronDown
-                            size={16}
-                            className={`transition-transform duration-150 ${isExpanded ? "rotate-180" : ""}`}
-                          />
-                        </button>
-                      </div>
+              <div>
+                {ticketOrders.map((o) => (
+                  <div className="a6-ticket-row" key={o.id}>
+                    <div className="flex items-center justify-between gap-2 font-semibold">
+                      <span>
+                        {o.orderNumber} · {o.customerLabel}
+                      </span>
+                      <span className="tabular-nums">{money(o.foodTotalPesewas)}</span>
                     </div>
-
-                    {isExpanded && (
-                      <div className="ops-order-details-body">
-                        <p className="small">
-                          <strong>Customer:</strong> {order.customerLabel}
-                        </p>
-                        <p className="small">
-                          <strong>Items:</strong>{" "}
-                          {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · Food{" "}
-                          <strong className="tabular-nums">{money(order.foodTotalPesewas)}</strong>
-                        </p>
-                        {order.dropPoint && (
-                          <p className="small muted">Delivery destination: {order.dropPoint}</p>
-                        )}
-
-                        {order.assignedCourierName && (
-                          <p className="small flex flex-wrap items-center gap-2">
-                            {order.assignedCourierPhotoUrl ? (
-                              <img
-                                src={order.assignedCourierPhotoUrl}
-                                alt={order.assignedCourierName}
-                                className="h-7 w-7 shrink-0 rounded-full object-cover border border-border"
-                              />
-                            ) : (
-                              <Bike size={14} className="text-primary" />
-                            )}
-                            <span>
-                              Courier: <strong>{order.assignedCourierName}</strong>
-                              {courierRatingCount > 0 && order.assignedCourierRating != null && (
-                                <span className="courier-rating-inline ml-1.5 tabular-nums">
-                                  <Star size={12} fill="currentColor" />
-                                  {order.assignedCourierRating.toFixed(1)} ({courierRatingCount})
-                                </span>
-                              )}
-                              {order.assignedCourierPhone && (
-                                <>
-                                  {" · "}
-                                  <a
-                                    href={`tel:${order.assignedCourierPhone}`}
-                                    className="inline-flex items-center gap-1 underline"
-                                  >
-                                    <Phone size={12} /> {order.assignedCourierPhone}
-                                  </a>
-                                </>
-                              )}
-                            </span>
-                          </p>
-                        )}
-
-                        {order.notes && <p className="small">Kitchen note: “{order.notes}”</p>}
-
-                        <p className="small">
-                          {order.paymentMode === "momo" ? (
-                            order.paymentProvider === "korapay" ? (
-                              <>
-                                <ShieldCheck size={14} className="inline mr-1 text-primary" />
-                                <strong>Moolre checkout</strong> ·{" "}
-                                {order.momoConfirmed
-                                  ? order.vendorNetPesewas != null
-                                    ? order.vendorPayoutStatus === "paid" ||
-                                      order.vendorPayoutStatus === "processing"
-                                      ? `Verified · Net ${money(order.vendorNetPesewas)} sent straight to your MoMo${order.vendorPayoutDestination ? ` (${order.vendorPayoutDestination})` : ""} (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
-                                      : order.settlesAt &&
-                                          order.korapayPaidAt &&
-                                          order.settlesAt <= order.korapayPaidAt
-                                        ? `Verified · Net ${money(order.vendorNetPesewas)} available immediately in your wallet (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
-                                        : `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
-                                    : "Food verified & settled via Chopify"
-                                  : "Awaiting verified customer payment"}
-                                {order.korapayReference ? (
-                                  <span className="muted"> (ref {order.korapayReference})</span>
-                                ) : null}
-                                {!order.momoConfirmed && order.korapayReference && (
-                                  <button
-                                    type="button"
-                                    className="outline-button ml-2 inline-flex min-h-[30px] items-center gap-1 px-2.5 py-1 text-xs"
-                                    disabled={verifyingMoolreOrderId === order.id}
-                                    onClick={async () => {
-                                      setVerifyingMoolreOrderId(order.id);
-                                      try {
-                                        const res = await checkKorapayOrderPaymentStatusFn({
-                                          data: {
-                                            orderId: order.id,
-                                            ...(order.korapayReference
-                                              ? { reference: order.korapayReference }
-                                              : {}),
-                                          },
-                                        });
-                                        if (res.settled) {
-                                          toast.success(
-                                            res.message ||
-                                              "Moolre payment verified and sent straight to your MoMo!",
-                                          );
-                                          await Promise.all([
-                                            queryClient.invalidateQueries({
-                                              queryKey: ["vendor-portal-data"],
-                                            }),
-                                            queryClient.invalidateQueries({
-                                              queryKey: ["connected-orders"],
-                                            }),
-                                            queryClient.invalidateQueries({
-                                              queryKey: ["admin-dashboard-data"],
-                                            }),
-                                          ]);
-                                        } else {
-                                          toast.info(
-                                            res.message ||
-                                              "Moolre has not confirmed this payment yet.",
-                                          );
-                                        }
-                                      } catch (err) {
-                                        toast.error(
-                                          err instanceof Error
-                                            ? err.message
-                                            : "Could not verify Moolre payment yet.",
-                                        );
-                                      } finally {
-                                        setVerifyingMoolreOrderId(null);
-                                      }
-                                    }}
-                                  >
-                                    <RefreshCw
-                                      size={12}
-                                      className={
-                                        verifyingMoolreOrderId === order.id ? "animate-spin" : ""
-                                      }
-                                    />
-                                    {verifyingMoolreOrderId === order.id
-                                      ? "Checking Moolre…"
-                                      : "Verify Moolre payment"}
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <Smartphone size={14} className="inline mr-1" />
-                                Direct MoMo to vendor{" "}
-                                {order.momoConfirmed ? (
-                                  "· Payment confirmed"
-                                ) : order.customerMarkedPaidAt || order.momoPaymentReference ? (
-                                  <>
-                                    · <strong>Customer marked as paid</strong>
-                                    {order.momoPaymentReference
-                                      ? ` (ref ${order.momoPaymentReference})`
-                                      : ""}
-                                    {" — verify on your phone, then confirm below."}
-                                  </>
-                                ) : (
-                                  "· Waiting for customer to send MoMo & mark paid"
-                                )}
-                              </>
-                            )
-                          ) : (
-                            <>
-                              <Banknote size={14} className="inline mr-1" />
-                              {(() => {
-                                const cashFoodDue = customerFoodPayablePesewas(order);
-                                const discountAbsorbed = Math.max(
-                                  0,
-                                  order.foodTotalPesewas - cashFoodDue,
-                                );
-                                return discountAbsorbed > 0 ? (
-                                  <>
-                                    Cash on delivery · Courier collects {money(cashFoodDue)} food +
-                                    delivery fee (Chopify offsets {money(discountAbsorbed)} on your
-                                    weekly commission so you keep {money(order.foodTotalPesewas)})
-                                  </>
-                                ) : (
-                                  <>
-                                    Cash on delivery · Courier collects{" "}
-                                    {money(order.foodTotalPesewas)} food + delivery fee
-                                  </>
-                                );
-                              })()}
-                              {order.vendorCashSettled
-                                ? " · Settled with kitchen"
-                                : " · Pending courier cash return"}
-                            </>
-                          )}
-                        </p>
-
-                        {order.isCustomOrder && (
-                          <VendorCustomQuoteComposer
-                            orderId={order.id}
-                            orderNumber={order.orderNumber}
-                            items={order.items}
-                            currentFoodTotalPesewas={order.foodTotalPesewas}
-                            existingBreakdown={order.customQuoteBreakdown}
-                            existingNote={order.customQuoteNote}
-                            customQuoteStatus={order.customQuoteStatus}
-                            customQuotePesewas={order.customQuotePesewas}
-                            onSuccess={async () => {
-                              await queryClient.invalidateQueries({
-                                queryKey: ["vendor-portal-data"],
-                              });
-                            }}
-                          />
-                        )}
-
-                        {order.paymentScreenshotUrl && (
-                          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-2">
-                            <img
-                              src={order.paymentScreenshotUrl}
-                              alt={`Payment screenshot for ${order.orderNumber}`}
-                              className="h-12 w-12 rounded object-cover"
-                            />
-                            <button
-                              type="button"
-                              className="outline-button text-xs"
-                              onClick={() => {
-                                setReceiptPreviewUrl(order.paymentScreenshotUrl ?? null);
-                                setReceiptPreviewOrderNumber(order.orderNumber);
-                              }}
-                            >
-                              View payment screenshot
-                            </button>
-                          </div>
-                        )}
-
-                        {order.deliveryProofMethod && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="small muted">Delivery proof:</span>
-                            <ProofOfDeliveryBadge
-                              method={order.deliveryProofMethod}
-                              photoUrl={order.deliveryProofPhotoUrl}
-                              note={order.deliveryProofNote}
-                              orderNumber={order.orderNumber}
-                            />
-                          </div>
-                        )}
-
-                        <div className="ops-actions flex-wrap">
-                          {order.paymentMode === "momo" &&
-                            order.paymentProvider !== "korapay" &&
-                            !order.momoConfirmed &&
-                            order.status !== "rejected" &&
-                            !(order.isCustomOrder && order.customQuoteStatus !== "approved") && (
-                              <button
-                                type="button"
-                                className="primary-button"
-                                onClick={() => confirmMomo(order)}
-                              >
-                                Confirm MoMo received
-                              </button>
-                            )}
-                          {(order.status === "placed" || order.status === "awaiting_payment") && (
-                            <>
-                              <button
-                                type="button"
-                                className="primary-button"
-                                disabled={
-                                  (order.paymentMode === "momo" && !order.momoConfirmed) ||
-                                  Boolean(
-                                    order.isCustomOrder && order.customQuoteStatus !== "approved",
-                                  )
-                                }
-                                title={
-                                  order.isCustomOrder && order.customQuoteStatus !== "approved"
-                                    ? order.customQuoteStatus === "quoted"
-                                      ? "Waiting for customer to pay your price quote."
-                                      : "Send itemized prices to the customer first."
-                                    : order.paymentProvider === "korapay" && !order.momoConfirmed
-                                      ? "Unlocked automatically when Moolre confirms customer payment."
-                                      : order.paymentMode === "momo" && !order.momoConfirmed
-                                        ? "Tap Confirm MoMo received first once you verify payment on your phone."
-                                        : undefined
-                                }
-                                onClick={() =>
-                                  void updateOrderStatus(
-                                    order,
-                                    "accepted",
-                                    `${order.orderNumber} accepted`,
-                                  )
-                                }
-                              >
-                                {order.isCustomOrder && order.customQuoteStatus !== "approved"
-                                  ? order.customQuoteStatus === "quoted"
-                                    ? "Waiting for customer payment"
-                                    : "Send price above first"
-                                  : "Accept order"}
-                              </button>
-                              <button
-                                type="button"
-                                className="outline-button"
-                                onClick={() =>
-                                  void updateOrderStatus(
-                                    order,
-                                    "rejected",
-                                    `${order.orderNumber} rejected`,
-                                  )
-                                }
-                              >
-                                Reject
-                              </button>
-                            </>
-                          )}
-                          {order.status === "accepted" && (
-                            <button
-                              type="button"
-                              className="outline-button"
-                              onClick={() =>
-                                void updateOrderStatus(
-                                  order,
-                                  "preparing",
-                                  `${order.orderNumber} cooking`,
-                                )
-                              }
-                            >
-                              Mark preparing
-                            </button>
-                          )}
-                          {(order.status === "accepted" || order.status === "preparing") && (
-                            <button
-                              type="button"
-                              className="primary-button"
-                              onClick={() =>
-                                void updateOrderStatus(
-                                  order,
-                                  "ready",
-                                  `${order.orderNumber} marked ready for delivery — online approved couriers alerted via SMS!`,
-                                )
-                              }
-                            >
-                              <BellRing size={14} />
-                              Mark ready for delivery &amp; alert couriers
-                            </button>
-                          )}
-                          {order.paymentMode === "cash" &&
-                            !order.vendorCashSettled &&
-                            order.status !== "rejected" && (
-                              <button
-                                type="button"
-                                className="outline-button"
-                                onClick={() => void confirmCourierCashSettled(order)}
-                              >
-                                <Banknote size={14} /> Confirm courier settled cash
-                              </button>
-                            )}
-                          {order.status !== "rejected" && (
-                            <>
-                              <button
-                                type="button"
-                                className="outline-button"
-                                disabled={emailingTicketTo !== null}
-                                onClick={() => void handleEmailA6Ticket("vendor", order.id)}
-                              >
-                                <Mail size={13} />
-                                {emailingTicketTo === "vendor"
-                                  ? "Sending..."
-                                  : "Email vendor ticket"}
-                              </button>
-                              <button
-                                type="button"
-                                className="outline-button"
-                                disabled={emailingTicketTo !== null}
-                                onClick={() => void handleEmailA6Ticket("customer", order.id)}
-                              >
-                                <Mail size={13} />
-                                {emailingTicketTo === "customer"
-                                  ? "Sending..."
-                                  : "Email customer ticket"}
-                              </button>
-                            </>
-                          )}
-                          {order.status === "ready" && (
-                            <span className="small muted">
-                              Ready for delivery · Online couriers alerted
-                            </span>
-                          )}
-                          {(order.status === "picked_up" || order.status === "at_gate") && (
-                            <span className="small muted">With courier · Out for delivery</span>
-                          )}
-                          {order.status === "delivered" && (
-                            <span className="small font-semibold text-emerald-700 dark:text-emerald-400">
-                              Delivered to customer
-                            </span>
-                          )}
-                        </div>
+                    <div className="mt-1">
+                      {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
+                    </div>
+                    <div className="mt-1 text-[10px] muted flex flex-wrap justify-between gap-2">
+                      <span>Drop: {o.dropPoint || PILOT_SITE}</span>
+                      <span>
+                        {o.paymentMode === "momo"
+                          ? o.momoConfirmed
+                            ? "MoMo Paid"
+                            : "MoMo Pending"
+                          : o.vendorCashSettled
+                            ? "Cash Settled"
+                            : "Cash on delivery"}
+                      </span>
+                    </div>
+                    {o.notes && (
+                      <div className="mt-1 text-[10px] font-medium text-primary">
+                        Note: {o.notes}
                       </div>
                     )}
-                  </article>
-                );
-              })
-            )}
-          </div>
-        ) : tab === "menu" ? (
-          <div className="space-y-4">
-            <VendorSoldOutQuickList
-              items={vendorItems}
-              soldOutItemIds={vendorPortalData?.kitchenControls?.soldOutItemIds ?? []}
-              onMutated={() =>
-                void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
-              }
-            />
-            <section className="checkout-section">
-              <div className="section-heading">
-                <h2>
-                  <UtensilsCrossed size={18} className="inline mr-2 text-primary" />
-                  Menu schedule, food photos &amp; price parity
-                </h2>
-                <span className="subtle-tag">
-                  {menuMode === "daily"
-                    ? "ONE-TIME / DAILY MENU"
-                    : `WEEKLY MENU · ${getWeekdayLabel(todayKey).toUpperCase()}`}
-                </span>
-              </div>
-
-              {/* Menu Schedule Mode configuration moved here from Hero */}
-              <div className="checkout-section mt-0 mb-5">
-                <div className="section-heading mb-3">
-                  <div>
-                    <h3 className="flex items-center gap-2">
-                      <CalendarDays size={16} className="text-primary" />
-                      Menu schedule mode
-                    </h3>
                   </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {tab === "profile" ? (
+            <div>
+              <section className="checkout-section space-y-5">
+                <div className="section-heading">
+                  <h2>
+                    <Store size={18} className="inline mr-2 text-primary" />
+                    Vendor onboarding &amp; shop details
+                  </h2>
                   <span className="subtle-tag">
-                    {savingMenuMode ? "SAVING..." : menuMode === "weekly" ? "WEEKLY" : "DAILY"}
+                    {vendorIsPending
+                      ? "PENDING APPROVAL"
+                      : account.profileCompleted
+                        ? "ACTIVE KITCHEN"
+                        : "ONBOARDING SETUP"}
                   </span>
                 </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <button
-                    type="button"
-                    disabled={savingMenuMode}
-                    className={`payment-choice mt-0 ${menuMode === "daily" ? "selected" : ""}`}
-                    onClick={() => void handleMenuModeSwitch("daily")}
-                  >
-                    <UtensilsCrossed size={18} />
-                    <span>
-                      <strong>One-time / Daily menu</strong>
-                    </span>
-                    <span className="radio-dot" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingMenuMode}
-                    className={`payment-choice mt-0 ${menuMode === "weekly" ? "selected" : ""}`}
-                    onClick={() => void handleMenuModeSwitch("weekly")}
-                  >
-                    <CalendarDays size={18} />
-                    <span>
-                      <strong>Weekly menu (Day-by-day)</strong>
-                    </span>
-                    <span className="radio-dot" />
-                  </button>
-                </div>
-              </div>
 
-              <div className="checkout-section">
-                <h3>Add a dish</h3>
-                <div className="grid gap-3 md:grid-cols-2 mt-3">
-                  <input
-                    className="auth-text-input"
-                    value={newItemName}
-                    onChange={(event) => setNewItemName(event.target.value)}
-                    placeholder="Dish name (e.g. Waakye & Grilled Chicken)"
-                    aria-label="New dish name"
-                  />
-                  <input
-                    className="auth-text-input"
-                    value={newItemPrice}
-                    onChange={(event) => setNewItemPrice(event.target.value)}
-                    placeholder="Price in GH¢ (e.g. 35)"
-                    inputMode="decimal"
-                    aria-label="New dish price"
-                  />
-                  <select
-                    value={newItemCategory}
-                    onChange={(e) => setNewItemCategory(e.target.value)}
-                    aria-label="Dish category"
-                  >
-                    <option value="Local dishes">Local dishes</option>
-                    <option value="Rice dishes">Rice dishes</option>
-                    <option value="Grills">Grills</option>
-                    <option value="Waakye">Waakye</option>
-                  </select>
-                  <input
-                    className="auth-text-input"
-                    value={newItemDescription}
-                    onChange={(event) => setNewItemDescription(event.target.value)}
-                    placeholder="Short dish description (optional)"
-                    aria-label="New dish description"
-                  />
-                </div>
+                <VendorOnboardingWizard
+                  account={account}
+                  fullName={fullName}
+                  setFullName={setFullName}
+                  phone={phone}
+                  setPhone={setPhone}
+                  email={email}
+                  setEmail={setEmail}
+                  password={password}
+                  setPassword={setPassword}
+                  confirmPassword={confirmPassword}
+                  setConfirmPassword={setConfirmPassword}
+                  shopName={shopName}
+                  setShopName={setShopName}
+                  cuisine={cuisine}
+                  setCuisine={setCuisine}
+                  shopDescription={shopDescription}
+                  setShopDescription={setShopDescription}
+                  shopMenuMode={shopMenuMode}
+                  setShopMenuMode={setShopMenuMode}
+                  dailyCapacity={dailyCapacity}
+                  setDailyCapacity={setDailyCapacity}
+                  openingHours={openingHours}
+                  setOpeningHours={setOpeningHours}
+                  momoNumber={momoNumber}
+                  setMomoNumber={setMomoNumber}
+                  momoAccountName={momoAccountName}
+                  setMomoAccountName={setMomoAccountName}
+                  momoNetwork={momoNetwork}
+                  onMomoNetworkChange={(next) => {
+                    setMomoNetwork(next);
+                    if (next) setWithdrawNetwork(next);
+                  }}
+                  shopPayoutMode={shopPayoutMode}
+                  setShopPayoutMode={setShopPayoutMode}
+                  ghanaCardId={ghanaCardId}
+                  setGhanaCardId={setGhanaCardId}
+                  hygieneCertNumber={hygieneCertNumber}
+                  setHygieneCertNumber={setHygieneCertNumber}
+                  hygieneCertExpiry={hygieneCertExpiry}
+                  setHygieneCertExpiry={setHygieneCertExpiry}
+                  shopLocation={shopLocation}
+                  setShopLocation={setShopLocation}
+                  priceParityDeclared={priceParityDeclared}
+                  setPriceParityDeclared={setPriceParityDeclared}
+                  savingShop={savingShop}
+                  onSave={handleSaveVendorShop}
+                />
 
-                <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <label className="outline-button h-10 cursor-pointer mt-0">
-                    <Upload size={14} />
-                    {uploadingNewImage
-                      ? "Uploading to bucket..."
-                      : newItemImageName
-                        ? `Photo: ${newItemImageName}`
-                        : "Upload dish photo"}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="hidden"
-                      aria-label="Dish photo"
-                      disabled={uploadingNewImage}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          void handleUploadNewDishPhoto(file);
-                        }
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                  {newItemImageUrl && (
-                    <div className="flex items-center gap-2">
-                      <img
-                        src={newItemImageUrl}
-                        alt="Uploaded dish preview"
-                        className="h-10 w-10 rounded-md object-cover border border-border"
-                        loading="lazy"
-                        decoding="async"
-                      />
+                <div className="cg-vendor-card space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-sm font-bold text-foreground">
+                      Kitchen alarm &amp; screen tools
+                    </strong>
+                    <span className="text-[11px] font-bold text-primary">
+                      {soundEnabled ? "Alarm ON" : "Muted"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      className={`cg-vendor-toggle-tile ${soundEnabled ? "is-on" : ""}`}
+                      onClick={() => void testChime()}
+                    >
+                      <BellRing size={16} className="text-primary shrink-0" />
+                      <span>Test alert chime</span>
+                    </button>
+                    {wakeLockSupported && (
                       <button
                         type="button"
-                        className="text-xs text-muted-foreground underline"
-                        onClick={() => {
-                          setNewItemImageUrl("");
-                          setNewItemImageName("");
-                        }}
+                        className={`cg-vendor-toggle-tile ${keepAwake ? "is-on" : ""}`}
+                        onClick={toggleKeepAwake}
                       >
-                        Clear
+                        <Smartphone size={16} className="text-primary shrink-0" />
+                        <span>
+                          {keepAwake
+                            ? wakeLockActive
+                              ? "Screen Awake"
+                              : "Awake Ready"
+                            : "Allow Sleep"}
+                        </span>
                       </button>
-                    </div>
-                  )}
+                    )}
+                    <button
+                      type="button"
+                      className="cg-vendor-toggle-tile"
+                      onClick={() => openSupportModal("vendor")}
+                    >
+                      <Headphones size={16} className="text-primary shrink-0" />
+                      <span>Contact Support</span>
+                    </button>
+                  </div>
                 </div>
 
-                {menuMode === "weekly" && (
-                  <div className="mt-4 space-y-2">
+                {(vendorPortalData?.recentReviews?.length ?? 0) > 0 && (
+                  <div className="mt-6 border-t border-border pt-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">Days served on weekly menu:</span>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          className="text-xs underline text-primary"
-                          onClick={() => setNewItemDays([...WORKING_WEEKDAYS])}
-                        >
-                          Mon–Fri
-                        </button>
-                        <button
-                          type="button"
-                          className="text-xs underline text-primary"
-                          onClick={() => setNewItemDays([...ALL_WEEKDAYS])}
-                        >
-                          All days
-                        </button>
-                      </div>
+                      <h3 className="text-sm font-bold">Recent verified customer reviews</h3>
+                      {(vendorPortalData?.ratingCount ?? 0) > 0 &&
+                        vendorPortalData?.ratingAverage != null && (
+                          <span className="courier-rating-inline text-xs tabular-nums">
+                            <Star size={12} fill="currentColor" />
+                            {vendorPortalData.ratingAverage.toFixed(1)} (
+                            {vendorPortalData.ratingCount}{" "}
+                            {vendorPortalData.ratingCount === 1 ? "rating" : "ratings"})
+                          </span>
+                        )}
                     </div>
-                    <div className="weekday-chip-row">
-                      {WEEKDAYS.map((day) => {
-                        const selected = newItemDays.includes(day.key);
-                        return (
-                          <button
-                            key={day.key}
-                            type="button"
-                            className={`weekday-chip ${selected ? "selected" : ""}`}
-                            onClick={() =>
-                              setNewItemDays((prev) =>
-                                prev.includes(day.key)
-                                  ? prev.filter((d) => d !== day.key)
-                                  : [...prev, day.key],
-                              )
-                            }
-                          >
-                            {day.short}
-                          </button>
-                        );
-                      })}
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {(vendorPortalData?.recentReviews ?? []).map((review) => (
+                        <article key={review.id} className="cg-review-card">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-sm">{review.customerName}</strong>
+                            <span className="courier-rating-inline text-xs tabular-nums">
+                              <Star size={12} fill="currentColor" />
+                              {review.rating}.0
+                            </span>
+                          </div>
+                          {review.comment ? (
+                            <p className="mt-1 text-sm text-foreground/90">“{review.comment}”</p>
+                          ) : (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Verified delivery rating
+                            </p>
+                          )}
+                        </article>
+                      ))}
                     </div>
                   </div>
                 )}
+              </section>
+              <AccountPasswordPanel />
+              <AccountDevicesPanel />
+            </div>
+          ) : tab === "orders" ? (
+            <div className="space-y-4">
+              <VendorKitchenControlBar
+                controls={
+                  vendorPortalData?.kitchenControls ?? {
+                    prepMinutes: 25,
+                    ordersPaused: false,
+                    maxPlatesPerBatch: null,
+                    soldOutItemIds: [],
+                    cutoffReminderMinutes: 15,
+                  }
+                }
+                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+                cutoffLabel={vendorPortalData?.settings.cutoffLabel || "10:30 AM"}
+                onMutated={() =>
+                  void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
+                }
+              />
+              <VendorKitchenPrepTicketCard
+                vendorName={kitchenTitle}
+                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+              />
+              <VendorQuickControlBar
+                isKitchenOpen={vendorIsActive}
+                togglingKitchen={togglingKitchenQuick}
+                onToggleKitchenOpen={async () => {
+                  if (vendorIsPending) {
+                    toast.info("Your kitchen is awaiting Admin approval before going live.");
+                    return;
+                  }
+                  setTogglingKitchenQuick(true);
+                  try {
+                    const res = await toggleVendorOwnOpenStatusFn({
+                      data: { vendorId, active: !vendorIsActive },
+                    });
+                    await Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                      queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                      queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                    ]);
+                    toast.success(
+                      res.status === "active"
+                        ? "Kitchen resumed and open to customers."
+                        : "Kitchen paused for incoming orders.",
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Could not toggle kitchen.");
+                  } finally {
+                    setTogglingKitchenQuick(false);
+                  }
+                }}
+                kdsMode={kdsMode}
+                onToggleKdsMode={() => setKdsMode((prev) => !prev)}
+                menuItems={vendorItems}
+                togglingItemId={togglingQuickItemId}
+                onToggleDishAvailability={async (item) => {
+                  setTogglingQuickItemId(item.id);
+                  try {
+                    await toggleItemAvailability(item.id, !item.available, item.name);
+                    await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                  } finally {
+                    setTogglingQuickItemId(null);
+                  }
+                }}
+              />
 
-                <div className="ops-actions mt-4">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={creatingDish || uploadingNewImage}
-                    onClick={async () => {
-                      if (creatingDish) return;
-                      const price = Math.round(Number(newItemPrice) * 100);
-                      if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
-                        toast.error("Enter a dish name and valid price.");
-                        return;
-                      }
-                      if (menuMode === "weekly" && newItemDays.length === 0) {
-                        toast.error("Select at least one weekday for a weekly menu dish.");
-                        return;
-                      }
-                      setCreatingDish(true);
-                      try {
-                        await createVendorMenuItemFn({
-                          data: {
-                            vendorId,
-                            name: newItemName.trim(),
-                            pricePesewas: price,
-                            description:
-                              newItemDescription.trim() || "Freshly prepared kitchen dish",
-                            category: newItemCategory,
-                            imageKey: newItemImageUrl || "jollof",
-                            ...(menuMode === "weekly" ? { availableDays: newItemDays } : {}),
-                            idempotencyKey: dishIdempotency.getKey(),
-                          },
-                        });
-                        dishIdempotency.rotateKey();
-                        clearFormDraft(VENDOR_NEW_DISH_DRAFT_ID);
-                        setNewItemName("");
-                        setNewItemPrice("");
-                        setNewItemDescription("");
-                        setNewItemImageUrl("");
-                        setNewItemImageName("");
-                        setNewItemDays(WORKING_WEEKDAYS);
-                        await Promise.all([
-                          queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                        ]);
-                        toast.success("Dish added to the menu.");
-                      } catch (error) {
-                        toast.error(
-                          reportAndFormatError(
-                            "vendor.create-dish",
-                            error,
-                            "We couldn't add this dish right now. Check the details and try again.",
-                            "general",
-                          ),
-                        );
-                      } finally {
-                        setCreatingDish(false);
-                      }
-                    }}
-                  >
-                    {creatingDish ? "Adding dish..." : "Add item"}
-                  </button>
-                </div>
-              </div>
+              {kdsMode && (
+                <VendorKdsBoard
+                  orders={vendorPortalData?.orders ?? []}
+                  busyOrderId={kdsBusyOrderId}
+                  onAdvanceStatus={async (orderId, nextStatus) => {
+                    setKdsBusyOrderId(orderId);
+                    try {
+                      await updateVendorConnectedOrderFn({
+                        data: { orderId, status: nextStatus },
+                      });
+                      await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                      toast.success(
+                        nextStatus === "ready"
+                          ? "Order marked Ready for courier pickup!"
+                          : "Order moved to Preparing.",
+                      );
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Could not update order.");
+                    } finally {
+                      setKdsBusyOrderId(null);
+                    }
+                  }}
+                />
+              )}
 
-              {vendorItems.map((item) => {
-                const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
-                const draftPesewas = Math.round(Number(draftValue || 0) * 100);
-                const willWarnParity =
-                  Number.isFinite(draftPesewas) &&
-                  isPriceParityWarning(item.price_pesewas, draftPesewas);
-                const currentDays =
-                  itemDayDrafts[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
-                const visibleToday = isItemScheduledForDay({
-                  menuMode,
-                  itemDays: currentDays,
-                  dayKey: todayKey,
-                });
-
-                return (
-                  <article className="ops-order" key={item.id}>
-                    <div className="section-heading">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={resolveDishImage(item.image_key)}
-                          alt={item.name}
-                          className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                        <div className="min-w-0">
-                          <h3>{item.name}</h3>
-                          <p>
-                            Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
-                            {item.available ? "Available" : "Hidden (Sold out)"}
-                            {menuMode === "weekly" && (
-                              <span>
-                                {" "}
-                                ·{" "}
-                                {visibleToday
-                                  ? `Showing today (${getWeekdayLabel(todayKey)})`
-                                  : `Off today (${getWeekdayLabel(todayKey)})`}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <label className="outline-button h-10 cursor-pointer mt-0">
-                          <Upload size={14} />
-                          {uploadingDishImageId === item.id ? "Uploading..." : "Change photo"}
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,image/gif"
-                            className="hidden"
-                            disabled={uploadingDishImageId === item.id}
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                void handleReplaceDishPhoto(item.id, item.name, file);
-                              }
-                              e.target.value = "";
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className={item.available ? "outline-button" : "primary-button"}
-                          onClick={() =>
-                            toggleItemAvailability(item.id, !item.available, item.name)
-                          }
-                        >
-                          {item.available ? "Mark Sold out" : "Mark Available"}
-                        </button>
-                        <button
-                          type="button"
-                          className="danger-button inline-flex items-center gap-1.5 text-xs"
-                          aria-label={`Delete ${item.name}`}
-                          onClick={() => setDishToDelete({ id: item.id, name: item.name })}
-                        >
-                          <Trash2 size={14} />
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-
-                    {menuMode === "weekly" && (
-                      <div className="mt-3 pt-3 border-t border-border space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-medium muted">
-                            Weekly schedule days for {item.name}:
-                          </span>
-                          <div className="flex items-center gap-3">
-                            <button
-                              type="button"
-                              className="text-xs underline text-primary"
-                              onClick={() =>
-                                setItemDayDrafts((prev) => ({
-                                  ...prev,
-                                  [item.id]: [...WORKING_WEEKDAYS],
-                                }))
-                              }
-                            >
-                              Mon–Fri
-                            </button>
-                            <button
-                              type="button"
-                              className="text-xs underline text-primary"
-                              onClick={() =>
-                                setItemDayDrafts((prev) => ({
-                                  ...prev,
-                                  [item.id]: [...ALL_WEEKDAYS],
-                                }))
-                              }
-                            >
-                              All days
-                            </button>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="weekday-chip-row">
-                            {WEEKDAYS.map((day) => {
-                              const selected = currentDays.includes(day.key);
-                              return (
-                                <button
-                                  key={day.key}
-                                  type="button"
-                                  className={`weekday-chip ${selected ? "selected" : ""}`}
-                                  onClick={() =>
-                                    setItemDayDrafts((prev) => {
-                                      const existing =
-                                        prev[item.id] ??
-                                        catalog.itemDays?.[item.id] ??
-                                        ALL_WEEKDAYS;
-                                      const next = existing.includes(day.key)
-                                        ? existing.filter((d) => d !== day.key)
-                                        : [...existing, day.key];
-                                      return { ...prev, [item.id]: next };
-                                    })
-                                  }
-                                >
-                                  {day.short}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <button
-                            type="button"
-                            className="outline-button h-9 px-3 text-xs shrink-0"
-                            disabled={savingItemDaysId === item.id}
-                            onClick={async () => {
-                              setSavingItemDaysId(item.id);
-                              try {
-                                await updateVendorMenuItemFn({
-                                  data: { itemId: item.id, availableDays: currentDays },
-                                });
-                                await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-                                toast.success(`Weekly schedule saved for ${item.name}.`);
-                              } catch (error) {
-                                toast.error(
-                                  error instanceof Error
-                                    ? error.message
-                                    : "Could not save weekly schedule days.",
-                                );
-                              } finally {
-                                setSavingItemDaysId(null);
-                              }
-                            }}
-                          >
-                            {savingItemDaysId === item.id ? "Saving..." : "Save schedule days"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="ops-form">
-                      <input
-                        type="number"
-                        step="0.50"
-                        min="1"
-                        aria-label={`Price in cedis for ${item.name}`}
-                        value={draftValue}
-                        onChange={(e) =>
-                          setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="outline-button shrink-0"
-                        onClick={() => updateItemPrice(item.id, item.price_pesewas, item.name)}
-                      >
-                        Update shop price (GH¢)
-                      </button>
-                    </div>
-                    <div className="ops-form">
-                      <input
-                        type="number"
-                        min="0"
-                        value={slotCapacity[item.id] ?? item.stock_limit ?? ""}
-                        onChange={(event) =>
-                          setSlotCapacity((prev) => ({
-                            ...prev,
-                            [item.id]: Number(event.target.value),
-                          }))
-                        }
-                        aria-label={`Daily slot capacity for ${item.name}`}
-                      />
-                      <button
-                        type="button"
-                        className="outline-button"
-                        disabled={actionLock.isBusy(`slot:${item.id}`)}
-                        onClick={() => {
-                          const stockLimit = slotCapacity[item.id];
-                          if (stockLimit === undefined) return;
-                          void actionLock.runLocked(`slot:${item.id}`, async () => {
-                            try {
-                              await updateVendorMenuItemFn({
-                                data: { itemId: item.id, stockLimit },
-                              });
-                              await queryClient.invalidateQueries({ queryKey: ["catalog"] });
-                              toast.success(`Daily slot capacity set to ${stockLimit}.`);
-                            } catch (error) {
-                              toast.error(
-                                reportAndFormatError(
-                                  "vendor.stock-limit",
-                                  error,
-                                  "We couldn't save the daily slot capacity right now. Please try again.",
-                                  "general",
-                                ),
-                              );
-                            }
-                          });
-                        }}
-                      >
-                        {actionLock.isBusy(`slot:${item.id}`)
-                          ? "Saving…"
-                          : "Save daily slot capacity"}
-                      </button>
-                    </div>
-                    {willWarnParity && (
-                      <p className="small text-destructive mt-2">
-                        Heads up: increasing by more than 10% flags a coordinator price-parity
-                        review.
+              <section className="cg-vendor-card space-y-3" aria-label="Today's batch summary">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-secondary text-primary">
+                      <ReceiptText size={16} />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-extrabold text-foreground">
+                        Today&apos;s lunch batch
+                      </h2>
+                      <p className="text-[11px] text-muted-foreground tabular-nums">
+                        {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} · MoMo{" "}
+                        {vendorMomo}
                       </p>
-                    )}
-                  </article>
-                );
-              })}
-            </section>
-          </div>
-        ) : tab === "statements" ? (
-          <div className="space-y-4">
-            <VendorReconciliationCard
-              orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
-              commissionBps={rateBps}
-            />
-            <VendorInsightsCard
-              orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
-              dishRatings={vendorPortalData?.dishRatings ?? []}
-            />
-            <section className="checkout-section">
-              <div className="section-heading">
-                <h2>
-                  <Wallet size={18} className="inline mr-2 text-primary" />
-                  Payout method for online orders
-                </h2>
-                <span className="status-pill whitespace-nowrap shrink-0">
-                  {activePayoutMode === "instant_momo"
-                    ? "INSTANT MOMO · VENDOR APPROVES"
-                    : "MOOLRE · AUTO-VERIFIED"}
-                </span>
-              </div>
-              <div className="grid gap-3 md:grid-cols-2">
-                <button
-                  type="button"
-                  disabled={savingPayoutMode}
-                  className={`payment-choice ${activePayoutMode === "korapay_next_day" ? "selected" : ""}`}
-                  onClick={async () => {
-                    if (activePayoutMode === "korapay_next_day") return;
-                    setSavingPayoutMode(true);
-                    try {
-                      await updateVendorPayoutModeFn({
-                        data: { vendorId, payoutMode: "korapay_next_day" },
-                      });
-                      setShopPayoutMode("korapay_next_day");
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-                      ]);
-                      toast.success(
-                        "Switched to Moolre payment. Orders will appear on your dashboard once payment is verified.",
-                      );
-                    } catch (err) {
-                      toast.error(
-                        err instanceof Error ? err.message : "Could not update payout mode.",
-                      );
-                    } finally {
-                      setSavingPayoutMode(false);
-                    }
-                  }}
-                >
-                  <CreditCard size={20} />
-                  <span>
-                    <strong>Moolre payment · Auto-verified</strong>
+                    </div>
+                  </div>
+                  <span className="cutoff-pill">
+                    <Clock3 size={13} />
+                    {countdown.label}
                   </span>
-                  <span className="radio-dot" />
-                </button>
-                <button
-                  type="button"
-                  disabled={savingPayoutMode}
-                  className={`payment-choice ${activePayoutMode === "instant_momo" ? "selected" : ""}`}
-                  onClick={async () => {
-                    if (activePayoutMode === "instant_momo") return;
-                    setSavingPayoutMode(true);
-                    try {
-                      await updateVendorPayoutModeFn({
-                        data: { vendorId, payoutMode: "instant_momo" },
-                      });
-                      setShopPayoutMode("instant_momo");
-                      await Promise.all([
-                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                        queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-                      ]);
-                      toast.success(
-                        "Switched to Instant MoMo. Customers pay straight to your MoMo and you confirm payment received on your dashboard.",
-                      );
-                    } catch (err) {
-                      toast.error(
-                        err instanceof Error ? err.message : "Could not update payout mode.",
-                      );
-                    } finally {
-                      setSavingPayoutMode(false);
-                    }
-                  }}
-                >
-                  <Smartphone size={20} />
-                  <span>
-                    <strong>Instant MoMo · Direct to you (you approve)</strong>
-                  </span>
-                  <span className="radio-dot" />
-                </button>
-              </div>
-            </section>
+                </div>
 
-            {showWalletSection && walletSummary && (
-              <section className="checkout-section">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="cg-vendor-stat-tile">
+                    <span className="block text-[10.5px] font-semibold text-muted-foreground">
+                      Orders
+                    </span>
+                    <strong className="mt-0.5 block text-lg font-extrabold text-foreground tabular-nums">
+                      {activeBatchOrders.length}
+                    </strong>
+                  </div>
+                  <div className="cg-vendor-stat-tile">
+                    <span className="block text-[10.5px] font-semibold text-muted-foreground">
+                      Plates
+                    </span>
+                    <strong className="mt-0.5 block text-lg font-extrabold text-foreground tabular-nums">
+                      {[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)}
+                    </strong>
+                  </div>
+                  <div className="cg-vendor-stat-tile">
+                    <span className="block text-[10.5px] font-semibold text-muted-foreground">
+                      Batch value
+                    </span>
+                    <strong className="mt-0.5 block text-lg font-extrabold text-primary tabular-nums">
+                      {money(batchFoodPesewas)}
+                    </strong>
+                  </div>
+                </div>
+              </section>
+
+              <section className="checkout-section batch-section-band">
                 <div className="section-heading">
                   <h2>
-                    <CreditCard size={18} className="inline mr-2 text-primary" />
-                    Moolre settlement wallet
+                    <ChefHat size={18} className="inline mr-2 text-primary" />
+                    Item prep &amp; drop-bag labelling summary
                   </h2>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="subtle-tag">KEEP {keepPct}% · FEES BORNE BY CHOPIFY</span>
-                    <button
-                      type="button"
-                      className="outline-button min-h-[40px] text-xs"
-                      onClick={() => {
-                        const csv = buildCsvDocument(
-                          [
-                            "Order Number",
-                            "Date",
-                            "Entry Type",
-                            "Gross Food (GHS)",
-                            "Commission (GHS)",
-                            "Net Vendor Share (GHS)",
-                            "Reference",
-                            "Note",
-                          ],
-                          (vendorPortalData?.walletEntries ?? []).map((entry) => [
-                            entry.orderNumber,
-                            entry.createdAt,
-                            entry.entryType,
-                            pesewasToCsvGhs(entry.grossFoodPesewas),
-                            pesewasToCsvGhs(entry.commissionPesewas),
-                            pesewasToCsvGhs(entry.netAmountPesewas),
-                            entry.reference,
-                            entry.note,
-                          ]),
-                        );
-                        downloadCsvFile(
-                          `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
-                          csv,
-                        );
-                        toast.success("Vendor earnings CSV exported.");
-                      }}
-                    >
-                      <Download size={14} /> Export Earnings CSV
-                    </button>
-                  </div>
+                  <span className="subtle-tag">SINGLE BATCH PREP</span>
                 </div>
-
-                <div className="my-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <div className="metric-card">
-                    <span>Available to withdraw</span>
-                    <b className="tabular-nums">{money(walletSummary.availablePesewas)}</b>
-                  </div>
-                  <div className="metric-card">
-                    <span>Pending (settles tomorrow)</span>
-                    <b className="tabular-nums">{money(walletSummary.pendingPesewas)}</b>
-                    {walletSummary.nextSettlementAt && (
-                      <p>
-                        Unlocks{" "}
-                        {new Date(walletSummary.nextSettlementAt).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          timeZone: "UTC",
-                        })}{" "}
-                        00:00 GMT
-                      </p>
-                    )}
-                  </div>
-                  <div className="metric-card">
-                    <span>Commission retained ({ratePct}%)</span>
-                    <b className="tabular-nums">
-                      {money(walletSummary.totalCommissionRetainedPesewas)}
-                    </b>
-                  </div>
-                  <div className="metric-card">
-                    <span>Total withdrawn / requested</span>
-                    <b className="tabular-nums">{money(walletSummary.totalWithdrawnPesewas)}</b>
-                  </div>
-                </div>
-
-                {(() => {
-                  const unlockHourGhana =
-                    vendorPortalData?.settings.eodWithdrawalUnlockHourGhana ?? 18;
-                  const buckets =
-                    vendorPortalData?.moolreWithdrawalBuckets ??
-                    computeAllVendorWithdrawalBuckets(
-                      vendorPortalData?.orders ?? [],
-                      rateBps,
-                      new Date().toISOString(),
-                      vendorId,
-                      { enforceEodEscrow: true, unlockHourGhana },
-                    );
-                  const activeBucket = buckets[withdrawPeriod];
-                  const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
-                  const keepPctLabel =
-                    Math.round(((10000 - activeBucket.commissionBps) / 100) * 10) / 10;
-                  const unlockLabel =
-                    unlockHourGhana > 12
-                      ? `${unlockHourGhana - 12}:00 PM`
-                      : `${unlockHourGhana}:00 AM`;
-                  const isWindowOpen = activeBucket.eodUnlockedForToday;
-                  const canWithdrawNow = isWindowOpen && activeBucket.netWithdrawablePesewas >= 100;
-                  const displayOrderCount = isWindowOpen
-                    ? activeBucket.orderCount
-                    : (activeBucket.lockedDeliveredOrderCount ?? activeBucket.orderCount);
-                  const displayGrossPesewas = isWindowOpen
-                    ? activeBucket.grossFoodPesewas
-                    : (activeBucket.lockedDeliveredGrossPesewas ?? activeBucket.grossFoodPesewas);
-                  const displayCommissionPesewas = isWindowOpen
-                    ? activeBucket.commissionPesewas
-                    : (activeBucket.lockedDeliveredCommissionPesewas ??
-                      activeBucket.commissionPesewas);
-                  const displayNetPesewas = isWindowOpen
-                    ? activeBucket.netWithdrawablePesewas
-                    : activeBucket.earnedTodayLockedUntilEodPesewas;
-
-                  return (
-                    <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-50/40 p-4 space-y-4 dark:bg-emerald-950/15">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <strong className="block text-sm font-extrabold text-foreground">
-                            Moolre Payouts
-                          </strong>
-                          <span className="text-xs text-muted-foreground">
-                            {account.vendorProfile?.momoNumber || account.phone || "MoMo not set"}
-                            {account.vendorProfile?.momoAccountName
-                              ? ` · ${account.vendorProfile.momoAccountName}`
-                              : ""}
-                          </span>
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                            isWindowOpen
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                          }`}
-                        >
-                          {isWindowOpen ? "Open · 6 PM – 12 AM GMT" : `Opens ${unlockLabel} GMT`}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between">
-                          <span className="text-muted-foreground">In Escrow</span>
-                          <strong className="tabular-nums text-foreground">
-                            {money(activeBucket.escrowInProgressPesewas)}
-                          </strong>
-                        </div>
-                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 flex items-center justify-between">
-                          <span className="text-amber-900 dark:text-amber-200">
-                            {isWindowOpen ? "Ready Now" : `Locked (${unlockLabel})`}
-                          </span>
-                          <strong className="tabular-nums text-amber-900 dark:text-amber-200">
-                            {money(
-                              isWindowOpen
-                                ? activeBucket.netWithdrawablePesewas
-                                : activeBucket.earnedTodayLockedUntilEodPesewas,
-                            )}
-                          </strong>
-                        </div>
-                      </div>
-
-                      <div
-                        className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-                        role="group"
-                        aria-label="Withdrawal period"
-                      >
-                        {[
-                          { id: "daily" as const, label: "Today", data: buckets.daily },
-                          { id: "weekly" as const, label: "7 Days", data: buckets.weekly },
-                          { id: "all" as const, label: "All", data: buckets.all },
-                        ].map((opt) => {
-                          const selected = withdrawPeriod === opt.id;
-                          const bucketAmt = opt.data.eodUnlockedForToday
-                            ? opt.data.netWithdrawablePesewas
-                            : opt.data.earnedTodayLockedUntilEodPesewas;
-                          const bucketOrders = opt.data.eodUnlockedForToday
-                            ? opt.data.orderCount
-                            : (opt.data.lockedDeliveredOrderCount ?? opt.data.orderCount);
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setWithdrawPeriod(opt.id)}
-                              className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
-                                selected
-                                  ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                                  : "border-border bg-card text-foreground hover:border-emerald-500/50"
-                              }`}
-                            >
-                              <span
-                                className={`block text-[11px] font-semibold uppercase tracking-wide ${
-                                  selected ? "text-emerald-100" : "text-muted-foreground"
-                                }`}
-                              >
-                                {opt.label}
-                              </span>
-                              <strong className="mt-0.5 block text-base font-extrabold tabular-nums">
-                                {money(bucketAmt)}
-                              </strong>
-                              <span
-                                className={`block text-[11px] ${
-                                  selected ? "text-emerald-100" : "text-muted-foreground"
-                                }`}
-                              >
-                                {bucketOrders} {bucketOrders === 1 ? "order" : "orders"}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 text-xs sm:grid-cols-4">
-                        <div>
-                          <span className="block text-muted-foreground">Orders</span>
-                          <strong className="text-sm tabular-nums">{displayOrderCount}</strong>
-                        </div>
-                        <div>
-                          <span className="block text-muted-foreground">Gross Sales</span>
-                          <strong className="text-sm tabular-nums">
-                            {money(displayGrossPesewas)}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="block text-muted-foreground">
-                            Platform Fee ({feePct}%)
-                          </span>
-                          <strong className="text-sm tabular-nums text-destructive">
-                            −{money(displayCommissionPesewas)}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="block text-emerald-700 dark:text-emerald-300 font-semibold">
-                            You Withdraw ({keepPctLabel}%)
-                          </span>
-                          <strong className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                            {money(displayNetPesewas)}
-                          </strong>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-3 md:grid-cols-2">
-                        <div>
-                          <label className="auth-phone-label" htmlFor="vendor-withdraw-network">
-                            MoMo network
-                          </label>
-                          <select
-                            id="vendor-withdraw-network"
-                            className="auth-text-input mt-1"
-                            value={withdrawNetwork}
-                            onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
-                          >
-                            <option value="mtn">MTN MoMo</option>
-                            <option value="telecel">Telecel Cash</option>
-                            <option value="airteltigo">AT Money (AirtelTigo)</option>
-                          </select>
-                        </div>
-                        <div className="flex items-end">
-                          <button
-                            type="button"
-                            className="primary-button w-full !bg-emerald-600 hover:!bg-emerald-700"
-                            disabled={!canWithdrawNow || requestingPayout}
-                            onClick={async () => {
-                              if (requestingPayout) return;
-                              if (!canWithdrawNow) {
-                                setPayoutError(
-                                  "Minimum withdrawal is GH¢1.00 from verified Moolre orders.",
-                                );
-                                return;
-                              }
-                              setPayoutError(null);
-                              setRequestingPayout(true);
-                              try {
-                                const payout = await requestVendorPayoutFn({
-                                  data: {
-                                    vendorId,
-                                    momoNetwork: withdrawNetwork,
-                                    period: withdrawPeriod,
-                                    withdrawAll: true,
-                                    idempotencyKey: createClientIdempotencyKey("vendor_payout"),
-                                  },
-                                });
-                                queryClient.setQueriesData<VendorPortalData>(
-                                  { queryKey: ["vendor-portal-data"] },
-                                  (prev) => {
-                                    if (!prev) return prev;
-                                    const existing = prev.payouts ?? [];
-                                    if (existing.some((item) => item.id === payout.id)) return prev;
-                                    return { ...prev, payouts: [payout, ...existing] };
-                                  },
-                                );
-                                await Promise.all([
-                                  queryClient.invalidateQueries({
-                                    queryKey: ["vendor-portal-data"],
-                                  }),
-                                  queryClient.invalidateQueries({
-                                    queryKey: ["admin-dashboard-data"],
-                                  }),
-                                ]);
-                                if (payout.status === "paid") {
-                                  toast.success(
-                                    `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`,
-                                  );
-                                } else if (payout.status === "processing") {
-                                  if (payout.failureReason) {
-                                    toast.warning(
-                                      `${money(payout.amountPesewas)} pending check (${payout.reference}): ${payout.failureReason}`,
-                                    );
-                                  } else {
-                                    toast.success(
-                                      `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} via Moolre (ref ${payout.reference}).`,
-                                    );
-                                  }
-                                } else {
-                                  toast.warning(
-                                    payout.failureReason
-                                      ? `Withdrawal ${payout.reference} queued: ${payout.failureReason}`
-                                      : `Withdrawal for ${money(payout.amountPesewas)} queued for release (ref ${payout.reference}).`,
-                                  );
-                                }
-                              } catch (err) {
-                                await queryClient.invalidateQueries({
-                                  queryKey: ["vendor-portal-data"],
-                                });
-                                const msg = reportAndFormatError(
-                                  "vendor.request-payout",
-                                  err,
-                                  "We couldn't complete your withdrawal right now. Check your payout history before trying again.",
-                                  "payment",
-                                );
-                                setPayoutError(msg);
-                                toast.error(msg);
-                              } finally {
-                                setRequestingPayout(false);
-                              }
-                            }}
-                          >
-                            <ArrowUpRight size={16} />
-                            {requestingPayout
-                              ? "Sending via Moolre…"
-                              : canWithdrawNow
-                                ? `Withdraw ${money(activeBucket.netWithdrawablePesewas)}`
-                                : !isWindowOpen
-                                  ? `Locked · Opens ${unlockLabel} GMT`
-                                  : activeBucket.orderCount === 0
-                                    ? "Nothing withdrawable yet"
-                                    : `Min GH¢1.00 (${money(activeBucket.netWithdrawablePesewas)})`}
-                          </button>
-                        </div>
-                      </div>
-                      {payoutError && (
-                        <div className="cg-payment-error-banner mt-3" role="alert">
-                          <AlertCircle size={15} className="shrink-0 mt-0.5" />
-                          <div>
-                            <strong>Withdrawal didn&apos;t go through</strong>
-                            <p className="mt-0.5">{payoutError}</p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                <div className="mt-5 rounded-xl border border-border bg-muted/25 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <label
-                        htmlFor="vendor-payout-ledger-select"
-                        className="text-xs font-bold uppercase tracking-wide text-muted-foreground"
-                      >
-                        Payouts &amp; Billing records
-                      </label>
-                      <select
-                        id="vendor-payout-ledger-select"
-                        aria-label="Choose payout and billing record view"
-                        className="min-h-[40px] rounded-xl border border-border bg-background px-3 py-1.5 text-sm font-semibold text-foreground"
-                        value={vendorStatementsSection}
-                        onChange={(e) =>
-                          setVendorStatementsSection(
-                            e.target.value === "settlements" ? "settlements" : "withdrawals",
-                          )
-                        }
-                      >
-                        <option value="withdrawals">
-                          Withdrawal history ({vendorPayouts.length})
-                        </option>
-                        <option value="settlements">
-                          Recent settlement entries ({walletEntries.length})
-                        </option>
-                      </select>
-                    </div>
-                    <button
-                      type="button"
-                      className="outline-button !py-1.5 !px-3 !text-xs"
-                      onClick={async () => {
-                        await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-                        toast.success("Refreshed payout and settlement records.");
-                      }}
-                    >
-                      <RefreshCw size={12} /> Refresh status
-                    </button>
-                  </div>
-
-                  {vendorStatementsSection === "withdrawals" ? (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
-                      {vendorPayouts.length === 0 ? (
-                        <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                          No withdrawals yet.
-                        </p>
-                      ) : (
-                        <div className="overflow-x-auto">
-                          <table className="ops-table">
-                            <thead>
-                              <tr>
-                                <th>Reference</th>
-                                <th>Destination</th>
-                                <th>Amount (full share)</th>
-                                <th>Status</th>
-                                <th>Requested</th>
-                                <th className="text-right">Receipt</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {vendorPayouts.map((p) => {
-                                const badgeClass =
-                                  p.status === "paid"
-                                    ? "status-pill !bg-emerald-100 !text-emerald-800"
-                                    : p.status === "failed" || p.status === "cancelled"
-                                      ? "status-pill !bg-red-100 !text-red-800"
-                                      : p.status === "processing"
-                                        ? "status-pill !bg-amber-100 !text-amber-800"
-                                        : "status-pill";
-                                return (
-                                  <tr key={p.id}>
-                                    <td className="font-mono text-xs">{p.reference}</td>
-                                    <td className="text-xs">
-                                      {p.destinationMomoNumber}
-                                      {p.destinationNetwork
-                                        ? ` · ${p.destinationNetwork.toUpperCase()}`
-                                        : ""}
-                                    </td>
-                                    <td className="tabular-nums font-semibold">
-                                      {money(p.amountPesewas)}
-                                    </td>
-                                    <td>
-                                      <span className={badgeClass}>{p.status.toUpperCase()}</span>
-                                      {p.failureReason && (
-                                        <span className="block text-[11px] text-amber-800 mt-0.5 max-w-xs">
-                                          {p.failureReason}
-                                        </span>
-                                      )}
-                                    </td>
-                                    <td className="text-xs muted">
-                                      {new Date(p.requestedAt).toLocaleDateString("en-GB", {
-                                        day: "numeric",
-                                        month: "short",
-                                        timeZone: "UTC",
-                                      })}
-                                    </td>
-                                    <td className="text-right">
-                                      <button
-                                        type="button"
-                                        className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
-                                        onClick={() => setSelectedReceiptPayout(p)}
-                                      >
-                                        View receipt
-                                      </button>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
-                      {walletEntries.length === 0 ? (
-                        <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                          No settlements yet.
-                        </p>
-                      ) : (
-                        <div className="overflow-x-auto">
-                          <table className="ops-table">
-                            <thead>
-                              <tr>
-                                <th>Entry</th>
-                                <th>Gross food</th>
-                                <th>Commission</th>
-                                <th>Net wallet</th>
-                                <th>Availability</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {walletEntries.slice(0, 20).map((entry) => {
-                                const isSettled = Date.parse(entry.settlesAt) <= Date.now();
-                                return (
-                                  <tr key={entry.id}>
-                                    <td className="text-xs">
-                                      <strong>
-                                        {entry.entryType === "order_credit"
-                                          ? `Order ${entry.orderNumber || entry.reference}`
-                                          : entry.entryType === "payout_debit"
-                                            ? `Withdrawal ${entry.reference}`
-                                            : `Refund ${entry.reference}`}
-                                      </strong>
-                                      <span className="block text-[11px] muted">{entry.note}</span>
-                                    </td>
-                                    <td className="tabular-nums text-xs">
-                                      {entry.entryType === "order_credit"
-                                        ? money(entry.grossFoodPesewas)
-                                        : "—"}
-                                    </td>
-                                    <td className="tabular-nums text-xs">
-                                      {entry.entryType === "order_credit"
-                                        ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
-                                        : "—"}
-                                    </td>
-                                    <td className="tabular-nums font-semibold text-xs">
-                                      {entry.netAmountPesewas >= 0 ? "+" : "-"}
-                                      {money(Math.abs(entry.netAmountPesewas))}
-                                    </td>
-                                    <td className="text-xs">
-                                      {entry.entryType !== "order_credit"
-                                        ? "Posted"
-                                        : isSettled
-                                          ? "Available"
-                                          : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <VendorKitchenInsightsCard
-                  orders={vendorPortalData?.orders ?? []}
-                  commissionBps={rateBps}
-                />
-
-                <VendorPayoutReceiptModal
-                  payout={selectedReceiptPayout}
-                  walletEntries={walletEntries}
-                  vendorName={kitchenTitle}
-                  onClose={() => setSelectedReceiptPayout(null)}
-                />
-              </section>
-            )}
-
-            <div className="metric-grid">
-              <div className="metric-card">
-                <span>This week’s orders (Cash &amp; Instant MoMo)</span>
-                <b>{weeklyOrdersCount}</b>
-              </div>
-              <div className="metric-card">
-                <span>Food value subtotal</span>
-                <b>{money(weeklyFoodPesewas)}</b>
-              </div>
-              <div className="metric-card">
-                <span>
-                  {weeklySurplusCreditPesewas > 0
-                    ? "Platform credit owed to you"
-                    : `Commission due (${ratePct}%)`}
-                </span>
-                <b>
-                  {weeklySurplusCreditPesewas > 0
-                    ? money(weeklySurplusCreditPesewas)
-                    : money(weeklyCommissionPesewas)}
-                </b>
-                <p>
-                  {weeklyDiscountOffsetPesewas > 0
-                    ? `Includes −${money(weeklyDiscountOffsetPesewas)} Chopify discount offset`
-                    : commissionStatement
-                      ? `Statement ${commissionStatement.periodStart}–${commissionStatement.periodEnd} · Due Monday 10:00`
-                      : vendorSettlement?.note ||
-                        "Statement issues Friday 17:30 · Due Monday 10:00"}
-                </p>
-              </div>
-            </div>
-
-            <section className="checkout-section">
-              <div className="section-heading">
-                <h2>
-                  <ReceiptText size={18} className="inline mr-2 text-primary" />
-                  Weekly commission statement
-                </h2>
-                <span className="status-pill">
-                  {isPaidStatement ? "PAID · ACTIVE" : statementStatus.toUpperCase()}
-                </span>
-              </div>
-              <table className="ops-table">
-                <thead>
-                  <tr>
-                    <th>Period</th>
-                    <th>Orders</th>
-                    <th>Gross food</th>
-                    <th>Gross comm.</th>
-                    <th>Discount offset</th>
-                    <th>Net due / Credit</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>
-                      {commissionStatement
-                        ? `${commissionStatement.periodStart}–${commissionStatement.periodEnd}`
-                        : "Current week (Mon–Fri)"}
-                    </td>
-                    <td className="tabular-nums">{weeklyOrdersCount}</td>
-                    <td className="tabular-nums">{money(weeklyFoodPesewas)}</td>
-                    <td className="tabular-nums">
-                      {money(weeklyGrossCommissionPesewas)} ({rateBps / 100}%)
-                    </td>
-                    <td className="tabular-nums">
-                      {weeklyDiscountOffsetPesewas > 0
-                        ? `−${money(weeklyDiscountOffsetPesewas)}`
-                        : "—"}
-                    </td>
-                    <td className="tabular-nums">
-                      {weeklySurplusCreditPesewas > 0 ? (
-                        <span>
-                          <strong>{money(0)}</strong>
-                          <span className="block text-[11px] text-primary font-medium">
-                            Credit owed: {money(weeklySurplusCreditPesewas)}
-                          </span>
-                        </span>
-                      ) : (
-                        <strong>{money(weeklyCommissionPesewas)}</strong>
-                      )}
-                    </td>
-                    <td>
-                      {isPaidStatement
-                        ? "Paid"
-                        : statementStatus === "accruing"
-                          ? "Accruing (issues Fri 17:30)"
-                          : statementStatus.toUpperCase()}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div className="checkout-info">
-                <ShieldCheck size={19} />
-                <span>
-                  <strong>Payment instructions:</strong>{" "}
-                  {weeklySurplusCreditPesewas > 0
-                    ? `You owe GH¢0.00 this week. Chopify owes your kitchen ${money(weeklySurplusCreditPesewas)} in excess promo/referral reimbursement credit.`
-                    : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} through Moolre before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
-                </span>
-              </div>
-
-              <div className="ops-actions">
-                <button
-                  className="primary-button"
-                  disabled={
-                    isPaidStatement ||
-                    weeklyCommissionPesewas <= 0 ||
-                    statementStatus === "accruing" ||
-                    commissionPaymentMutation.isPending
-                  }
-                  onClick={() => commissionPaymentMutation.mutate()}
-                >
-                  {isPaidStatement
-                    ? "Weekly statement paid"
-                    : commissionPaymentMutation.isPending
-                      ? "Opening Moolre…"
-                      : `Pay ${money(weeklyCommissionPesewas)} with Moolre`}
-                </button>
-                <button
-                  className="outline-button"
-                  onClick={() =>
-                    toast.info(
-                      "Disputes can be flagged within 48 hours of statement issue; coordinator decides within 2 working days.",
-                    )
-                  }
-                >
-                  Dispute a line (48h window)
-                </button>
-              </div>
-            </section>
-          </div>
-        ) : tab === "audit" ? (
-          (() => {
-            const allVendorAudit = vendorPortalData?.auditTrail ?? [];
-            const q = vendorAuditSearch.trim().toLowerCase();
-            const filteredVendorAudit = q
-              ? allVendorAudit.filter((entry) =>
-                  `${entry.orderNumber} ${entry.event} ${entry.actor} ${entry.reason} ${entry.timestamp}`
-                    .toLowerCase()
-                    .includes(q),
-                )
-              : allVendorAudit;
-            const pagedVendorAudit = paginateItems(filteredVendorAudit, vendorAuditPage, 8);
-            return (
-              <section className="checkout-section space-y-4">
-                <div className="section-heading">
-                  <div>
-                    <h2>
-                      <FileSpreadsheet size={18} className="inline mr-2 text-primary" />
-                      Kitchen audit trail
-                    </h2>
-                  </div>
-                  <span className="status-pill">{filteredVendorAudit.length} events</span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[220px]">
-                    <Search
-                      size={15}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <input
-                      type="search"
-                      value={vendorAuditSearch}
-                      onChange={(e) => {
-                        setVendorAuditSearch(e.target.value);
-                        setVendorAuditPage(1);
-                      }}
-                      placeholder="Filter by order number, status, actor, or note…"
-                      aria-label="Filter kitchen audit trail"
-                      className="w-full pl-9"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="outline-button !py-2 !px-3 !text-xs whitespace-nowrap"
-                    onClick={async () => {
-                      await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-                      toast.success("Kitchen audit trail refreshed.");
-                    }}
-                  >
-                    <RefreshCw size={13} /> Refresh
-                  </button>
-                </div>
-
-                {pagedVendorAudit.items.length === 0 ? (
-                  <div className="rounded-xl border border-border bg-muted/30 p-6 text-center">
-                    <p className="text-sm font-semibold text-foreground">
-                      {q ? "No matching audit events" : "No kitchen audit events recorded yet"}
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <div className="overflow-x-auto">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="min-w-0 overflow-x-auto">
+                    <h3 className="text-xs font-semibold mb-2">Dishes to cook</h3>
+                    {prepCounts.size === 0 ? (
+                      <p className="muted small">No active dishes in this batch yet.</p>
+                    ) : (
                       <table className="ops-table">
                         <thead>
                           <tr>
-                            <th>Time</th>
-                            <th>Actor</th>
-                            <th>Order / Ref</th>
-                            <th>Event</th>
-                            <th>Details</th>
+                            <th>Dish</th>
+                            <th>Qty</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {pagedVendorAudit.items.map((entry) => (
-                            <tr key={entry.id}>
-                              <td className="whitespace-nowrap tabular-nums text-xs">
-                                {entry.timestamp}
+                          {[...prepCounts.entries()].map(([id, entry]) => (
+                            <tr key={id}>
+                              <td>{entry.name}</td>
+                              <td>
+                                <strong className="tabular-nums">{entry.quantity}</strong>
                               </td>
-                              <td className="text-xs font-medium">{entry.actor}</td>
-                              <td className="font-mono text-xs font-semibold">
-                                {entry.orderNumber}
-                              </td>
-                              <td className="text-xs font-semibold">{entry.event}</td>
-                              <td className="text-xs muted">{entry.reason}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 overflow-x-auto">
+                    <h3 className="text-xs font-semibold mb-2">Drop points to label bags</h3>
+                    {dropCounts.size === 0 ? (
+                      <p className="muted small">No drop bags yet.</p>
+                    ) : (
+                      <table className="ops-table">
+                        <thead>
+                          <tr>
+                            <th>Handover / Office</th>
+                            <th>Orders</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[...dropCounts.entries()].map(([drop, count]) => (
+                            <tr key={drop}>
+                              <td className="text-xs">{drop}</td>
+                              <td>
+                                <strong className="tabular-nums">{count}</strong>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              </section>
 
-                    {pagedVendorAudit.totalPages > 1 && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
-                        <span className="small muted tabular-nums">
-                          Showing {pagedVendorAudit.startIndex}–{pagedVendorAudit.endIndex} of{" "}
-                          {pagedVendorAudit.totalItems} events (8 per page)
-                        </span>
-                        <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 pt-2">
+                <div>
+                  <h2 className="text-base font-extrabold tracking-tight text-foreground">
+                    Incoming orders
+                  </h2>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                    {filteredBatchOrders.length} shown · {activeBatchOrders.length} active
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="outline-button min-h-[36px] px-3 text-xs shrink-0"
+                  disabled={filteredBatchOrders.length === 0}
+                  onClick={() => {
+                    const csv = buildCsvDocument(
+                      VENDOR_FILTERED_ORDERS_CSV_HEADERS,
+                      buildVendorFilteredOrdersCsvRows(filteredBatchOrders),
+                    );
+                    const dateStamp = new Date().toISOString().slice(0, 10);
+                    downloadCsvFile(`chopify-orders-${orderFilter}-${dateStamp}.csv`, csv);
+                    toast.success(
+                      `Exported ${filteredBatchOrders.length} filtered order${filteredBatchOrders.length === 1 ? "" : "s"} to CSV.`,
+                    );
+                  }}
+                >
+                  <Download size={13} /> Export CSV
+                </button>
+              </div>
+
+              <div
+                className="cg-vendor-filter-row"
+                role="tablist"
+                aria-label="Filter incoming orders"
+              >
+                {(
+                  [
+                    { id: "all" as const, label: "All", count: batchOrders.length },
+                    {
+                      id: "action" as const,
+                      label: "Action",
+                      count: batchOrders.filter(
+                        (o) => o.status === "placed" || o.status === "awaiting_payment",
+                      ).length,
+                    },
+                    {
+                      id: "cooking" as const,
+                      label: "Cooking",
+                      count: batchOrders.filter(
+                        (o) => o.status === "accepted" || o.status === "preparing",
+                      ).length,
+                    },
+                    {
+                      id: "ready" as const,
+                      label: "Ready",
+                      count: batchOrders.filter(
+                        (o) =>
+                          o.status === "ready" ||
+                          o.status === "picked_up" ||
+                          o.status === "at_gate",
+                      ).length,
+                    },
+                    {
+                      id: "delivered" as const,
+                      label: "Done",
+                      count: batchOrders.filter((o) => o.status === "delivered").length,
+                    },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={orderFilter === chip.id}
+                    className={`cg-vendor-filter-btn ${orderFilter === chip.id ? "active" : ""}`}
+                    onClick={() => setOrderFilter(chip.id)}
+                  >
+                    <span>{chip.label}</span>
+                    <span className="tabular-nums opacity-80">{chip.count}</span>
+                  </button>
+                ))}
+              </div>
+
+              {filteredBatchOrders.length === 0 ? (
+                <div className="cg-vendor-card text-center py-8 space-y-1.5">
+                  <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-secondary text-primary">
+                    <ChefHat size={20} />
+                  </span>
+                  <p className="text-sm font-bold text-foreground">No orders in this view yet</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  {filteredBatchOrders.map((order) => {
+                    const isExpanded = Boolean(expandedOrderIds[order.id]);
+                    const customerShort =
+                      order.customerLabel.split(" · ")[0] || order.customerLabel;
+                    const totalItems = order.items.reduce((sum, item) => sum + item.quantity, 0);
+                    const firstDish = order.items[0]
+                      ? `${order.items[0].quantity}× ${order.items[0].name}${
+                          order.items.length > 1 ? ` +${order.items.length - 1} more` : ""
+                        }`
+                      : "Lunch order";
+                    const statusTone =
+                      order.status === "delivered" ||
+                      order.status === "ready" ||
+                      order.status === "picked_up" ||
+                      order.status === "at_gate"
+                        ? "tone-ready"
+                        : order.status === "accepted" || order.status === "preparing"
+                          ? "tone-cooking"
+                          : order.status === "rejected"
+                            ? "tone-danger"
+                            : "tone-action";
+                    const avatarTone =
+                      order.status === "delivered"
+                        ? "is-done"
+                        : order.status === "ready" ||
+                            order.status === "picked_up" ||
+                            order.status === "at_gate"
+                          ? "is-ready"
+                          : order.status === "accepted" || order.status === "preparing"
+                            ? "is-cooking"
+                            : "is-new";
+                    const courierRatingCount = order.assignedCourierRatingCount ?? 0;
+
+                    return (
+                      <article className="cg-vendor-order-card" key={order.id}>
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleOrderExpanded(order.id)}
+                          className="w-full text-left space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className={`cg-vendor-order-avatar ${avatarTone}`}>
+                                {order.status === "delivered" ? (
+                                  <CheckCircle2 size={18} />
+                                ) : (
+                                  <ChefHat size={18} />
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <strong className="truncate text-[13px] font-extrabold text-foreground tabular-nums">
+                                    ID: {order.orderNumber}
+                                  </strong>
+                                  <span
+                                    className={`status-pill !py-0.5 !px-2 !text-[10px] ${statusTone}`}
+                                  >
+                                    {order.status === "awaiting_payment" && (
+                                      <AlertCircle size={10} />
+                                    )}
+                                    {order.status.replaceAll("_", " ").toUpperCase()}
+                                  </span>
+                                </div>
+                                <p className="truncate text-xs font-medium text-muted-foreground mt-0.5">
+                                  {customerShort} · {firstDish} ({totalItems}{" "}
+                                  {totalItems === 1 ? "pack" : "packs"})
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 flex-col items-end">
+                              <strong className="text-xs font-extrabold text-foreground tabular-nums">
+                                {money(order.foodTotalPesewas)}
+                              </strong>
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-muted-foreground mt-0.5">
+                                {order.paymentMode === "momo"
+                                  ? order.momoConfirmed
+                                    ? "Paid"
+                                    : "MoMo"
+                                  : "Cash"}
+                                <ChevronDown
+                                  size={13}
+                                  className={`transition-transform duration-150 ${isExpanded ? "rotate-180" : ""}`}
+                                />
+                              </span>
+                            </div>
+                          </div>
+
+                          <VendorOrderStageTrack
+                            status={order.status}
+                            dropPoint={order.dropPoint}
+                          />
+                        </button>
+
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                          {order.paymentMode === "momo" &&
+                          order.paymentProvider !== "korapay" &&
+                          !order.momoConfirmed &&
+                          (order.customerMarkedPaidAt || order.momoPaymentReference) ? (
+                            <span className="text-[11px] font-bold text-primary">
+                              Customer marked paid
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">
+                              Tap card for actions
+                            </span>
+                          )}
+                          {order.status !== "rejected" && (
+                            <button
+                              type="button"
+                              className="outline-button !min-h-[32px] !py-1 !px-2.5 !text-xs"
+                              aria-label={`Print ticket for ${order.orderNumber}`}
+                              title="Print A6 ticket"
+                              onClick={() => openAndPrintA6Ticket(order.id)}
+                            >
+                              <Printer size={13} />
+                              Print ticket
+                            </button>
+                          )}
+                        </div>
+
+                        {isExpanded && (
+                          <div className="ops-order-details-body">
+                            <p className="small">
+                              <strong>Customer:</strong> {order.customerLabel}
+                            </p>
+                            <p className="small">
+                              <strong>Items:</strong>{" "}
+                              {order.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · Food{" "}
+                              <strong className="tabular-nums">
+                                {money(order.foodTotalPesewas)}
+                              </strong>
+                            </p>
+                            {order.dropPoint && (
+                              <p className="small muted">Delivery destination: {order.dropPoint}</p>
+                            )}
+
+                            {order.assignedCourierName && (
+                              <p className="small flex flex-wrap items-center gap-2">
+                                {order.assignedCourierPhotoUrl ? (
+                                  <img
+                                    src={order.assignedCourierPhotoUrl}
+                                    alt={order.assignedCourierName}
+                                    className="h-7 w-7 shrink-0 rounded-full object-cover border border-border"
+                                  />
+                                ) : (
+                                  <Bike size={14} className="text-primary" />
+                                )}
+                                <span>
+                                  Courier: <strong>{order.assignedCourierName}</strong>
+                                  {courierRatingCount > 0 &&
+                                    order.assignedCourierRating != null && (
+                                      <span className="courier-rating-inline ml-1.5 tabular-nums">
+                                        <Star size={12} fill="currentColor" />
+                                        {order.assignedCourierRating.toFixed(1)} (
+                                        {courierRatingCount})
+                                      </span>
+                                    )}
+                                  {order.assignedCourierPhone && (
+                                    <>
+                                      {" · "}
+                                      <a
+                                        href={`tel:${order.assignedCourierPhone}`}
+                                        className="inline-flex items-center gap-1 underline"
+                                      >
+                                        <Phone size={12} /> {order.assignedCourierPhone}
+                                      </a>
+                                    </>
+                                  )}
+                                </span>
+                              </p>
+                            )}
+
+                            {order.notes && <p className="small">Kitchen note: “{order.notes}”</p>}
+
+                            <p className="small">
+                              {order.paymentMode === "momo" ? (
+                                order.paymentProvider === "korapay" ? (
+                                  <>
+                                    <ShieldCheck size={14} className="inline mr-1 text-primary" />
+                                    <strong>Moolre checkout</strong> ·{" "}
+                                    {order.momoConfirmed
+                                      ? order.vendorNetPesewas != null
+                                        ? order.vendorPayoutStatus === "paid" ||
+                                          order.vendorPayoutStatus === "processing"
+                                          ? `Verified · Net ${money(order.vendorNetPesewas)} sent straight to your MoMo${order.vendorPayoutDestination ? ` (${order.vendorPayoutDestination})` : ""} (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                          : order.settlesAt &&
+                                              order.korapayPaidAt &&
+                                              order.settlesAt <= order.korapayPaidAt
+                                            ? `Verified · Net ${money(order.vendorNetPesewas)} available immediately in your wallet (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                            : `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                        : "Food verified & settled via Chopify"
+                                      : "Awaiting verified customer payment"}
+                                    {order.korapayReference ? (
+                                      <span className="muted"> (ref {order.korapayReference})</span>
+                                    ) : null}
+                                    {!order.momoConfirmed && order.korapayReference && (
+                                      <button
+                                        type="button"
+                                        className="outline-button ml-2 inline-flex min-h-[30px] items-center gap-1 px-2.5 py-1 text-xs"
+                                        disabled={verifyingMoolreOrderId === order.id}
+                                        onClick={async () => {
+                                          setVerifyingMoolreOrderId(order.id);
+                                          try {
+                                            const res = await checkKorapayOrderPaymentStatusFn({
+                                              data: {
+                                                orderId: order.id,
+                                                ...(order.korapayReference
+                                                  ? { reference: order.korapayReference }
+                                                  : {}),
+                                              },
+                                            });
+                                            if (res.settled) {
+                                              toast.success(
+                                                res.message ||
+                                                  "Moolre payment verified and sent straight to your MoMo!",
+                                              );
+                                              await Promise.all([
+                                                queryClient.invalidateQueries({
+                                                  queryKey: ["vendor-portal-data"],
+                                                }),
+                                                queryClient.invalidateQueries({
+                                                  queryKey: ["connected-orders"],
+                                                }),
+                                                queryClient.invalidateQueries({
+                                                  queryKey: ["admin-dashboard-data"],
+                                                }),
+                                              ]);
+                                            } else {
+                                              toast.info(
+                                                res.message ||
+                                                  "Moolre has not confirmed this payment yet.",
+                                              );
+                                            }
+                                          } catch (err) {
+                                            toast.error(
+                                              err instanceof Error
+                                                ? err.message
+                                                : "Could not verify Moolre payment yet.",
+                                            );
+                                          } finally {
+                                            setVerifyingMoolreOrderId(null);
+                                          }
+                                        }}
+                                      >
+                                        <RefreshCw
+                                          size={12}
+                                          className={
+                                            verifyingMoolreOrderId === order.id
+                                              ? "animate-spin"
+                                              : ""
+                                          }
+                                        />
+                                        {verifyingMoolreOrderId === order.id
+                                          ? "Checking Moolre…"
+                                          : "Verify Moolre payment"}
+                                      </button>
+                                    )}
+                                  </>
+                                ) : (
+                                  <>
+                                    <Smartphone size={14} className="inline mr-1" />
+                                    Direct MoMo to vendor{" "}
+                                    {order.momoConfirmed ? (
+                                      "· Payment confirmed"
+                                    ) : order.customerMarkedPaidAt || order.momoPaymentReference ? (
+                                      <>
+                                        · <strong>Customer marked as paid</strong>
+                                        {order.momoPaymentReference
+                                          ? ` (ref ${order.momoPaymentReference})`
+                                          : ""}
+                                        {" — verify on your phone, then confirm below."}
+                                      </>
+                                    ) : (
+                                      "· Waiting for customer to send MoMo & mark paid"
+                                    )}
+                                  </>
+                                )
+                              ) : (
+                                <>
+                                  <Banknote size={14} className="inline mr-1" />
+                                  {(() => {
+                                    const cashFoodDue = customerFoodPayablePesewas(order);
+                                    const discountAbsorbed = Math.max(
+                                      0,
+                                      order.foodTotalPesewas - cashFoodDue,
+                                    );
+                                    return discountAbsorbed > 0 ? (
+                                      <>
+                                        Cash on delivery · Courier collects {money(cashFoodDue)}{" "}
+                                        food + delivery fee (Chopify offsets{" "}
+                                        {money(discountAbsorbed)} on your weekly commission so you
+                                        keep {money(order.foodTotalPesewas)})
+                                      </>
+                                    ) : (
+                                      <>
+                                        Cash on delivery · Courier collects{" "}
+                                        {money(order.foodTotalPesewas)} food + delivery fee
+                                      </>
+                                    );
+                                  })()}
+                                  {order.vendorCashSettled
+                                    ? " · Settled with kitchen"
+                                    : " · Pending courier cash return"}
+                                </>
+                              )}
+                            </p>
+
+                            {order.isCustomOrder && (
+                              <VendorCustomQuoteComposer
+                                orderId={order.id}
+                                orderNumber={order.orderNumber}
+                                items={order.items}
+                                currentFoodTotalPesewas={order.foodTotalPesewas}
+                                existingBreakdown={order.customQuoteBreakdown}
+                                existingNote={order.customQuoteNote}
+                                customQuoteStatus={order.customQuoteStatus}
+                                customQuotePesewas={order.customQuotePesewas}
+                                onSuccess={async () => {
+                                  await queryClient.invalidateQueries({
+                                    queryKey: ["vendor-portal-data"],
+                                  });
+                                }}
+                              />
+                            )}
+
+                            {order.paymentScreenshotUrl && (
+                              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-2">
+                                <img
+                                  src={order.paymentScreenshotUrl}
+                                  alt={`Payment screenshot for ${order.orderNumber}`}
+                                  className="h-12 w-12 rounded object-cover"
+                                />
+                                <button
+                                  type="button"
+                                  className="outline-button text-xs"
+                                  onClick={() => {
+                                    setReceiptPreviewUrl(order.paymentScreenshotUrl ?? null);
+                                    setReceiptPreviewOrderNumber(order.orderNumber);
+                                  }}
+                                >
+                                  View payment screenshot
+                                </button>
+                              </div>
+                            )}
+
+                            {order.deliveryProofMethod && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="small muted">Delivery proof:</span>
+                                <ProofOfDeliveryBadge
+                                  method={order.deliveryProofMethod}
+                                  photoUrl={order.deliveryProofPhotoUrl}
+                                  note={order.deliveryProofNote}
+                                  orderNumber={order.orderNumber}
+                                />
+                              </div>
+                            )}
+
+                            <div className="ops-actions flex-wrap">
+                              {order.paymentMode === "momo" &&
+                                order.paymentProvider !== "korapay" &&
+                                !order.momoConfirmed &&
+                                order.status !== "rejected" &&
+                                !(
+                                  order.isCustomOrder && order.customQuoteStatus !== "approved"
+                                ) && (
+                                  <button
+                                    type="button"
+                                    className="primary-button"
+                                    onClick={() => confirmMomo(order)}
+                                  >
+                                    Confirm MoMo received
+                                  </button>
+                                )}
+                              {(order.status === "placed" ||
+                                order.status === "awaiting_payment") && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="primary-button"
+                                    disabled={
+                                      (order.paymentMode === "momo" && !order.momoConfirmed) ||
+                                      Boolean(
+                                        order.isCustomOrder &&
+                                        order.customQuoteStatus !== "approved",
+                                      )
+                                    }
+                                    title={
+                                      order.isCustomOrder && order.customQuoteStatus !== "approved"
+                                        ? order.customQuoteStatus === "quoted"
+                                          ? "Waiting for customer to pay your price quote."
+                                          : "Send itemized prices to the customer first."
+                                        : order.paymentProvider === "korapay" &&
+                                            !order.momoConfirmed
+                                          ? "Unlocked automatically when Moolre confirms customer payment."
+                                          : order.paymentMode === "momo" && !order.momoConfirmed
+                                            ? "Tap Confirm MoMo received first once you verify payment on your phone."
+                                            : undefined
+                                    }
+                                    onClick={() =>
+                                      void updateOrderStatus(
+                                        order,
+                                        "accepted",
+                                        `${order.orderNumber} accepted`,
+                                      )
+                                    }
+                                  >
+                                    {order.isCustomOrder && order.customQuoteStatus !== "approved"
+                                      ? order.customQuoteStatus === "quoted"
+                                        ? "Waiting for customer payment"
+                                        : "Send price above first"
+                                      : "Accept order"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="outline-button"
+                                    onClick={() =>
+                                      void updateOrderStatus(
+                                        order,
+                                        "rejected",
+                                        `${order.orderNumber} rejected`,
+                                      )
+                                    }
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+                              {order.status === "accepted" && (
+                                <button
+                                  type="button"
+                                  className="outline-button"
+                                  onClick={() =>
+                                    void updateOrderStatus(
+                                      order,
+                                      "preparing",
+                                      `${order.orderNumber} cooking`,
+                                    )
+                                  }
+                                >
+                                  Mark preparing
+                                </button>
+                              )}
+                              {(order.status === "accepted" || order.status === "preparing") && (
+                                <button
+                                  type="button"
+                                  className="primary-button"
+                                  onClick={() =>
+                                    void updateOrderStatus(
+                                      order,
+                                      "ready",
+                                      `${order.orderNumber} marked ready for delivery — online approved couriers alerted via SMS!`,
+                                    )
+                                  }
+                                >
+                                  <BellRing size={14} />
+                                  Mark ready for delivery &amp; alert couriers
+                                </button>
+                              )}
+                              {order.paymentMode === "cash" &&
+                                !order.vendorCashSettled &&
+                                order.status !== "rejected" && (
+                                  <button
+                                    type="button"
+                                    className="outline-button"
+                                    onClick={() => void confirmCourierCashSettled(order)}
+                                  >
+                                    <Banknote size={14} /> Confirm courier settled cash
+                                  </button>
+                                )}
+                              {order.status !== "rejected" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="outline-button"
+                                    disabled={emailingTicketTo !== null}
+                                    onClick={() => void handleEmailA6Ticket("vendor", order.id)}
+                                  >
+                                    <Mail size={13} />
+                                    {emailingTicketTo === "vendor"
+                                      ? "Sending..."
+                                      : "Email vendor ticket"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="outline-button"
+                                    disabled={emailingTicketTo !== null}
+                                    onClick={() => void handleEmailA6Ticket("customer", order.id)}
+                                  >
+                                    <Mail size={13} />
+                                    {emailingTicketTo === "customer"
+                                      ? "Sending..."
+                                      : "Email customer ticket"}
+                                  </button>
+                                </>
+                              )}
+                              {order.status === "ready" && (
+                                <span className="small muted">
+                                  Ready for delivery · Online couriers alerted
+                                </span>
+                              )}
+                              {(order.status === "picked_up" || order.status === "at_gate") && (
+                                <span className="small muted">With courier · Out for delivery</span>
+                              )}
+                              {order.status === "delivered" && (
+                                <span className="small font-semibold text-emerald-700 dark:text-emerald-400">
+                                  Delivered to customer
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : tab === "menu" ? (
+            <div className="space-y-4">
+              <VendorSoldOutQuickList
+                items={vendorItems}
+                soldOutItemIds={vendorPortalData?.kitchenControls?.soldOutItemIds ?? []}
+                onMutated={() =>
+                  void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
+                }
+              />
+              <section className="checkout-section">
+                <div className="section-heading">
+                  <h2>
+                    <UtensilsCrossed size={18} className="inline mr-2 text-primary" />
+                    Menu schedule, food photos &amp; price parity
+                  </h2>
+                  <span className="subtle-tag">
+                    {menuMode === "daily"
+                      ? "ONE-TIME / DAILY MENU"
+                      : `WEEKLY MENU · ${getWeekdayLabel(todayKey).toUpperCase()}`}
+                  </span>
+                </div>
+
+                {/* Menu Schedule Mode segmented toggle */}
+                <div className="mb-5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
+                      <CalendarDays size={16} className="text-primary" />
+                      Menu schedule mode
+                    </h3>
+                    <span className="text-[11px] font-bold text-primary">
+                      {savingMenuMode ? "Saving..." : menuMode === "weekly" ? "Weekly" : "Daily"}
+                    </span>
+                  </div>
+                  <div
+                    className="cg-vendor-seg-tabs"
+                    role="tablist"
+                    aria-label="Menu schedule mode"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={menuMode === "daily"}
+                      disabled={savingMenuMode}
+                      className={`cg-vendor-seg-btn ${menuMode === "daily" ? "is-active" : ""}`}
+                      onClick={() => void handleMenuModeSwitch("daily")}
+                    >
+                      <UtensilsCrossed size={15} />
+                      Daily menu
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={menuMode === "weekly"}
+                      disabled={savingMenuMode}
+                      className={`cg-vendor-seg-btn ${menuMode === "weekly" ? "is-active" : ""}`}
+                      onClick={() => void handleMenuModeSwitch("weekly")}
+                    >
+                      <CalendarDays size={15} />
+                      Weekly menu
+                    </button>
+                  </div>
+                </div>
+
+                <div className="checkout-section">
+                  <h3>Add a dish</h3>
+                  <div className="grid gap-3 md:grid-cols-2 mt-3">
+                    <input
+                      className="auth-text-input"
+                      value={newItemName}
+                      onChange={(event) => setNewItemName(event.target.value)}
+                      placeholder="Dish name (e.g. Waakye & Grilled Chicken)"
+                      aria-label="New dish name"
+                    />
+                    <input
+                      className="auth-text-input"
+                      value={newItemPrice}
+                      onChange={(event) => setNewItemPrice(event.target.value)}
+                      placeholder="Price in GH¢ (e.g. 35)"
+                      inputMode="decimal"
+                      aria-label="New dish price"
+                    />
+                    <select
+                      value={newItemCategory}
+                      onChange={(e) => setNewItemCategory(e.target.value)}
+                      aria-label="Dish category"
+                    >
+                      <option value="Local dishes">Local dishes</option>
+                      <option value="Rice dishes">Rice dishes</option>
+                      <option value="Grills">Grills</option>
+                      <option value="Waakye">Waakye</option>
+                    </select>
+                    <input
+                      className="auth-text-input"
+                      value={newItemDescription}
+                      onChange={(event) => setNewItemDescription(event.target.value)}
+                      placeholder="Short dish description (optional)"
+                      aria-label="New dish description"
+                    />
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <label className="outline-button h-10 cursor-pointer mt-0">
+                      <Upload size={14} />
+                      {uploadingNewImage
+                        ? "Uploading to bucket..."
+                        : newItemImageName
+                          ? `Photo: ${newItemImageName}`
+                          : "Upload dish photo"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="hidden"
+                        aria-label="Dish photo"
+                        disabled={uploadingNewImage}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void handleUploadNewDishPhoto(file);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {newItemImageUrl && (
+                      <div className="flex items-center gap-2">
+                        <img
+                          src={newItemImageUrl}
+                          alt="Uploaded dish preview"
+                          className="h-10 w-10 rounded-md object-cover border border-border"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                        <button
+                          type="button"
+                          className="text-xs text-muted-foreground underline"
+                          onClick={() => {
+                            setNewItemImageUrl("");
+                            setNewItemImageName("");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {menuMode === "weekly" && (
+                    <div className="mt-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">Days served on weekly menu:</span>
+                        <div className="flex gap-2">
                           <button
                             type="button"
-                            className="outline-button !py-1.5 !px-3 !text-xs"
-                            disabled={pagedVendorAudit.page <= 1}
-                            onClick={() =>
-                              setVendorAuditPage(Math.max(1, pagedVendorAudit.page - 1))
-                            }
+                            className="text-xs underline text-primary"
+                            onClick={() => setNewItemDays([...WORKING_WEEKDAYS])}
                           >
-                            Previous
+                            Mon–Fri
                           </button>
-                          <span className="text-xs font-semibold tabular-nums">
-                            Page {pagedVendorAudit.page} of {pagedVendorAudit.totalPages}
-                          </span>
                           <button
                             type="button"
-                            className="outline-button !py-1.5 !px-3 !text-xs"
-                            disabled={pagedVendorAudit.page >= pagedVendorAudit.totalPages}
-                            onClick={() =>
-                              setVendorAuditPage(
-                                Math.min(pagedVendorAudit.totalPages, pagedVendorAudit.page + 1),
-                              )
-                            }
+                            className="text-xs underline text-primary"
+                            onClick={() => setNewItemDays([...ALL_WEEKDAYS])}
                           >
-                            Next
+                            All days
                           </button>
                         </div>
                       </div>
-                    )}
-                  </>
-                )}
+                      <div className="weekday-chip-row">
+                        {WEEKDAYS.map((day) => {
+                          const selected = newItemDays.includes(day.key);
+                          return (
+                            <button
+                              key={day.key}
+                              type="button"
+                              className={`weekday-chip ${selected ? "selected" : ""}`}
+                              onClick={() =>
+                                setNewItemDays((prev) =>
+                                  prev.includes(day.key)
+                                    ? prev.filter((d) => d !== day.key)
+                                    : [...prev, day.key],
+                                )
+                              }
+                            >
+                              {day.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ops-actions mt-4">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={creatingDish || uploadingNewImage}
+                      onClick={async () => {
+                        if (creatingDish) return;
+                        const price = Math.round(Number(newItemPrice) * 100);
+                        if (!newItemName.trim() || !Number.isFinite(price) || price <= 0) {
+                          toast.error("Enter a dish name and valid price.");
+                          return;
+                        }
+                        if (menuMode === "weekly" && newItemDays.length === 0) {
+                          toast.error("Select at least one weekday for a weekly menu dish.");
+                          return;
+                        }
+                        setCreatingDish(true);
+                        try {
+                          await createVendorMenuItemFn({
+                            data: {
+                              vendorId,
+                              name: newItemName.trim(),
+                              pricePesewas: price,
+                              description:
+                                newItemDescription.trim() || "Freshly prepared kitchen dish",
+                              category: newItemCategory,
+                              imageKey: newItemImageUrl || "jollof",
+                              ...(menuMode === "weekly" ? { availableDays: newItemDays } : {}),
+                              idempotencyKey: dishIdempotency.getKey(),
+                            },
+                          });
+                          dishIdempotency.rotateKey();
+                          clearFormDraft(VENDOR_NEW_DISH_DRAFT_ID);
+                          setNewItemName("");
+                          setNewItemPrice("");
+                          setNewItemDescription("");
+                          setNewItemImageUrl("");
+                          setNewItemImageName("");
+                          setNewItemDays(WORKING_WEEKDAYS);
+                          await Promise.all([
+                            queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                            queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                          ]);
+                          toast.success("Dish added to the menu.");
+                        } catch (error) {
+                          toast.error(
+                            reportAndFormatError(
+                              "vendor.create-dish",
+                              error,
+                              "We couldn't add this dish right now. Check the details and try again.",
+                              "general",
+                            ),
+                          );
+                        } finally {
+                          setCreatingDish(false);
+                        }
+                      }}
+                    >
+                      {creatingDish ? "Adding dish..." : "Add item"}
+                    </button>
+                  </div>
+                </div>
+
+                {vendorItems.map((item) => {
+                  const draftValue = priceDrafts[item.id] ?? (item.price_pesewas / 100).toFixed(2);
+                  const draftPesewas = Math.round(Number(draftValue || 0) * 100);
+                  const willWarnParity =
+                    Number.isFinite(draftPesewas) &&
+                    isPriceParityWarning(item.price_pesewas, draftPesewas);
+                  const currentDays =
+                    itemDayDrafts[item.id] ?? catalog.itemDays?.[item.id] ?? ALL_WEEKDAYS;
+                  const visibleToday = isItemScheduledForDay({
+                    menuMode,
+                    itemDays: currentDays,
+                    dayKey: todayKey,
+                  });
+
+                  return (
+                    <article className="cg-vendor-order-card mb-3" key={item.id}>
+                      <div className="section-heading">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={resolveDishImage(item.image_key)}
+                            alt={item.name}
+                            className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <div className="min-w-0">
+                            <h3>{item.name}</h3>
+                            <p>
+                              Current shop price: <strong>{money(item.price_pesewas)}</strong> ·{" "}
+                              {item.available ? "Available" : "Hidden (Sold out)"}
+                              {menuMode === "weekly" && (
+                                <span>
+                                  {" "}
+                                  ·{" "}
+                                  {visibleToday
+                                    ? `Showing today (${getWeekdayLabel(todayKey)})`
+                                    : `Off today (${getWeekdayLabel(todayKey)})`}
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <label className="outline-button h-10 cursor-pointer mt-0">
+                            <Upload size={14} />
+                            {uploadingDishImageId === item.id ? "Uploading..." : "Change photo"}
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/gif"
+                              className="hidden"
+                              disabled={uploadingDishImageId === item.id}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  void handleReplaceDishPhoto(item.id, item.name, file);
+                                }
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={item.available ? "outline-button" : "primary-button"}
+                            onClick={() =>
+                              toggleItemAvailability(item.id, !item.available, item.name)
+                            }
+                          >
+                            {item.available ? "Mark Sold out" : "Mark Available"}
+                          </button>
+                          <button
+                            type="button"
+                            className="danger-button inline-flex items-center gap-1.5 text-xs"
+                            aria-label={`Delete ${item.name}`}
+                            onClick={() => setDishToDelete({ id: item.id, name: item.name })}
+                          >
+                            <Trash2 size={14} />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+
+                      {menuMode === "weekly" && (
+                        <div className="mt-3 pt-3 border-t border-border space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium muted">
+                              Weekly schedule days for {item.name}:
+                            </span>
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                className="text-xs underline text-primary"
+                                onClick={() =>
+                                  setItemDayDrafts((prev) => ({
+                                    ...prev,
+                                    [item.id]: [...WORKING_WEEKDAYS],
+                                  }))
+                                }
+                              >
+                                Mon–Fri
+                              </button>
+                              <button
+                                type="button"
+                                className="text-xs underline text-primary"
+                                onClick={() =>
+                                  setItemDayDrafts((prev) => ({
+                                    ...prev,
+                                    [item.id]: [...ALL_WEEKDAYS],
+                                  }))
+                                }
+                              >
+                                All days
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="weekday-chip-row">
+                              {WEEKDAYS.map((day) => {
+                                const selected = currentDays.includes(day.key);
+                                return (
+                                  <button
+                                    key={day.key}
+                                    type="button"
+                                    className={`weekday-chip ${selected ? "selected" : ""}`}
+                                    onClick={() =>
+                                      setItemDayDrafts((prev) => {
+                                        const existing =
+                                          prev[item.id] ??
+                                          catalog.itemDays?.[item.id] ??
+                                          ALL_WEEKDAYS;
+                                        const next = existing.includes(day.key)
+                                          ? existing.filter((d) => d !== day.key)
+                                          : [...existing, day.key];
+                                        return { ...prev, [item.id]: next };
+                                      })
+                                    }
+                                  >
+                                    {day.short}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <button
+                              type="button"
+                              className="outline-button h-9 px-3 text-xs shrink-0"
+                              disabled={savingItemDaysId === item.id}
+                              onClick={async () => {
+                                setSavingItemDaysId(item.id);
+                                try {
+                                  await updateVendorMenuItemFn({
+                                    data: { itemId: item.id, availableDays: currentDays },
+                                  });
+                                  await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                                  toast.success(`Weekly schedule saved for ${item.name}.`);
+                                } catch (error) {
+                                  toast.error(
+                                    error instanceof Error
+                                      ? error.message
+                                      : "Could not save weekly schedule days.",
+                                  );
+                                } finally {
+                                  setSavingItemDaysId(null);
+                                }
+                              }}
+                            >
+                              {savingItemDaysId === item.id ? "Saving..." : "Save schedule days"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="ops-form">
+                        <input
+                          type="number"
+                          step="0.50"
+                          min="1"
+                          aria-label={`Price in cedis for ${item.name}`}
+                          value={draftValue}
+                          onChange={(e) =>
+                            setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="outline-button shrink-0"
+                          onClick={() => updateItemPrice(item.id, item.price_pesewas, item.name)}
+                        >
+                          Update shop price (GH¢)
+                        </button>
+                      </div>
+                      <div className="ops-form">
+                        <input
+                          type="number"
+                          min="0"
+                          value={slotCapacity[item.id] ?? item.stock_limit ?? ""}
+                          onChange={(event) =>
+                            setSlotCapacity((prev) => ({
+                              ...prev,
+                              [item.id]: Number(event.target.value),
+                            }))
+                          }
+                          aria-label={`Daily slot capacity for ${item.name}`}
+                        />
+                        <button
+                          type="button"
+                          className="outline-button"
+                          disabled={actionLock.isBusy(`slot:${item.id}`)}
+                          onClick={() => {
+                            const stockLimit = slotCapacity[item.id];
+                            if (stockLimit === undefined) return;
+                            void actionLock.runLocked(`slot:${item.id}`, async () => {
+                              try {
+                                await updateVendorMenuItemFn({
+                                  data: { itemId: item.id, stockLimit },
+                                });
+                                await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+                                toast.success(`Daily slot capacity set to ${stockLimit}.`);
+                              } catch (error) {
+                                toast.error(
+                                  reportAndFormatError(
+                                    "vendor.stock-limit",
+                                    error,
+                                    "We couldn't save the daily slot capacity right now. Please try again.",
+                                    "general",
+                                  ),
+                                );
+                              }
+                            });
+                          }}
+                        >
+                          {actionLock.isBusy(`slot:${item.id}`)
+                            ? "Saving…"
+                            : "Save daily slot capacity"}
+                        </button>
+                      </div>
+                      {willWarnParity && (
+                        <p className="small text-destructive mt-2">
+                          Heads up: increasing by more than 10% flags a coordinator price-parity
+                          review.
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
               </section>
-            );
-          })()
-        ) : null}
-        {receiptPreviewUrl && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Payment screenshot for ${receiptPreviewOrderNumber}`}
-            onClick={() => setReceiptPreviewUrl(null)}
-          >
-            <div
-              className="max-w-md w-full space-y-3 rounded-2xl bg-card p-5"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between">
-                <strong className="text-sm font-extrabold">
-                  Receipt · {receiptPreviewOrderNumber}
-                </strong>
-                <button
-                  type="button"
-                  className="outline-button text-xs"
-                  onClick={() => setReceiptPreviewUrl(null)}
-                >
-                  Close
-                </button>
-              </div>
-              <img
-                src={receiptPreviewUrl}
-                alt={`Payment screenshot for ${receiptPreviewOrderNumber}`}
-                className="max-h-[70vh] w-full rounded-xl border border-border object-contain"
-              />
             </div>
-          </div>
-        )}
-        <AlertDialog
-          open={Boolean(dishToDelete)}
-          onOpenChange={(open) => {
-            if (!open && !deletingDish) setDishToDelete(null);
-          }}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete “{dishToDelete?.name}” from your menu?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This permanently removes <strong>{dishToDelete?.name}</strong> from your kitchen
-                menu and hides it from customers immediately. Past order history stays intact.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={deletingDish}>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-destructive text-white hover:bg-destructive/90"
-                disabled={deletingDish}
-                onClick={async (e) => {
-                  e.preventDefault();
-                  if (!dishToDelete) return;
-                  setDeletingDish(true);
-                  try {
-                    await deleteVendorMenuItemFn({ data: { itemId: dishToDelete.id } });
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                      queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                    ]);
-                    toast.success(`${dishToDelete.name} deleted from your menu.`);
-                    setDishToDelete(null);
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Could not delete dish.");
-                  } finally {
-                    setDeletingDish(false);
-                  }
-                }}
+          ) : tab === "statements" ? (
+            <div className="space-y-4">
+              <VendorReconciliationCard
+                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+                commissionBps={rateBps}
+              />
+              <VendorInsightsCard
+                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+                dishRatings={vendorPortalData?.dishRatings ?? []}
+              />
+              <section className="cg-vendor-card space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-sm font-extrabold text-foreground">
+                    <Wallet size={17} className="text-primary" />
+                    Payout method
+                  </h2>
+                  <span className="rounded-full bg-[var(--vendor-yellow)] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[var(--vendor-yellow-ink)]">
+                    {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "MOOLRE VERIFIED"}
+                  </span>
+                </div>
+                <div className="cg-vendor-seg-tabs" role="tablist" aria-label="Payout method">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePayoutMode === "korapay_next_day"}
+                    disabled={savingPayoutMode}
+                    className={`cg-vendor-seg-btn ${activePayoutMode === "korapay_next_day" ? "is-active" : ""}`}
+                    onClick={async () => {
+                      if (activePayoutMode === "korapay_next_day") return;
+                      setSavingPayoutMode(true);
+                      try {
+                        await updateVendorPayoutModeFn({
+                          data: { vendorId, payoutMode: "korapay_next_day" },
+                        });
+                        setShopPayoutMode("korapay_next_day");
+                        await Promise.all([
+                          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                          queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+                        ]);
+                        toast.success(
+                          "Switched to Moolre payment. Orders will appear on your dashboard once payment is verified.",
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not update payout mode.",
+                        );
+                      } finally {
+                        setSavingPayoutMode(false);
+                      }
+                    }}
+                  >
+                    <CreditCard size={15} />
+                    Moolre Auto-Verified
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePayoutMode === "instant_momo"}
+                    disabled={savingPayoutMode}
+                    className={`cg-vendor-seg-btn ${activePayoutMode === "instant_momo" ? "is-active" : ""}`}
+                    onClick={async () => {
+                      if (activePayoutMode === "instant_momo") return;
+                      setSavingPayoutMode(true);
+                      try {
+                        await updateVendorPayoutModeFn({
+                          data: { vendorId, payoutMode: "instant_momo" },
+                        });
+                        setShopPayoutMode("instant_momo");
+                        await Promise.all([
+                          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                          queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+                        ]);
+                        toast.success(
+                          "Switched to Instant MoMo. Customers pay straight to your MoMo and you confirm payment received on your dashboard.",
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Could not update payout mode.",
+                        );
+                      } finally {
+                        setSavingPayoutMode(false);
+                      }
+                    }}
+                  >
+                    <Smartphone size={15} />
+                    Instant MoMo
+                  </button>
+                </div>
+              </section>
+
+              {showWalletSection && walletSummary && (
+                <section className="space-y-4">
+                  <div className="cg-vendor-wallet-hero">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">
+                          Moolre Kitchen Wallet · Keep {keepPct}%
+                        </span>
+                        <div className="mt-1 text-3xl sm:text-4xl font-extrabold text-white tabular-nums tracking-tight">
+                          {money(walletSummary.availablePesewas)}
+                        </div>
+                        <span className="mt-1 block text-xs font-medium text-[var(--vendor-yellow)]">
+                          Available to withdraw · 0% transfer fee
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="cg-vendor-cta-gold-sm shrink-0"
+                        onClick={() => {
+                          const csv = buildCsvDocument(
+                            [
+                              "Order Number",
+                              "Date",
+                              "Entry Type",
+                              "Gross Food (GHS)",
+                              "Commission (GHS)",
+                              "Net Vendor Share (GHS)",
+                              "Reference",
+                              "Note",
+                            ],
+                            (vendorPortalData?.walletEntries ?? []).map((entry) => [
+                              entry.orderNumber,
+                              entry.createdAt,
+                              entry.entryType,
+                              pesewasToCsvGhs(entry.grossFoodPesewas),
+                              pesewasToCsvGhs(entry.commissionPesewas),
+                              pesewasToCsvGhs(entry.netAmountPesewas),
+                              entry.reference,
+                              entry.note,
+                            ]),
+                          );
+                          downloadCsvFile(
+                            `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
+                            csv,
+                          );
+                          toast.success("Vendor earnings CSV exported.");
+                        }}
+                      >
+                        <Download size={14} /> Export CSV
+                      </button>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-3 gap-2">
+                      <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                        <span className="block text-[10px] font-semibold text-white/70">
+                          Pending
+                        </span>
+                        <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
+                          {money(walletSummary.pendingPesewas)}
+                        </strong>
+                      </div>
+                      <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                        <span className="block text-[10px] font-semibold text-white/70">
+                          Fee ({ratePct}%)
+                        </span>
+                        <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-[var(--vendor-yellow)] tabular-nums">
+                          {money(walletSummary.totalCommissionRetainedPesewas)}
+                        </strong>
+                      </div>
+                      <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                        <span className="block text-[10px] font-semibold text-white/70">
+                          Withdrawn
+                        </span>
+                        <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
+                          {money(walletSummary.totalWithdrawnPesewas)}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="cg-vendor-card">
+                    {(() => {
+                      const unlockHourGhana =
+                        vendorPortalData?.settings.eodWithdrawalUnlockHourGhana ?? 18;
+                      const buckets =
+                        vendorPortalData?.moolreWithdrawalBuckets ??
+                        computeAllVendorWithdrawalBuckets(
+                          vendorPortalData?.orders ?? [],
+                          rateBps,
+                          new Date().toISOString(),
+                          vendorId,
+                          { enforceEodEscrow: true, unlockHourGhana },
+                        );
+                      const activeBucket = buckets[withdrawPeriod];
+                      const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
+                      const keepPctLabel =
+                        Math.round(((10000 - activeBucket.commissionBps) / 100) * 10) / 10;
+                      const unlockLabel =
+                        unlockHourGhana > 12
+                          ? `${unlockHourGhana - 12}:00 PM`
+                          : `${unlockHourGhana}:00 AM`;
+                      const isWindowOpen = activeBucket.eodUnlockedForToday;
+                      const canWithdrawNow =
+                        isWindowOpen && activeBucket.netWithdrawablePesewas >= 100;
+                      const displayOrderCount = isWindowOpen
+                        ? activeBucket.orderCount
+                        : (activeBucket.lockedDeliveredOrderCount ?? activeBucket.orderCount);
+                      const displayGrossPesewas = isWindowOpen
+                        ? activeBucket.grossFoodPesewas
+                        : (activeBucket.lockedDeliveredGrossPesewas ??
+                          activeBucket.grossFoodPesewas);
+                      const displayCommissionPesewas = isWindowOpen
+                        ? activeBucket.commissionPesewas
+                        : (activeBucket.lockedDeliveredCommissionPesewas ??
+                          activeBucket.commissionPesewas);
+                      const displayNetPesewas = isWindowOpen
+                        ? activeBucket.netWithdrawablePesewas
+                        : activeBucket.earnedTodayLockedUntilEodPesewas;
+
+                      return (
+                        <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-50/40 p-4 space-y-4 dark:bg-emerald-950/15">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <strong className="block text-sm font-extrabold text-foreground">
+                                Moolre Payouts
+                              </strong>
+                              <span className="text-xs text-muted-foreground">
+                                {account.vendorProfile?.momoNumber ||
+                                  account.phone ||
+                                  "MoMo not set"}
+                                {account.vendorProfile?.momoAccountName
+                                  ? ` · ${account.vendorProfile.momoAccountName}`
+                                  : ""}
+                              </span>
+                            </div>
+                            <span
+                              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                                isWindowOpen
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                              }`}
+                            >
+                              {isWindowOpen
+                                ? "Open · 6 PM – 12 AM GMT"
+                                : `Opens ${unlockLabel} GMT`}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-xs">
+                            <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between">
+                              <span className="text-muted-foreground">In Escrow</span>
+                              <strong className="tabular-nums text-foreground">
+                                {money(activeBucket.escrowInProgressPesewas)}
+                              </strong>
+                            </div>
+                            <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 flex items-center justify-between">
+                              <span className="text-amber-900 dark:text-amber-200">
+                                {isWindowOpen ? "Ready Now" : `Locked (${unlockLabel})`}
+                              </span>
+                              <strong className="tabular-nums text-amber-900 dark:text-amber-200">
+                                {money(
+                                  isWindowOpen
+                                    ? activeBucket.netWithdrawablePesewas
+                                    : activeBucket.earnedTodayLockedUntilEodPesewas,
+                                )}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div
+                            className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+                            role="group"
+                            aria-label="Withdrawal period"
+                          >
+                            {[
+                              { id: "daily" as const, label: "Today", data: buckets.daily },
+                              { id: "weekly" as const, label: "7 Days", data: buckets.weekly },
+                              { id: "all" as const, label: "All", data: buckets.all },
+                            ].map((opt) => {
+                              const selected = withdrawPeriod === opt.id;
+                              const bucketAmt = opt.data.eodUnlockedForToday
+                                ? opt.data.netWithdrawablePesewas
+                                : opt.data.earnedTodayLockedUntilEodPesewas;
+                              const bucketOrders = opt.data.eodUnlockedForToday
+                                ? opt.data.orderCount
+                                : (opt.data.lockedDeliveredOrderCount ?? opt.data.orderCount);
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setWithdrawPeriod(opt.id)}
+                                  className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
+                                    selected
+                                      ? "border-[#14532d] bg-[#14532d] text-white shadow-sm"
+                                      : "border-[#e2ebe5] bg-white text-[#0f172a] hover:border-[#16a34a]/50 hover:bg-[#f4f8f5]"
+                                  }`}
+                                >
+                                  <span
+                                    className={`block text-[11px] font-bold uppercase tracking-wide ${
+                                      selected ? "text-[var(--vendor-yellow)]" : "text-[#64748b]"
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </span>
+                                  <strong className="mt-0.5 block text-base font-extrabold tabular-nums">
+                                    {money(bucketAmt)}
+                                  </strong>
+                                  <span
+                                    className={`block text-[11px] ${
+                                      selected ? "text-white/80" : "text-[#64748b]"
+                                    }`}
+                                  >
+                                    {bucketOrders} {bucketOrders === 1 ? "order" : "orders"}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 text-xs sm:grid-cols-4">
+                            <div>
+                              <span className="block text-muted-foreground">Orders</span>
+                              <strong className="text-sm tabular-nums">{displayOrderCount}</strong>
+                            </div>
+                            <div>
+                              <span className="block text-muted-foreground">Gross Sales</span>
+                              <strong className="text-sm tabular-nums">
+                                {money(displayGrossPesewas)}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="block text-muted-foreground">
+                                Platform Fee ({feePct}%)
+                              </span>
+                              <strong className="text-sm tabular-nums text-[#854d0e]">
+                                −{money(displayCommissionPesewas)}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="block text-emerald-700 dark:text-emerald-300 font-semibold">
+                                You Withdraw ({keepPctLabel}%)
+                              </span>
+                              <strong className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                {money(displayNetPesewas)}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <div>
+                              <label className="auth-phone-label" htmlFor="vendor-withdraw-network">
+                                MoMo network
+                              </label>
+                              <select
+                                id="vendor-withdraw-network"
+                                className="auth-text-input mt-1"
+                                value={withdrawNetwork}
+                                onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
+                              >
+                                <option value="mtn">MTN MoMo</option>
+                                <option value="telecel">Telecel Cash</option>
+                                <option value="airteltigo">AT Money (AirtelTigo)</option>
+                              </select>
+                            </div>
+                            <div className="flex items-end">
+                              <button
+                                type="button"
+                                className="primary-button w-full !bg-[#14532d] hover:!bg-[#0f3f22]"
+                                disabled={!canWithdrawNow || requestingPayout}
+                                onClick={async () => {
+                                  if (requestingPayout) return;
+                                  if (!canWithdrawNow) {
+                                    setPayoutError(
+                                      "Minimum withdrawal is GH¢1.00 from verified Moolre orders.",
+                                    );
+                                    return;
+                                  }
+                                  setPayoutError(null);
+                                  setRequestingPayout(true);
+                                  try {
+                                    const payout = await requestVendorPayoutFn({
+                                      data: {
+                                        vendorId,
+                                        momoNetwork: withdrawNetwork,
+                                        period: withdrawPeriod,
+                                        withdrawAll: true,
+                                        idempotencyKey: createClientIdempotencyKey("vendor_payout"),
+                                      },
+                                    });
+                                    queryClient.setQueriesData<VendorPortalData>(
+                                      { queryKey: ["vendor-portal-data"] },
+                                      (prev) => {
+                                        if (!prev) return prev;
+                                        const existing = prev.payouts ?? [];
+                                        if (existing.some((item) => item.id === payout.id))
+                                          return prev;
+                                        return { ...prev, payouts: [payout, ...existing] };
+                                      },
+                                    );
+                                    await Promise.all([
+                                      queryClient.invalidateQueries({
+                                        queryKey: ["vendor-portal-data"],
+                                      }),
+                                      queryClient.invalidateQueries({
+                                        queryKey: ["admin-dashboard-data"],
+                                      }),
+                                    ]);
+                                    if (payout.status === "paid") {
+                                      toast.success(
+                                        `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`,
+                                      );
+                                    } else if (payout.status === "processing") {
+                                      if (payout.failureReason) {
+                                        toast.warning(
+                                          `${money(payout.amountPesewas)} pending check (${payout.reference}): ${payout.failureReason}`,
+                                        );
+                                      } else {
+                                        toast.success(
+                                          `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} via Moolre (ref ${payout.reference}).`,
+                                        );
+                                      }
+                                    } else {
+                                      toast.warning(
+                                        payout.failureReason
+                                          ? `Withdrawal ${payout.reference} queued: ${payout.failureReason}`
+                                          : `Withdrawal for ${money(payout.amountPesewas)} queued for release (ref ${payout.reference}).`,
+                                      );
+                                    }
+                                  } catch (err) {
+                                    await queryClient.invalidateQueries({
+                                      queryKey: ["vendor-portal-data"],
+                                    });
+                                    const msg = reportAndFormatError(
+                                      "vendor.request-payout",
+                                      err,
+                                      "We couldn't complete your withdrawal right now. Check your payout history before trying again.",
+                                      "payment",
+                                    );
+                                    setPayoutError(msg);
+                                    toast.error(msg);
+                                  } finally {
+                                    setRequestingPayout(false);
+                                  }
+                                }}
+                              >
+                                <ArrowUpRight size={16} />
+                                {requestingPayout
+                                  ? "Sending via Moolre…"
+                                  : canWithdrawNow
+                                    ? `Withdraw ${money(activeBucket.netWithdrawablePesewas)}`
+                                    : !isWindowOpen
+                                      ? `Locked · Opens ${unlockLabel} GMT`
+                                      : activeBucket.orderCount === 0
+                                        ? "Nothing withdrawable yet"
+                                        : `Min GH¢1.00 (${money(activeBucket.netWithdrawablePesewas)})`}
+                              </button>
+                            </div>
+                          </div>
+                          {payoutError && (
+                            <div className="cg-payment-error-banner mt-3" role="alert">
+                              <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                              <div>
+                                <strong>Withdrawal didn&apos;t go through</strong>
+                                <p className="mt-0.5">{payoutError}</p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    <div className="mt-5 rounded-2xl border border-[#e2ebe5] bg-[#f6faf7] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="cg-vendor-seg-tabs flex-1 min-w-[240px]" role="tablist">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={vendorStatementsSection === "withdrawals"}
+                            className={`cg-vendor-seg-btn ${vendorStatementsSection === "withdrawals" ? "is-active" : ""}`}
+                            onClick={() => setVendorStatementsSection("withdrawals")}
+                          >
+                            Withdrawals ({vendorPayouts.length})
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={vendorStatementsSection === "settlements"}
+                            className={`cg-vendor-seg-btn ${vendorStatementsSection === "settlements" ? "is-active" : ""}`}
+                            onClick={() => setVendorStatementsSection("settlements")}
+                          >
+                            Settlements ({walletEntries.length})
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="outline-button !min-h-[38px] !py-1.5 !px-3 !text-xs"
+                          onClick={async () => {
+                            await queryClient.invalidateQueries({
+                              queryKey: ["vendor-portal-data"],
+                            });
+                            toast.success("Refreshed payout and settlement records.");
+                          }}
+                        >
+                          <RefreshCw size={12} /> Refresh
+                        </button>
+                      </div>
+
+                      {vendorStatementsSection === "withdrawals" ? (
+                        <div className="mt-4">
+                          <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
+                          {vendorPayouts.length === 0 ? (
+                            <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                              No withdrawals yet.
+                            </p>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="ops-table">
+                                <thead>
+                                  <tr>
+                                    <th>Reference</th>
+                                    <th>Destination</th>
+                                    <th>Amount (full share)</th>
+                                    <th>Status</th>
+                                    <th>Requested</th>
+                                    <th className="text-right">Receipt</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {vendorPayouts.map((p) => {
+                                    const badgeClass =
+                                      p.status === "paid"
+                                        ? "status-pill !bg-[#dcfce7] !text-[#14532d]"
+                                        : p.status === "failed" || p.status === "cancelled"
+                                          ? "status-pill !bg-[#f1f5f9] !text-[#475569]"
+                                          : p.status === "processing"
+                                            ? "status-pill !bg-[#fef9c3] !text-[#1a2e05]"
+                                            : "status-pill";
+                                    return (
+                                      <tr key={p.id}>
+                                        <td className="font-mono text-xs">{p.reference}</td>
+                                        <td className="text-xs">
+                                          {p.destinationMomoNumber}
+                                          {p.destinationNetwork
+                                            ? ` · ${p.destinationNetwork.toUpperCase()}`
+                                            : ""}
+                                        </td>
+                                        <td className="tabular-nums font-semibold">
+                                          {money(p.amountPesewas)}
+                                        </td>
+                                        <td>
+                                          <span className={badgeClass}>
+                                            {p.status.toUpperCase()}
+                                          </span>
+                                          {p.failureReason && (
+                                            <span className="block text-[11px] text-amber-800 mt-0.5 max-w-xs">
+                                              {p.failureReason}
+                                            </span>
+                                          )}
+                                        </td>
+                                        <td className="text-xs muted">
+                                          {new Date(p.requestedAt).toLocaleDateString("en-GB", {
+                                            day: "numeric",
+                                            month: "short",
+                                            timeZone: "UTC",
+                                          })}
+                                        </td>
+                                        <td className="text-right">
+                                          <button
+                                            type="button"
+                                            className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
+                                            onClick={() => setSelectedReceiptPayout(p)}
+                                          >
+                                            View receipt
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-4">
+                          <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
+                          {walletEntries.length === 0 ? (
+                            <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                              No settlements yet.
+                            </p>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="ops-table">
+                                <thead>
+                                  <tr>
+                                    <th>Entry</th>
+                                    <th>Gross food</th>
+                                    <th>Commission</th>
+                                    <th>Net wallet</th>
+                                    <th>Availability</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {walletEntries.slice(0, 20).map((entry) => {
+                                    const isSettled = Date.parse(entry.settlesAt) <= Date.now();
+                                    return (
+                                      <tr key={entry.id}>
+                                        <td className="text-xs">
+                                          <strong>
+                                            {entry.entryType === "order_credit"
+                                              ? `Order ${entry.orderNumber || entry.reference}`
+                                              : entry.entryType === "payout_debit"
+                                                ? `Withdrawal ${entry.reference}`
+                                                : `Refund ${entry.reference}`}
+                                          </strong>
+                                          <span className="block text-[11px] muted">
+                                            {entry.note}
+                                          </span>
+                                        </td>
+                                        <td className="tabular-nums text-xs">
+                                          {entry.entryType === "order_credit"
+                                            ? money(entry.grossFoodPesewas)
+                                            : "—"}
+                                        </td>
+                                        <td className="tabular-nums text-xs">
+                                          {entry.entryType === "order_credit"
+                                            ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
+                                            : "—"}
+                                        </td>
+                                        <td className="tabular-nums font-semibold text-xs">
+                                          {entry.netAmountPesewas >= 0 ? "+" : "-"}
+                                          {money(Math.abs(entry.netAmountPesewas))}
+                                        </td>
+                                        <td className="text-xs">
+                                          {entry.entryType !== "order_credit"
+                                            ? "Posted"
+                                            : isSettled
+                                              ? "Available"
+                                              : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <VendorKitchenInsightsCard
+                      orders={vendorPortalData?.orders ?? []}
+                      commissionBps={rateBps}
+                    />
+
+                    <VendorPayoutReceiptModal
+                      payout={selectedReceiptPayout}
+                      walletEntries={walletEntries}
+                      vendorName={kitchenTitle}
+                      onClose={() => setSelectedReceiptPayout(null)}
+                    />
+                  </div>
+                </section>
+              )}
+
+              <div className="metric-grid">
+                <div className="metric-card">
+                  <span>This week’s orders (Cash &amp; Instant MoMo)</span>
+                  <b>{weeklyOrdersCount}</b>
+                </div>
+                <div className="metric-card">
+                  <span>Food value subtotal</span>
+                  <b>{money(weeklyFoodPesewas)}</b>
+                </div>
+                <div className="metric-card">
+                  <span>
+                    {weeklySurplusCreditPesewas > 0
+                      ? "Platform credit owed to you"
+                      : `Commission due (${ratePct}%)`}
+                  </span>
+                  <b>
+                    {weeklySurplusCreditPesewas > 0
+                      ? money(weeklySurplusCreditPesewas)
+                      : money(weeklyCommissionPesewas)}
+                  </b>
+                  <p>
+                    {weeklyDiscountOffsetPesewas > 0
+                      ? `Includes −${money(weeklyDiscountOffsetPesewas)} Chopify discount offset`
+                      : commissionStatement
+                        ? `Statement ${commissionStatement.periodStart}–${commissionStatement.periodEnd} · Due Monday 10:00`
+                        : vendorSettlement?.note ||
+                          "Statement issues Friday 17:30 · Due Monday 10:00"}
+                  </p>
+                </div>
+              </div>
+
+              <section className="checkout-section">
+                <div className="section-heading">
+                  <h2>
+                    <ReceiptText size={18} className="inline mr-2 text-primary" />
+                    Weekly commission statement
+                  </h2>
+                  <span className="status-pill">
+                    {isPaidStatement ? "PAID · ACTIVE" : statementStatus.toUpperCase()}
+                  </span>
+                </div>
+                <table className="ops-table">
+                  <thead>
+                    <tr>
+                      <th>Period</th>
+                      <th>Orders</th>
+                      <th>Gross food</th>
+                      <th>Gross comm.</th>
+                      <th>Discount offset</th>
+                      <th>Net due / Credit</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        {commissionStatement
+                          ? `${commissionStatement.periodStart}–${commissionStatement.periodEnd}`
+                          : "Current week (Mon–Fri)"}
+                      </td>
+                      <td className="tabular-nums">{weeklyOrdersCount}</td>
+                      <td className="tabular-nums">{money(weeklyFoodPesewas)}</td>
+                      <td className="tabular-nums">
+                        {money(weeklyGrossCommissionPesewas)} ({rateBps / 100}%)
+                      </td>
+                      <td className="tabular-nums">
+                        {weeklyDiscountOffsetPesewas > 0
+                          ? `−${money(weeklyDiscountOffsetPesewas)}`
+                          : "—"}
+                      </td>
+                      <td className="tabular-nums">
+                        {weeklySurplusCreditPesewas > 0 ? (
+                          <span>
+                            <strong>{money(0)}</strong>
+                            <span className="block text-[11px] text-primary font-medium">
+                              Credit owed: {money(weeklySurplusCreditPesewas)}
+                            </span>
+                          </span>
+                        ) : (
+                          <strong>{money(weeklyCommissionPesewas)}</strong>
+                        )}
+                      </td>
+                      <td>
+                        {isPaidStatement
+                          ? "Paid"
+                          : statementStatus === "accruing"
+                            ? "Accruing (issues Fri 17:30)"
+                            : statementStatus.toUpperCase()}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="checkout-info">
+                  <ShieldCheck size={19} />
+                  <span>
+                    <strong>Payment instructions:</strong>{" "}
+                    {weeklySurplusCreditPesewas > 0
+                      ? `You owe GH¢0.00 this week. Chopify owes your kitchen ${money(weeklySurplusCreditPesewas)} in excess promo/referral reimbursement credit.`
+                      : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} through Moolre before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
+                  </span>
+                </div>
+
+                <div className="ops-actions">
+                  <button
+                    className="primary-button"
+                    disabled={
+                      isPaidStatement ||
+                      weeklyCommissionPesewas <= 0 ||
+                      statementStatus === "accruing" ||
+                      commissionPaymentMutation.isPending
+                    }
+                    onClick={() => commissionPaymentMutation.mutate()}
+                  >
+                    {isPaidStatement
+                      ? "Weekly statement paid"
+                      : commissionPaymentMutation.isPending
+                        ? "Opening Moolre…"
+                        : `Pay ${money(weeklyCommissionPesewas)} with Moolre`}
+                  </button>
+                  <button
+                    className="outline-button"
+                    onClick={() =>
+                      toast.info(
+                        "Disputes can be flagged within 48 hours of statement issue; coordinator decides within 2 working days.",
+                      )
+                    }
+                  >
+                    Dispute a line (48h window)
+                  </button>
+                </div>
+              </section>
+            </div>
+          ) : tab === "audit" ? (
+            (() => {
+              const allVendorAudit = vendorPortalData?.auditTrail ?? [];
+              const q = vendorAuditSearch.trim().toLowerCase();
+              const filteredVendorAudit = q
+                ? allVendorAudit.filter((entry) =>
+                    `${entry.orderNumber} ${entry.event} ${entry.actor} ${entry.reason} ${entry.timestamp}`
+                      .toLowerCase()
+                      .includes(q),
+                  )
+                : allVendorAudit;
+              const pagedVendorAudit = paginateItems(filteredVendorAudit, vendorAuditPage, 8);
+              return (
+                <section className="cg-vendor-card space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="cg-vendor-audit-icon">
+                        <FileSpreadsheet size={16} />
+                      </div>
+                      <h2 className="text-base font-extrabold text-[#0f172a]">
+                        Kitchen audit trail
+                      </h2>
+                    </div>
+                    <span className="status-pill">{filteredVendorAudit.length} events</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[220px]">
+                      <Search
+                        size={15}
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#64748b]"
+                      />
+                      <input
+                        type="search"
+                        value={vendorAuditSearch}
+                        onChange={(e) => {
+                          setVendorAuditSearch(e.target.value);
+                          setVendorAuditPage(1);
+                        }}
+                        placeholder="Filter by order number, status, actor, or note…"
+                        aria-label="Filter kitchen audit trail"
+                        className="w-full rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] py-2 pl-9 pr-3 text-sm focus:border-[#14532d] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="outline-button !py-2 !px-3 !text-xs whitespace-nowrap"
+                      onClick={async () => {
+                        await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                        toast.success("Kitchen audit trail refreshed.");
+                      }}
+                    >
+                      <RefreshCw size={13} /> Refresh
+                    </button>
+                  </div>
+
+                  {pagedVendorAudit.items.length === 0 ? (
+                    <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-6 text-center">
+                      <p className="text-sm font-semibold text-[#0f172a]">
+                        {q ? "No matching audit events" : "No kitchen audit events recorded yet"}
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="divide-y divide-[#eef3ef]">
+                        {pagedVendorAudit.items.map((entry) => (
+                          <div key={entry.id} className="cg-vendor-audit-row">
+                            <div className="cg-vendor-audit-icon">
+                              <FileSpreadsheet size={15} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <strong className="text-sm font-bold text-[#0f172a]">
+                                  {entry.event}
+                                </strong>
+                                <span className="font-mono text-[11px] font-bold text-[#14532d]">
+                                  {entry.orderNumber}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-xs text-[#475569]">{entry.reason}</p>
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#64748b] tabular-nums">
+                                <span>{entry.actor}</span>
+                                <span>·</span>
+                                <span>{entry.timestamp}</span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {pagedVendorAudit.totalPages > 1 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#e2ebe5]">
+                          <span className="small muted tabular-nums">
+                            Showing {pagedVendorAudit.startIndex}–{pagedVendorAudit.endIndex} of{" "}
+                            {pagedVendorAudit.totalItems} events (8 per page)
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              className="outline-button !py-1.5 !px-3 !text-xs"
+                              disabled={pagedVendorAudit.page <= 1}
+                              onClick={() =>
+                                setVendorAuditPage(Math.max(1, pagedVendorAudit.page - 1))
+                              }
+                            >
+                              Previous
+                            </button>
+                            <span className="text-xs font-semibold tabular-nums">
+                              Page {pagedVendorAudit.page} of {pagedVendorAudit.totalPages}
+                            </span>
+                            <button
+                              type="button"
+                              className="outline-button !py-1.5 !px-3 !text-xs"
+                              disabled={pagedVendorAudit.page >= pagedVendorAudit.totalPages}
+                              onClick={() =>
+                                setVendorAuditPage(
+                                  Math.min(pagedVendorAudit.totalPages, pagedVendorAudit.page + 1),
+                                )
+                              }
+                            >
+                              Next
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              );
+            })()
+          ) : null}
+          {receiptPreviewUrl && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Payment screenshot for ${receiptPreviewOrderNumber}`}
+              onClick={() => setReceiptPreviewUrl(null)}
+            >
+              <div
+                className="max-w-md w-full space-y-3 rounded-2xl bg-card p-5"
+                onClick={(e) => e.stopPropagation()}
               >
-                {deletingDish ? "Deleting..." : "Delete dish"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+                <div className="flex items-center justify-between">
+                  <strong className="text-sm font-extrabold">
+                    Receipt · {receiptPreviewOrderNumber}
+                  </strong>
+                  <button
+                    type="button"
+                    className="outline-button text-xs"
+                    onClick={() => setReceiptPreviewUrl(null)}
+                  >
+                    Close
+                  </button>
+                </div>
+                <img
+                  src={receiptPreviewUrl}
+                  alt={`Payment screenshot for ${receiptPreviewOrderNumber}`}
+                  className="max-h-[70vh] w-full rounded-xl border border-border object-contain"
+                />
+              </div>
+            </div>
+          )}
+          <AlertDialog
+            open={Boolean(dishToDelete)}
+            onOpenChange={(open) => {
+              if (!open && !deletingDish) setDishToDelete(null);
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete “{dishToDelete?.name}” from your menu?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This permanently removes <strong>{dishToDelete?.name}</strong> from your kitchen
+                  menu and hides it from customers immediately. Past order history stays intact.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deletingDish}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  className="bg-destructive text-white hover:bg-destructive/90"
+                  disabled={deletingDish}
+                  onClick={async (e) => {
+                    e.preventDefault();
+                    if (!dishToDelete) return;
+                    setDeletingDish(true);
+                    try {
+                      await deleteVendorMenuItemFn({ data: { itemId: dishToDelete.id } });
+                      await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                      ]);
+                      toast.success(`${dishToDelete.name} deleted from your menu.`);
+                      setDishToDelete(null);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Could not delete dish.");
+                    } finally {
+                      setDeletingDish(false);
+                    }
+                  }}
+                >
+                  {deletingDish ? "Deleting..." : "Delete dish"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
       </div>
     </DataLoadGate>
   );
