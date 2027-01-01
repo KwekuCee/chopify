@@ -6066,6 +6066,9 @@ async function getCurrentVendorCommissionStatement(
   };
 }
 
+const VENDOR_PORTAL_RECONCILE_COOLDOWN_MS = 45_000;
+const vendorPortalReconcileAtMap = new Map<string, number>();
+
 export async function getVendorPortalData(
   token: string | null | undefined,
 ): Promise<VendorPortalData> {
@@ -6079,51 +6082,56 @@ export async function getVendorPortalData(
     claims?.role === "vendor" ? loadVendorWalletAndPayouts(db, claims.sub) : Promise.resolve(),
   ]);
   if (claims?.role === "vendor") {
-    const vendorAcct = accounts.find((a) => a.id === claims.sub);
-    await reconcileVendorPayoutsAndOrphans(db, claims.sub, vendorAcct).catch(() => {});
-  }
-  // Quietly verify up to 3 recent unpaid Moolre orders for this vendor so any customer payment
-  // already confirmed by Moolre immediately flips to paid & appears on the kitchen board.
-  if (claims?.role === "vendor" && isMoolreConfigured()) {
-    const sixHoursAgoMs = Date.now() - 6 * 60 * 60 * 1000;
-    const pendingMoolre = db.orders
-      .filter(
-        (o) =>
-          o.vendorId === claims.sub &&
-          isUnpaidMoolreOrderHiddenFromVendor(o) &&
-          !["cancelled", "delivered"].includes(o.status) &&
-          getOrderCandidateKorapayReferences(o).length > 0 &&
-          new Date(o.updatedAt || o.createdAt).getTime() >= sixHoursAgoMs,
-      )
-      .slice(0, 3);
-    let reconciledAny = false;
-    for (const candidate of pendingMoolre) {
-      const refs = getOrderCandidateKorapayReferences(candidate);
-      const charge = resolveKorapayOrderCharge(candidate);
-      const expectedPayable = charge.payable
-        ? charge.chargePesewas
-        : customerFoodPayablePesewas(candidate);
-      for (const ref of refs) {
-        try {
-          const verified = await verifyMoolreTransaction(ref);
-          if (
-            verified.status === "success" &&
-            verified.currency === "GHS" &&
-            matchesMoolreAmountWithFeeTolerance(verified.amountPesewas, expectedPayable)
-          ) {
-            await notifyVendorAfterKorapayOrderPaid(candidate.id, ref);
-            reconciledAny = true;
-            break;
+    const nowMs = Date.now();
+    const lastReconcileAt = vendorPortalReconcileAtMap.get(claims.sub) ?? 0;
+    if (nowMs - lastReconcileAt >= VENDOR_PORTAL_RECONCILE_COOLDOWN_MS) {
+      vendorPortalReconcileAtMap.set(claims.sub, nowMs);
+      const vendorAcct = accounts.find((a) => a.id === claims.sub);
+      await reconcileVendorPayoutsAndOrphans(db, claims.sub, vendorAcct).catch(() => {});
+      // Quietly verify up to 3 recent unpaid Moolre orders for this vendor so any customer payment
+      // already confirmed by Moolre immediately flips to paid & appears on the kitchen board.
+      if (isMoolreConfigured()) {
+        const sixHoursAgoMs = nowMs - 6 * 60 * 60 * 1000;
+        const pendingMoolre = db.orders
+          .filter(
+            (o) =>
+              o.vendorId === claims.sub &&
+              isUnpaidMoolreOrderHiddenFromVendor(o) &&
+              !["cancelled", "delivered"].includes(o.status) &&
+              getOrderCandidateKorapayReferences(o).length > 0 &&
+              new Date(o.updatedAt || o.createdAt).getTime() >= sixHoursAgoMs,
+          )
+          .slice(0, 3);
+        let reconciledAny = false;
+        for (const candidate of pendingMoolre) {
+          const refs = getOrderCandidateKorapayReferences(candidate);
+          const charge = resolveKorapayOrderCharge(candidate);
+          const expectedPayable = charge.payable
+            ? charge.chargePesewas
+            : customerFoodPayablePesewas(candidate);
+          for (const ref of refs) {
+            try {
+              const verified = await verifyMoolreTransaction(ref);
+              if (
+                verified.status === "success" &&
+                verified.currency === "GHS" &&
+                matchesMoolreAmountWithFeeTolerance(verified.amountPesewas, expectedPayable)
+              ) {
+                await notifyVendorAfterKorapayOrderPaid(candidate.id, ref);
+                reconciledAny = true;
+                break;
+              }
+            } catch {
+              // Non-fatal background check; order remains hidden until Moolre confirms.
+            }
           }
-        } catch {
-          // Non-fatal background check; order remains hidden until Moolre confirms.
+        }
+        if (reconciledAny) {
+          const freshDb = readOpsDb();
+          await loadLiveOrders(freshDb);
+          db.orders = freshDb.orders;
         }
       }
-    }
-    if (reconciledAny) {
-      const freshDb = readOpsDb();
-      await loadLiveOrders(freshDb);
-      db.orders = freshDb.orders;
     }
   }
 

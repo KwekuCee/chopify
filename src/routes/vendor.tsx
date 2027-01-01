@@ -405,8 +405,12 @@ function VendorPortal() {
   const [dishToDelete, setDishToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deletingDish, setDeletingDish] = useState(false);
 
+  const lastSyncedAccountKeyRef = useRef<string>("");
   useEffect(() => {
     if (!account) return;
+    const syncKey = `${account.id}:${account.updatedAt}:${catalog.vendorSchedules?.[account.id] ?? ""}`;
+    if (lastSyncedAccountKeyRef.current === syncKey) return;
+    lastSyncedAccountKeyRef.current = syncKey;
     setFullName(account.fullName);
     setPhone(account.phone);
     setEmail(account.email);
@@ -523,13 +527,26 @@ function VendorPortal() {
     data: vendorPortalData,
     isLoading: vendorPortalLoading,
     isFetching: vendorPortalFetching,
+    isError: vendorPortalError,
     refetch: refetchVendorPortal,
   } = useQuery({
     queryKey: ["vendor-portal-data", vendorId || "guest"],
     enabled: isSignedInVendor,
     queryFn: () => getVendorPortalDataFn(),
-    refetchInterval: 5_000,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: false,
+    placeholderData: (previousData) => previousData,
   });
+  const hasResolvedVendorPortalRef = useRef(false);
+  if (vendorPortalData || vendorPortalError) {
+    hasResolvedVendorPortalRef.current = true;
+  }
+  const showInitialVendorBlur =
+    isSignedInVendor &&
+    !hasResolvedVendorPortalRef.current &&
+    !vendorPortalData &&
+    vendorPortalLoading;
   const commissionPaymentMutation = useMutation({
     mutationFn: () => beginVendorCommissionPaymentFn(),
     onSuccess: ({ checkoutUrl }) => window.location.assign(checkoutUrl),
@@ -597,12 +614,15 @@ function VendorPortal() {
     .sort()
     .join("|");
 
+  const vendorOrdersRef = useRef<ConnectedOrder[]>([]);
+  vendorOrdersRef.current = vendorPortalData?.orders ?? [];
+
   useEffect(() => {
     if (!isSignedInVendor || !pendingVendorMoolreKey) return;
     let cancelled = false;
 
     const verifyVendorPending = async () => {
-      const candidates = (vendorPortalData?.orders ?? []).filter(
+      const candidates = vendorOrdersRef.current.filter(
         (o) =>
           o.vendorId === vendorId &&
           o.paymentMode === "momo" &&
@@ -644,7 +664,7 @@ function VendorPortal() {
     return () => {
       cancelled = true;
     };
-  }, [isSignedInVendor, pendingVendorMoolreKey, vendorPortalData?.orders, vendorId, queryClient]);
+  }, [isSignedInVendor, pendingVendorMoolreKey, vendorId, queryClient]);
 
   if (!ready && !isSignedInVendor) {
     return (
@@ -1404,7 +1424,7 @@ function VendorPortal() {
             summary={simpleSummary}
             rateBps={rateBps}
             busyOrderId={busySimpleOrderId}
-            isLoading={vendorPortalLoading}
+            isLoading={showInitialVendorBlur}
             isFetching={vendorPortalFetching}
             switchingMode={switchingDashboardMode}
             onRefresh={() => {
@@ -1475,10 +1495,7 @@ function VendorPortal() {
   }
 
   return (
-    <DataLoadGate
-      loading={vendorPortalLoading && !vendorPortalData}
-      label="Loading kitchen orders & menu…"
-    >
+    <DataLoadGate loading={showInitialVendorBlur} label="Loading kitchen orders & menu…">
       <div className="simple-page dashboard-page dashboard-vendor cg-vendor-shell">
         <VendorTechSurveyModal
           open={needsTechSurvey}
@@ -1556,6 +1573,22 @@ function VendorPortal() {
         />
 
         <div className="cg-vendor-body space-y-4">
+          {vendorPortalError && !vendorPortalData && (
+            <div className="cg-vendor-alert-banner flex-wrap justify-between gap-3" role="alert">
+              <div className="flex items-center gap-2">
+                <AlertCircle size={16} className="shrink-0" />
+                <strong>Could not refresh kitchen data.</strong>
+              </div>
+              <button
+                type="button"
+                className="cg-vendor-cta-sm shrink-0"
+                onClick={() => void refetchVendorPortal()}
+              >
+                <RefreshCw size={14} /> Retry
+              </button>
+            </div>
+          )}
+
           {vendorIsPending && (
             <div className="cg-vendor-alert-banner" role="status">
               <ShieldCheck size={16} className="shrink-0" />

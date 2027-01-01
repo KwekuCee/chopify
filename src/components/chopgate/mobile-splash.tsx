@@ -227,7 +227,7 @@ export function MobileSplashScreen() {
 
       dismissPreHydrationBootSplash("skip");
 
-      if (pendingGoogleOtp) {
+      if (pendingGoogleOtp && !isAuthenticated) {
         setSelectedRole(pendingGoogleOtp.role);
         setStage("auth");
         return;
@@ -247,7 +247,7 @@ export function MobileSplashScreen() {
     // While splash is actively playing, let the splash timer finish cleanly.
     if (stage === "splash") return;
 
-    if (pendingGoogleOtp) {
+    if (pendingGoogleOtp && !isAuthenticated) {
       setSelectedRole(pendingGoogleOtp.role);
       setStage("auth");
       return;

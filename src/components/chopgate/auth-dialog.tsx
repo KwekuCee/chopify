@@ -514,7 +514,10 @@ export function AuthDialog() {
   }
 
   return (
-    <Dialog open={authOpen || Boolean(pendingGoogleOtp)} onOpenChange={setAuthOpen}>
+    <Dialog
+      open={authOpen || (Boolean(pendingGoogleOtp) && !account && !adminAuthenticated)}
+      onOpenChange={setAuthOpen}
+    >
       <DialogContent className="auth-dialog">
         <div className="flex items-center gap-3 pr-7">
           <BrandLogo className="brand-logo auth-dialog-brand-logo shrink-0" />

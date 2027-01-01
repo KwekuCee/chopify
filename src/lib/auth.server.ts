@@ -77,11 +77,19 @@ type StoredPasswordResetToken = {
   createdAt: string;
 };
 
+type TrustedGoogleDeviceRecord = {
+  deviceHash: string;
+  sessionId?: string | null;
+  verifiedAt: string;
+  lastUsedAt: string;
+};
+
 type StoredAccount = AccountProfile & {
   passwordHash: string | null;
   authUserId?: string | null;
   deviceSessions?: DeviceSessionRecord[];
   passwordResets?: StoredPasswordResetToken[];
+  trustedGoogleDevices?: TrustedGoogleDeviceRecord[];
 };
 
 type OtpChallenge = {
@@ -475,6 +483,17 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
     typeof authMetaRaw?.["googleEmailVerified"] === "boolean"
       ? authMetaRaw["googleEmailVerified"]
       : undefined;
+  const rawTrustedGoogleDevices =
+    authMetaRaw && Array.isArray(authMetaRaw["trustedGoogleDevices"])
+      ? (authMetaRaw["trustedGoogleDevices"] as unknown[]).filter(
+          (item): item is TrustedGoogleDeviceRecord =>
+            isRecord(item) &&
+            typeof item["deviceHash"] === "string" &&
+            item["deviceHash"].length === 64 &&
+            typeof item["verifiedAt"] === "string" &&
+            typeof item["lastUsedAt"] === "string",
+        )
+      : undefined;
 
   const rawDeviceSessions =
     prefsRaw && Array.isArray(prefsRaw["__deviceSessions"])
@@ -511,6 +530,9 @@ function mapPortalRowToStoredAccount(row: PortalAccountRow): StoredAccount {
     ...(socialLoginEnabled !== undefined ? { socialLoginEnabled } : {}),
     ...(socialLoginDisabledAt ? { socialLoginDisabledAt } : {}),
     ...(googleEmailVerified !== undefined ? { googleEmailVerified } : {}),
+    ...(rawTrustedGoogleDevices && rawTrustedGoogleDevices.length > 0
+      ? { trustedGoogleDevices: rawTrustedGoogleDevices }
+      : {}),
     ...(row.welcome_email_sent_at ? { welcomeEmailSentAt: row.welcome_email_sent_at } : {}),
     ...(customerPreferences && Object.keys(customerPreferences).length > 0
       ? { customerPreferences }
@@ -540,6 +562,9 @@ function mapStoredAccountToRow(
   }
   if (account.googleEmailVerified !== undefined) {
     authMeta["googleEmailVerified"] = account.googleEmailVerified;
+  }
+  if (account.trustedGoogleDevices && account.trustedGoogleDevices.length > 0) {
+    authMeta["trustedGoogleDevices"] = account.trustedGoogleDevices.slice(0, 20);
   }
   const mergedCustomerPreferences: Record<string, unknown> = {
     ...(account.customerPreferences ?? {}),
@@ -1422,6 +1447,7 @@ function toPublicAccount(account: StoredAccount): AccountProfile {
     authUserId: _ignoredAuthId,
     deviceSessions: _ignoredSessions,
     passwordResets: _ignoredResets,
+    trustedGoogleDevices: _ignoredTrustedDevices,
     ...rest
   } = account;
   return rest;
@@ -2351,6 +2377,151 @@ export async function requestGoogleEmailOtp(input: {
   };
 }
 
+const MAX_TRUSTED_GOOGLE_DEVICES = 20;
+
+function normalizeTrustedDeviceToken(raw: string | null | undefined): string | null {
+  const clean = (raw ?? "").trim();
+  if (clean.length < 32 || clean.length > 128) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(clean)) return null;
+  return clean;
+}
+
+function hashTrustedDeviceToken(token: string): string {
+  return createHash("sha256").update(`chopify-trusted-device-v1:${token}`).digest("hex");
+}
+
+function isGoogleDeviceTrusted(
+  account: StoredAccount | null | undefined,
+  rawDeviceToken: string | null | undefined,
+): boolean {
+  if (!account || !account.googleEmailVerified) return false;
+  const cleanToken = normalizeTrustedDeviceToken(rawDeviceToken);
+  if (!cleanToken) return false;
+  const devices = Array.isArray(account.trustedGoogleDevices) ? account.trustedGoogleDevices : [];
+  if (devices.length === 0) return false;
+  const candidateBuf = Buffer.from(hashTrustedDeviceToken(cleanToken), "hex");
+  return devices.some((entry) => {
+    if (!entry?.deviceHash || entry.deviceHash.length !== 64) return false;
+    const storedBuf = Buffer.from(entry.deviceHash, "hex");
+    return storedBuf.length === candidateBuf.length && timingSafeEqual(storedBuf, candidateBuf);
+  });
+}
+
+async function trustGoogleDeviceForAccount(
+  account: StoredAccount,
+  rawDeviceToken: string | null | undefined,
+  sessionId?: string | null,
+): Promise<{ account: StoredAccount; trustedDeviceToken: string }> {
+  const deviceToken =
+    normalizeTrustedDeviceToken(rawDeviceToken) ?? randomBytes(32).toString("base64url");
+  const deviceHash = hashTrustedDeviceToken(deviceToken);
+  const nowIso = new Date().toISOString();
+  const existing = Array.isArray(account.trustedGoogleDevices) ? account.trustedGoogleDevices : [];
+  const match = existing.find((item) => item.deviceHash === deviceHash);
+  const others = existing.filter((item) => item.deviceHash !== deviceHash);
+  const nextEntry: TrustedGoogleDeviceRecord = {
+    deviceHash,
+    sessionId: sessionId ?? match?.sessionId ?? null,
+    verifiedAt: match?.verifiedAt ?? nowIso,
+    lastUsedAt: nowIso,
+  };
+  const updated = await saveAccountToStore({
+    ...account,
+    trustedGoogleDevices: [nextEntry, ...others].slice(0, MAX_TRUSTED_GOOGLE_DEVICES),
+    updatedAt: account.updatedAt,
+  });
+  return { account: updated, trustedDeviceToken: deviceToken };
+}
+
+export async function ensureTrustedGoogleDeviceForSession(
+  accountId: string,
+  sessionId: string | undefined,
+  rawDeviceToken: string | null | undefined,
+): Promise<string | null> {
+  const account = await findAccountByIdInStore(accountId);
+  if (!account || account.authProvider !== "google" || !account.googleEmailVerified) {
+    return null;
+  }
+  if (isGoogleDeviceTrusted(account, rawDeviceToken)) {
+    return null;
+  }
+  const { trustedDeviceToken } = await trustGoogleDeviceForAccount(
+    account,
+    rawDeviceToken,
+    sessionId ?? null,
+  );
+  return trustedDeviceToken;
+}
+
+export async function continueGoogleAuth(
+  input: {
+    role: UserPortalRole;
+    accessToken: string;
+  },
+  deviceMeta?: RequestDeviceMeta,
+  rawDeviceToken?: string | null,
+): Promise<
+  | { status: "authenticated"; session: AuthSessionPayload; trustedDeviceToken: string }
+  | {
+      status: "otp_required";
+      role: UserPortalRole;
+      email: string;
+      fullName: string;
+      delivery: "resend" | "preview";
+      previewCode?: string;
+    }
+> {
+  const role = asUserPortalRole(input.role);
+  const googleUser = await resolveVerifiedGoogleUser(input.accessToken);
+  const existing = await findAccountByRoleAndEmailInStore(role, googleUser.email);
+  const googleCheck = canUseGoogleSignIn(existing);
+  if (!googleCheck.allowed) {
+    throw new Error(googleCheck.message);
+  }
+
+  if (existing && isGoogleDeviceTrusted(existing, rawDeviceToken)) {
+    let account = existing;
+    if (!account.authUserId || account.authProvider !== "google" || !account.socialLoginEnabled) {
+      account = await saveAccountToStore({
+        ...account,
+        authUserId: account.authUserId || googleUser.authUserId,
+        fullName: account.fullName || googleUser.fullName,
+        authProvider: "google",
+        socialLoginEnabled: true,
+        googleEmailVerified: true,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    const sid = await recordDeviceSession(account, deviceMeta);
+    const trusted = await trustGoogleDeviceForAccount(account, rawDeviceToken, sid);
+    const token = signToken({
+      sub: trusted.account.id,
+      role: trusted.account.role,
+      temporary: !trusted.account.profileCompleted,
+      sid,
+    });
+    return {
+      status: "authenticated",
+      session: {
+        token,
+        role: trusted.account.role,
+        account: toPublicAccount(trusted.account),
+      },
+      trustedDeviceToken: trusted.trustedDeviceToken,
+    };
+  }
+
+  const otpChallenge = await requestGoogleEmailOtp({ role, accessToken: input.accessToken });
+  return {
+    status: "otp_required",
+    role: otpChallenge.role,
+    email: otpChallenge.email,
+    fullName: otpChallenge.fullName,
+    delivery: otpChallenge.delivery,
+    ...(otpChallenge.previewCode ? { previewCode: otpChallenge.previewCode } : {}),
+  };
+}
+
 export async function verifyGoogleEmailOtp(
   input: {
     role: UserPortalRole;
@@ -2358,7 +2529,8 @@ export async function verifyGoogleEmailOtp(
     code: string;
   },
   deviceMeta?: RequestDeviceMeta,
-): Promise<AuthSessionPayload> {
+  rawDeviceToken?: string | null,
+): Promise<{ session: AuthSessionPayload; trustedDeviceToken: string }> {
   const role = asUserPortalRole(input.role);
   const cleanCode = (input.code ?? "").replace(/\D/g, "");
   if (cleanCode.length !== 6) {
@@ -2458,17 +2630,21 @@ export async function verifyGoogleEmailOtp(
   }
 
   const sid = await recordDeviceSession(account, deviceMeta);
+  const trusted = await trustGoogleDeviceForAccount(account, rawDeviceToken, sid);
   const token = signToken({
-    sub: account.id,
-    role: account.role,
-    temporary: !account.profileCompleted,
+    sub: trusted.account.id,
+    role: trusted.account.role,
+    temporary: !trusted.account.profileCompleted,
     sid,
   });
 
   return {
-    token,
-    role: account.role,
-    account: toPublicAccount(account),
+    session: {
+      token,
+      role: trusted.account.role,
+      account: toPublicAccount(trusted.account),
+    },
+    trustedDeviceToken: trusted.trustedDeviceToken,
   };
 }
 
@@ -2478,73 +2654,13 @@ export async function bridgeGoogleAccount(
     accessToken: string;
   },
   deviceMeta?: RequestDeviceMeta,
-): Promise<AuthSessionPayload> {
-  const googleUser = await resolveVerifiedGoogleUser(input.accessToken);
-  let account = await findAccountByRoleAndEmailInStore(input.role, googleUser.email);
-  const googleCheck = canUseGoogleSignIn(account);
-  if (!googleCheck.allowed) {
-    throw new Error(googleCheck.message);
+  rawDeviceToken?: string | null,
+): Promise<{ session: AuthSessionPayload; trustedDeviceToken: string }> {
+  const result = await continueGoogleAuth(input, deviceMeta, rawDeviceToken);
+  if (result.status !== "authenticated") {
+    throw new Error("Verify your Google email with the 6-digit code sent to your inbox.");
   }
-  let isNewAccount = false;
-
-  if (!account) {
-    isNewAccount = true;
-    account = await saveAccountToStore({
-      id: randomUUID(),
-      authUserId: googleUser.authUserId,
-      role: input.role,
-      fullName: googleUser.fullName,
-      fullNameLocked: false,
-      phone: "",
-      email: googleUser.email,
-      passwordHash: null,
-      passwordSet: false,
-      authProvider: "google",
-      socialLoginEnabled: true,
-      googleEmailVerified: true,
-      profileCompleted: input.role === "customer",
-      onboardingStatus: input.role === "customer" ? "active" : "temporary",
-      updatedAt: new Date().toISOString(),
-    });
-  } else if (!account.authUserId) {
-    account = await saveAccountToStore({
-      ...account,
-      authUserId: googleUser.authUserId,
-      authProvider: "google",
-      socialLoginEnabled: true,
-      googleEmailVerified: true,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  if (account.email && (isNewAccount || !account.welcomeEmailSentAt)) {
-    try {
-      const welcomeRes = await sendChopifyWelcomeEmail(account);
-      if (welcomeRes.sent) {
-        account = await saveAccountToStore({
-          ...account,
-          welcomeEmailSentAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    } catch (welcomeErr) {
-      console.warn("[Chopify] Could not send Google signup welcome email:", welcomeErr);
-    }
-  }
-
-  const sid = await recordDeviceSession(account, deviceMeta);
-  const token = signToken({
-    sub: account.id,
-    role: account.role,
-    temporary: !account.profileCompleted,
-    sid,
-  });
-
-  return {
-    token,
-    role: account.role,
-    account: toPublicAccount(account),
-  };
+  return { session: result.session, trustedDeviceToken: result.trustedDeviceToken };
 }
 
 export async function getAccountFromToken(
@@ -4854,6 +4970,17 @@ export async function revokeAccountDeviceSession(
     await saveFallbackDeviceSessions(account, next);
   }
 
+  if (Array.isArray(account.trustedGoogleDevices) && account.trustedGoogleDevices.length > 0) {
+    const filteredTrusted = account.trustedGoogleDevices.filter((d) => d.sessionId !== targetId);
+    if (filteredTrusted.length !== account.trustedGoogleDevices.length) {
+      const fresh = (await findAccountByIdInStore(account.id)) ?? account;
+      await saveAccountToStore({
+        ...fresh,
+        trustedGoogleDevices: filteredTrusted,
+      });
+    }
+  }
+
   const latest = (await findAccountByIdInStore(account.id)) ?? account;
   const { sessions } = await loadRawDeviceSessionsForAccount(latest);
   return {
@@ -4868,6 +4995,21 @@ async function revokeAllDeviceSessionsForAccount(
   exceptSessionId?: string | null,
 ): Promise<number> {
   const nowIso = new Date().toISOString();
+  const pruneTrustedDevices = async (base: StoredAccount) => {
+    if (!Array.isArray(base.trustedGoogleDevices) || base.trustedGoogleDevices.length === 0) {
+      return;
+    }
+    const nextTrusted = exceptSessionId
+      ? base.trustedGoogleDevices.filter((d) => d.sessionId === exceptSessionId)
+      : [];
+    if (nextTrusted.length !== base.trustedGoogleDevices.length) {
+      await saveAccountToStore({
+        ...base,
+        trustedGoogleDevices: nextTrusted,
+      });
+    }
+  };
+
   const supabase = getSupabaseAdminClient();
   if (supabase) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -4881,6 +5023,8 @@ async function revokeAllDeviceSessionsForAccount(
     }
     const { data, error } = await query.select("id");
     if (!error) {
+      const latest = (await findAccountByIdInStore(account.id)) ?? account;
+      await pruneTrustedDevices(latest);
       return Array.isArray(data) ? data.length : 0;
     }
     if (!isMissingSupabaseRelationError(error)) {
@@ -4896,8 +5040,24 @@ async function revokeAllDeviceSessionsForAccount(
     revokedCount += 1;
     return { ...s, revokedAt: nowIso };
   });
-  if (revokedCount > 0) {
-    await saveFallbackDeviceSessions(account, next);
+  const nextTrusted = Array.isArray(account.trustedGoogleDevices)
+    ? exceptSessionId
+      ? account.trustedGoogleDevices.filter((d) => d.sessionId === exceptSessionId)
+      : []
+    : undefined;
+  const trustedChanged =
+    Array.isArray(account.trustedGoogleDevices) &&
+    nextTrusted !== undefined &&
+    nextTrusted.length !== account.trustedGoogleDevices.length;
+  if (revokedCount > 0 || trustedChanged) {
+    await saveAccountToStore({
+      ...account,
+      deviceSessions: next
+        .slice()
+        .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
+        .slice(0, MAX_STORED_DEVICE_SESSIONS),
+      ...(nextTrusted !== undefined ? { trustedGoogleDevices: nextTrusted } : {}),
+    });
   }
   return revokedCount;
 }

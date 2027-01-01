@@ -6,21 +6,68 @@ import type {
   UserPortalRole,
   VendorProfileData,
 } from "./auth-types";
-import { AUTH_COOKIE_MAX_AGE_SECONDS, AUTH_SESSION_COOKIE_NAME } from "./auth-types";
+import {
+  AUTH_COOKIE_MAX_AGE_SECONDS,
+  AUTH_SESSION_COOKIE_NAME,
+  TRUSTED_DEVICE_COOKIE_NAME,
+  type ContinueGoogleAuthResult,
+} from "./auth-types";
 import type { RequestDeviceMeta } from "./auth.server";
 
+function isHttpsRequest(req: Request | undefined): boolean {
+  const fwdProto = req?.headers?.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (fwdProto === "https") return true;
+  if (req?.url?.startsWith("https://")) return true;
+  if (req?.headers?.get("origin")?.startsWith("https://")) return true;
+  return process.env["NODE_ENV"] === "production";
+}
+
 function sessionCookieOptions() {
+  const req = getRequest();
+  const secure = isHttpsRequest(req);
+  if (secure) {
+    return {
+      httpOnly: true,
+      maxAge: AUTH_COOKIE_MAX_AGE_SECONDS,
+      path: "/",
+      sameSite: "none" as const,
+      secure: true,
+      partitioned: true,
+    };
+  }
   return {
     httpOnly: true,
     maxAge: AUTH_COOKIE_MAX_AGE_SECONDS,
     path: "/",
     sameSite: "lax" as const,
-    secure: process.env["NODE_ENV"] === "production",
+    secure: false,
   };
 }
 
 function setSessionCookie(token: string): void {
   setCookie(AUTH_SESSION_COOKIE_NAME, token, sessionCookieOptions());
+}
+
+function setTrustedDeviceCookie(token: string): void {
+  setCookie(TRUSTED_DEVICE_COOKIE_NAME, token, sessionCookieOptions());
+}
+
+function readCookieValue(name: string): string | null {
+  const req = getRequest();
+  const cookie = req?.headers?.get("cookie");
+  if (!cookie) return null;
+  const match = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`));
+  if (!match) return null;
+  const raw = match.slice(name.length + 1);
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 function assertSameOriginIfCookieAuth(req: Request | undefined): void {
@@ -143,9 +190,34 @@ export const googleSessionBridgeFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; accessToken: string }) => data)
   .handler(async ({ data }) => {
     const { bridgeGoogleAccount } = await import("./auth.server");
-    const session = await bridgeGoogleAccount(data, extractRequestDeviceMeta());
-    setSessionCookie(session.token);
-    return session;
+    const result = await bridgeGoogleAccount(
+      data,
+      extractRequestDeviceMeta(),
+      readCookieValue(TRUSTED_DEVICE_COOKIE_NAME),
+    );
+    setSessionCookie(result.session.token);
+    setTrustedDeviceCookie(result.trustedDeviceToken);
+    return result.session;
+  });
+
+export const continueGoogleAuthFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { role: UserPortalRole; accessToken: string }) => data)
+  .handler(async ({ data }): Promise<ContinueGoogleAuthResult> => {
+    const { continueGoogleAuth } = await import("./auth.server");
+    const res = await continueGoogleAuth(
+      data,
+      extractRequestDeviceMeta(),
+      readCookieValue(TRUSTED_DEVICE_COOKIE_NAME),
+    );
+    if (res.status === "authenticated") {
+      setSessionCookie(res.session.token);
+      setTrustedDeviceCookie(res.trustedDeviceToken);
+      return {
+        status: "authenticated",
+        session: res.session,
+      };
+    }
+    return res;
   });
 
 export const requestGoogleEmailOtpFn = createServerFn({ method: "POST" })
@@ -159,9 +231,14 @@ export const verifyGoogleEmailOtpFn = createServerFn({ method: "POST" })
   .inputValidator((data: { role: UserPortalRole; accessToken: string; code: string }) => data)
   .handler(async ({ data }) => {
     const { verifyGoogleEmailOtp } = await import("./auth.server");
-    const session = await verifyGoogleEmailOtp(data, extractRequestDeviceMeta());
-    setSessionCookie(session.token);
-    return session;
+    const result = await verifyGoogleEmailOtp(
+      data,
+      extractRequestDeviceMeta(),
+      readCookieValue(TRUSTED_DEVICE_COOKIE_NAME),
+    );
+    setSessionCookie(result.session.token);
+    setTrustedDeviceCookie(result.trustedDeviceToken);
+    return result.session;
   });
 
 export const disableSocialLoginFn = createServerFn({ method: "POST" })
@@ -176,12 +253,27 @@ export const disableSocialLoginFn = createServerFn({ method: "POST" })
 // POST guarantees zero browser/PWA/CDN GET caching so profile photos & changes
 // made on another device appear immediately on refresh.
 export const getMyAccountFn = createServerFn({ method: "POST" }).handler(async () => {
-  const { getAccountFromToken, refreshSessionToken } = await import("./auth.server");
+  const { ensureTrustedGoogleDeviceForSession, getAccountFromToken, refreshSessionToken } =
+    await import("./auth.server");
   const token = extractBearerToken();
   const result = await getAccountFromToken(token, extractRequestDeviceMeta());
   if (result && token) {
     const refreshed = refreshSessionToken(token, result.sessionId);
     if (refreshed) setSessionCookie(refreshed);
+    if (
+      result.account &&
+      result.account.authProvider === "google" &&
+      result.account.googleEmailVerified
+    ) {
+      const mintedTrustedToken = await ensureTrustedGoogleDeviceForSession(
+        result.account.id,
+        result.sessionId,
+        readCookieValue(TRUSTED_DEVICE_COOKIE_NAME),
+      );
+      if (mintedTrustedToken) {
+        setTrustedDeviceCookie(mintedTrustedToken);
+      }
+    }
   } else if (!result && token) {
     deleteCookie(AUTH_SESSION_COOKIE_NAME, sessionCookieOptions());
   }
@@ -221,6 +313,7 @@ export const revokeDeviceSessionFn = createServerFn({ method: "POST" })
     const res = await revokeAccountDeviceSession(extractBearerToken(), data.sessionId);
     if (res.revokedSelf) {
       deleteCookie(AUTH_SESSION_COOKIE_NAME, sessionCookieOptions());
+      deleteCookie(TRUSTED_DEVICE_COOKIE_NAME, sessionCookieOptions());
     }
     return res;
   });

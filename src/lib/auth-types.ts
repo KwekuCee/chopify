@@ -103,7 +103,22 @@ export type AuthSessionPayload = {
   welcomeEmail?: WelcomeEmailResult;
 };
 
+export type ContinueGoogleAuthResult =
+  | {
+      status: "authenticated";
+      session: AuthSessionPayload;
+    }
+  | {
+      status: "otp_required";
+      role: UserPortalRole;
+      email: string;
+      fullName: string;
+      delivery: "resend" | "preview";
+      previewCode?: string;
+    };
+
 export const AUTH_SESSION_COOKIE_NAME = "chopify_session";
+export const TRUSTED_DEVICE_COOKIE_NAME = "chopify_trusted_device";
 export const AUTH_SESSION_TTL_SECONDS = 10 * 365 * 24 * 60 * 60;
 export const AUTH_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 

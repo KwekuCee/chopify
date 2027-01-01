@@ -161,12 +161,15 @@ export function VendorLiveAlertProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Keep vendor orders fresh globally on every route when logged in as a vendor.
+  // Realtime DB events handle immediate wake-up; polling acts as a gentle fallback.
   const { data: vendorPortalData } = useQuery({
     queryKey: ["vendor-portal-data", vendorId || "guest"],
     enabled: isVendor && Boolean(vendorId),
     queryFn: () => getVendorPortalDataFn(),
-    refetchInterval: 5_000,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
     refetchIntervalInBackground: true,
+    refetchOnWindowFocus: false,
   });
 
   const actionableOrders = useMemo(

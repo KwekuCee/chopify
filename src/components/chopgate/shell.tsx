@@ -261,6 +261,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     queryFn: () => getVendorPortalDataFn(),
     staleTime: 10_000,
     refetchInterval: 15_000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: courierNavData } = useQuery({
