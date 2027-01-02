@@ -13,7 +13,9 @@ const mockAccount: AccountProfile = {
   email: "mike@chopify.shop",
   profileCompleted: true,
   passwordSet: true,
-  createdAt: "2026-12-01T09:00:00.000Z",
+  fullNameLocked: true,
+  onboardingStatus: "active",
+  updatedAt: "2026-12-01T09:00:00.000Z",
   courierProfile: {
     orientationAccepted: true,
     vehicleType: "motorbike",
@@ -119,7 +121,7 @@ describe("Inline identity & verified checkmark on red hero cards", () => {
   });
 
   it("removes the duplicate courier identity card below the red card in My Profile hub", () => {
-    const { container, getByText, queryByText } = render(
+    const { container, getByRole, queryByText } = render(
       <CourierProfileHub
         account={mockAccount}
         sec={undefined}
@@ -183,7 +185,7 @@ describe("Inline identity & verified checkmark on red hero cards", () => {
       />,
     );
 
-    expect(getByText("Manage")).toBeTruthy();
+    expect(getByRole("region", { name: /^Manage$/ })).toBeTruthy();
     expect(queryByText("Mike Den")).toBeNull();
     expect(queryByText("4.9 (14)")).toBeNull();
     expect(queryByText("3/5 probation drops")).toBeNull();

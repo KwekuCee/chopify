@@ -1,3 +1,4 @@
+import type { DispatchTier, TwoTierHandoffStage } from "@/lib/two-tier-dispatch";
 export type LatLngLiteral = { lat: number; lng: number };
 
 export const GMP_LIBRARIES: string[] = ["places", "marker", "routes"];
@@ -70,9 +71,9 @@ export function shouldBroadcastCourierGps(params: {
 /** Resolves which active delivery leg should be routed and labeled on the customer map. */
 export function resolveTrackingRouteLeg(params: {
   status: string;
-  dispatchTier?: "institutional_two_tier" | "direct_outside" | undefined;
+  dispatchTier?: DispatchTier | undefined;
   handoffStage?:
-    "vendor_to_gate" | "arrived_at_gate" | "foot_courier_claimed" | "delivered" | undefined;
+    TwoTierHandoffStage | "vendor_to_gate" | undefined;
   kitchenPoint: LatLngLiteral;
   dropPoint: LatLngLiteral;
   gatePoint?: LatLngLiteral | null;

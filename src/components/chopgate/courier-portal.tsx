@@ -1203,14 +1203,14 @@ export function CourierPortal() {
               <div className="flex items-center gap-2">
                 <ShieldAlert size={16} className="shrink-0" />
                 <strong>
-                  {portalData?.rejectionReason
+                  {courierData?.rejectionReason
                     ? "Registration rejected / account suspended"
                     : "Courier account suspended — contact support to resolve."}
                 </strong>
               </div>
-              {portalData?.rejectionReason && (
+              {courierData?.rejectionReason && (
                 <p className="text-xs font-medium opacity-95 pl-6">
-                  Reason from Admin: {portalData.rejectionReason}
+                  Reason from Admin: {courierData.rejectionReason}
                 </p>
               )}
             </div>
@@ -1318,7 +1318,7 @@ export function CourierPortal() {
                   toast.success("You're signed out.");
                 }}
                 initialSection={profileNavRequest.section}
-                initialAuditTab={profileNavRequest.auditTab}
+                {...(profileNavRequest.auditTab ? { initialAuditTab: profileNavRequest.auditTab } : {})}
                 navigationSignal={profileNavRequest.signal}
               />
             ) : (

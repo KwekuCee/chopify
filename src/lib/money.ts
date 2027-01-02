@@ -1,3 +1,5 @@
+import type { OrderPaymentProvider } from "./ops-types";
+
 export const DELIVERY_FEE_PESEWAS = 500;
 export const BREAK_WINDOW_START_MINUTES = 12 * 60; // 12:00 PM
 export const BREAK_WINDOW_END_MINUTES = 13 * 60; // 1:00 PM
@@ -354,7 +356,7 @@ export function resolveKorapayOrderCharge(order: {
   discountPesewas?: number;
   referralCreditUsedPesewas?: number;
   paymentMode: "momo" | "cash";
-  paymentProvider?: "korapay" | "manual_momo" | "cash";
+  paymentProvider?: OrderPaymentProvider;
   momoConfirmed: boolean;
   status: string;
   deliveryFeePrepaid?: boolean;

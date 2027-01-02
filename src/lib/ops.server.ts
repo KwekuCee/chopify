@@ -13998,7 +13998,7 @@ export async function updateCourierOrderChecklist(
       (o.assignedCourierId === caller.account!.id || o.footCourierId === caller.account!.id),
   );
   if (!order) throw new Error("Assigned order not found.");
-  const expectedUpdatedAt = order.updatedAt;
+  const expectedUpdatedAt = order.updatedAt ?? order.createdAt;
   const next = { ...(order.courierPickupChecklist ?? {}), [input.itemKey]: Boolean(input.checked) };
   order.courierPickupChecklist = next;
   order.updatedAt = new Date().toISOString();
@@ -14028,7 +14028,7 @@ export async function reportCourierOrderIncident(
   );
   if (!order) throw new Error("Assigned order not found.");
 
-  const expectedUpdatedAt = order.updatedAt;
+  const expectedUpdatedAt = order.updatedAt ?? order.createdAt;
   const nowIso = new Date().toISOString();
   const courierName = caller.account.fullName || "Courier";
   const courierPhone = caller.account.phone || "—";
@@ -14094,7 +14094,7 @@ export async function sendCourierQuickTemplate(
   );
   if (!order) throw new Error("Assigned order not found.");
 
-  const expectedUpdatedAt = order.updatedAt;
+  const expectedUpdatedAt = order.updatedAt ?? order.createdAt;
   const nowIso = new Date().toISOString();
   const nextNotes = [
     ...(order.courierQuickNotes ?? []),
@@ -14842,7 +14842,7 @@ export async function adminManageBlueGatePickup(
   input: {
     pickupId: string;
     action: "update" | "delete";
-    status?: import("./blue-gate-dispatch").BlueGatePickupStatus;
+    status?: import("./ops-types").BlueGatePickupStatus;
     assignedCourierId?: string | null;
     deliveryDestination?: string;
     itemDescription?: string;
@@ -14915,12 +14915,12 @@ export async function updateCourierBondAlertThreshold(
 }
 
 function buildCustomerWalletResponse(db: OpsDatabase, accountId: string): CustomerWalletSummary {
-  const pendingDeposits = Object.values(db.pendingCustomerWalletTopups)
-    .filter((entry) => entry.accountId === accountId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const pendingDeposits = Object.entries(db.pendingCustomerWalletTopups)
+    .filter(([, entry]) => entry.accountId === accountId)
+    .sort(([, a], [, b]) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5)
-    .map((entry) => ({
-      reference: entry.reference,
+    .map(([reference, entry]) => ({
+      reference,
       amountPesewas: entry.amountPesewas,
       createdAt: entry.createdAt,
     }));
@@ -14969,7 +14969,7 @@ export async function initiateCustomerWalletDeposit(
   const accountEmail =
     input.customerEmail?.trim().toLowerCase() ||
     caller.account.email?.trim().toLowerCase() ||
-    resolveCustomerEmailForOrder(caller.account);
+    (await resolveCustomerEmailForOrder(caller.account));
   const checkout = await createMoolreCheckout({
     accountId: caller.account.id,
     purpose: "customer_wallet",
@@ -14981,7 +14981,7 @@ export async function initiateCustomerWalletDeposit(
   });
   const nowIso = new Date().toISOString();
   db.pendingCustomerWalletTopups[checkout.reference] = {
-    reference: checkout.reference,
+    provider: "moolre",
     accountId: caller.account.id,
     amountPesewas: validation.amountPesewas,
     createdAt: nowIso,
@@ -15093,8 +15093,9 @@ export async function verifyCustomerWalletDeposit(
     nowIso,
     idFactory: () => `cwtx-${randomUUID()}`,
   });
+  if (!credit.ok) throw new Error(credit.reason);
   db.customerWallets[accountId] = credit.nextBalancePesewas;
-  if (credit.transaction) {
+  if (!credit.duplicate) {
     db.customerWalletTransactions.unshift(credit.transaction);
     if (db.customerWalletTransactions.length > 2000) {
       db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
@@ -15113,7 +15114,7 @@ export async function verifyCustomerWalletDeposit(
   return {
     ok: true,
     status: "success",
-    credited: credit.applied,
+    credited: !credit.duplicate,
     duplicate: credit.duplicate,
     amountPesewas,
     wallet: buildCustomerWalletResponse(db, accountId),
@@ -15151,8 +15152,9 @@ export async function settleCustomerWalletDepositFromWebhook(input: {
     nowIso,
     idFactory: () => `cwtx-${randomUUID()}`,
   });
+  if (!credit.ok) return { ok: false, credited: false, duplicate: false };
   db.customerWallets[pending.accountId] = credit.nextBalancePesewas;
-  if (credit.transaction) {
+  if (!credit.duplicate) {
     db.customerWalletTransactions.unshift(credit.transaction);
     if (db.customerWalletTransactions.length > 2000) {
       db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
@@ -15168,7 +15170,7 @@ export async function settleCustomerWalletDepositFromWebhook(input: {
   );
   writeOpsDb(db);
   await persistOpsSnapshotSupabaseAsync(db);
-  return { ok: true, credited: credit.applied, duplicate: credit.duplicate };
+  return { ok: true, credited: !credit.duplicate, duplicate: credit.duplicate };
 }
 
 export async function payOrderWithCustomerWallet(

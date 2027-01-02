@@ -69,6 +69,21 @@ test("applyCustomerWalletDeposit credits once and is idempotent on replay", () =
   assert.equal(replay.nextBalancePesewas, 5000);
 });
 
+test("applyCustomerWalletDeposit rejects invalid amounts without a credit result", () => {
+  for (const amountPesewas of [0, -500, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const result = applyCustomerWalletDeposit({
+      currentBalancePesewas: 5000,
+      existingTransactions: [],
+      accountId: "acc-1",
+      amountPesewas,
+      reference: "CWALLET-INVALID",
+    });
+    assert.equal(result.ok, false);
+    assert.equal("nextBalancePesewas" in result, false);
+    assert.equal("transaction" in result, false);
+  }
+});
+
 test("applyCustomerWalletDebit enforces sufficient balance, supports withdrawals, and prevents double-charge", () => {
   const existing: CustomerWalletTransaction[] = [];
   const insufficient = applyCustomerWalletDebit({

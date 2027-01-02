@@ -1603,11 +1603,9 @@ function VendorPortal() {
                 ? "Live Orders"
                 : tab === "menu"
                   ? "Shop & Menu"
-                  : tab === "statements"
-                    ? "Wallet & Payouts"
-                    : tab === "profile"
-                      ? "Settings"
-                      : "Audit Trail"
+                  : tab === "profile"
+                    ? "Settings"
+                    : "Audit Trail"
             }
           />
         )}

@@ -1,3 +1,4 @@
+import type { DispatchTier, TwoTierHandoffStage } from "@/lib/two-tier-dispatch";
 import { useState } from "react";
 import {
   Bike,
@@ -80,13 +81,13 @@ export type TrackingOrderView = {
   customQuoteBreakdown?: CustomQuoteBreakdownItem[] | undefined;
   customQuoteNote?: string | undefined;
   customQuoteStatus?: "pending_vendor" | "quoted" | "approved" | "declined" | undefined;
-  dispatchTier?: "institutional_two_tier" | "direct_outside" | undefined;
+  dispatchTier?: DispatchTier | undefined;
   institutionId?: string | null | undefined;
   institutionName?: string | undefined;
   gateId?: string | null | undefined;
   gateName?: string | undefined;
   handoffStage?:
-    "vendor_to_gate" | "arrived_at_gate" | "foot_courier_claimed" | "delivered" | undefined;
+    TwoTierHandoffStage | "vendor_to_gate" | undefined;
   footCourierName?: string | null | undefined;
   footCourierPhone?: string | null | undefined;
   vendorLat?: number | null | undefined;
