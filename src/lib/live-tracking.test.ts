@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildExternalGoogleMapsUrl,
+  computeBearingDegrees,
+  computePrepCountdown,
   estimateFallbackEta,
   formatGpsFreshness,
   haversineMeters,
+  interpolateLatLng,
   isMapsQuotaError,
   isValidCoord,
   resolveTrackingRouteLeg,
@@ -29,9 +32,8 @@ test("haversineMeters computes Accra Osu-to-Parliament distance accurately", () 
   assert.ok(meters > 1500 && meters < 2000, `expected ~1730m, got ${meters}`);
 });
 
-test("shouldBroadcastCourierGps throttles stationary noise but broadcasts movement and idle heartbeats", () => {
+test("shouldBroadcastCourierGps supports 1-2s live updates while throttling stationary noise", () => {
   const start = { lat: 5.5602, lng: -0.1818 };
-  // First broadcast always allowed
   assert.equal(
     shouldBroadcastCourierGps({
       lastSentCoords: null,
@@ -41,7 +43,27 @@ test("shouldBroadcastCourierGps throttles stationary noise but broadcasts moveme
     }),
     true,
   );
-  // 2 seconds later even with movement -> throttled by minIntervalMs (5s)
+  // 800ms later even with movement -> throttled by 1.5s minIntervalMs
+  assert.equal(
+    shouldBroadcastCourierGps({
+      lastSentCoords: start,
+      lastSentAtMs: 1000,
+      nextCoords: { lat: 5.5612, lng: -0.1818 },
+      nowMs: 1800,
+    }),
+    false,
+  );
+  // 2 seconds later with <3m drift -> throttled by 5m minDistanceMeters
+  assert.equal(
+    shouldBroadcastCourierGps({
+      lastSentCoords: start,
+      lastSentAtMs: 1000,
+      nextCoords: { lat: 5.56021, lng: -0.1818 },
+      nowMs: 3000,
+    }),
+    false,
+  );
+  // 2 seconds later with ~110m movement -> broadcasts immediately for smooth live tracking
   assert.equal(
     shouldBroadcastCourierGps({
       lastSentCoords: start,
@@ -49,38 +71,66 @@ test("shouldBroadcastCourierGps throttles stationary noise but broadcasts moveme
       nextCoords: { lat: 5.5612, lng: -0.1818 },
       nowMs: 3000,
     }),
-    false,
-  );
-  // 6 seconds later with <5m drift -> throttled by minDistanceMeters (15m)
-  assert.equal(
-    shouldBroadcastCourierGps({
-      lastSentCoords: start,
-      lastSentAtMs: 1000,
-      nextCoords: { lat: 5.56022, lng: -0.1818 },
-      nowMs: 7000,
-    }),
-    false,
-  );
-  // 6 seconds later with ~110m movement -> broadcasts
-  assert.equal(
-    shouldBroadcastCourierGps({
-      lastSentCoords: start,
-      lastSentAtMs: 1000,
-      nextCoords: { lat: 5.5612, lng: -0.1818 },
-      nowMs: 7000,
-    }),
     true,
   );
-  // 22 seconds later even stationary -> idle heartbeat broadcasts
+  // 12 seconds later even stationary -> idle heartbeat broadcasts
   assert.equal(
     shouldBroadcastCourierGps({
       lastSentCoords: start,
       lastSentAtMs: 1000,
       nextCoords: start,
-      nowMs: 23000,
+      nowMs: 13000,
     }),
     true,
   );
+});
+
+test("computeBearingDegrees and interpolateLatLng smoothly track rider direction and glide", () => {
+  const east = computeBearingDegrees({ lat: 5.56, lng: -0.19 }, { lat: 5.56, lng: -0.18 });
+  assert.ok(east > 85 && east < 95, `expected ~90 deg East, got ${east}`);
+  const west = computeBearingDegrees({ lat: 5.56, lng: -0.18 }, { lat: 5.56, lng: -0.19 });
+  assert.ok(west > 265 && west < 275, `expected ~270 deg West, got ${west}`);
+
+  const mid = interpolateLatLng({ lat: 5.56, lng: -0.18 }, { lat: 5.58, lng: -0.2 }, 0.5);
+  assert.ok(Math.abs(mid.lat - 5.57) < 1e-6);
+  assert.ok(Math.abs(mid.lng - -0.19) < 1e-6);
+});
+
+test("computePrepCountdown counts down vendor prepMinutes and triggers ready-due at zero", () => {
+  const startMs = 1_700_000_000_000;
+  const createdAt = new Date(startMs).toISOString();
+
+  // 10 minutes into a 25-minute prep window -> 15:00 remaining
+  const mid = computePrepCountdown({
+    status: "preparing",
+    createdAt,
+    prepMinutes: 25,
+    nowMs: startMs + 10 * 60_000,
+  });
+  assert.equal(mid.active, true);
+  assert.equal(mid.remainingLabel, "15:00");
+  assert.equal(mid.progressPercent, 40);
+  assert.equal(mid.isReadyDue, false);
+
+  // 26 minutes into a 25-minute prep window -> 00:00 and isReadyDue = true
+  const done = computePrepCountdown({
+    status: "accepted",
+    createdAt,
+    prepMinutes: 25,
+    nowMs: startMs + 26 * 60_000,
+  });
+  assert.equal(done.active, true);
+  assert.equal(done.remainingLabel, "00:00");
+  assert.equal(done.isReadyDue, true);
+
+  // Already picked_up -> inactive
+  const shipped = computePrepCountdown({
+    status: "picked_up",
+    createdAt,
+    prepMinutes: 25,
+    nowMs: startMs + 5 * 60_000,
+  });
+  assert.equal(shipped.active, false);
 });
 
 test("resolveTrackingRouteLeg picks courier->kitchen pre-pickup and courier->drop post-pickup", () => {

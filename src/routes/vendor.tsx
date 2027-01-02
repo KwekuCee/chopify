@@ -115,6 +115,7 @@ import {
   VendorTechSurveyModal,
 } from "@/components/chopgate/vendor-simple-dashboard";
 import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
+import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
 import {
   VendorInsightsCard,
   VendorKitchenControlBar,
@@ -1767,6 +1768,9 @@ function VendorPortal() {
                 hygieneCertExpiry={hygieneCertExpiry}
                 onOpenPayouts={() => setTab("statements")}
                 onOpenSupport={() => openSupportModal("vendor")}
+                shopLocation={shopLocation}
+                onShopLocationChange={setShopLocation}
+                onSaveShopLocation={handleSaveVendorShop}
                 onMutated={() =>
                   void queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] })
                 }
@@ -2586,20 +2590,42 @@ function VendorPortal() {
                                 </button>
                               )}
                               {(order.status === "accepted" || order.status === "preparing") && (
-                                <button
-                                  type="button"
-                                  className="primary-button"
-                                  onClick={() =>
-                                    void updateOrderStatus(
-                                      order,
-                                      "ready",
-                                      `${order.orderNumber} marked ready for delivery — online approved couriers alerted via SMS!`,
-                                    )
-                                  }
-                                >
-                                  <BellRing size={14} />
-                                  Mark ready for delivery &amp; alert couriers
-                                </button>
+                                <div className="w-full space-y-2">
+                                  <OrderPrepCountdownStrip
+                                    orderId={order.id}
+                                    orderNumber={order.orderNumber}
+                                    status={order.status}
+                                    createdAt={order.createdAt}
+                                    updatedAt={order.updatedAt}
+                                    prepMinutes={
+                                      order.vendorPrepMinutes ??
+                                      vendorPortalData?.kitchenControls?.prepMinutes ??
+                                      25
+                                    }
+                                    perspective="vendor"
+                                    onCountdownComplete={() => {
+                                      void updateOrderStatus(
+                                        order,
+                                        "ready",
+                                        `${order.orderNumber} prep countdown finished — couriers alerted for pickup!`,
+                                      );
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="primary-button w-full sm:w-auto"
+                                    onClick={() =>
+                                      void updateOrderStatus(
+                                        order,
+                                        "ready",
+                                        `${order.orderNumber} marked ready for delivery — online approved couriers alerted via SMS!`,
+                                      )
+                                    }
+                                  >
+                                    <BellRing size={14} />
+                                    Mark ready for delivery &amp; alert couriers
+                                  </button>
+                                </div>
                               )}
                               {order.paymentMode === "cash" &&
                                 !order.vendorCashSettled &&

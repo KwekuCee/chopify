@@ -8,6 +8,7 @@ import {
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
 import {
+  AlertTriangle,
   Bike,
   Building2,
   Clock3,
@@ -16,7 +17,9 @@ import {
   Footprints,
   MapPin,
   Maximize2,
-  Phone,
+  Minus,
+  Navigation,
+  Plus,
   Radio,
   Store,
 } from "lucide-react";
@@ -26,8 +29,10 @@ import {
   ACCRA_DEFAULT_KITCHEN,
   GMP_LIBRARIES,
   buildExternalGoogleMapsUrl,
+  computeBearingDegrees,
   estimateFallbackEta,
   formatGpsFreshness,
+  interpolateLatLng,
   isMapsQuotaError,
   resolveTrackingRouteLeg,
   toValidLatLng,
@@ -38,6 +43,7 @@ export type LiveMapOrderData = {
   id: string;
   orderNumber: string;
   vendorName: string;
+  vendorAddress?: string | null | undefined;
   dropPoint: string;
   status: string;
   dispatchTier?: DispatchTier | undefined;
@@ -59,7 +65,9 @@ export type LiveMapOrderData = {
   courierLocationUpdatedAt?: string | null | undefined;
 };
 
-const BRAND_GREEN = "#166534";
+const CHOPIFY_CRIMSON = "#9e2a2b";
+const CHOPIFY_EMERALD = "#166534";
+const CHOPIFY_WALK_TEAL = "#0f766e";
 
 type ComputedRouteLike = {
   durationMillis?: number;
@@ -100,17 +108,23 @@ function LiveRouteOverlay({
   origin,
   destination,
   travelMode,
+  headingToKitchen,
   fitTrigger,
   focusPoint,
   focusTrigger,
+  zoomDelta,
+  zoomTrigger,
   onRouteInfo,
 }: {
   origin: LatLngLiteral;
   destination: LatLngLiteral;
   travelMode: "TWO_WHEELER" | "WALKING";
+  headingToKitchen: boolean;
   fitTrigger: number;
   focusPoint: LatLngLiteral | null;
   focusTrigger: number;
+  zoomDelta: number;
+  zoomTrigger: number;
   onRouteInfo: (info: { eta: string | null; distance: string | null }) => void;
 }) {
   const map = useMap();
@@ -132,31 +146,36 @@ function LiveRouteOverlay({
     onRouteInfoRef.current = onRouteInfo;
   });
 
-  // Round to ~11m grid so micro GPS jitter doesn't spam Routes API on every tick
+  // Round to ~11m grid so micro GPS jitter doesn't spam Routes API on every 1-2s tick
   const originKey = `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}`;
   const destinationKey = `${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}`;
 
-  // Respond to manual "Fit route" button
   useEffect(() => {
     if (!map || fitTrigger === 0) return;
     if (lastViewportRef.current) {
-      map.fitBounds(lastViewportRef.current, 44);
+      map.fitBounds(lastViewportRef.current, 52);
     } else {
       const bounds = new google.maps.LatLngBounds();
       bounds.extend(originRef.current);
       bounds.extend(destinationRef.current);
-      map.fitBounds(bounds, 44);
+      map.fitBounds(bounds, 52);
     }
   }, [map, fitTrigger]);
 
-  // Respond to manual "Follow rider" button
   const focusLat = focusPoint?.lat ?? null;
   const focusLng = focusPoint?.lng ?? null;
   useEffect(() => {
     if (!map || focusTrigger === 0 || focusLat == null || focusLng == null) return;
     map.panTo({ lat: focusLat, lng: focusLng });
-    map.setZoom(16);
+    const currentZoom = map.getZoom() ?? 14;
+    if (currentZoom < 16) map.setZoom(16);
   }, [map, focusTrigger, focusLat, focusLng]);
+
+  useEffect(() => {
+    if (!map || zoomTrigger === 0 || zoomDelta === 0) return;
+    const current = map.getZoom() ?? 14;
+    map.setZoom(Math.max(10, Math.min(20, current + zoomDelta)));
+  }, [map, zoomDelta, zoomTrigger]);
 
   useEffect(() => {
     if (!map || !routesLib?.Route?.computeRoutes) return;
@@ -167,7 +186,14 @@ function LiveRouteOverlay({
       return;
     }
 
-    const requestKey = `${originKey}->${destinationKey}:${travelMode}`;
+    const strokePrimary =
+      travelMode === "WALKING"
+        ? CHOPIFY_WALK_TEAL
+        : headingToKitchen
+          ? CHOPIFY_CRIMSON
+          : CHOPIFY_EMERALD;
+
+    const requestKey = `${originKey}->${destinationKey}:${travelMode}:${strokePrimary}`;
     if (lastFetchedKeyRef.current === requestKey) {
       polylinesRef.current.forEach((p) => {
         if (p.getMap() !== map) p.setMap(map);
@@ -187,19 +213,31 @@ function LiveRouteOverlay({
     const drawRoute = (route: ComputedRouteLike) => {
       clearPolylines();
       if (typeof route.createPolylines === "function") {
-        const lines = route.createPolylines({
-          strokeColor: travelMode === "WALKING" ? "#0f766e" : BRAND_GREEN,
-          strokeOpacity: 0.92,
-          strokeWeight: 5,
+        // Layered Chopify route: soft outer halo + crisp inner primary road stroke
+        const haloLines = route.createPolylines({
+          strokeColor: strokePrimary,
+          strokeOpacity: 0.22,
+          strokeWeight: 12,
+          zIndex: 1,
         });
-        for (const line of lines) {
+        const coreLines = route.createPolylines({
+          strokeColor: strokePrimary,
+          strokeOpacity: 0.96,
+          strokeWeight: 5,
+          zIndex: 2,
+        });
+        const allLines = [...haloLines, ...coreLines];
+        for (const line of allLines) {
           line.setMap(map);
         }
-        polylinesRef.current = lines;
+        polylinesRef.current = allLines;
       }
       if (route.viewport) {
+        const isFirstDraw = !lastViewportRef.current;
         lastViewportRef.current = route.viewport;
-        map.fitBounds(route.viewport, 44);
+        if (isFirstDraw) {
+          map.fitBounds(route.viewport, 52);
+        }
       }
       onRouteInfoRef.current({
         eta: route.localizedValues?.duration || formatDurationFallback(route.durationMillis),
@@ -265,9 +303,8 @@ function LiveRouteOverlay({
     return () => {
       cancelled = true;
     };
-  }, [map, routesLib, originKey, destinationKey, travelMode]);
+  }, [map, routesLib, originKey, destinationKey, travelMode, headingToKitchen]);
 
-  // Clean up polylines on unmount
   useEffect(() => {
     return () => {
       polylinesRef.current.forEach((p) => p.setMap(null));
@@ -278,25 +315,125 @@ function LiveRouteOverlay({
   return null;
 }
 
-export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
+/**
+ * Smoothly interpolates live courier coordinates across 1-2s GPS updates so the rider icon
+ * visibly glides along the Chopify delivery route instead of teleporting between pings.
+ */
+function useAnimatedRiderPosition(target: LatLngLiteral | null): {
+  position: LatLngLiteral | null;
+  headingDeg: number;
+} {
+  const [state, setState] = useState<{ position: LatLngLiteral | null; headingDeg: number }>({
+    position: target,
+    headingDeg: 0,
+  });
+  const currentRef = useRef<LatLngLiteral | null>(target);
+  const rafRef = useRef<number | null>(null);
+
+  const targetLat = target?.lat ?? null;
+  const targetLng = target?.lng ?? null;
+
+  useEffect(() => {
+    if (targetLat == null || targetLng == null) {
+      currentRef.current = null;
+      setState({ position: null, headingDeg: 0 });
+      return;
+    }
+
+    const nextTarget: LatLngLiteral = { lat: targetLat, lng: targetLng };
+    const startPos = currentRef.current;
+
+    if (
+      !startPos ||
+      (Math.abs(startPos.lat - nextTarget.lat) < 1e-6 &&
+        Math.abs(startPos.lng - nextTarget.lng) < 1e-6)
+    ) {
+      currentRef.current = nextTarget;
+      setState((prev) => ({ position: nextTarget, headingDeg: prev.headingDeg }));
+      return;
+    }
+
+    const bearing = computeBearingDegrees(startPos, nextTarget);
+    const startTime = performance.now();
+    const durationMs = 1_100;
+
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+    }
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const linear = Math.min(1, elapsed / durationMs);
+      // Smooth ease-out cubic
+      const eased = 1 - Math.pow(1 - linear, 3);
+      const interpolated = interpolateLatLng(startPos, nextTarget, eased);
+      currentRef.current = interpolated;
+      setState({ position: interpolated, headingDeg: bearing });
+      if (linear < 1) {
+        rafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+      }
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [targetLat, targetLng]);
+
+  return state;
+}
+
+export function LiveDeliveryMap({
+  order,
+  perspective = "customer",
+  viewerCoords = null,
+  heightClassName = "h-[350px] sm:h-[420px]",
+}: {
+  order: LiveMapOrderData;
+  perspective?: "customer" | "courier" | "admin";
+  viewerCoords?: LatLngLiteral | null;
+  heightClassName?: string;
+}) {
   const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
   const mapId =
     import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() ||
     import.meta.env["VITE_GOOGLE_MAP_ID"]?.trim() ||
     import.meta.env["VITE_GOOGLE_MAPS_ID"]?.trim() ||
     "DEMO_MAP_ID";
+
   const [routeInfo, setRouteInfo] = useState<{ eta: string | null; distance: string | null }>({
     eta: null,
     distance: null,
   });
   const [fitTrigger, setFitTrigger] = useState(0);
   const [focusTrigger, setFocusTrigger] = useState(0);
+  const [zoomState, setZoomState] = useState<{ delta: number; seq: number }>({ delta: 0, seq: 0 });
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [mapsAuthError, setMapsAuthError] = useState<string | null>(null);
 
-  // Tick every 15s while courier GPS is present so "Live · 15s ago" stays accurate
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onAuthFailure = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ reason?: string }>).detail;
+      setMapsAuthError(
+        detail?.reason ||
+          "Google Maps key verification failed for this domain. Check HTTP referrer restrictions and billing.",
+      );
+    };
+    window.addEventListener("gmp-auth-failure", onAuthFailure);
+    return () => window.removeEventListener("gmp-auth-failure", onAuthFailure);
+  }, []);
+
+  // Tick every 5s while courier GPS is present so "Live · 2s ago" stays crisp
   useEffect(() => {
     if (!order.courierLocationUpdatedAt || order.status === "delivered") return;
-    const id = window.setInterval(() => setNowTick(Date.now()), 15_000);
+    const id = window.setInterval(() => setNowTick(Date.now()), 5_000);
     return () => window.clearInterval(id);
   }, [order.courierLocationUpdatedAt, order.status]);
 
@@ -319,9 +456,15 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
   );
 
   const liveCourierCoords: LatLngLiteral | null = useMemo(
-    () => toValidLatLng(order.courierLiveLat, order.courierLiveLng),
-    [order.courierLiveLat, order.courierLiveLng],
+    () =>
+      toValidLatLng(order.courierLiveLat, order.courierLiveLng) ??
+      (perspective === "courier" && viewerCoords
+        ? toValidLatLng(viewerCoords.lat, viewerCoords.lng)
+        : null),
+    [order.courierLiveLat, order.courierLiveLng, perspective, viewerCoords],
   );
+
+  const animatedRider = useAnimatedRiderPosition(liveCourierCoords);
 
   const leg = useMemo(
     () =>
@@ -358,8 +501,11 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
   const displayedDistance = routeInfo.distance ?? fallbackEstimate.distance;
 
   const gpsFreshness = useMemo(
-    () => formatGpsFreshness(order.courierLocationUpdatedAt, nowTick),
-    [order.courierLocationUpdatedAt, nowTick],
+    () =>
+      viewerCoords && !order.courierLocationUpdatedAt && perspective === "courier"
+        ? { label: "Live GPS active", isLive: true }
+        : formatGpsFreshness(order.courierLocationUpdatedAt, nowTick),
+    [order.courierLocationUpdatedAt, nowTick, viewerCoords, perspective],
   );
 
   const defaultCenter: LatLngLiteral = useMemo(
@@ -376,56 +522,25 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
 
   const isTwoTier = order.dispatchTier === "institutional_two_tier";
   const externalMapUrl = buildExternalGoogleMapsUrl(
-    dropPointCoords,
+    leg.headingToKitchen ? kitchenPoint : dropPointCoords,
     liveCourierCoords ?? kitchenPoint,
   );
 
-  return (
-    <div className="rounded-xl border border-emerald-900/15 bg-card overflow-hidden shadow-xs">
-      {isTwoTier && (
-        <div className="grid grid-cols-2 divide-x divide-border border-b border-border bg-emerald-50/40 text-[11px]">
-          <div className="px-3 py-2 flex items-center gap-2">
-            <Bike size={14} className="shrink-0 text-[#166534]" />
-            <div className="min-w-0">
-              <span className="block font-bold text-foreground">Leg 1 · Rider</span>
-              <span className="block truncate text-muted-foreground">
-                {order.handoffStage === "arrived_at_gate"
-                  ? `At ${order.gateName || gate?.name || "gate"}`
-                  : order.handoffStage === "foot_courier_claimed" ||
-                      order.handoffStage === "delivered"
-                    ? "Handed off at gate"
-                    : order.assignedCourierName || "Dispatching"}
-              </span>
-            </div>
-          </div>
-          <div className="px-3 py-2 flex items-center gap-2">
-            <Footprints size={14} className="shrink-0 text-amber-700" />
-            <div className="min-w-0 flex-1">
-              <span className="block font-bold text-foreground">Leg 2 · On-Foot</span>
-              <span className="block truncate text-muted-foreground">
-                {order.footCourierName
-                  ? `${order.footCourierName}${order.status === "delivered" ? " · Delivered" : " · Walking"}`
-                  : order.handoffStage === "arrived_at_gate"
-                    ? "Alerted at gate"
-                    : "Alerts at gate"}
-              </span>
-            </div>
-            {order.footCourierPhone && (
-              <a
-                href={`tel:${order.footCourierPhone}`}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border text-[#166534] hover:bg-muted"
-                aria-label="Call on-foot courier"
-              >
-                <Phone size={12} />
-              </a>
-            )}
-          </div>
-        </div>
-      )}
+  const hudLabel =
+    perspective === "courier"
+      ? leg.headingToKitchen
+        ? `Pickup at ${order.vendorName}`
+        : `Deliver to ${order.dropPoint}`
+      : leg.legLabel;
 
-      {apiKey ? (
+  const currentOriginHint =
+    typeof window !== "undefined" ? `${window.location.origin}/*` : "https://chopify.shop/*";
+
+  return (
+    <div className="rounded-2xl border border-[#d6e4db] bg-[#f8fbf9] overflow-hidden shadow-xs">
+      {apiKey && !mapsAuthError ? (
         <div
-          className="relative h-[270px] sm:h-[320px] w-full bg-emerald-50/40"
+          className={`relative ${heightClassName} w-full bg-[#eef5f0]`}
           data-testid="live-delivery-google-map"
         >
           <APIProvider apiKey={apiKey} libraries={GMP_LIBRARIES} language="en" region="GH">
@@ -434,149 +549,211 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
               internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
               defaultCenter={defaultCenter}
               defaultZoom={14}
-              gestureHandling="cooperative"
-              streetViewControl={false}
-              mapTypeControl={false}
-              fullscreenControl={true}
+              gestureHandling="greedy"
+              disableDefaultUI={true}
+              clickableIcons={false}
+              colorScheme="LIGHT"
               className="h-full w-full"
             >
               <LiveRouteOverlay
                 origin={leg.origin}
                 destination={leg.destination}
                 travelMode={leg.travelMode}
+                headingToKitchen={leg.headingToKitchen}
                 fitTrigger={fitTrigger}
-                focusPoint={liveCourierCoords}
+                focusPoint={animatedRider.position ?? liveCourierCoords}
                 focusTrigger={focusTrigger}
+                zoomDelta={zoomState.delta}
+                zoomTrigger={zoomState.seq}
                 onRouteInfo={handleRouteInfo}
               />
 
-              {/* Kitchen Marker */}
+              {/* Chopify Kitchen Pin */}
               <AdvancedMarker
                 position={kitchenPoint}
                 title={`Kitchen: ${order.vendorName}`}
                 zIndex={10}
               >
-                <div className="flex items-center gap-1 rounded-full border-2 border-white bg-[#166534] px-2 py-1 text-[10px] font-bold text-white shadow-md">
-                  <Store size={11} className="text-[#eab308] shrink-0" />
-                  <span className="max-w-[96px] truncate">{order.vendorName}</span>
+                <div className="flex flex-col items-center">
+                  <div className="flex items-center gap-1.5 rounded-xl border-2 border-white bg-[#9e2a2b] px-2.5 py-1 text-[10.5px] font-extrabold text-white shadow-md">
+                    <Store size={12} className="text-[#fde047] shrink-0" />
+                    <span className="max-w-[108px] truncate">{order.vendorName}</span>
+                  </div>
+                  <div className="h-2 w-2 -mt-1 rotate-45 bg-[#9e2a2b] border-r-2 border-b-2 border-white" />
                 </div>
               </AdvancedMarker>
 
-              {/* Institutional Gate Marker */}
+              {/* Institutional Gate Marker (subtle pin on map only, no cluttered top banner) */}
               {isTwoTier && gate && (
                 <AdvancedMarker
                   position={{ lat: gate.lat, lng: gate.lng }}
                   title={`Gate: ${gate.name}`}
-                  zIndex={15}
+                  zIndex={14}
                 >
-                  <div className="flex items-center gap-1 rounded-full border-2 border-white bg-[#0f766e] px-2 py-1 text-[10px] font-bold text-white shadow-md">
-                    <Building2 size={11} className="shrink-0" />
+                  <div className="flex items-center gap-1 rounded-lg border-2 border-white bg-[#0f766e] px-2 py-0.5 text-[10px] font-bold text-white shadow-md">
+                    <Building2 size={10} className="shrink-0" />
                     <span className="max-w-[84px] truncate">{gate.name}</span>
                   </div>
                 </AdvancedMarker>
               )}
 
-              {/* Live Courier Marker */}
-              {liveCourierCoords && order.status !== "delivered" && (
+              {/* Smoothly Animated Chopify Dispatch Rider Marker */}
+              {animatedRider.position && order.status !== "delivered" && (
                 <AdvancedMarker
-                  position={liveCourierCoords}
-                  title={`Courier: ${order.assignedCourierName || "Live courier"}`}
-                  zIndex={30}
+                  position={animatedRider.position}
+                  title={`Rider: ${order.assignedCourierName || "Chopify Dispatch"}`}
+                  zIndex={35}
                 >
                   <div className="relative flex items-center justify-center">
                     {gpsFreshness.isLive && (
-                      <span className="absolute h-10 w-10 rounded-full bg-amber-400/40 animate-ping" />
+                      <span className="absolute h-12 w-12 rounded-full bg-[#9e2a2b]/25 animate-ping" />
                     )}
-                    <div className="relative flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#166534] bg-[#eab308] text-[#142318] shadow-lg">
+                    <div
+                      className="relative flex h-10 w-10 items-center justify-center rounded-full border-[2.5px] border-white bg-[#10261a] text-[#fde047] shadow-lg transition-transform duration-300"
+                      style={{
+                        transform: animatedRider.headingDeg > 180 ? "scaleX(-1)" : "scaleX(1)",
+                      }}
+                    >
                       {leg.travelMode === "WALKING" ? (
-                        <Footprints size={16} strokeWidth={2.4} />
+                        <Footprints size={17} strokeWidth={2.4} />
                       ) : (
-                        <Bike size={16} strokeWidth={2.4} />
+                        <Bike size={18} strokeWidth={2.4} />
                       )}
                     </div>
                   </div>
                 </AdvancedMarker>
               )}
 
-              {/* Customer Drop Pin Marker */}
+              {/* Chopify Customer Drop Pin */}
               <AdvancedMarker
                 position={dropPointCoords}
                 title={`Drop: ${order.dropPoint}`}
                 zIndex={20}
               >
                 <div className="flex flex-col items-center">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#eab308] bg-[#14532d] text-white shadow-lg">
-                    <MapPin size={15} strokeWidth={2.5} />
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border-[2.5px] border-white bg-[#166534] text-white shadow-lg">
+                    <MapPin size={16} strokeWidth={2.5} />
                   </div>
+                  <div className="mt-0.5 h-1.5 w-3.5 rounded-full bg-black/20 blur-[1px]" />
                 </div>
               </AdvancedMarker>
             </GoogleMap>
           </APIProvider>
 
-          {/* Top-left floating Chopify live ETA & status badge */}
-          <div className="pointer-events-none absolute top-2.5 left-2.5 max-w-[calc(100%-56px)] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-xl bg-[#166534]/95 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md backdrop-blur-xs">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                gpsFreshness.isLive ? "bg-emerald-300 animate-pulse" : "bg-[#eab308]"
-              }`}
-            />
-            <span>{leg.legLabel}</span>
+          {/* Top-left Chopify Live HUD */}
+          <div className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-64px)] rounded-xl bg-[#10261a]/92 px-3 py-2 text-white shadow-lg backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-extrabold">
+              <span className="text-[#fde047]">Chopify Map</span>
+              <span className="opacity-40">·</span>
+              <span className="truncate max-w-[180px] sm:max-w-[260px]">{hudLabel}</span>
+            </div>
             {order.status !== "delivered" && (displayedEta || displayedDistance) && (
-              <>
-                <span className="opacity-60">·</span>
-                <Clock3 size={11} className="text-[#eab308] shrink-0" />
-                <span className="tabular-nums text-[#fef08a]">
+              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-white/85 tabular-nums">
+                <Clock3 size={11} className="text-[#fde047] shrink-0" />
+                <span>
                   {displayedEta}
-                  {displayedDistance ? ` (${displayedDistance})` : ""}
+                  {displayedDistance ? ` · ${displayedDistance}` : ""}
                 </span>
-              </>
+                {liveCourierCoords && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className={gpsFreshness.isLive ? "text-emerald-300" : "text-amber-300"}>
+                      {gpsFreshness.label}
+                    </span>
+                  </>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Bottom-right interactive map camera controls */}
-          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+          {/* Top-right Chopify Custom Zoom & Camera Controls */}
+          <div className="absolute top-3 right-3 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => setZoomState((prev) => ({ delta: 1, seq: prev.seq + 1 }))}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#d6e4db] bg-white/95 text-[#10261a] shadow-sm transition hover:bg-white"
+              aria-label="Zoom in map"
+            >
+              <Plus size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomState((prev) => ({ delta: -1, seq: prev.seq + 1 }))}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#d6e4db] bg-white/95 text-[#10261a] shadow-sm transition hover:bg-white"
+              aria-label="Zoom out map"
+            >
+              <Minus size={16} />
+            </button>
             {liveCourierCoords && order.status !== "delivered" && (
               <button
                 type="button"
                 onClick={() => setFocusTrigger((n) => n + 1)}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-900/15 bg-white/95 px-2.5 py-1.5 text-[11px] font-bold text-[#14532d] shadow-sm transition hover:bg-white"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#d6e4db] bg-white/95 text-[#9e2a2b] shadow-sm transition hover:bg-white"
                 aria-label="Center map on courier"
+                title="Follow rider"
               >
-                <Crosshair size={12} />
-                Follow rider
+                <Crosshair size={16} />
               </button>
             )}
             <button
               type="button"
               onClick={() => setFitTrigger((n) => n + 1)}
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-900/15 bg-white/95 px-2.5 py-1.5 text-[11px] font-bold text-[#14532d] shadow-sm transition hover:bg-white"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#d6e4db] bg-white/95 text-[#166534] shadow-sm transition hover:bg-white"
               aria-label="Fit entire delivery route"
+              title="Fit route"
             >
-              <Maximize2 size={12} />
-              Fit route
+              <Maximize2 size={15} />
             </button>
           </div>
         </div>
       ) : (
-        <div className="p-4 text-xs text-muted-foreground flex items-center gap-2">
-          <MapPin size={14} className="text-[#166534] shrink-0" />
-          <span>
-            {order.vendorName} → {order.dropPoint}
-          </span>
+        <div className="p-4 space-y-2.5 bg-[#f8fbf9]">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#10261a]">
+                <Navigation size={14} className="text-[#9e2a2b] shrink-0" />
+                <span>{hudLabel}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {order.vendorName}
+                {order.vendorAddress ? ` (${order.vendorAddress})` : ""} → {order.dropPoint}
+              </p>
+              {order.status !== "delivered" && (
+                <p className="text-xs font-bold text-[#166534] tabular-nums">
+                  Est. {displayedEta} · {displayedDistance}
+                </p>
+              )}
+            </div>
+            <a
+              href={externalMapUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="outline-button min-h-[36px] shrink-0 px-3 text-xs font-bold"
+            >
+              Directions
+              <ExternalLink size={12} />
+            </a>
+          </div>
+          {mapsAuthError && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-700" />
+              <span>
+                Live map tiles paused: allow{" "}
+                <strong className="font-mono">{currentOriginHint}</strong> under your API key&apos;s
+                HTTP referrer restrictions and confirm Maps JavaScript API + Cloud Billing are
+                enabled.
+              </span>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Footer legend + live GPS freshness + external Google Maps link */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-emerald-50/30 px-3.5 py-2 text-[11px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-          <span className="inline-flex items-center gap-1">
-            <Store size={11} className="text-[#166534]" /> Kitchen
+      {/* Clean Chopify Legend Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e2ebe5] bg-white px-3.5 py-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1 font-medium text-foreground">
+            <Store size={11} className="text-[#9e2a2b]" /> Kitchen
           </span>
-          {isTwoTier && gate && (
-            <span className="inline-flex items-center gap-1">
-              <Building2 size={11} className="text-[#0f766e]" /> {gate.name}
-            </span>
-          )}
           {liveCourierCoords && order.status !== "delivered" && (
             <span
               className={`inline-flex items-center gap-1 font-semibold ${
@@ -587,8 +764,8 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
               {gpsFreshness.label}
             </span>
           )}
-          <span className="inline-flex items-center gap-1">
-            <MapPin size={11} className="text-[#14532d]" /> Drop Pin
+          <span className="inline-flex items-center gap-1 font-medium text-foreground">
+            <MapPin size={11} className="text-[#166534]" /> Drop
           </span>
         </div>
 
@@ -596,9 +773,9 @@ export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
           href={externalMapUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-semibold text-[#166534] hover:underline"
+          className="inline-flex items-center gap-1 font-bold text-[#166534] hover:underline"
         >
-          Google Maps
+          Open directions
           <ExternalLink size={11} />
         </a>
       </div>

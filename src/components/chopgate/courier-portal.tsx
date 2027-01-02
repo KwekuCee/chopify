@@ -90,6 +90,9 @@ import {
   type CourierProfileSection,
 } from "@/components/chopgate/courier-profile-hub";
 import { ProofOfDeliveryBadge } from "@/components/chopgate/delivery-tracker";
+import { LiveDeliveryMap } from "@/components/chopgate/live-delivery-map";
+import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
+import type { LatLngLiteral } from "@/lib/live-tracking";
 import {
   CourierGateArrivalTimer,
   CourierRouteSheetPanel,
@@ -489,6 +492,42 @@ export function CourierPortal() {
     );
     return () => window.clearInterval(timer);
   }, [online, offerSeconds]);
+
+  const [courierViewerCoords, setCourierViewerCoords] = useState<LatLngLiteral | null>(null);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return;
+    let watchId: number | null = null;
+    const startWatch = () => {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          setCourierViewerCoords({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          });
+        },
+        () => {
+          // Non-fatal if permission not yet granted
+        },
+        { enableHighAccuracy: true, maximumAge: 2_000, timeout: 10_000 },
+      );
+    };
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" as PermissionName })
+        .then((res) => {
+          if (res.state === "granted") startWatch();
+        })
+        .catch(() => {
+          // Fallback silently
+        });
+    }
+    return () => {
+      if (watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (noShowSeconds === null || noShowSeconds <= 0) return;
@@ -2365,6 +2404,63 @@ export function CourierPortal() {
 
                             {isExpanded && (
                               <div className="mt-3 pt-3 border-t border-border/70 space-y-3">
+                                {(() => {
+                                  const fullConnectedOrder = rawCourierOrders.find(
+                                    (r) => r.id === order.id,
+                                  );
+                                  if (!fullConnectedOrder || order.state === "delivered") {
+                                    return null;
+                                  }
+                                  return (
+                                    <div className="space-y-2.5">
+                                      <OrderPrepCountdownStrip
+                                        orderId={fullConnectedOrder.id}
+                                        orderNumber={fullConnectedOrder.orderNumber}
+                                        status={fullConnectedOrder.status}
+                                        createdAt={fullConnectedOrder.createdAt}
+                                        updatedAt={fullConnectedOrder.updatedAt}
+                                        prepMinutes={fullConnectedOrder.vendorPrepMinutes}
+                                        perspective="courier"
+                                      />
+                                      <LiveDeliveryMap
+                                        perspective="courier"
+                                        viewerCoords={courierViewerCoords}
+                                        heightClassName="h-[250px] sm:h-[300px]"
+                                        order={{
+                                          id: fullConnectedOrder.id,
+                                          orderNumber: fullConnectedOrder.orderNumber,
+                                          vendorName: fullConnectedOrder.vendorName,
+                                          vendorAddress:
+                                            fullConnectedOrder.vendorAddress ?? order.vendorAddress,
+                                          dropPoint: fullConnectedOrder.dropPoint,
+                                          status: fullConnectedOrder.status,
+                                          dispatchTier: fullConnectedOrder.dispatchTier,
+                                          institutionId: fullConnectedOrder.institutionId,
+                                          institutionName:
+                                            fullConnectedOrder.institutionName ?? undefined,
+                                          gateId: fullConnectedOrder.gateId,
+                                          gateName: fullConnectedOrder.gateName ?? undefined,
+                                          handoffStage: fullConnectedOrder.handoffStage,
+                                          assignedCourierName:
+                                            fullConnectedOrder.assignedCourierName,
+                                          footCourierName: fullConnectedOrder.footCourierName,
+                                          footCourierPhone: fullConnectedOrder.footCourierPhone,
+                                          vendorLat:
+                                            fullConnectedOrder.vendorLat ?? order.vendorLat,
+                                          vendorLng:
+                                            fullConnectedOrder.vendorLng ?? order.vendorLng,
+                                          customerLat: fullConnectedOrder.customerLat,
+                                          customerLng: fullConnectedOrder.customerLng,
+                                          courierLiveLat: fullConnectedOrder.courierLiveLat,
+                                          courierLiveLng: fullConnectedOrder.courierLiveLng,
+                                          courierLocationUpdatedAt:
+                                            fullConnectedOrder.courierLocationUpdatedAt,
+                                        }}
+                                      />
+                                    </div>
+                                  );
+                                })()}
+
                                 <CourierMiniRouteMap
                                   vendorName={order.vendorName}
                                   vendorAddress={order.vendorAddress}

@@ -3211,6 +3211,14 @@ function attachCourierPhotos(
   }
   return orders.map((order) => {
     const matchedVendor = mergedVendorsById.get(order.vendorId);
+    const resolvedVendorAddress =
+      order.vendorAddress?.trim() || matchedVendor?.shopAddress?.trim() || null;
+    const resolvedVendorPrepMinutes =
+      typeof order.vendorPrepMinutes === "number" && Number.isFinite(order.vendorPrepMinutes)
+        ? order.vendorPrepMinutes
+        : (activeDb.vendorKitchenControls[order.vendorId]?.prepMinutes ??
+          matchedVendor?.prepMinutes ??
+          25);
     const resolvedVendorLat =
       typeof order.vendorLat === "number" && Number.isFinite(order.vendorLat)
         ? order.vendorLat
@@ -3252,6 +3260,8 @@ function attachCourierPhotos(
       : null;
     return {
       ...order,
+      ...(resolvedVendorAddress ? { vendorAddress: resolvedVendorAddress } : {}),
+      vendorPrepMinutes: resolvedVendorPrepMinutes,
       ...(resolvedVendorLat !== null ? { vendorLat: resolvedVendorLat } : {}),
       ...(resolvedVendorLng !== null ? { vendorLng: resolvedVendorLng } : {}),
       assignedCourierPhotoUrl: resolved,

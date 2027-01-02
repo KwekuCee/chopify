@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Briefcase,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Clock,
   Coffee,
@@ -225,78 +226,98 @@ export function CourierRouteSheetPanel({
     () => sequenceCourierRouteStops(activeOrders, vendorAddressById),
     [activeOrders, vendorAddressById],
   );
+  const [expandedStopKey, setExpandedStopKey] = useState<string | null>(null);
 
   if (stops.length === 0) return null;
 
   return (
     <section
-      className="cg-surface-panel mb-4 space-y-3"
+      className="mb-3 rounded-2xl border border-border bg-card px-3 py-2.5 shadow-xs space-y-2"
       aria-label="Sequenced multi-stop route sheet"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-2 text-base font-bold text-foreground">
-            <Navigation size={17} className="text-primary" />
-            Sequenced multi-stop route sheet
-          </h2>
-        </div>
-        <span className="cg-mono-num text-xs font-bold text-foreground">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h2 className="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+          <Navigation size={14} className="text-primary shrink-0" />
+          Route sheet
+        </h2>
+        <span className="cg-mono-num text-[11px] font-bold text-muted-foreground">
           {stops.length} stop{stops.length === 1 ? "" : "s"}
         </span>
       </div>
 
-      <ol className="space-y-2.5">
+      <ol className="space-y-1.5">
         {stops.map((stop, idx) => {
           const isNext = idx === 0;
+          const stopKey = `${stop.stage}-${stop.stopIndex}-${stop.label}`;
+          const isOpen = expandedStopKey === stopKey;
+          const stageLabel = stop.stage === "pickup" ? "Pickup" : "Drop";
           return (
             <li
-              key={`${stop.stage}-${stop.stopIndex}-${stop.label}`}
-              className={`rounded-xl border p-3.5 transition-colors ${
-                isNext ? "border-primary/50 bg-primary/5" : "border-border bg-background"
+              key={stopKey}
+              className={`rounded-xl border transition-colors ${
+                isNext ? "border-primary/40 bg-primary/5" : "border-border bg-background"
               }`}
             >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="cg-mono-num inline-flex h-6 w-6 items-center justify-center rounded-md bg-foreground text-xs font-bold text-background">
-                      {stop.stopIndex}
-                    </span>
-                    <strong className="text-sm font-bold text-foreground">{stop.label}</strong>
-                    {isNext && (
-                      <span className="text-[11px] font-bold uppercase tracking-wide text-primary">
-                        Next stop
-                      </span>
-                    )}
-                  </div>
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => setExpandedStopKey((prev) => (prev === stopKey ? null : stopKey))}
+                className="flex w-full min-h-[40px] items-center justify-between gap-2 px-2.5 py-2 text-left"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="cg-mono-num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-foreground text-[11px] font-bold text-background">
+                    {stop.stopIndex}
+                  </span>
+                  <span
+                    className={`shrink-0 text-[11px] font-extrabold ${
+                      stop.stage === "pickup" ? "text-[#9e2a2b]" : "text-[#166534]"
+                    }`}
+                  >
+                    {stageLabel}
+                  </span>
+                  <span className="truncate text-xs font-bold text-foreground">{stop.label}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="cg-mono-num font-semibold">{stop.packCount}p</span>
+                  <ChevronDown
+                    size={14}
+                    className={`transition-transform ${isOpen ? "rotate-180 text-foreground" : ""}`}
+                  />
+                </div>
+              </button>
+
+              {isOpen && (
+                <div className="border-t border-border/70 px-3 py-2.5 space-y-2">
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <MapPin size={13} className="shrink-0 text-primary" />
                     <span className="truncate">{stop.address}</span>
                   </p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-muted-foreground">
-                    <span className="cg-mono-num font-semibold text-foreground">
-                      {stop.packCount} pack{stop.packCount === 1 ? "" : "s"}
-                    </span>
-                    <span>Orders: {stop.orderNumbers.join(", ")}</span>
-                    {stop.stage === "pickup" && (
-                      <span className="cg-mono-num inline-flex items-center gap-1 font-bold text-foreground">
-                        <KeyRound size={12} className="text-primary" />
-                        Kitchen PIN{stop.orderNumbers.length > 1 ? "s" : ""}:{" "}
-                        {stop.orderNumbers.map((num) => deriveKitchenPickupPin(num)).join(" · ")}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="cg-mono-num font-semibold text-foreground">
+                        {stop.packCount} pack{stop.packCount === 1 ? "" : "s"}
                       </span>
-                    )}
+                      <span>Orders: {stop.orderNumbers.join(", ")}</span>
+                      {stop.stage === "pickup" && (
+                        <span className="cg-mono-num inline-flex items-center gap-1 font-bold text-foreground">
+                          <KeyRound size={12} className="text-primary" />
+                          PIN:{" "}
+                          {stop.orderNumbers.map((num) => deriveKitchenPickupPin(num)).join(" · ")}
+                        </span>
+                      )}
+                    </div>
+                    <a
+                      href={stop.mapsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="outline-button min-h-[36px] shrink-0 whitespace-nowrap px-3 text-xs"
+                    >
+                      <ExternalLink size={13} />
+                      Navigate
+                    </a>
                   </div>
                 </div>
-
-                <a
-                  href={stop.mapsUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="outline-button min-h-[42px] shrink-0 whitespace-nowrap text-xs"
-                >
-                  <ExternalLink size={14} />
-                  Navigate
-                </a>
-              </div>
+              )}
             </li>
           );
         })}

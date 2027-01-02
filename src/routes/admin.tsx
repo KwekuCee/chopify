@@ -359,7 +359,13 @@ function AdminDashboard() {
   } = useQuery({
     queryKey: ["admin-dashboard-data"],
     queryFn: () => getAdminDashboardDataFn(),
-    refetchInterval: 10_000,
+    refetchInterval: (query) => {
+      const orders = query.state.data?.orders ?? [];
+      const hasActive = orders.some(
+        (o) => !["delivered", "cancelled", "locked"].includes(o.status),
+      );
+      return hasActive ? 4_000 : 15_000;
+    },
     retry: 1,
   });
 

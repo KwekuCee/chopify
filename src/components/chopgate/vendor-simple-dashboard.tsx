@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { useVendorLiveAlert } from "@/components/chopgate/vendor-live-alert-monitor";
 import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
+import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
 import {
   CHOPIFY_EASE,
   CHOPIFY_SPRING,
@@ -541,6 +542,20 @@ export function VendorSimpleDashboard({
                       </li>
                     ))}
                   </ul>
+                  <OrderPrepCountdownStrip
+                    orderId={order.id}
+                    orderNumber={order.orderNumber}
+                    status={order.status}
+                    createdAt={order.createdAt}
+                    updatedAt={order.updatedAt}
+                    prepMinutes={order.vendorPrepMinutes}
+                    perspective="vendor"
+                    onCountdownComplete={() => {
+                      if (busyOrderId !== order.id) {
+                        void onMarkReady(order);
+                      }
+                    }}
+                  />
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.98 }}

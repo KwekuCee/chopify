@@ -14,6 +14,7 @@ import {
   Smartphone,
   Copy,
   CheckCircle2,
+  ChevronUp,
   Utensils,
   RefreshCw,
   ShieldCheck,
@@ -186,7 +187,7 @@ function Orders() {
     refetchInterval: (query) => {
       const list = query.state.data ?? [];
       const hasActive = list.some((o) => !["delivered", "cancelled", "locked"].includes(o.status));
-      return hasActive ? 10_000 : 30_000;
+      return hasActive ? 2_000 : 30_000;
     },
     refetchOnMount: "always",
   });
@@ -297,6 +298,8 @@ function Orders() {
         handoffStage: connected?.handoffStage,
         footCourierName: connected?.footCourierName,
         footCourierPhone: connected?.footCourierPhone,
+        vendorAddress: connected?.vendorAddress,
+        vendorPrepMinutes: connected?.vendorPrepMinutes,
         vendorLat: connected?.vendorLat,
         vendorLng: connected?.vendorLng,
         customerLat: connected?.customerLat,
@@ -363,6 +366,8 @@ function Orders() {
           handoffStage: co.handoffStage,
           footCourierName: co.footCourierName,
           footCourierPhone: co.footCourierPhone,
+          vendorAddress: co.vendorAddress,
+          vendorPrepMinutes: co.vendorPrepMinutes,
           vendorLat: co.vendorLat,
           vendorLng: co.vendorLng,
           customerLat: co.customerLat,
@@ -381,6 +386,32 @@ function Orders() {
     (o) => !["delivered", "cancelled", "locked"].includes(o.status),
   ).length;
   const deliveredCount = mergedOrders.filter((o) => o.status === "delivered").length;
+  const prevStatusByOrderRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const prev = prevStatusByOrderRef.current;
+    if (prev.size === 0) {
+      mergedOrders.forEach((o) => prev.set(o.orderNumber, o.status));
+      return;
+    }
+    for (const o of mergedOrders) {
+      const lastStatus = prev.get(o.orderNumber);
+      if (lastStatus && lastStatus !== o.status) {
+        if (o.status === "picked_up") {
+          toast.success(
+            `Order ${o.orderNumber} picked up! ${o.assignedCourierName || "Your rider"} is on the way.`,
+            { duration: 6000 },
+          );
+        } else if (o.status === "at_gate") {
+          toast.info(
+            `${o.assignedCourierName || "Your delivery rider"} has arrived at ${o.dropPoint}! Show code ${o.handoverCode}.`,
+            { duration: 9000 },
+          );
+        }
+      }
+      prev.set(o.orderNumber, o.status);
+    }
+  }, [mergedOrders]);
+
   const completedOrderNumbersKey = mergedOrders
     .filter((o) => o.status === "delivered" || o.status === "cancelled")
     .map((o) => o.orderNumber)
@@ -880,23 +911,21 @@ function Orders() {
             {(() => {
               const expandedOrderPanel = focusedOrder ? (
                 <div
-                  className="w-full max-w-full min-w-0 space-y-3 rounded-2xl border border-primary/25 bg-card p-3 sm:p-4 shadow-sm"
+                  className="relative w-full max-w-full min-w-0 space-y-3 rounded-2xl border border-primary/25 bg-card p-3 sm:p-4 shadow-sm"
                   aria-label={`Live tracking for ${focusedOrder.orderNumber}`}
                 >
-                  <div className="cg-tracker-panel-head">
-                    <h3 className="text-sm font-bold tabular-nums">
-                      Order details · #{focusedOrder.orderNumber}
-                    </h3>
+                  <div className="flex justify-end -mb-1">
                     <button
                       type="button"
-                      className="outline-button"
+                      aria-label="Collapse order details"
+                      title="Collapse"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:bg-muted hover:text-foreground"
                       onClick={() => {
                         userCollapsedOrderRef.current = true;
                         setSelectedOrderNumber("");
                       }}
                     >
-                      <X size={15} />
-                      Collapse
+                      <ChevronUp size={16} />
                     </button>
                   </div>
                   <div className="space-y-4">
@@ -1965,31 +1994,34 @@ function Orders() {
                                         />
                                       </button>
                                     )}
+                                    {focusedOrder.status !== "delivered" && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          aria-label="Report an issue"
+                                          title="Report an issue"
+                                          className="outline-button min-h-[44px] w-11 px-0 shrink-0 text-amber-700 hover:text-amber-800"
+                                          onClick={() => setIssueOrderOpen(true)}
+                                        >
+                                          <AlertTriangle size={15} />
+                                        </button>
+                                        <a
+                                          aria-label="WhatsApp Support"
+                                          title="WhatsApp Support"
+                                          className="outline-button min-h-[44px] w-11 px-0 shrink-0 text-emerald-700 hover:text-emerald-800"
+                                          href={buildSupportWhatsappUrl(
+                                            `Chopify support - ${focusedOrder.orderNumber}`,
+                                          )}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                        >
+                                          <MessageCircle size={15} />
+                                        </a>
+                                      </>
+                                    )}
                                   </div>
                                 );
                               })()}
-                              {focusedOrder.status !== "delivered" && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="outline-button flex-1 basis-full sm:basis-auto min-h-[44px]"
-                                    onClick={() => setIssueOrderOpen(true)}
-                                  >
-                                    <AlertTriangle size={14} /> Report an issue
-                                  </button>
-                                  <a
-                                    className="outline-button flex-1 basis-full sm:basis-auto"
-                                    href={buildSupportWhatsappUrl(
-                                      `Chopify support - ${focusedOrder.orderNumber}`,
-                                    )}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    title="WhatsApp Support"
-                                  >
-                                    <MessageCircle size={14} /> WhatsApp Support
-                                  </a>
-                                </>
-                              )}
                             </div>
                             {focusedOrder.status !== "delivered" && (
                               <OrderIssueReportModal

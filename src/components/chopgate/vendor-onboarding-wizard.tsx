@@ -344,9 +344,8 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
                             : "Pinpoint kitchen on Google Maps"}
                         </button>
                         {props.shopLocation.lat != null && props.shopLocation.lng != null && (
-                          <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
-                            GPS: {props.shopLocation.lat.toFixed(5)},{" "}
-                            {props.shopLocation.lng.toFixed(5)}
+                          <span className="text-[11px] font-semibold text-emerald-700">
+                            Pinned on Chopify Map
                           </span>
                         )}
                       </div>
@@ -656,9 +655,8 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
                         : "Pinpoint kitchen on Google Maps"}
                     </button>
                     {props.shopLocation.lat != null && props.shopLocation.lng != null && (
-                      <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
-                        GPS: {props.shopLocation.lat.toFixed(5)},{" "}
-                        {props.shopLocation.lng.toFixed(5)}
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        Pinned on Chopify Map
                       </span>
                     )}
                   </div>

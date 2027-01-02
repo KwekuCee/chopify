@@ -16,6 +16,7 @@ import { money, DEFAULT_VENDOR_COMMISSION_BPS } from "@/lib/money";
 import type { ConnectedOrder, VendorPayoutRecord, VendorWalletEntry } from "@/lib/ops-types";
 import type { MenuItem } from "@/lib/catalog";
 import { computeVendorKitchenInsights, deriveKitchenPickupPin } from "@/lib/portal-modernization";
+import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
 
 /**
  * Sticky quick-control bar at the top of Vendor Orders:
@@ -264,6 +265,21 @@ export function VendorKdsBoard({
                     Note: {order.notes}
                   </p>
                 )}
+
+                <OrderPrepCountdownStrip
+                  orderId={order.id}
+                  orderNumber={order.orderNumber}
+                  status={order.status}
+                  createdAt={order.createdAt}
+                  updatedAt={order.updatedAt}
+                  prepMinutes={order.vendorPrepMinutes}
+                  perspective="vendor"
+                  onCountdownComplete={(id) => {
+                    if (busyOrderId !== id) {
+                      onAdvanceStatus(id, "ready");
+                    }
+                  }}
+                />
               </div>
 
               <div className="pt-2 border-t border-border">

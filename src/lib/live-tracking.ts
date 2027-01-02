@@ -55,9 +55,9 @@ export function shouldBroadcastCourierGps(params: {
   minDistanceMeters?: number;
   maxIdleIntervalMs?: number;
 }): boolean {
-  const minIntervalMs = params.minIntervalMs ?? 5_000;
-  const minDistanceMeters = params.minDistanceMeters ?? 15;
-  const maxIdleIntervalMs = params.maxIdleIntervalMs ?? 20_000;
+  const minIntervalMs = params.minIntervalMs ?? 1_500;
+  const minDistanceMeters = params.minDistanceMeters ?? 5;
+  const maxIdleIntervalMs = params.maxIdleIntervalMs ?? 10_000;
 
   if (!params.lastSentCoords || params.lastSentAtMs <= 0) return true;
   const elapsed = params.nowMs - params.lastSentAtMs;
@@ -66,6 +66,97 @@ export function shouldBroadcastCourierGps(params: {
 
   const movedMeters = haversineMeters(params.lastSentCoords, params.nextCoords);
   return movedMeters >= minDistanceMeters;
+}
+
+/** Computes compass bearing in degrees [0, 360) from point A to point B for directional rider icon rotation. */
+export function computeBearingDegrees(from: LatLngLiteral, to: LatLngLiteral): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const toDeg = (rad: number) => (rad * 180) / Math.PI;
+  const lat1 = toRad(from.lat);
+  const lat2 = toRad(to.lat);
+  const dLng = toRad(to.lng - from.lng);
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  if (Math.abs(x) < 1e-12 && Math.abs(y) < 1e-12) return 0;
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+/** Linearly interpolates between two coordinates for smooth marker glide between 1-2s GPS updates. */
+export function interpolateLatLng(
+  from: LatLngLiteral,
+  to: LatLngLiteral,
+  progress: number,
+): LatLngLiteral {
+  const t = Math.max(0, Math.min(1, progress));
+  return {
+    lat: from.lat + (to.lat - from.lat) * t,
+    lng: from.lng + (to.lng - from.lng) * t,
+  };
+}
+
+export type PrepCountdownState = {
+  active: boolean;
+  totalMinutes: number;
+  remainingSeconds: number;
+  remainingLabel: string;
+  progressPercent: number;
+  isReadyDue: boolean;
+};
+
+/** Computes live kitchen preparation countdown for accepted/preparing orders based on vendor prepMinutes. */
+export function computePrepCountdown(params: {
+  status: string;
+  createdAt: string;
+  updatedAt?: string | null | undefined;
+  prepMinutes?: number | null | undefined;
+  nowMs?: number;
+}): PrepCountdownState {
+  const totalMinutes =
+    typeof params.prepMinutes === "number" &&
+    Number.isFinite(params.prepMinutes) &&
+    params.prepMinutes >= 5
+      ? Math.round(params.prepMinutes)
+      : 25;
+  const activeStatuses = new Set(["accepted", "preparing"]);
+  if (!activeStatuses.has(params.status)) {
+    return {
+      active: false,
+      totalMinutes,
+      remainingSeconds: 0,
+      remainingLabel: "00:00",
+      progressPercent:
+        params.status === "ready" ||
+        params.status === "picked_up" ||
+        params.status === "at_gate" ||
+        params.status === "delivered"
+          ? 100
+          : 0,
+      isReadyDue: false,
+    };
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  const anchorIso = params.updatedAt || params.createdAt;
+  const startMs = Date.parse(anchorIso);
+  const safeStartMs = Number.isFinite(startMs) ? startMs : nowMs;
+  const totalSeconds = totalMinutes * 60;
+  const elapsedSeconds = Math.max(0, Math.floor((nowMs - safeStartMs) / 1000));
+  const remainingSeconds = Math.max(0, totalSeconds - elapsedSeconds);
+  const mins = Math.floor(remainingSeconds / 60);
+  const secs = remainingSeconds % 60;
+  const remainingLabel = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, Math.round((elapsedSeconds / totalSeconds) * 100)),
+  );
+
+  return {
+    active: true,
+    totalMinutes,
+    remainingSeconds,
+    remainingLabel,
+    progressPercent,
+    isReadyDue: remainingSeconds === 0,
+  };
 }
 
 /** Resolves which active delivery leg should be routed and labeled on the customer map. */

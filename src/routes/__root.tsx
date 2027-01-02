@@ -18,6 +18,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { MobileSplashScreen } from "@/components/chopgate/mobile-splash";
 import { BrandedPullToRefresh } from "@/components/chopgate/pull-to-refresh";
 import { AppUpdateModal } from "@/components/chopgate/app-update-modal";
+import { LocationPermissionPrompt } from "@/components/chopgate/location-permission-bar";
 import { VendorLiveAlertProvider } from "@/components/chopgate/vendor-live-alert-monitor";
 import { CourierLiveAlertProvider } from "@/components/chopgate/courier-live-alert-monitor";
 import logoUrl from "@/assets/chopify-full-logo.webp";
@@ -282,6 +283,14 @@ function RootComponent() {
       __cgMapsConsolePatched?: boolean;
     };
     win.gm_authFailure = () => {
+      window.dispatchEvent(
+        new CustomEvent("gmp-auth-failure", {
+          detail: {
+            reason:
+              "Google Maps authentication failed on this origin. Check HTTP referrer restrictions, enabled APIs, and Cloud Billing.",
+          },
+        }),
+      );
       window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
     };
     if (!win.__cgMapsConsolePatched) {
@@ -292,6 +301,18 @@ function RootComponent() {
         const msg = args.map((a) => String(a)).join(" ");
         if (msg.includes("OverQuotaMapError") || msg.includes("QuotaExceededError")) {
           window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        } else if (
+          msg.includes("RefererNotAllowedMapError") ||
+          msg.includes("BillingNotEnabledMapError") ||
+          msg.includes("ApiNotActivatedMapError") ||
+          msg.includes("InvalidKeyMapError") ||
+          msg.includes("ExpiredKeyMapError")
+        ) {
+          window.dispatchEvent(
+            new CustomEvent("gmp-auth-failure", {
+              detail: { reason: msg },
+            }),
+          );
         }
       };
     }
@@ -403,6 +424,7 @@ function RootComponent() {
                 <Outlet />
               </Shell>
               <Toaster />
+              <LocationPermissionPrompt />
               <BrandedPullToRefresh />
               <MobileSplashScreen />
               <AppUpdateModal />

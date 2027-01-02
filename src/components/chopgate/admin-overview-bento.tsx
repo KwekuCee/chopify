@@ -50,6 +50,8 @@ import { updateAdminOrderFn, updateAdminSettingsFn } from "@/lib/ops.functions";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { AdminOrderRow, type OrderDeleteTarget } from "@/components/chopgate/admin-orders-section";
 import { AdminGrowthControls } from "@/components/chopgate/admin-growth-controls";
+import { LiveDeliveryMap } from "@/components/chopgate/live-delivery-map";
+import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
 import type { AdminDashboardData } from "@/lib/ops-types";
 import type { AdminTab } from "@/components/chopgate/provider";
 
@@ -600,6 +602,90 @@ export function AdminOverviewBento({
             </button>
           </div>
         </div>
+      </section>
+
+      {/* LIVE DELIVERY ROUTE MAP: Real-time Chopify Google Map of active runs */}
+      <section className="admin-card space-y-3" aria-label="Live delivery routes map">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-extrabold tracking-tight text-foreground">
+              Live delivery route monitor
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              {spotlightOrder
+                ? `Tracking #${spotlightOrder.orderNumber} · ${spotlightOrder.vendorName} → ${spotlightOrder.dropPoint}`
+                : "Active routes appear here automatically as orders move from kitchens to customers."}
+            </p>
+          </div>
+          {spotlightPool.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {spotlightPool.slice(0, 5).map((ord, idx) => {
+                const isSelected = idx === safeSpotlightIdx;
+                return (
+                  <button
+                    key={ord.id}
+                    type="button"
+                    onClick={() => setSpotlightIndex(idx)}
+                    className={`min-h-[32px] rounded-lg border px-2.5 text-[11px] font-bold transition whitespace-nowrap ${
+                      isSelected
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-background text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    #{ord.orderNumber} · {ord.status.replace("_", " ")}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {spotlightOrder ? (
+          <div className="space-y-2.5">
+            <OrderPrepCountdownStrip
+              orderId={spotlightOrder.id}
+              orderNumber={spotlightOrder.orderNumber}
+              status={spotlightOrder.status}
+              createdAt={spotlightOrder.createdAt}
+              updatedAt={spotlightOrder.updatedAt}
+              prepMinutes={spotlightOrder.vendorPrepMinutes}
+              perspective="admin"
+            />
+            <LiveDeliveryMap
+              perspective="admin"
+              heightClassName="h-[300px] sm:h-[360px]"
+              order={{
+                id: spotlightOrder.id,
+                orderNumber: spotlightOrder.orderNumber,
+                vendorName: spotlightOrder.vendorName,
+                vendorAddress: spotlightOrder.vendorAddress ?? spotlightVendor?.shopAddress,
+                dropPoint: spotlightOrder.dropPoint,
+                status: spotlightOrder.status,
+                dispatchTier: spotlightOrder.dispatchTier,
+                institutionId: spotlightOrder.institutionId,
+                institutionName: spotlightOrder.institutionName ?? undefined,
+                gateId: spotlightOrder.gateId,
+                gateName: spotlightOrder.gateName ?? undefined,
+                handoffStage: spotlightOrder.handoffStage,
+                assignedCourierName: spotlightOrder.assignedCourierName,
+                footCourierName: spotlightOrder.footCourierName,
+                footCourierPhone: spotlightOrder.footCourierPhone,
+                vendorLat: spotlightOrder.vendorLat ?? spotlightVendor?.shopLat,
+                vendorLng: spotlightOrder.vendorLng ?? spotlightVendor?.shopLng,
+                customerLat: spotlightOrder.customerLat,
+                customerLng: spotlightOrder.customerLng,
+                courierLiveLat: spotlightOrder.courierLiveLat,
+                courierLiveLng: spotlightOrder.courierLiveLng,
+                courierLocationUpdatedAt: spotlightOrder.courierLocationUpdatedAt,
+              }}
+            />
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-border bg-muted/25 px-4 py-8 text-center text-xs text-muted-foreground">
+            No active deliveries in transit right now. As soon as a customer places an order, its
+            live Chopify route appears here.
+          </div>
+        )}
       </section>
 
       {/* ROW 2: 2-Column Asymmetric Split (Order Spotlight + Fleet & Slot Capacity) */}

@@ -24,6 +24,8 @@ import { money } from "@/lib/money";
 import { updateVendorKitchenControlsFn, uploadVendorDishImageFn } from "@/lib/ops.functions";
 import type { VendorKitchenControlState, VendorStaffMember } from "@/lib/ops-types";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
+import { InlineChopifyMapPicker } from "@/components/chopgate/delivery-pinpoint-modal";
+import type { VendorLocationValue } from "@/components/chopgate/vendor-location-picker";
 
 const DAYS = [
   { id: "mon", label: "Mon" },
@@ -86,6 +88,9 @@ export type VendorSettingsHubProps = {
   onOpenPayouts: () => void;
   onOpenSupport: () => void;
   onMutated: () => Promise<void> | void;
+  shopLocation?: VendorLocationValue;
+  onShopLocationChange?: (next: VendorLocationValue) => void;
+  onSaveShopLocation?: () => Promise<void> | void;
 };
 
 export function VendorSettingsHub({
@@ -115,6 +120,9 @@ export function VendorSettingsHub({
   onOpenPayouts,
   onOpenSupport,
   onMutated,
+  shopLocation,
+  onShopLocationChange,
+  onSaveShopLocation,
 }: VendorSettingsHubProps) {
   const [openKey, setOpenKey] = useState<SettingsSection | null>("hours");
   const [saving, setSaving] = useState(false);
@@ -366,7 +374,9 @@ export function VendorSettingsHub({
               Location &amp; Handover Pin
             </strong>
             <span className="block truncate text-[11px] text-muted-foreground">
-              {controls.landmarkNote || "Add landmark & courier pickup notes"}
+              {shopLocation?.address?.trim() ||
+                controls.landmarkNote ||
+                "Pin kitchen on Chopify Map & add pickup notes"}
             </span>
           </span>
           <ChevronDown
@@ -376,7 +386,14 @@ export function VendorSettingsHub({
         </button>
 
         {openKey === "location" && (
-          <div className="cg-vendor-settings-panel space-y-2.5">
+          <div className="cg-vendor-settings-panel space-y-3">
+            {shopLocation && onShopLocationChange && (
+              <InlineChopifyMapPicker
+                value={shopLocation}
+                onChange={onShopLocationChange}
+                addressLabel="Kitchen pickup address (picked from Chopify Map)"
+              />
+            )}
             <input
               className="auth-text-input !h-10"
               placeholder="Landmark (e.g. Opposite Total Fuel Station)"
@@ -392,15 +409,20 @@ export function VendorSettingsHub({
             <button
               type="button"
               disabled={saving}
-              className="primary-button min-h-[40px] w-full text-xs font-extrabold"
-              onClick={() =>
-                void saveControls(
+              className="primary-button min-h-[42px] w-full text-xs font-extrabold"
+              onClick={async () => {
+                await saveControls(
                   { landmarkNote, handoverInstructions },
-                  "Handover instructions saved.",
-                )
-              }
+                  onSaveShopLocation
+                    ? "Kitchen location & handover notes saved."
+                    : "Handover instructions saved.",
+                );
+                if (onSaveShopLocation) {
+                  await onSaveShopLocation();
+                }
+              }}
             >
-              Save pickup notes
+              {saving ? "Saving…" : "Save location & pickup notes"}
             </button>
           </div>
         )}

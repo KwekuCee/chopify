@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock3,
-  Copy,
   KeyRound,
   MapPin,
   MessageCircle,
@@ -32,7 +31,7 @@ import type {
   OrderPaymentProvider,
 } from "@/lib/ops-types";
 import { LiveDeliveryMap } from "@/components/chopgate/live-delivery-map";
-import { toast } from "sonner";
+import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
 
 export type TrackingOrderView = {
   id: string;
@@ -90,6 +89,8 @@ export type TrackingOrderView = {
     TwoTierHandoffStage | "vendor_to_gate" | undefined;
   footCourierName?: string | null | undefined;
   footCourierPhone?: string | null | undefined;
+  vendorAddress?: string | null | undefined;
+  vendorPrepMinutes?: number | null | undefined;
   vendorLat?: number | null | undefined;
   vendorLng?: number | null | undefined;
   customerLat?: number | null | undefined;
@@ -703,51 +704,11 @@ export function DeliveryDetailsPanel({
 
   return (
     <div className="cg-details-panel">
-      {/* Header + 5-step connected horizontal progress line */}
+      {/* 5-step connected horizontal progress line (Tracking ID stays cleanly on the main order card) */}
       <div className="cg-details-header">
-        <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className={`cg-details-icon ${
-                isDelivered ? "!bg-emerald-100 !text-emerald-700" : ""
-              }`}
-            >
-              <PackageCheck size={18} />
-            </span>
-            <div className="min-w-0">
-              <span className="block text-[11px] font-medium text-muted-foreground">
-                Tracking ID
-              </span>
-              <div className="flex items-center gap-1.5 min-w-0">
-                <strong className="break-all text-base tracking-tight tabular-nums">
-                  {order.orderNumber}
-                </strong>
-                <button
-                  type="button"
-                  aria-label="Copy order number"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(order.orderNumber);
-                    toast.success(`Copied ${order.orderNumber}`);
-                  }}
-                >
-                  <Copy size={13} />
-                </button>
-              </div>
-            </div>
-          </div>
-          <span
-            className={`cg-track-badge tone-${meta.badgeTone} ${
-              isDelivered ? "!bg-emerald-600 !text-white" : ""
-            }`}
-          >
-            {meta.shortLabel}
-          </span>
-        </div>
-
         {order.status !== "cancelled" && order.status !== "locked" && (
           <div
-            className={`cg-milestone-bar ${isDelivered ? "is-delivered" : ""}`}
+            className={`cg-milestone-bar !mt-0 ${isDelivered ? "is-delivered" : ""}`}
             aria-label="Delivery milestone progress"
           >
             <div className="cg-milestone-track" aria-hidden="true">
@@ -790,6 +751,19 @@ export function DeliveryDetailsPanel({
           </div>
         )}
       </div>
+
+      {/* Live kitchen preparation countdown for customers while kitchen prepares order */}
+      {!isCancelled && !isDelivered && (
+        <OrderPrepCountdownStrip
+          orderId={order.id}
+          orderNumber={order.orderNumber}
+          status={order.status}
+          createdAt={order.createdAt}
+          updatedAt={order.updatedAt}
+          prepMinutes={order.vendorPrepMinutes}
+          perspective="customer"
+        />
+      )}
 
       {/* Arrival Banner & 4-digit handover code (active orders only) */}
       {!isCancelled &&
@@ -977,6 +951,8 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     handoffStage: order.handoffStage,
     footCourierName: order.footCourierName,
     footCourierPhone: order.footCourierPhone,
+    vendorAddress: order.vendorAddress,
+    vendorPrepMinutes: order.vendorPrepMinutes,
     vendorLat: order.vendorLat,
     vendorLng: order.vendorLng,
     customerLat: order.customerLat,

@@ -482,7 +482,7 @@ export function OutsideRiderGateAndGpsControls({
       return;
     }
     setSharingGps(true);
-    toast.success("Live GPS sharing started — customer map updates automatically.");
+    toast.success("Live GPS sharing started — customer & admin maps update every 1–2s.");
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         void pushCoords(pos.coords.latitude, pos.coords.longitude, false);
@@ -491,7 +491,7 @@ export function OutsideRiderGateAndGpsControls({
         setSharingGps(false);
         toast.error("Allow location permission to share live GPS with the customer.");
       },
-      { enableHighAccuracy: true, maximumAge: 5_000, timeout: 12_000 },
+      { enableHighAccuracy: true, maximumAge: 1_500, timeout: 10_000 },
     );
   };
 

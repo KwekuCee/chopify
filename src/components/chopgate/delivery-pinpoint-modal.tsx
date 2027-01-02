@@ -6,7 +6,7 @@ import {
   useMap,
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
-import { Crosshair, Loader2, MapPin, RefreshCw, Search, X } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Minus, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { VendorLocationValue } from "@/components/chopgate/vendor-location-picker";
 import {
@@ -59,6 +59,7 @@ function PinpointMapInner({
   const placesLib = useMapsLibrary("places") as PlacesLibraryShape | null;
   const sessionTokenRef = useRef<unknown>(null);
   const lastFetchedKeyRef = useRef<string | null>(null);
+  const suppressNextFetchRef = useRef(false);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<AutocompleteSuggestionItem[]>([]);
   const [searchError, setSearchError] = useState(false);
@@ -76,6 +77,11 @@ function PinpointMapInner({
 
   useEffect(() => {
     if (!placesLib) return;
+    if (suppressNextFetchRef.current) {
+      suppressNextFetchRef.current = false;
+      setSuggestions([]);
+      return;
+    }
     if (trimmed.length < 2) {
       lastFetchedKeyRef.current = null;
       setSuggestions([]);
@@ -150,10 +156,11 @@ function PinpointMapInner({
           lat,
           lng,
         });
+        suppressNextFetchRef.current = true;
+        lastFetchedKeyRef.current = `${address.trim()}::${retryCount}`;
         setQuery(address);
         setSuggestions([]);
         sessionTokenRef.current = null;
-        lastFetchedKeyRef.current = null;
       } catch (err: unknown) {
         if (isMapsQuotaError(err)) {
           window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
@@ -161,7 +168,7 @@ function PinpointMapInner({
         setSuggestions([]);
       }
     },
-    [map, onMovePin, onPickPlace, trimmed],
+    [map, onMovePin, onPickPlace, retryCount, trimmed],
   );
 
   return (
@@ -235,7 +242,7 @@ function PinpointMapInner({
       </div>
 
       <div
-        className="relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-xl border border-emerald-900/15 bg-emerald-50/40"
+        className="relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-2xl border border-[#d6e4db] bg-[#eef5f0]"
         data-testid="delivery-pinpoint-google-map"
       >
         <GoogleMap
@@ -244,9 +251,9 @@ function PinpointMapInner({
           defaultCenter={pin}
           defaultZoom={15}
           gestureHandling="greedy"
-          streetViewControl={false}
-          mapTypeControl={false}
-          fullscreenControl={false}
+          disableDefaultUI={true}
+          clickableIcons={false}
+          colorScheme="LIGHT"
           className="h-full w-full"
           onClick={(e) => {
             const ll = e.detail?.latLng;
@@ -257,7 +264,7 @@ function PinpointMapInner({
           <AdvancedMarker
             position={pin}
             draggable={true}
-            title="Drag to your exact delivery spot"
+            title="Drag to your exact spot"
             onDragEnd={(e) => {
               const ll = e.latLng;
               if (!ll) return;
@@ -269,13 +276,220 @@ function PinpointMapInner({
             }}
           >
             <div className="flex flex-col items-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#eab308] bg-[#166534] text-white shadow-lg">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border-[2.5px] border-white bg-[#166534] text-white shadow-lg">
                 <MapPin size={18} strokeWidth={2.5} />
               </div>
-              <span className="mt-0.5 h-2 w-2 rounded-full bg-[#166534]/50 shadow-sm" />
+              <span className="mt-0.5 h-2 w-3 rounded-full bg-black/20 blur-[1px]" />
             </div>
           </AdvancedMarker>
         </GoogleMap>
+
+        <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-lg bg-[#10261a]/90 px-2.5 py-1 text-[10.5px] font-extrabold text-white shadow-sm backdrop-blur-xs">
+          <span className="text-[#fde047]">Chopify Map</span> · Tap or drag pin
+        </div>
+
+        <div className="absolute top-2.5 right-2.5 flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => map?.setZoom(Math.min(20, (map.getZoom() ?? 15) + 1))}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d6e4db] bg-white/95 text-[#10261a] shadow-xs hover:bg-white"
+            aria-label="Zoom in map"
+          >
+            <Plus size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => map?.setZoom(Math.max(10, (map.getZoom() ?? 15) - 1))}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d6e4db] bg-white/95 text-[#10261a] shadow-xs hover:bg-white"
+            aria-label="Zoom out map"
+          >
+            <Minus size={14} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Reusable inline Chopify-branded Google Map picker (used inside Vendor Settings → Location & Handover Pin).
+ * Always resolves a human-readable street address from the map rather than displaying raw lat/lng.
+ */
+export function InlineChopifyMapPicker({
+  value,
+  onChange,
+  addressLabel = "Kitchen street address (picked from map)",
+}: {
+  value: VendorLocationValue;
+  onChange: (next: VendorLocationValue) => void;
+  addressLabel?: string;
+}) {
+  const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
+  const mapId =
+    import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() ||
+    import.meta.env["VITE_GOOGLE_MAP_ID"]?.trim() ||
+    import.meta.env["VITE_GOOGLE_MAPS_ID"]?.trim() ||
+    "DEMO_MAP_ID";
+  const pin: LatLngLiteral =
+    value.lat != null && value.lng != null
+      ? { lat: value.lat, lng: value.lng }
+      : ACCRA_DEFAULT_KITCHEN;
+  const [locating, setLocating] = useState(false);
+  const [resolvingAddress, setResolvingAddress] = useState(false);
+  const geocodeSeqRef = useRef(0);
+  const valueRef = useRef(value);
+  useEffect(() => {
+    valueRef.current = value;
+  });
+
+  const resolvePinAddress = useCallback(
+    async (coords: LatLngLiteral) => {
+      const seq = ++geocodeSeqRef.current;
+      setResolvingAddress(true);
+      try {
+        const res = await reverseGeocodeCoordsFn({
+          data: { lat: coords.lat, lng: coords.lng },
+        });
+        if (seq !== geocodeSeqRef.current) return;
+        if (res.quotaExceeded) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
+        if (res.address) {
+          onChange({
+            address: res.address,
+            placeId: res.placeId ?? "",
+            lat: coords.lat,
+            lng: coords.lng,
+          });
+          return;
+        }
+        const g = (
+          window as unknown as {
+            google?: {
+              maps?: {
+                Geocoder?: new () => {
+                  geocode: (req: { location: LatLngLiteral }) => Promise<{
+                    results?: Array<{ formatted_address?: string; place_id?: string }>;
+                  }>;
+                };
+              };
+            };
+          }
+        ).google;
+        if (g?.maps?.Geocoder) {
+          const geocoder = new g.maps.Geocoder();
+          const geoRes = await geocoder.geocode({ location: coords });
+          if (seq !== geocodeSeqRef.current) return;
+          const first = geoRes.results?.[0];
+          if (first?.formatted_address) {
+            onChange({
+              address: first.formatted_address,
+              placeId: first.place_id ?? "",
+              lat: coords.lat,
+              lng: coords.lng,
+            });
+          }
+        }
+      } catch (err) {
+        if (isMapsQuotaError(err)) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
+      } finally {
+        if (seq === geocodeSeqRef.current) {
+          setResolvingAddress(false);
+        }
+      }
+    },
+    [onChange],
+  );
+
+  const handleMovePin = useCallback(
+    (next: LatLngLiteral, shouldReverseGeocode = true) => {
+      onChange({
+        ...valueRef.current,
+        lat: next.lat,
+        lng: next.lng,
+      });
+      if (shouldReverseGeocode) {
+        void resolvePinAddress(next);
+      }
+    },
+    [onChange, resolvePinAddress],
+  );
+
+  const handleUseCurrentGps = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        onChange({ ...valueRef.current, lat: next.lat, lng: next.lng });
+        void resolvePinAddress(next);
+      },
+      () => setLocating(false),
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
+
+  return (
+    <div className="space-y-2.5">
+      {apiKey ? (
+        <APIProvider apiKey={apiKey} libraries={GMP_LIBRARIES} language="en" region="GH">
+          <PinpointMapInner
+            pin={pin}
+            mapId={mapId}
+            onMovePin={handleMovePin}
+            onPickPlace={(picked) => {
+              onChange({
+                address: picked.address,
+                placeId: picked.placeId,
+                lat: picked.lat,
+                lng: picked.lng,
+              });
+            }}
+          />
+        </APIProvider>
+      ) : (
+        <p className="rounded-xl border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+          Map unavailable. Enter your kitchen street address below.
+        </p>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] font-bold text-foreground">{addressLabel}</label>
+          <button
+            type="button"
+            onClick={handleUseCurrentGps}
+            disabled={locating}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#166534] hover:underline"
+          >
+            {locating ? <Loader2 size={12} className="animate-spin" /> : <Crosshair size={12} />}
+            {locating ? "Locating…" : "Use my location"}
+          </button>
+        </div>
+        <div className="relative">
+          <input
+            className="auth-text-input !h-10 !text-xs !pr-8"
+            placeholder="Tap the map or search above to pick your address"
+            value={value.address}
+            onChange={(e) => onChange({ ...value, address: e.target.value })}
+          />
+          {resolvingAddress && (
+            <Loader2
+              size={13}
+              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 animate-spin text-muted-foreground"
+            />
+          )}
+        </div>
+        <p className="text-[10.5px] text-muted-foreground">
+          {resolvingAddress
+            ? "Picking street address from Chopify Map…"
+            : value.address.trim()
+              ? "Address picked from map — couriers route straight to this pin."
+              : "Tap anywhere on the map or search above to pick your street address."}
+        </p>
       </div>
     </div>
   );
@@ -287,7 +501,7 @@ export function DeliveryPinpointModal({
   value,
   onConfirm,
   title = "Pinpoint your delivery location",
-  subtitle = "Search via Google Maps or tap / drag the green pin directly onto your gate or building.",
+  subtitle = "Search an Accra street or landmark, or tap / drag the green pin directly onto your gate or building.",
   addressLabel = "Delivery address / landmark",
 }: {
   open: boolean;
@@ -457,10 +671,12 @@ export function DeliveryPinpointModal({
               />
             )}
           </div>
-          <p className="text-[10.5px] text-muted-foreground tabular-nums">
+          <p className="text-[10.5px] text-muted-foreground">
             {resolvingAddress
-              ? "Looking up street address…"
-              : `Pin coordinates: ${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`}
+              ? "Picking street address from Chopify Map…"
+              : draftAddress.trim()
+                ? "Address picked from map — tap Confirm to use it."
+                : "Tap anywhere on the map or search above to pick the street address."}
           </p>
         </div>
 
@@ -474,11 +690,10 @@ export function DeliveryPinpointModal({
           </button>
           <button
             type="button"
+            disabled={resolvingAddress}
             className="primary-button min-h-[40px] px-5 text-xs font-extrabold"
             onClick={() => {
-              const finalAddr =
-                draftAddress.trim() ||
-                `Pinned location (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`;
+              const finalAddr = draftAddress.trim() || "Accra, Ghana";
               onConfirm({
                 address: finalAddr,
                 placeId: draftPlaceId,
@@ -488,7 +703,7 @@ export function DeliveryPinpointModal({
               onOpenChange(false);
             }}
           >
-            Confirm pinpoint
+            {resolvingAddress ? "Finding address…" : "Confirm pinpoint"}
           </button>
         </div>
       </DialogContent>
