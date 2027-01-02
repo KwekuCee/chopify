@@ -154,7 +154,8 @@ function ResetPasswordPage() {
           confirmPassword,
         },
       });
-      if (!session.account) throw new Error("Your account could not be loaded. Please sign in again.");
+      if (!session.account)
+        throw new Error("Your account could not be loaded. Please sign in again.");
       applyAuthSession(session);
       completedRef.current = true;
       setNewPassword("");

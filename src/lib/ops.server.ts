@@ -73,6 +73,11 @@ import {
   MIN_COURIER_PAYOUT_PESEWAS,
 } from "./courier-withdrawal";
 import {
+  calculateDistanceDeliveryFeePesewas,
+  DEFAULT_DISTANCE_PRICING_PRESET_ID,
+  toValidLatLng,
+} from "./live-tracking";
+import {
   clampCourierCommissionBps,
   computeCourierBondCommissionPesewas,
   computeTwoTierDeliverySplit,
@@ -2679,9 +2684,22 @@ export async function placeConnectedOrderAndNotify(
     deliveryWindow === "outside_break" ? getTodayOutsideBreakOrders(db).length + 1 : 0;
   const configuredOutsideFee =
     db.settings.outsideDeliveryFeePesewas ?? DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS;
+  const vendorOriginCoords = toValidLatLng(vendorMatch?.shopLat, vendorMatch?.shopLng) ?? {
+    lat: 5.5602,
+    lng: -0.1818,
+  };
+  const customerDropCoords = toValidLatLng(input.customerLat, input.customerLng);
+  const distancePricedOutsideFee =
+    resolvedDispatchTier === "direct_outside" && customerDropCoords
+      ? calculateDistanceDeliveryFeePesewas({
+          origin: vendorOriginCoords,
+          destination: customerDropCoords,
+          presetId: DEFAULT_DISTANCE_PRICING_PRESET_ID,
+        }).feePesewas
+      : configuredOutsideFee;
   const orderDeliveryFeePesewas =
     resolvedDispatchTier === "direct_outside"
-      ? configuredOutsideFee
+      ? distancePricedOutsideFee
       : resolvedInstitution && input.deliveryType === "office"
         ? configuredOutsideFee
         : deliveryWindow === "outside_break"

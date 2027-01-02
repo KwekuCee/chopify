@@ -194,6 +194,11 @@ function Orders() {
   const [ordersVisitSettled, setOrdersVisitSettled] = useState(
     () => !isCustomerSession || !connectedOrdersFetching,
   );
+  const [tipClockMs, setTipClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setTipClockMs(Date.now()), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
   useEffect(() => {
     if (!isCustomerSession) return;
     if (!connectedOrdersFetching) {
@@ -1191,7 +1196,7 @@ function Orders() {
 
                             {focusedConnected?.paymentMode === "momo" &&
                               focusedConnected.momoConfirmed &&
-                              !["cancelled"].includes(focusedConnected.status) && (
+                              !["cancelled", "delivered"].includes(focusedConnected.status) && (
                                 <div className="cg-kv-card flex items-center justify-between gap-2 border-emerald-500/30 bg-emerald-500/10">
                                   <strong className="flex items-center gap-1.5 text-xs text-foreground">
                                     <ShieldCheck
@@ -1572,72 +1577,70 @@ function Orders() {
                               </button>
                             )}
 
-                            {focusedConnected &&
-                              (focusedOrder.status !== "delivered" ||
-                                (Array.isArray(focusedConnected.courierQuickNotes) &&
-                                  focusedConnected.courierQuickNotes.length > 0)) && (
-                                <div className="cg-kv-card space-y-2">
-                                  {focusedOrder.status !== "delivered" && (
-                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                      <span className="font-semibold text-foreground">
-                                        Delivery fee
+                            {focusedConnected && focusedOrder.status !== "delivered" && (
+                              <div className="cg-kv-card space-y-2">
+                                {focusedOrder.status !== "delivered" && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-foreground">
+                                      Delivery fee
+                                    </span>
+                                    {focusedConnected.deliveryFeePrepaid ? (
+                                      <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                        {focusedConnected.paymentProvider === "wallet"
+                                          ? "Delivery paid via Chopify Wallet · GH¢0 at drop"
+                                          : "Delivery prepaid online · GH¢0 at drop"}
                                       </span>
-                                      {focusedConnected.deliveryFeePrepaid ? (
-                                        <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                                          {focusedConnected.paymentProvider === "wallet"
-                                            ? "Delivery paid via Chopify Wallet · GH¢0 at drop"
-                                            : "Delivery prepaid online · GH¢0 at drop"}
-                                        </span>
-                                      ) : (
-                                        <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
-                                          Pay {money(focusedConnected.deliveryFeePesewas)} cash at
-                                          drop
-                                        </span>
-                                      )}
+                                    ) : (
+                                      <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                                        Pay {money(focusedConnected.deliveryFeePesewas)} cash at
+                                        drop
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {Array.isArray(focusedConnected.courierQuickNotes) &&
+                                  focusedConnected.courierQuickNotes.length > 0 && (
+                                    <div
+                                      className={`${focusedOrder.status !== "delivered" ? "border-t border-border pt-2 " : ""}space-y-1`}
+                                    >
+                                      <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                        Courier updates
+                                      </span>
+                                      {focusedConnected.courierQuickNotes.slice(-4).map((note) => (
+                                        <div
+                                          key={note.id}
+                                          className="flex items-start justify-between gap-2 text-[11px] text-foreground"
+                                        >
+                                          <span>{note.text}</span>
+                                          <span className="shrink-0 text-[10px] text-muted-foreground">
+                                            {new Date(note.createdAt).toLocaleTimeString([], {
+                                              hour: "2-digit",
+                                              minute: "2-digit",
+                                            })}
+                                          </span>
+                                        </div>
+                                      ))}
                                     </div>
                                   )}
-                                  {Array.isArray(focusedConnected.courierQuickNotes) &&
-                                    focusedConnected.courierQuickNotes.length > 0 && (
-                                      <div
-                                        className={`${focusedOrder.status !== "delivered" ? "border-t border-border pt-2 " : ""}space-y-1`}
-                                      >
-                                        <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                          Courier updates
-                                        </span>
-                                        {focusedConnected.courierQuickNotes
-                                          .slice(-4)
-                                          .map((note) => (
-                                            <div
-                                              key={note.id}
-                                              className="flex items-start justify-between gap-2 text-[11px] text-foreground"
-                                            >
-                                              <span>{note.text}</span>
-                                              <span className="shrink-0 text-[10px] text-muted-foreground">
-                                                {new Date(note.createdAt).toLocaleTimeString([], {
-                                                  hour: "2-digit",
-                                                  minute: "2-digit",
-                                                })}
-                                              </span>
-                                            </div>
-                                          ))}
-                                      </div>
-                                    )}
-                                </div>
-                              )}
+                              </div>
+                            )}
 
                             {focusedConnected &&
                               !dismissedTipOrderIds.includes(focusedConnected.id) &&
-                              isCourierTipWindowOpen({
-                                status: focusedOrder.status,
-                                updatedAt: focusedConnected.updatedAt ?? focusedOrder.updatedAt,
-                                createdAt: focusedConnected.createdAt ?? focusedOrder.createdAt,
-                              }) &&
+                              isCourierTipWindowOpen(
+                                {
+                                  status: focusedOrder.status,
+                                  updatedAt: focusedConnected.updatedAt ?? focusedOrder.updatedAt,
+                                  createdAt: focusedConnected.createdAt ?? focusedOrder.createdAt,
+                                },
+                                tipClockMs,
+                              ) &&
                               focusedConnected.assignedCourierId &&
                               focusedConnected.assignedCourierId !== "admin" && (
                                 <div className="cg-kv-card space-y-2.5">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-xs font-semibold text-foreground">
-                                      Tip your courier (optional)
+                                      Tip your courier (5 min window)
                                       {focusedConnected.assignedCourierName
                                         ? ` · ${focusedConnected.assignedCourierName}`
                                         : ""}

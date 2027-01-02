@@ -15,10 +15,11 @@ describe("isCourierTipWindowOpen", () => {
     );
   });
 
-  it("returns true within 1 hour of completion", () => {
+  it("returns true within 5 minutes of completion", () => {
+    expect(COURIER_TIP_WINDOW_MS).toBe(5 * 60 * 1000);
     expect(
       isCourierTipWindowOpen(
-        { status: "delivered", updatedAt: new Date(baseNow - 30 * 60 * 1000).toISOString() },
+        { status: "delivered", updatedAt: new Date(baseNow - 2 * 60 * 1000).toISOString() },
         baseNow,
       ),
     ).toBe(true);
@@ -31,12 +32,12 @@ describe("isCourierTipWindowOpen", () => {
     ).toBe(true);
   });
 
-  it("returns false after 1 hour has elapsed", () => {
+  it("returns false after 5 minutes have elapsed", () => {
     expect(
       isCourierTipWindowOpen(
         {
           status: "delivered",
-          updatedAt: new Date(baseNow - COURIER_TIP_WINDOW_MS - 60 * 1000).toISOString(),
+          updatedAt: new Date(baseNow - COURIER_TIP_WINDOW_MS - 1000).toISOString(),
         },
         baseNow,
       ),
@@ -49,7 +50,7 @@ describe("isCourierTipWindowOpen", () => {
         {
           status: "delivered",
           updatedAt: null,
-          createdAt: new Date(baseNow - 15 * 60 * 1000).toISOString(),
+          createdAt: new Date(baseNow - 3 * 60 * 1000).toISOString(),
         },
         baseNow,
       ),

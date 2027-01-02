@@ -21,6 +21,7 @@ import {
   Navigation,
   Plus,
   Radio,
+  Route,
   Store,
 } from "lucide-react";
 import { SUPPORTED_INSTITUTIONS, getGateById, getInstitutionById } from "@/lib/two-tier-dispatch";
@@ -51,8 +52,7 @@ export type LiveMapOrderData = {
   institutionName?: string | undefined;
   gateId?: string | null | undefined;
   gateName?: string | undefined;
-  handoffStage?:
-    TwoTierHandoffStage | "vendor_to_gate" | undefined;
+  handoffStage?: TwoTierHandoffStage | "vendor_to_gate" | undefined;
   assignedCourierName?: string | null | undefined;
   footCourierName?: string | null | undefined;
   footCourierPhone?: string | null | undefined;
@@ -109,6 +109,7 @@ function LiveRouteOverlay({
   destination,
   travelMode,
   headingToKitchen,
+  fullRoutePoints,
   fitTrigger,
   focusPoint,
   focusTrigger,
@@ -120,6 +121,7 @@ function LiveRouteOverlay({
   destination: LatLngLiteral;
   travelMode: "TWO_WHEELER" | "WALKING";
   headingToKitchen: boolean;
+  fullRoutePoints: LatLngLiteral[];
   fitTrigger: number;
   focusPoint: LatLngLiteral | null;
   focusTrigger: number;
@@ -138,11 +140,13 @@ function LiveRouteOverlay({
   const lastFetchedKeyRef = useRef<string | null>(null);
   const originRef = useRef(origin);
   const destinationRef = useRef(destination);
+  const fullRoutePointsRef = useRef(fullRoutePoints);
   const onRouteInfoRef = useRef(onRouteInfo);
 
   useEffect(() => {
     originRef.current = origin;
     destinationRef.current = destination;
+    fullRoutePointsRef.current = fullRoutePoints;
     onRouteInfoRef.current = onRouteInfo;
   });
 
@@ -152,13 +156,21 @@ function LiveRouteOverlay({
 
   useEffect(() => {
     if (!map || fitTrigger === 0) return;
+    const bounds = new google.maps.LatLngBounds();
+    const pts = fullRoutePointsRef.current;
+    if (pts.length >= 2) {
+      for (const pt of pts) {
+        bounds.extend(pt);
+      }
+      map.fitBounds(bounds, { top: 68, right: 56, bottom: 72, left: 48 });
+      return;
+    }
     if (lastViewportRef.current) {
-      map.fitBounds(lastViewportRef.current, 52);
+      map.fitBounds(lastViewportRef.current, 56);
     } else {
-      const bounds = new google.maps.LatLngBounds();
       bounds.extend(originRef.current);
       bounds.extend(destinationRef.current);
-      map.fitBounds(bounds, 52);
+      map.fitBounds(bounds, 56);
     }
   }, [map, fitTrigger]);
 
@@ -213,20 +225,28 @@ function LiveRouteOverlay({
     const drawRoute = (route: ComputedRouteLike) => {
       clearPolylines();
       if (typeof route.createPolylines === "function") {
-        // Layered Chopify route: soft outer halo + crisp inner primary road stroke
+        // Redesigned 3-layer Chopify signature route ribbon:
+        // soft brand glow + deep casing + crisp bright inner navigation core
+        const innerRibbonColor = headingToKitchen ? "#fde68a" : "#ecfdf5";
         const haloLines = route.createPolylines({
           strokeColor: strokePrimary,
-          strokeOpacity: 0.22,
-          strokeWeight: 12,
+          strokeOpacity: 0.24,
+          strokeWeight: 14,
           zIndex: 1,
         });
-        const coreLines = route.createPolylines({
+        const casingLines = route.createPolylines({
           strokeColor: strokePrimary,
           strokeOpacity: 0.96,
-          strokeWeight: 5,
+          strokeWeight: 7.5,
           zIndex: 2,
         });
-        const allLines = [...haloLines, ...coreLines];
+        const coreLines = route.createPolylines({
+          strokeColor: innerRibbonColor,
+          strokeOpacity: 0.85,
+          strokeWeight: 2.2,
+          zIndex: 3,
+        });
+        const allLines = [...haloLines, ...casingLines, ...coreLines];
         for (const line of allLines) {
           line.setMap(map);
         }
@@ -412,6 +432,7 @@ export function LiveDeliveryMap({
     distance: null,
   });
   const [fitTrigger, setFitTrigger] = useState(0);
+  const [showFullRouteCard, setShowFullRouteCard] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [zoomState, setZoomState] = useState<{ delta: number; seq: number }>({ delta: 0, seq: 0 });
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -536,11 +557,22 @@ export function LiveDeliveryMap({
   const currentOriginHint =
     typeof window !== "undefined" ? `${window.location.origin}/*` : "https://chopify.shop/*";
 
+  const fullRoutePoints = useMemo(() => {
+    const pts: LatLngLiteral[] = [kitchenPoint, dropPointCoords];
+    if (isTwoTier && gate) {
+      pts.push({ lat: gate.lat, lng: gate.lng });
+    }
+    if (liveCourierCoords) {
+      pts.push(liveCourierCoords);
+    }
+    return pts;
+  }, [kitchenPoint, dropPointCoords, isTwoTier, gate, liveCourierCoords]);
+
   return (
     <div className="rounded-2xl border border-[#d6e4db] bg-[#f8fbf9] overflow-hidden shadow-xs">
       {apiKey && !mapsAuthError ? (
         <div
-          className={`relative ${heightClassName} w-full bg-[#eef5f0]`}
+          className={`cg-chopify-map-surface relative ${heightClassName} w-full bg-[#eef5f0]`}
           data-testid="live-delivery-google-map"
         >
           <APIProvider apiKey={apiKey} libraries={GMP_LIBRARIES} language="en" region="GH">
@@ -560,6 +592,7 @@ export function LiveDeliveryMap({
                 destination={leg.destination}
                 travelMode={leg.travelMode}
                 headingToKitchen={leg.headingToKitchen}
+                fullRoutePoints={fullRoutePoints}
                 fitTrigger={fitTrigger}
                 focusPoint={animatedRider.position ?? liveCourierCoords}
                 focusTrigger={focusTrigger}
@@ -697,14 +730,49 @@ export function LiveDeliveryMap({
             )}
             <button
               type="button"
-              onClick={() => setFitTrigger((n) => n + 1)}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#d6e4db] bg-white/95 text-[#166534] shadow-sm transition hover:bg-white"
-              aria-label="Fit entire delivery route"
-              title="Fit route"
+              onClick={() => {
+                setFitTrigger((n) => n + 1);
+                setShowFullRouteCard((prev) => !prev);
+              }}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm transition ${
+                showFullRouteCard
+                  ? "border-[#10261a] bg-[#10261a] text-[#fde047]"
+                  : "border-[#d6e4db] bg-white/95 text-[#166534] hover:bg-white"
+              }`}
+              aria-label="Show full delivery route"
+              aria-pressed={showFullRouteCard}
+              title="Full route"
             >
-              <Maximize2 size={15} />
+              <Route size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFitTrigger((n) => n + 1)}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#d6e4db] bg-white/95 text-[#10261a] shadow-sm transition hover:bg-white"
+              aria-label="Fit entire delivery route"
+              title="Reset view"
+            >
+              <Maximize2 size={14} />
             </button>
           </div>
+
+          {/* Floating Full Route Overview Strip (positioned above Google logo/attribution) */}
+          {showFullRouteCard && (
+            <div className="absolute bottom-10 left-3 right-14 max-w-sm rounded-xl border border-[#d6e4db] bg-[#10261a]/94 px-3 py-2 text-[11px] text-white shadow-lg backdrop-blur-md">
+              <div className="flex items-center justify-between gap-2 font-extrabold">
+                <span className="inline-flex items-center gap-1.5 text-[#fde047]">
+                  <Route size={12} /> Full delivery route
+                </span>
+                <span className="tabular-nums text-white/90">
+                  {displayedDistance} · {displayedEta}
+                </span>
+              </div>
+              <p className="mt-1 truncate text-[10.5px] text-white/85">
+                {order.vendorName}
+                {isTwoTier && gate ? ` → ${gate.name}` : ""} → {order.dropPoint}
+              </p>
+            </div>
+          )}
         </div>
       ) : (
         <div className="p-4 space-y-2.5 bg-[#f8fbf9]">

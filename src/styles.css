@@ -4725,6 +4725,12 @@ textarea::placeholder {
   background: var(--tracker-dark);
   box-shadow: var(--shadow-soft);
 }
+
+/* Bespoke Chopify cartographic palette scoped strictly to the base map tile canvas pane.
+   Markers, overlays, Google logo, and .gm-style-cc attribution remain completely untouched. */
+.cg-chopify-map-surface .gm-style > div:first-child {
+  filter: saturate(0.84) contrast(1.05) sepia(0.12) hue-rotate(-10deg) brightness(1.01);
+}
 .cg-map-canvas {
   position: relative;
   background: var(--map-canvas);

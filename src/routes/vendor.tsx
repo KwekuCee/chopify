@@ -208,6 +208,9 @@ type BatchOrder = {
   deliveryProofPhotoUrl?: string | null | undefined;
   deliveryProofNote?: string | undefined;
   notes: string;
+  createdAt?: string | undefined;
+  updatedAt?: string | undefined;
+  vendorPrepMinutes?: number | null | undefined;
   status: VendorOrderStatus;
   rawStatus?: ConnectedOrderStatus | undefined;
   source: "connected" | "live_preview";
@@ -813,6 +816,9 @@ function VendorPortal() {
       deliveryProofPhotoUrl: o.deliveryProofPhotoUrl,
       deliveryProofNote: o.deliveryProofNote,
       notes: o.notes,
+      createdAt: o.createdAt,
+      updatedAt: o.updatedAt,
+      vendorPrepMinutes: o.vendorPrepMinutes,
       rawStatus: o.status,
       status: resolveVendorOrderDisplayStatus(o.status, statusOverrides[o.id]),
       source: "connected",
@@ -841,6 +847,7 @@ function VendorPortal() {
       paymentMode: o.payment_mode === "cash" ? "cash" : "momo",
       momoConfirmed: o.payment_mode === "cash" || Boolean(confirmedMomoIds[o.id]),
       notes: o.notes,
+      createdAt: o.created_at,
       status: statusOverrides[o.id] ?? (o.payment_mode === "momo" ? "awaiting_payment" : "placed"),
       source: "live_preview",
     }));
@@ -2595,7 +2602,7 @@ function VendorPortal() {
                                     orderId={order.id}
                                     orderNumber={order.orderNumber}
                                     status={order.status}
-                                    createdAt={order.createdAt}
+                                    createdAt={order.createdAt ?? new Date().toISOString()}
                                     updatedAt={order.updatedAt}
                                     prepMinutes={
                                       order.vendorPrepMinutes ??

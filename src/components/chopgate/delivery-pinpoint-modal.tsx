@@ -242,7 +242,7 @@ function PinpointMapInner({
       </div>
 
       <div
-        className="relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-2xl border border-[#d6e4db] bg-[#eef5f0]"
+        className="cg-chopify-map-surface relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-2xl border border-[#d6e4db] bg-[#eef5f0]"
         data-testid="delivery-pinpoint-google-map"
       >
         <GoogleMap
@@ -428,7 +428,7 @@ export function InlineChopifyMapPicker({
         void resolvePinAddress(next);
       },
       () => setLocating(false),
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
     );
   };
 
@@ -613,7 +613,7 @@ export function DeliveryPinpointModal({
         void resolvePinAddress(next);
       },
       () => setLocating(false),
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
     );
   };
 

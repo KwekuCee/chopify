@@ -288,6 +288,7 @@ export function AdminOverviewBento({
   const [heroScope, setHeroScope] = useState<HeroScopeFilter>("live");
   const [trendRangeDays, setTrendRangeDays] = useState<7 | 14>(7);
   const [spotlightIndex, setSpotlightIndex] = useState(0);
+  const [selectedLiveOrderId, setSelectedLiveOrderId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
   const scopedOrders = useMemo(
@@ -314,10 +315,21 @@ export function AdminOverviewBento({
     [orders, vendorPayouts],
   );
 
+  const activeLiveDeliveries = useMemo(
+    () => scopedOrders.filter((o) => !["cancelled", "delivered", "locked"].includes(o.status)),
+    [scopedOrders],
+  );
+  const activeLiveOrder =
+    activeLiveDeliveries.find((o) => o.id === selectedLiveOrderId) ??
+    activeLiveDeliveries[0] ??
+    null;
+  const activeLiveVendor = activeLiveOrder
+    ? (vendors.find((v) => v.id === activeLiveOrder.vendorId) ?? null)
+    : null;
+
   const spotlightPool = useMemo(() => {
-    const active = scopedOrders.filter((o) => o.status !== "cancelled" && o.status !== "delivered");
-    return active.length > 0 ? active : scopedOrders;
-  }, [scopedOrders]);
+    return activeLiveDeliveries.length > 0 ? activeLiveDeliveries : scopedOrders;
+  }, [activeLiveDeliveries, scopedOrders]);
 
   const safeSpotlightIdx =
     spotlightPool.length > 0
@@ -604,89 +616,113 @@ export function AdminOverviewBento({
         </div>
       </section>
 
-      {/* LIVE DELIVERY ROUTE MAP: Real-time Chopify Google Map of active runs */}
-      <section className="admin-card space-y-3" aria-label="Live delivery routes map">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-extrabold tracking-tight text-foreground">
-              Live delivery route monitor
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              {spotlightOrder
-                ? `Tracking #${spotlightOrder.orderNumber} · ${spotlightOrder.vendorName} → ${spotlightOrder.dropPoint}`
-                : "Active routes appear here automatically as orders move from kitchens to customers."}
-            </p>
+      {/* LIVE DELIVERY ROUTE MAP: Appears only while deliveries are active; clears automatically when 0 active */}
+      {activeLiveOrder && (
+        <section className="admin-card space-y-3" aria-label="Live delivery routes map">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold tracking-tight text-foreground">
+                Live delivery route monitor
+                {activeLiveDeliveries.length > 1 && (
+                  <span className="ml-2 text-xs font-semibold text-primary tabular-nums">
+                    ({activeLiveDeliveries.length} active)
+                  </span>
+                )}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {activeLiveOrder.assignedCourierName
+                  ? `${activeLiveOrder.assignedCourierName} · `
+                  : "Awaiting rider · "}
+                #{activeLiveOrder.orderNumber} · {activeLiveOrder.vendorName} →{" "}
+                {activeLiveOrder.dropPoint}
+              </p>
+            </div>
           </div>
-          {spotlightPool.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {spotlightPool.slice(0, 5).map((ord, idx) => {
-                const isSelected = idx === safeSpotlightIdx;
-                return (
-                  <button
-                    key={ord.id}
-                    type="button"
-                    onClick={() => setSpotlightIndex(idx)}
-                    className={`min-h-[32px] rounded-lg border px-2.5 text-[11px] font-bold transition whitespace-nowrap ${
-                      isSelected
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-background text-foreground hover:bg-muted"
-                    }`}
-                  >
-                    #{ord.orderNumber} · {ord.status.replace("_", " ")}
-                  </button>
-                );
-              })}
+
+          {activeLiveDeliveries.length > 1 && (
+            <div className="space-y-1.5" aria-label="Active dispatch riders">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                Active dispatch riders — select a rider to view route
+              </span>
+              <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                {activeLiveDeliveries.map((ord) => {
+                  const isSelected = ord.id === activeLiveOrder.id;
+                  return (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => setSelectedLiveOrderId(ord.id)}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                        isSelected
+                          ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/30"
+                          : "border-border bg-background text-foreground hover:bg-muted/60"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <strong className="block truncate font-bold">
+                          {ord.assignedCourierName || "Awaiting dispatch rider"}
+                        </strong>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          #{ord.orderNumber} · {ord.dropPoint}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                          isSelected
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {ord.status.replace("_", " ")}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
-        </div>
 
-        {spotlightOrder ? (
           <div className="space-y-2.5">
             <OrderPrepCountdownStrip
-              orderId={spotlightOrder.id}
-              orderNumber={spotlightOrder.orderNumber}
-              status={spotlightOrder.status}
-              createdAt={spotlightOrder.createdAt}
-              updatedAt={spotlightOrder.updatedAt}
-              prepMinutes={spotlightOrder.vendorPrepMinutes}
+              orderId={activeLiveOrder.id}
+              orderNumber={activeLiveOrder.orderNumber}
+              status={activeLiveOrder.status}
+              createdAt={activeLiveOrder.createdAt}
+              updatedAt={activeLiveOrder.updatedAt}
+              prepMinutes={activeLiveOrder.vendorPrepMinutes}
               perspective="admin"
             />
             <LiveDeliveryMap
               perspective="admin"
               heightClassName="h-[300px] sm:h-[360px]"
               order={{
-                id: spotlightOrder.id,
-                orderNumber: spotlightOrder.orderNumber,
-                vendorName: spotlightOrder.vendorName,
-                vendorAddress: spotlightOrder.vendorAddress ?? spotlightVendor?.shopAddress,
-                dropPoint: spotlightOrder.dropPoint,
-                status: spotlightOrder.status,
-                dispatchTier: spotlightOrder.dispatchTier,
-                institutionId: spotlightOrder.institutionId,
-                institutionName: spotlightOrder.institutionName ?? undefined,
-                gateId: spotlightOrder.gateId,
-                gateName: spotlightOrder.gateName ?? undefined,
-                handoffStage: spotlightOrder.handoffStage,
-                assignedCourierName: spotlightOrder.assignedCourierName,
-                footCourierName: spotlightOrder.footCourierName,
-                footCourierPhone: spotlightOrder.footCourierPhone,
-                vendorLat: spotlightOrder.vendorLat ?? spotlightVendor?.shopLat,
-                vendorLng: spotlightOrder.vendorLng ?? spotlightVendor?.shopLng,
-                customerLat: spotlightOrder.customerLat,
-                customerLng: spotlightOrder.customerLng,
-                courierLiveLat: spotlightOrder.courierLiveLat,
-                courierLiveLng: spotlightOrder.courierLiveLng,
-                courierLocationUpdatedAt: spotlightOrder.courierLocationUpdatedAt,
+                id: activeLiveOrder.id,
+                orderNumber: activeLiveOrder.orderNumber,
+                vendorName: activeLiveOrder.vendorName,
+                vendorAddress: activeLiveOrder.vendorAddress ?? activeLiveVendor?.shopAddress,
+                dropPoint: activeLiveOrder.dropPoint,
+                status: activeLiveOrder.status,
+                dispatchTier: activeLiveOrder.dispatchTier,
+                institutionId: activeLiveOrder.institutionId,
+                institutionName: activeLiveOrder.institutionName ?? undefined,
+                gateId: activeLiveOrder.gateId,
+                gateName: activeLiveOrder.gateName ?? undefined,
+                handoffStage: activeLiveOrder.handoffStage,
+                assignedCourierName: activeLiveOrder.assignedCourierName,
+                footCourierName: activeLiveOrder.footCourierName,
+                footCourierPhone: activeLiveOrder.footCourierPhone,
+                vendorLat: activeLiveOrder.vendorLat ?? activeLiveVendor?.shopLat,
+                vendorLng: activeLiveOrder.vendorLng ?? activeLiveVendor?.shopLng,
+                customerLat: activeLiveOrder.customerLat,
+                customerLng: activeLiveOrder.customerLng,
+                courierLiveLat: activeLiveOrder.courierLiveLat,
+                courierLiveLng: activeLiveOrder.courierLiveLng,
+                courierLocationUpdatedAt: activeLiveOrder.courierLocationUpdatedAt,
               }}
             />
           </div>
-        ) : (
-          <div className="rounded-xl border border-dashed border-border bg-muted/25 px-4 py-8 text-center text-xs text-muted-foreground">
-            No active deliveries in transit right now. As soon as a customer places an order, its
-            live Chopify route appears here.
-          </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* ROW 2: 2-Column Asymmetric Split (Order Spotlight + Fleet & Slot Capacity) */}
       <div className="grid gap-4 lg:grid-cols-12">

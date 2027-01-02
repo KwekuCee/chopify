@@ -462,7 +462,7 @@ export function OutsideRiderGateAndGpsControls({
         setPingingGps(false);
         toast.error("Allow browser location permission to share your GPS position.");
       },
-      { enableHighAccuracy: true, timeout: 10_000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
     );
   };
 
@@ -491,7 +491,7 @@ export function OutsideRiderGateAndGpsControls({
         setSharingGps(false);
         toast.error("Allow location permission to share live GPS with the customer.");
       },
-      { enableHighAccuracy: true, maximumAge: 1_500, timeout: 10_000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
     );
   };
 

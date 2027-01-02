@@ -7,6 +7,7 @@ import {
   Headphones,
   Lock,
   MapPin,
+  MessageCircle,
   Navigation,
   Phone,
   Radio,
@@ -22,6 +23,7 @@ import {
   getCourierOnboardingSteps,
   getDeliveryTimelineStage,
 } from "@/lib/courier-dashboard-ui";
+import { buildWhatsappActionUrl } from "@/lib/whatsapp";
 import type { CourierLivenessStatus } from "@/lib/ops-types";
 
 export function CourierCurvedHeader({
@@ -255,6 +257,34 @@ export function CourierVerificationStepper({
 
   if (allReady) return null;
 
+  // Approved couriers are approved for life — when security bond is low, show only a compact
+  // deposit shortcut instead of re-displaying profile/ID/admin approval onboarding steps.
+  if (courierStatus === "active" && !bondSatisfied) {
+    return (
+      <section
+        className="cg-courier-stepper-card flex flex-wrap items-center justify-between gap-2.5 !py-3"
+        aria-label="Security bond low"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300">
+            <Wallet size={16} />
+          </span>
+          <div className="min-w-0">
+            <strong className="block text-[13px] font-bold text-foreground">
+              Security bond below minimum
+            </strong>
+            <span className="block text-[11px] text-muted-foreground">
+              Deposit bond ({money(requiredBondPesewas)} min) to activate delivery runs.
+            </span>
+          </div>
+        </div>
+        <button type="button" className="cg-courier-cta-gold-sm shrink-0" onClick={onOpenWallet}>
+          Deposit bond
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="cg-courier-stepper-card" aria-label="Courier activation progress">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -467,13 +497,29 @@ export function CourierMiniRouteMap({
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {customerPhone && (
-            <a
-              href={`tel:${customerPhone}`}
-              className="cg-courier-bar-btn is-white"
-              aria-label={`Call ${customerName}`}
-            >
-              <Phone size={15} />
-            </a>
+            <>
+              <a
+                href={`tel:${customerPhone}`}
+                className="cg-courier-bar-btn is-white"
+                aria-label={`Call ${customerName}`}
+                title={`Call ${customerName}`}
+              >
+                <Phone size={15} />
+              </a>
+              <a
+                href={buildWhatsappActionUrl(
+                  customerPhone,
+                  `Hello ${customerName || "Customer"}, I'm your Chopify dispatch rider heading to ${dropPoint}.`,
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="cg-courier-bar-btn !bg-[#16a34a] !text-white"
+                aria-label={`WhatsApp ${customerName}`}
+                title={`Chat on WhatsApp`}
+              >
+                <MessageCircle size={15} />
+              </a>
+            </>
           )}
           <a
             href={mapsUrl}
@@ -481,6 +527,7 @@ export function CourierMiniRouteMap({
             rel="noreferrer"
             className="cg-courier-bar-btn is-gold"
             aria-label={`Navigate to ${dropPoint}`}
+            title="Navigate"
           >
             <Navigation size={15} />
           </a>

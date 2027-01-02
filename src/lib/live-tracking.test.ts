@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildExternalGoogleMapsUrl,
+  calculateDistanceDeliveryFeePesewas,
   computeBearingDegrees,
   computePrepCountdown,
+  DISTANCE_PRICING_PRESETS,
   estimateFallbackEta,
   formatGpsFreshness,
   haversineMeters,
@@ -214,4 +216,54 @@ test("estimateFallbackEta, isMapsQuotaError, and buildExternalGoogleMapsUrl beha
   const url = buildExternalGoogleMapsUrl({ lat: 5.5561, lng: -0.1969 });
   assert.ok(url.includes("https://www.google.com/maps/dir/?"));
   assert.ok(url.includes("destination=5.556100%2C-0.196900"));
+});
+
+test("calculateDistanceDeliveryFeePesewas computes Accra distance-tiered fees with min/max caps", () => {
+  const osu = { lat: 5.5602, lng: -0.1818 };
+  const parliament = { lat: 5.5561, lng: -0.1969 }; // ~2.2 km road
+  const eastLegon = { lat: 5.635, lng: -0.155 }; // ~11.4 km road
+
+  // Short distance respects minimum fee
+  const shortRun = calculateDistanceDeliveryFeePesewas({
+    origin: osu,
+    destination: { lat: 5.5605, lng: -0.182 },
+    presetId: "standard",
+  });
+  assert.equal(shortRun.feePesewas, DISTANCE_PRICING_PRESETS.standard.minFeePesewas);
+
+  // Mid distance (Osu -> Parliament) scales linearly and rounds to 50 pesewas
+  const midRun = calculateDistanceDeliveryFeePesewas({
+    origin: osu,
+    destination: parliament,
+    presetId: "standard",
+  });
+  assert.ok(midRun.distanceKm >= 1.8 && midRun.distanceKm <= 2.6);
+  assert.equal(midRun.feePesewas % 50, 0);
+  assert.ok(midRun.feePesewas > 1200 && midRun.feePesewas < 2500);
+
+  // Long distance caps cleanly at maxFeePesewas
+  const longRun = calculateDistanceDeliveryFeePesewas({
+    origin: osu,
+    destination: { lat: 5.75, lng: -0.05 },
+    presetId: "economy",
+  });
+  assert.equal(longRun.feePesewas, DISTANCE_PRICING_PRESETS.economy.maxFeePesewas);
+
+  // Express > Standard > Economy for same route
+  const econ = calculateDistanceDeliveryFeePesewas({
+    origin: osu,
+    destination: eastLegon,
+    presetId: "economy",
+  });
+  const std = calculateDistanceDeliveryFeePesewas({
+    origin: osu,
+    destination: eastLegon,
+    presetId: "standard",
+  });
+  const expr = calculateDistanceDeliveryFeePesewas({
+    origin: osu,
+    destination: eastLegon,
+    presetId: "express",
+  });
+  assert.ok(econ.feePesewas < std.feePesewas && std.feePesewas < expr.feePesewas);
 });

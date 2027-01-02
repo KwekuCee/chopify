@@ -163,8 +163,7 @@ export function computePrepCountdown(params: {
 export function resolveTrackingRouteLeg(params: {
   status: string;
   dispatchTier?: DispatchTier | undefined;
-  handoffStage?:
-    TwoTierHandoffStage | "vendor_to_gate" | undefined;
+  handoffStage?: TwoTierHandoffStage | "vendor_to_gate" | undefined;
   kitchenPoint: LatLngLiteral;
   dropPoint: LatLngLiteral;
   gatePoint?: LatLngLiteral | null;
@@ -338,4 +337,94 @@ export function buildExternalGoogleMapsUrl(
     params.set("origin", `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`);
   }
   return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+export type DistancePricingPresetId = "economy" | "standard" | "express";
+
+export type DistancePricingPreset = {
+  id: DistancePricingPresetId;
+  label: string;
+  tagline: string;
+  baseFeePesewas: number;
+  perKmPesewas: number;
+  minFeePesewas: number;
+  maxFeePesewas: number;
+};
+
+/**
+ * Location/distance-based delivery pricing tiers for Outside Direct runs in Accra (integer pesewas).
+ */
+export const DISTANCE_PRICING_PRESETS: Record<DistancePricingPresetId, DistancePricingPreset> = {
+  economy: {
+    id: "economy",
+    label: "Economy",
+    tagline: "GH¢6 base + GH¢2.50/km (min GH¢10, cap GH¢35)",
+    baseFeePesewas: 600,
+    perKmPesewas: 250,
+    minFeePesewas: 1000,
+    maxFeePesewas: 3500,
+  },
+  standard: {
+    id: "standard",
+    label: "Standard",
+    tagline: "GH¢8 base + GH¢3.50/km (min GH¢12, cap GH¢45)",
+    baseFeePesewas: 800,
+    perKmPesewas: 350,
+    minFeePesewas: 1200,
+    maxFeePesewas: 4500,
+  },
+  express: {
+    id: "express",
+    label: "Express",
+    tagline: "GH¢10 base + GH¢4.50/km (min GH¢15, cap GH¢55)",
+    baseFeePesewas: 1000,
+    perKmPesewas: 450,
+    minFeePesewas: 1500,
+    maxFeePesewas: 5500,
+  },
+};
+
+export const DEFAULT_DISTANCE_PRICING_PRESET_ID: DistancePricingPresetId = "standard";
+
+const ACCRA_ROAD_DISTANCE_FACTOR = 1.28;
+
+export type DistanceDeliveryFeeEstimate = {
+  distanceKm: number;
+  feePesewas: number;
+  preset: DistancePricingPreset;
+  breakdownLabel: string;
+};
+
+/**
+ * Shared client & server distance-based delivery fee calculator (integer pesewas).
+ * Applies an Accra road-factor over straight-line Haversine distance when road meters are unavailable,
+ * rounds to the nearest 50 pesewas (GH¢0.50), and enforces min/max fee bounds.
+ */
+export function calculateDistanceDeliveryFeePesewas(args: {
+  origin: LatLngLiteral;
+  destination: LatLngLiteral;
+  presetId?: DistancePricingPresetId;
+  roadDistanceMeters?: number | null;
+}): DistanceDeliveryFeeEstimate {
+  const preset =
+    DISTANCE_PRICING_PRESETS[args.presetId ?? DEFAULT_DISTANCE_PRICING_PRESET_ID] ??
+    DISTANCE_PRICING_PRESETS.standard;
+  const effectiveMeters =
+    typeof args.roadDistanceMeters === "number" &&
+    Number.isFinite(args.roadDistanceMeters) &&
+    args.roadDistanceMeters > 0
+      ? args.roadDistanceMeters
+      : haversineMeters(args.origin, args.destination) * ACCRA_ROAD_DISTANCE_FACTOR;
+  const distanceKm = Math.max(0.3, Math.round((effectiveMeters / 1000) * 10) / 10);
+  const rawPesewas = preset.baseFeePesewas + Math.round(distanceKm * preset.perKmPesewas);
+  const roundedPesewas = Math.round(rawPesewas / 50) * 50;
+  const feePesewas = Math.min(preset.maxFeePesewas, Math.max(preset.minFeePesewas, roundedPesewas));
+  const baseCedi = (preset.baseFeePesewas / 100).toFixed(preset.baseFeePesewas % 100 === 0 ? 0 : 2);
+  const perKmCedi = (preset.perKmPesewas / 100).toFixed(2);
+  return {
+    distanceKm,
+    feePesewas,
+    preset,
+    breakdownLabel: `${distanceKm.toFixed(1)} km · GH¢${baseCedi} base + GH¢${perKmCedi}/km`,
+  };
 }

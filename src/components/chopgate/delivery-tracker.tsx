@@ -85,8 +85,7 @@ export type TrackingOrderView = {
   institutionName?: string | undefined;
   gateId?: string | null | undefined;
   gateName?: string | undefined;
-  handoffStage?:
-    TwoTierHandoffStage | "vendor_to_gate" | undefined;
+  handoffStage?: TwoTierHandoffStage | "vendor_to_gate" | undefined;
   footCourierName?: string | null | undefined;
   footCourierPhone?: string | null | undefined;
   vendorAddress?: string | null | undefined;
@@ -576,8 +575,10 @@ export function LiveRouteMapView({
 
   return (
     <div className="space-y-3">
-      {/* Branded Live Google Map */}
-      {order.status !== "cancelled" && <LiveDeliveryMap order={order} />}
+      {/* Branded Live Google Map (active deliveries only; hidden once delivered) */}
+      {order.status !== "cancelled" && order.status !== "delivered" && (
+        <LiveDeliveryMap order={order} />
+      )}
 
       {/* Assigned Dispatch Courier Strip (Light surface, Phone call + WhatsApp chat) */}
       {order.status !== "cancelled" && (
@@ -634,44 +635,46 @@ export function LiveRouteMapView({
               </span>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {courierPhoneClean ? (
+          {order.status !== "delivered" && (
+            <div className="flex shrink-0 items-center gap-2">
+              {courierPhoneClean ? (
+                <a
+                  href={`tel:${courierPhoneClean}`}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-primary/30 bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
+                  aria-label={`Call ${order.assignedCourierName || "courier"}`}
+                  title={`Call ${order.assignedCourierPhone}`}
+                >
+                  <Phone size={16} />
+                </a>
+              ) : (
+                <span
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground opacity-50"
+                  aria-hidden="true"
+                  title="Courier phone number appears once assigned"
+                >
+                  <Phone size={16} />
+                </span>
+              )}
               <a
-                href={`tel:${courierPhoneClean}`}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-primary/30 bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
-                aria-label={`Call ${order.assignedCourierName || "courier"}`}
-                title={`Call ${order.assignedCourierPhone}`}
+                href={
+                  whatsappPhone
+                    ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
+                        `Hi ${order.assignedCourierName || "Courier"}, checking on Chopify order ${order.orderNumber}.`,
+                      )}`
+                    : buildSupportWhatsappUrl(`Chopify support - ${order.orderNumber}`)
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
+                aria-label={
+                  whatsappPhone ? "Message courier on WhatsApp" : "Message Chopify WhatsApp Support"
+                }
+                title={whatsappPhone ? "Message courier on WhatsApp" : "WhatsApp Support"}
               >
-                <Phone size={16} />
+                <MessageCircle size={16} />
               </a>
-            ) : (
-              <span
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground opacity-50"
-                aria-hidden="true"
-                title="Courier phone number appears once assigned"
-              >
-                <Phone size={16} />
-              </span>
-            )}
-            <a
-              href={
-                whatsappPhone
-                  ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
-                      `Hi ${order.assignedCourierName || "Courier"}, checking on Chopify order ${order.orderNumber}.`,
-                    )}`
-                  : buildSupportWhatsappUrl(`Chopify support - ${order.orderNumber}`)
-              }
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
-              aria-label={
-                whatsappPhone ? "Message courier on WhatsApp" : "Message Chopify WhatsApp Support"
-              }
-              title={whatsappPhone ? "Message courier on WhatsApp" : "WhatsApp Support"}
-            >
-              <MessageCircle size={16} />
-            </a>
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -681,7 +684,6 @@ export function LiveRouteMapView({
 export function DeliveryDetailsPanel({
   order,
   extraActions,
-  onClearNotification,
 }: {
   order: TrackingOrderView;
   extraActions?: React.ReactNode;
@@ -704,13 +706,10 @@ export function DeliveryDetailsPanel({
 
   return (
     <div className="cg-details-panel">
-      {/* 5-step connected horizontal progress line (Tracking ID stays cleanly on the main order card) */}
-      <div className="cg-details-header">
-        {order.status !== "cancelled" && order.status !== "locked" && (
-          <div
-            className={`cg-milestone-bar !mt-0 ${isDelivered ? "is-delivered" : ""}`}
-            aria-label="Delivery milestone progress"
-          >
+      {/* 5-step connected horizontal progress line (active orders only; hidden once delivered) */}
+      {!isDelivered && !isCancelled && order.status !== "locked" && (
+        <div className="cg-details-header">
+          <div className="cg-milestone-bar !mt-0" aria-label="Delivery milestone progress">
             <div className="cg-milestone-track" aria-hidden="true">
               <div className="cg-milestone-fill" style={{ width: `${linePercent}%` }} />
             </div>
@@ -730,27 +729,8 @@ export function DeliveryDetailsPanel({
               );
             })}
           </div>
-        )}
-
-        {isDelivered && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-50 px-3.5 py-2.5 dark:bg-emerald-950/30">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
-              <Check size={14} strokeWidth={3} className="shrink-0" />
-              <span>Order delivered — you have been Chopified!</span>
-            </div>
-            {onClearNotification && (
-              <button
-                type="button"
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-white px-3 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:bg-emerald-900/40 dark:text-emerald-100 dark:hover:bg-emerald-900/60"
-                onClick={onClearNotification}
-              >
-                <Check size={13} strokeWidth={2.5} />
-                Clear notification
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Live kitchen preparation countdown for customers while kitchen prepares order */}
       {!isCancelled && !isDelivered && (

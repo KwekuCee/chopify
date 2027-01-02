@@ -768,7 +768,8 @@ export function isCourierFullyVerified(params: {
   return params.status === "active" && params.livenessStatus === "verified";
 }
 
-export const COURIER_TIP_WINDOW_MS = 60 * 60 * 1000;
+/** Customers can leave a voluntary courier tip up to 5 minutes after delivery confirmation. */
+export const COURIER_TIP_WINDOW_MS = 5 * 60 * 1000;
 
 export function isCourierTipWindowOpen(
   order: {

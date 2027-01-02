@@ -69,17 +69,30 @@ export function LocationPermissionPrompt() {
     }
     setRequesting(true);
     navigator.geolocation.getCurrentPosition(
-      () => {
+      (pos) => {
         setRequesting(false);
+        try {
+          window.sessionStorage.setItem(
+            "chopify_exact_device_gps",
+            JSON.stringify({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+              capturedAt: Date.now(),
+            }),
+          );
+        } catch {
+          // Ignore storage access errors
+        }
         dismiss();
-        toast.success("Location enabled for live Chopify maps and delivery tracking.");
+        toast.success("Exact device location enabled for live Chopify maps and distance pricing.");
       },
       () => {
         setRequesting(false);
         dismiss();
         toast.info("Location access skipped — you can enable it anytime in your browser settings.");
       },
-      { enableHighAccuracy: true, timeout: 10_000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
     );
   };
 

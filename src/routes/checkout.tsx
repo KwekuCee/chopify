@@ -43,6 +43,11 @@ import {
   type DispatchTier,
 } from "@/lib/two-tier-dispatch";
 import {
+  calculateDistanceDeliveryFeePesewas,
+  DEFAULT_DISTANCE_PRICING_PRESET_ID,
+  toValidLatLng,
+} from "@/lib/live-tracking";
+import {
   BRAND_NAME,
   catalogOptions,
   getLunchSlotOpen,
@@ -216,9 +221,34 @@ function Checkout() {
     publicOps?.settings.footCourierBreakFeePesewas ?? DEFAULT_FOOT_COURIER_BREAK_FEE_PESEWAS;
   const footOffBreakFeePesewas =
     publicOps?.settings.footCourierOffBreakFeePesewas ?? DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS;
+  const cartVendorId = cart[0]?.vendor_id ?? "";
+  const cartVendorSummary = publicOps?.extraVendors.find((v) => v.id === cartVendorId);
+  const vendorOriginCoords = useMemo(
+    () =>
+      toValidLatLng(cartVendorSummary?.shopLat, cartVendorSummary?.shopLng) ?? {
+        lat: 5.5602,
+        lng: -0.1818,
+      },
+    [cartVendorSummary?.shopLat, cartVendorSummary?.shopLng],
+  );
+  const pinnedCustomerCoords = useMemo(
+    () => toValidLatLng(outsideLocation.lat, outsideLocation.lng),
+    [outsideLocation.lat, outsideLocation.lng],
+  );
+  const distanceFeeEstimate = useMemo(() => {
+    if (dispatchTier !== "direct_outside" || !pinnedCustomerCoords) return null;
+    return calculateDistanceDeliveryFeePesewas({
+      origin: vendorOriginCoords,
+      destination: pinnedCustomerCoords,
+      presetId: DEFAULT_DISTANCE_PRICING_PRESET_ID,
+    });
+  }, [dispatchTier, pinnedCustomerCoords, vendorOriginCoords]);
+  const effectiveOutsideFeePesewas = distanceFeeEstimate
+    ? distanceFeeEstimate.feePesewas
+    : configuredOutsideFeePesewas;
   const deliveryFeePesewas =
     dispatchTier === "direct_outside"
-      ? configuredOutsideFeePesewas
+      ? effectiveOutsideFeePesewas
       : deliveryType === "office"
         ? configuredOutsideFeePesewas
         : deliveryWindow === "outside_break"
@@ -259,12 +289,19 @@ function Checkout() {
             ...prev,
             lat: latitude,
             lng: longitude,
-            address: prev.address || `Accra GPS (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
+            address: prev.address || "Current device location pinned",
           }));
+          const feeEst = calculateDistanceDeliveryFeePesewas({
+            origin: vendorOriginCoords,
+            destination: { lat: latitude, lng: longitude },
+            presetId: DEFAULT_DISTANCE_PRICING_PRESET_ID,
+          });
           setGpsStatusNote(
-            "Outside partner institutions — switched to Direct Motorcycle Delivery (1-Tier).",
+            `Exact device location locked · ${feeEst.distanceKm.toFixed(1)} km from kitchen (${money(feeEst.feePesewas)} delivery).`,
           );
-          toast.info("You're outside partner institutions — switched to Direct Outside Delivery.");
+          toast.info(
+            `Exact location locked (${feeEst.distanceKm.toFixed(1)} km · ${money(feeEst.feePesewas)} delivery).`,
+          );
         }
         setDetectingGps(false);
       },
@@ -272,7 +309,7 @@ function Checkout() {
         setDetectingGps(false);
         toast.error("Could not read GPS permission. You can pick your location manually below.");
       },
-      { enableHighAccuracy: true, timeout: 10_000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
     );
   };
 
@@ -1363,7 +1400,9 @@ function Checkout() {
                       Outside Direct
                     </strong>
                     <span className="block text-[11px] text-muted-foreground tabular-nums">
-                      1-Tier · {money(configuredOutsideFeePesewas)}
+                      {distanceFeeEstimate
+                        ? `${distanceFeeEstimate.distanceKm.toFixed(1)} km · ${money(distanceFeeEstimate.feePesewas)}`
+                        : `Distance-based · from ${money(1200)}`}
                     </span>
                   </span>
                 </button>
@@ -1479,11 +1518,24 @@ function Checkout() {
                         : "Pinpoint exact location on map"}
                     </button>
                     {outsideLocation.lat != null && outsideLocation.lng != null && (
-                      <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
-                        Pinned: {outsideLocation.lat.toFixed(5)}, {outsideLocation.lng.toFixed(5)}
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        {distanceFeeEstimate
+                          ? `${distanceFeeEstimate.breakdownLabel} · ${money(distanceFeeEstimate.feePesewas)}`
+                          : "Exact map pin locked"}
                       </span>
                     )}
                   </div>
+                  {distanceFeeEstimate && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-600/25 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100">
+                      <span className="font-semibold">
+                        Distance delivery rate ({distanceFeeEstimate.distanceKm.toFixed(1)} km from{" "}
+                        {vendorName})
+                      </span>
+                      <strong className="tabular-nums font-extrabold">
+                        {money(distanceFeeEstimate.feePesewas)}
+                      </strong>
+                    </div>
+                  )}
                   {officeAddressError && (
                     <p id="checkout-office-error" className="cg-field-error" role="alert">
                       {officeAddressError}
@@ -1584,8 +1636,8 @@ function Checkout() {
                         : "Pinpoint building on map"}
                     </button>
                     {outsideLocation.lat != null && outsideLocation.lng != null && (
-                      <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
-                        Pinned: {outsideLocation.lat.toFixed(5)}, {outsideLocation.lng.toFixed(5)}
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        Exact building pin locked
                       </span>
                     )}
                   </div>

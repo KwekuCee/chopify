@@ -5,6 +5,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
@@ -272,6 +273,25 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useKeyboardViewport();
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const currentPathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const scrollToTop = () => {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      if (document.documentElement) document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+      const mainEl = document.querySelector("main");
+      if (mainEl && mainEl.scrollTop > 0) {
+        mainEl.scrollTop = 0;
+      }
+    };
+    scrollToTop();
+    const rafId = window.requestAnimationFrame(scrollToTop);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [currentPathname]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
