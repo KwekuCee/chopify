@@ -94,6 +94,27 @@ export const Route = createFileRoute("/api/moolre/webhook")({
           }
 
           try {
+            if (
+              evt.reference.startsWith("CWALLET") &&
+              evt.status === "success" &&
+              evt.amountPesewas > 0
+            ) {
+              try {
+                const { settleCustomerWalletDepositFromWebhook } = await import("@/lib/ops.server");
+                const walletRes = await settleCustomerWalletDepositFromWebhook({
+                  reference: evt.reference,
+                  amountPesewas: evt.amountPesewas,
+                });
+                processedResults.push({
+                  reference: evt.reference,
+                  kind: "customer_wallet",
+                  result: walletRes,
+                });
+                continue;
+              } catch (walletErr) {
+                console.error("[Payment] Customer wallet deposit webhook sync failed:", walletErr);
+              }
+            }
             const result = await applyMoolrePaymentEvent(evt);
             if (
               isRecord(result) &&

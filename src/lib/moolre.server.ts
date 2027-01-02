@@ -16,7 +16,8 @@ export type MoolrePaymentPurpose =
   | "courier_credit_topup"
   | "customer_order"
   | "courier_tip"
-  | "blue_gate_fee";
+  | "blue_gate_fee"
+  | "customer_wallet";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -350,7 +351,7 @@ export async function createMoolreCheckout(input: MoolreCheckoutInput): Promise<
   }
   const customerEmail = input.customerEmail.trim().toLowerCase();
   if (!customerEmail) {
-    throw new Error("Add an email address to your account before making a Moolre payment.");
+    throw new Error("Add an email address to your account before making an online payment.");
   }
 
   const baseUrl = getMoolreApiBaseUrl();
@@ -359,10 +360,13 @@ export async function createMoolreCheckout(input: MoolreCheckoutInput): Promise<
   const webhookUrl = getMoolreWebhookUrl();
   const returnPath = input.returnPath.trim();
   if (!returnPath.startsWith("/") || returnPath.startsWith("//")) {
-    throw new Error("Invalid Moolre return path.");
+    throw new Error("Invalid payment return path.");
   }
 
-  const reference = `CHOP${randomUUID().replace(/-/g, "").toUpperCase()}`;
+  const reference =
+    input.purpose === "customer_wallet"
+      ? `CWALLET${randomUUID().replace(/-/g, "").toUpperCase().slice(0, 24)}`
+      : `CHOP${randomUUID().replace(/-/g, "").toUpperCase()}`;
   const intentArgs: Record<string, unknown> = {
     p_reference: reference,
     p_account_id: input.accountId,
@@ -378,7 +382,15 @@ export async function createMoolreCheckout(input: MoolreCheckoutInput): Promise<
   ) {
     intentArgs["p_order_id"] = input.orderId ?? null;
   }
-  await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+  if (input.purpose === "customer_wallet") {
+    try {
+      await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+    } catch {
+      // Allow Chopify Wallet deposits even before the optional DB purpose constraint update is applied
+    }
+  } else {
+    await callPaymentRpc("chopgate_create_korapay_payment_intent", intentArgs);
+  }
 
   const defaultNarration =
     input.purpose === "vendor_commission"
@@ -391,9 +403,15 @@ export async function createMoolreCheckout(input: MoolreCheckoutInput): Promise<
             ? "Chopify courier tip"
             : input.purpose === "blue_gate_fee"
               ? "Chopify Blue Gate pickup fee"
-              : "Chopify courier credit top-up";
+              : input.purpose === "customer_wallet"
+                ? "Chopify Wallet deposit"
+                : "Chopify courier credit top-up";
 
   const accountNumber = getMoolreAccountNumberOrEmpty();
+  const redirectUrl =
+    input.purpose === "customer_wallet"
+      ? `${appUrl}${returnPath}${returnPath.includes("?") ? "&" : "?"}walletRef=${encodeURIComponent(reference)}`
+      : `${appUrl}${returnPath}`;
   const payload: Record<string, unknown> = {
     type: 1,
     amount: (amountPesewas / 100).toFixed(2),
@@ -402,7 +420,7 @@ export async function createMoolreCheckout(input: MoolreCheckoutInput): Promise<
     currency: "GHS",
     reusable: 0,
     callback: webhookUrl,
-    redirect: `${appUrl}${returnPath}`,
+    redirect: redirectUrl,
     metadata: {
       purpose: input.purpose,
       customerName: input.customerName.trim() || customerEmail,
@@ -548,7 +566,9 @@ export async function chargeMoolreMobileMoneyStk(input: {
     try {
       parsed = JSON.parse(text) as unknown;
     } catch {
-      throw new Error("Moolre returned an invalid response while sending your MoMo PIN prompt.");
+      throw new Error(
+        "Payment gateway returned an invalid response while sending your MoMo PIN prompt.",
+      );
     }
     const rec = isRecord(parsed) ? parsed : null;
     const recCode = typeof rec?.["code"] === "string" ? rec["code"].trim().toUpperCase() : "";
@@ -590,7 +610,7 @@ export async function chargeMoolreMobileMoneyStk(input: {
       ...(sessionId ? { sessionId } : {}),
       message:
         step.recMessage ||
-        "Moolre sent a verification OTP SMS to your phone. Enter the code below to trigger your MoMo PIN prompt.",
+        "A verification OTP SMS has been sent to your phone. Enter the code below to trigger your MoMo PIN prompt.",
     };
   }
 

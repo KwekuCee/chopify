@@ -419,7 +419,7 @@ export function VendorPayoutReceiptModal({
     `CHOPIFY PAYOUT RECEIPT`,
     `Kitchen: ${vendorName}`,
     `Reference: ${payout.reference}`,
-    `Moolre ID: ${payout.providerReference || "Pending"}`,
+    `Payout ID: ${payout.providerReference || "Pending"}`,
     `Amount Paid: ${money(payout.amountPesewas)}`,
     `Destination: ${payout.destinationMomoNumber} (${(payout.destinationNetwork || "MoMo").toUpperCase()})`,
     `Status: ${payout.status.toUpperCase()}`,
@@ -448,7 +448,7 @@ export function VendorPayoutReceiptModal({
       <div className="cg-cmdk-dialog max-w-lg p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <span className="eyebrow">MOOLRE PAYOUT STATEMENT</span>
+            <span className="eyebrow">PAYOUT STATEMENT</span>
             <h2 id="payout-receipt-title" className="flex items-center gap-2 mt-0.5">
               <FileText size={17} className="text-primary" />
               <span className="cg-mono-num">{payout.reference}</span>

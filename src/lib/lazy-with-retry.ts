@@ -25,6 +25,7 @@ export async function importWithRetry<T>(
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function lazyWithRetry<T extends ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
 ) {

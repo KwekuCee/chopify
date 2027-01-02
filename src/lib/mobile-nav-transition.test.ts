@@ -136,12 +136,12 @@ test("cross-portal and standalone page transitions return neutral direction", ()
 test("page slide keyframes use GPU-composited translate3d transforms and opacity only", () => {
   const forward = getPageSlideKeyframes(1);
   assert.equal(forward.length, 2);
-  assert.equal(forward[0]?["transform"], `translate3d(${MOBILE_PAGE_SLIDE_OFFSET_PX}px, 0, 0)`);
-  assert.equal(forward[1]?["transform"], "translate3d(0, 0, 0)");
+  assert.equal(forward[0]?.["transform"], `translate3d(${MOBILE_PAGE_SLIDE_OFFSET_PX}px, 0, 0)`);
+  assert.equal(forward[1]?.["transform"], "translate3d(0, 0, 0)");
 
   const backward = getPageSlideKeyframes(-1);
-  assert.equal(backward[0]?["transform"], `translate3d(-${MOBILE_PAGE_SLIDE_OFFSET_PX}px, 0, 0)`);
+  assert.equal(backward[0]?.["transform"], `translate3d(-${MOBILE_PAGE_SLIDE_OFFSET_PX}px, 0, 0)`);
 
   const neutral = getPageSlideKeyframes(0);
-  assert.equal(neutral[0]?["transform"], "translate3d(0, 8px, 0)");
+  assert.equal(neutral[0]?.["transform"], "translate3d(0, 8px, 0)");
 });

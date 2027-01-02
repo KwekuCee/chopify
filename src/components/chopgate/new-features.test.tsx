@@ -114,11 +114,9 @@ describe("Courier new earnings, withdrawal, and run ops panels", () => {
       />,
     );
 
-    expect(screen.getByText(/Withdraw Moolre earnings/i)).toBeInTheDocument();
-    expect(screen.getByText(/Service charge deducted \(bond active\)/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/GH¢0\.00/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/−GH¢0\.10/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Withdraw GH¢9\.90 to MoMo/i })).toBeInTheDocument();
+    expect(screen.getByText(/^Payouts$/i)).toBeInTheDocument();
+    expect(screen.getByText(/Paid from Bond/i)).toBeInTheDocument();
+    expect(screen.getByText(/You withdraw \(100%\)/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Receipt/i }));
@@ -139,8 +137,11 @@ describe("Courier new earnings, withdrawal, and run ops panels", () => {
       </>,
     );
 
-    expect(screen.getByText(/Earnings & daily goal/i)).toBeInTheDocument();
-    expect(screen.getByText(/Sealed bag intact/i)).toBeInTheDocument();
+    expect(screen.getByText(/Today's earnings & goal/i)).toBeInTheDocument();
+    const sealedBagCheckbox = screen.getByRole("checkbox", { name: /Sealed bag intact/i });
+    expect(sealedBagCheckbox).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(sealedBagCheckbox);
+    expect(sealedBagCheckbox).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: /Kitchen running late/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /I'm at the gate/i })).toBeInTheDocument();
   });
@@ -195,6 +196,6 @@ describe("Vendor new prep, ticket, insights & reconciliation panels", () => {
     expect(screen.getByRole("button", { name: /Sold out/i })).toBeInTheDocument();
     expect(screen.getByText(/Kitchen prep ticket/i)).toBeInTheDocument();
     expect(screen.getByText(/Top dishes & repeat-customer insights/i)).toBeInTheDocument();
-    expect(screen.getByText(/Automated Moolre payout reconciliation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Automated payout reconciliation/i)).toBeInTheDocument();
   });
 });

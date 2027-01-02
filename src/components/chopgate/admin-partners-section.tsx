@@ -507,9 +507,7 @@ export function AdminVendorsSection({
 
   const activeCount = vendors.filter((v) => v.status === "active").length;
   const pendingCount = vendors.filter((v) => v.status === "pending").length;
-  const pausedCount = vendors.filter(
-    (v) => v.status === "paused",
-  ).length;
+  const pausedCount = vendors.filter((v) => v.status === "paused").length;
   const ratedVendors = vendors.filter((v) => (v.ratingCount ?? 0) > 0 && v.ratingAverage != null);
   const avgRating =
     ratedVendors.length > 0
@@ -655,7 +653,9 @@ export function AdminVendorsSection({
                             ·
                           </span>
                           <span className="hidden sm:inline">
-                            {v.payoutMode === "instant_momo" ? "Instant MoMo" : "Moolre next-day"}
+                            {v.payoutMode === "instant_momo"
+                              ? "Instant MoMo"
+                              : "Auto-verified next-day"}
                           </span>
                         </div>
                       </div>
@@ -806,7 +806,7 @@ export function AdminVendorsSection({
                                 }
                               >
                                 <option value="instant_momo">Instant MoMo</option>
-                                <option value="korapay_next_day">Moolre next-day</option>
+                                <option value="korapay_next_day">Auto-verified next-day</option>
                               </select>
                             </label>
                           </div>
@@ -876,7 +876,7 @@ export function AdminVendorsSection({
                               <span className="block text-muted-foreground">
                                 {v.payoutMode === "instant_momo"
                                   ? "Instant MoMo"
-                                  : "Moolre next-day"}{" "}
+                                  : "Auto-verified next-day"}{" "}
                                 · {v.commissionBps / 100}% commission
                               </span>
                             </div>

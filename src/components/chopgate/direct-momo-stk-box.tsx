@@ -183,7 +183,7 @@ export function DirectMomoStkBox({
     }
     setPhoneError(null);
     if (submitOtp && !/^\d{4,8}$/.test(otpInput.replace(/\D/g, ""))) {
-      setOtpError("Enter the 4–8 digit verification code sent by Moolre via SMS.");
+      setOtpError("Enter the 4–8 digit verification code sent via SMS.");
       return;
     }
     setOtpError(null);
@@ -225,9 +225,9 @@ export function DirectMomoStkBox({
           ...(res.sessionId ? { sessionId: res.sessionId } : {}),
           message:
             res.message ||
-            "Moolre sent a one-time verification code via SMS to confirm your MoMo number. Enter it below to trigger the USSD PIN prompt.",
+            "A one-time verification code was sent via SMS to confirm your MoMo number. Enter it below to trigger the USSD PIN prompt.",
         });
-        toast.info("Enter the SMS verification code from Moolre below.");
+        toast.info("Enter the SMS verification code below.");
         return;
       }
       rotateKey();
@@ -244,7 +244,7 @@ export function DirectMomoStkBox({
       const friendly = reportAndFormatError(
         "direct-momo-stk",
         err,
-        "We couldn't send the MoMo PIN prompt right now. Check your number and network, or tap Open Moolre checkout below.",
+        "We couldn't send the MoMo PIN prompt right now. Check your number and network, or tap Open online checkout below.",
         "payment",
       );
       setPaymentError(friendly);
@@ -333,7 +333,7 @@ export function DirectMomoStkBox({
             <div className="shrink-0 text-left sm:text-right">
               <span className="subtle-tag tabular-nums">{money(amountPesewas)}</span>
               <span className="mt-1 block text-[11px] font-medium text-muted-foreground">
-                {isInstantVendorPayout ? "Instant MoMo confirmation" : "Moolre verified"}
+                {isInstantVendorPayout ? "Instant MoMo confirmation" : "Verified checkout"}
               </span>
             </div>
           </div>
@@ -344,7 +344,7 @@ export function DirectMomoStkBox({
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <strong className="inline-flex min-w-0 items-center gap-1.5 text-xs font-bold text-foreground">
             <Smartphone size={14} className="shrink-0 text-primary" />
-            <span className="break-words">Instant MoMo PIN prompt via Moolre</span>
+            <span className="break-words">Instant MoMo PIN prompt</span>
           </strong>
           <span className="subtle-tag shrink-0 tabular-nums">{money(amountPesewas)}</span>
         </div>
@@ -443,7 +443,7 @@ export function DirectMomoStkBox({
               aria-invalid={Boolean(otpError)}
               aria-describedby={otpError ? "momo-otp-error" : undefined}
               className="auth-text-input min-w-0 w-full flex-1 tabular-nums sm:w-auto"
-              placeholder="Enter Moolre SMS OTP"
+              placeholder="Enter SMS verification code"
               value={otpInput}
               onChange={(e) => {
                 setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 8));
@@ -503,7 +503,7 @@ export function DirectMomoStkBox({
           >
             <RefreshCw size={15} className={`shrink-0 ${checkingPayment ? "animate-spin" : ""}`} />
             {checkingPayment
-              ? "Confirming via Moolre…"
+              ? "Confirming payment…"
               : stkInfo
                 ? "Confirm payment received"
                 : "Already paid? Confirm now"}
@@ -520,8 +520,8 @@ export function DirectMomoStkBox({
         >
           <CreditCard size={14} className="shrink-0" />
           {fallbackPending
-            ? "Opening Moolre…"
-            : fallbackLabel || `Open Moolre checkout · ${money(amountPesewas)}`}
+            ? "Opening checkout…"
+            : fallbackLabel || `Pay online · ${money(amountPesewas)}`}
         </button>
       </div>
     </div>

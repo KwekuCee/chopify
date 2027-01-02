@@ -469,7 +469,7 @@ export function VendorReconciliationCard({
       <div className="section-heading">
         <h2>
           <ReceiptText size={15} className="inline mr-1.5 text-primary" />
-          Automated Moolre payout reconciliation
+          Automated payout reconciliation
         </h2>
         <span className="subtle-tag tabular-nums">{rows.length} ORDERS</span>
       </div>
@@ -477,7 +477,7 @@ export function VendorReconciliationCard({
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-2.5">
           <span className="block text-[10px] font-semibold uppercase text-[#64748b]">
-            Moolre food sales
+            Online food sales
           </span>
           <b className="mt-1 block text-xs font-extrabold tabular-nums text-[#0f172a]">
             {money(totals.grossFoodPesewas)}

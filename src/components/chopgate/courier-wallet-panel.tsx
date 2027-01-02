@@ -237,7 +237,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
       const msg = reportAndFormatError(
         "courier-wallet.bond-payment",
         err,
-        "We couldn't start your Moolre bond deposit right now. Please try again.",
+        "We couldn't start your bond deposit right now. Please try again.",
         "payment",
       );
       setBondPaymentError(msg);
@@ -318,7 +318,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
 
         {canOpenLatestReceipt && (
           <div className="mt-3.5 pt-3 border-t border-white/15 flex items-center justify-between gap-2">
-            <span className="text-[11px] text-white/75">Verified via Moolre</span>
+            <span className="text-[11px] text-white/75">Verified deposit</span>
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-white/25"
@@ -330,9 +330,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                   balanceAfterPesewas: latestDeposit?.balanceAfterPesewas ?? bondPostedPesewas,
                   requiredBondPesewas,
                   serviceChargePerDropPesewas: serviceChargePerDrop,
-                  note:
-                    latestDeposit?.note ||
-                    "Moolre-verified refundable courier security bond deposit.",
+                  note: latestDeposit?.note || "Verified refundable courier security bond deposit.",
                   createdAt: latestDeposit?.createdAt ?? new Date().toISOString(),
                   courierName: account?.fullName || fullName || "Registered Courier",
                   courierPhone: account?.phone || phone || "",
@@ -341,7 +339,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                     ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
                     : {}),
                   ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                  paymentProvider: "Moolre",
+                  paymentProvider: "Verified Payment",
                 })
               }
             >
@@ -401,16 +399,14 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
       {verifyingBondReturn && (
         <div className="cg-courier-card flex items-center gap-2.5 border-primary/30 text-xs font-semibold text-foreground">
           <Clock size={15} className="shrink-0 text-primary animate-pulse" />
-          Verifying your Moolre Security Bond deposit…
+          Verifying your Security Bond deposit…
         </div>
       )}
 
       {pendingBondRef && !verifyingBondReturn && (
         <div className="cg-courier-card flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="min-w-0">
-            <span className="block text-[10.5px] text-muted-foreground">
-              Pending Moolre deposit
-            </span>
+            <span className="block text-[10.5px] text-muted-foreground">Pending deposit</span>
             <strong className="font-mono text-foreground">{pendingBondRef}</strong>
           </div>
           <button
@@ -510,10 +506,10 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                 }
               >
                 {submittingBond
-                  ? "Opening Moolre…"
+                  ? "Opening deposit…"
                   : bondSatisfied
-                    ? "Top up via Moolre"
-                    : "Pay Bond via Moolre"}
+                    ? "Deposit now"
+                    : "Deposit Bond"}
               </motion.button>
             </div>
           )}
@@ -739,7 +735,7 @@ export function CourierWalletPanel(props: CourierWalletPanelProps) {
                   className="primary-button min-h-[44px] justify-center"
                   onClick={() => void submitCustomCredit()}
                 >
-                  {submittingTopup ? "Opening Moolre…" : "Top up via Moolre"}
+                  {submittingTopup ? "Opening deposit…" : "Deposit credit"}
                 </button>
               </div>
               {creditError && (

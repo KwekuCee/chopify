@@ -213,7 +213,7 @@ function Help() {
               <option value="customer">Customer Orders &amp; Delivery</option>
               <option value="vendor">Vendor Kitchen Partner</option>
               <option value="courier">Courier Dispatch &amp; Bond</option>
-              <option value="payment">Payment / MoMo / Moolre</option>
+              <option value="payment">Payment / MoMo / Wallet</option>
               <option value="general">General</option>
             </select>
             <input
@@ -242,7 +242,13 @@ function Help() {
                 onChange={(event) => {
                   setSenderEmail(event.target.value);
                   if (fieldErrors.senderEmail) {
-                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.senderEmail; return next; })()));
+                    setFieldErrors((prev) =>
+                      (() => {
+                        const next = { ...prev };
+                        delete next.senderEmail;
+                        return next;
+                      })(),
+                    );
                   }
                 }}
               />
@@ -263,7 +269,13 @@ function Help() {
                 onChange={(event) => {
                   setSubject(event.target.value);
                   if (fieldErrors.subject) {
-                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.subject; return next; })()));
+                    setFieldErrors((prev) =>
+                      (() => {
+                        const next = { ...prev };
+                        delete next.subject;
+                        return next;
+                      })(),
+                    );
                   }
                 }}
               />
@@ -283,7 +295,13 @@ function Help() {
                 onChange={(event) => {
                   setDescription(event.target.value);
                   if (fieldErrors.description) {
-                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.description; return next; })()));
+                    setFieldErrors((prev) =>
+                      (() => {
+                        const next = { ...prev };
+                        delete next.description;
+                        return next;
+                      })(),
+                    );
                   }
                 }}
                 maxLength={2000}

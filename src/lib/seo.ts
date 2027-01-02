@@ -41,9 +41,7 @@ export const CHOPIFY_FAQ_ITEMS: FaqItem[] = [
   },
 ];
 
-export const ACCRA_SERVICE_AREAS = [
-  "Parliament House, Accra",
-];
+export const ACCRA_SERVICE_AREAS = ["Parliament House, Accra"];
 
 export function toAbsoluteUrl(pathOrUrl?: string): string | undefined {
   const clean = pathOrUrl?.trim();
@@ -148,14 +146,16 @@ export function buildHomeJsonLd(imageUrl?: string): Record<string, unknown> {
         name: DEFAULT_BRAND_NAME,
         url: `${SITE_URL}/`,
         logo: `${SITE_URL}/images/chopify-logo.png`,
-        contactPoint: [{
-          "@type": "ContactPoint",
-          contactType: "customer support",
-          telephone: SUPPORT_WHATSAPP_NUMBER,
-          email: "support@chopify.shop",
-          url: buildSupportWhatsappUrl(),
-          availableLanguage: "English",
-        }],
+        contactPoint: [
+          {
+            "@type": "ContactPoint",
+            contactType: "customer support",
+            telephone: SUPPORT_WHATSAPP_NUMBER,
+            email: "support@chopify.shop",
+            url: buildSupportWhatsappUrl(),
+            availableLanguage: "English",
+          },
+        ],
       },
       {
         "@type": "WebSite",
@@ -171,7 +171,8 @@ export function buildHomeJsonLd(imageUrl?: string): Record<string, unknown> {
         serviceType: "Scheduled lunch delivery",
         name: `${DEFAULT_BRAND_NAME} Lunch Delivery`,
         url: `${SITE_URL}/`,
-        description: "Order Ghanaian meals from partner kitchens for scheduled lunch delivery to Parliament House in Accra. Available destinations, fees and times are shown at checkout.",
+        description:
+          "Order Ghanaian meals from partner kitchens for scheduled lunch delivery to Parliament House in Accra. Available destinations, fees and times are shown at checkout.",
         provider: { "@id": `${SITE_URL}/#business` },
         areaServed: ACCRA_SERVICE_AREAS.map((name) => ({ "@type": "Place", name })),
         ...(toAbsoluteUrl(imageUrl) ? { image: toAbsoluteUrl(imageUrl) } : {}),

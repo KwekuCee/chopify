@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   AlertTriangle,
   Heart,
+  Wallet,
 } from "lucide-react";
 import { catalogOptions, getVendorMomoNumber, pageHead, PILOT_SITE } from "@/lib/catalog";
 import {
@@ -43,8 +44,10 @@ import {
   beginCustomerOrderKorapayFn,
   cancelCustomerConnectedOrderFn,
   checkKorapayOrderPaymentStatusFn,
+  getCustomerWalletFn,
   getMyConnectedOrdersFn,
   getPublicOpsConfigFn,
+  payOrderWithCustomerWalletFn,
   rateOrderCourierFn,
   rateOrderVendorFn,
   respondToCustomOrderQuoteFn,
@@ -472,7 +475,7 @@ function Orders() {
           });
           if (cancelled) return;
           if (res.settled) {
-            toast.success(res.message || "Payment verified via Moolre!");
+            toast.success(res.message || "Payment verified!");
             await Promise.all([
               queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
               queryClient.invalidateQueries({ queryKey: ["orders"] }),
@@ -600,11 +603,44 @@ function Orders() {
     }
   };
 
+  const { data: customerWallet } = useQuery({
+    queryKey: ["customer-wallet", account?.id],
+    queryFn: () => getCustomerWalletFn(),
+    enabled: Boolean(account?.id && account.role === "customer"),
+    staleTime: 10_000,
+  });
+  const walletBalancePesewas = customerWallet?.balancePesewas ?? 0;
+
+  const payWithWalletMutation = useMutation({
+    mutationFn: (orderId: string) => payOrderWithCustomerWalletFn({ data: { orderId } }),
+    onSuccess: async (res) => {
+      toast.success(`Order ${res.order.orderNumber} paid from your Chopify Wallet!`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["connected-orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["customer-wallet"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
+        queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] }),
+      ]);
+    },
+    onError: (err, orderId) => {
+      const msg = reportAndFormatError(
+        "orders.wallet-pay",
+        err,
+        "We couldn't complete Chopify Wallet payment right now. Please try again.",
+        "payment",
+      );
+      setPaymentErrors((prev) => ({ ...prev, [orderId]: msg }));
+      toast.error(msg);
+    },
+  });
+
   const payKorapayMutation = useMutation({
     mutationFn: async (input: { orderId: string; customerEmail?: string }) => {
       const resolvedEmail = (input.customerEmail || account?.email || user?.email || "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-        throw new Error("Enter a valid receipt email address to pay via Moolre.");
+        throw new Error("Enter a valid receipt email address to continue to payment.");
       }
       setPaymentErrors((prev) => {
         if (!prev[input.orderId]) return prev;
@@ -621,14 +657,14 @@ function Orders() {
       });
     },
     onSuccess: (checkout) => {
-      toast.success("Redirecting to Moolre checkout…");
+      toast.success("Redirecting to secure checkout…");
       window.location.assign(checkout.checkoutUrl);
     },
     onError: (error, variables) => {
       const msg = reportAndFormatError(
         "orders.moolre-checkout",
         error,
-        "We couldn't open Moolre checkout right now. Try again or use the MoMo PIN prompt.",
+        "We couldn't open online checkout right now. Try again or use the MoMo PIN prompt.",
         "payment",
       );
       setPaymentErrors((prev) => ({ ...prev, [variables.orderId]: msg }));
@@ -914,7 +950,7 @@ function Orders() {
                                               }))
                                             }
                                             fallbackPending={payKorapayMutation.isPending}
-                                            fallbackLabel={`Pay ${money(quotePayable)} on Moolre page`}
+                                            fallbackLabel={`Pay ${money(quotePayable)} online`}
                                             onFallbackCheckout={(email) =>
                                               payKorapayMutation.mutate({
                                                 orderId: focusedConnected.id,
@@ -1278,13 +1314,55 @@ function Orders() {
                                       <div className="checkout-info my-0 text-left">
                                         <RefreshCw size={14} className="shrink-0 animate-spin" />
                                         <span className="text-xs">
-                                          Checking Moolre to confirm your payment automatically…
+                                          Checking payment status automatically…
                                         </span>
                                       </div>
                                     )}
+                                    {(() => {
+                                      const walletTotal =
+                                        customerFoodPayablePesewas(focusedConnected) +
+                                        focusedConnected.deliveryFeePesewas;
+                                      const canUseWallet = walletBalancePesewas >= walletTotal;
+                                      if (!account?.id || account.role !== "customer") return null;
+                                      return (
+                                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2">
+                                          <div className="min-w-0 text-xs">
+                                            <strong className="flex items-center gap-1.5 text-emerald-900 dark:text-emerald-200">
+                                              <Wallet size={14} /> Chopify Wallet
+                                            </strong>
+                                            <span className="text-[11px] text-muted-foreground tabular-nums">
+                                              Balance: {money(walletBalancePesewas)}
+                                            </span>
+                                          </div>
+                                          {canUseWallet ? (
+                                            <button
+                                              type="button"
+                                              disabled={payWithWalletMutation.isPending}
+                                              onClick={() =>
+                                                payWithWalletMutation.mutate(focusedConnected.id)
+                                              }
+                                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                                            >
+                                              <Wallet size={13} />
+                                              {payWithWalletMutation.isPending
+                                                ? "Paying…"
+                                                : `Pay ${money(walletTotal)} with Wallet`}
+                                            </button>
+                                          ) : (
+                                            <Link
+                                              to="/account"
+                                              search={{ section: "wallet" } as never}
+                                              className="text-xs font-semibold text-emerald-700 underline dark:text-emerald-300"
+                                            >
+                                              Deposit funds
+                                            </Link>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                     <strong className="flex items-center gap-1.5 text-xs">
                                       <Smartphone size={14} />
-                                      {`Pay ${focusedConnected.vendorName} via Moolre MoMo`}
+                                      {`Pay ${focusedConnected.vendorName} via Mobile Money / Card`}
                                     </strong>
                                     <DirectMomoStkBox
                                       purpose="customer_order"
@@ -1321,7 +1399,7 @@ function Orders() {
                                         }))
                                       }
                                       fallbackPending={payKorapayMutation.isPending}
-                                      fallbackLabel={`Pay ${money(payablePesewas)} on Moolre page`}
+                                      fallbackLabel={`Pay ${money(payablePesewas)} online`}
                                       korapayError={paymentErrors[focusedConnected.id] ?? null}
                                       onFallbackCheckout={(email) =>
                                         payKorapayMutation.mutate({
@@ -1429,7 +1507,9 @@ function Orders() {
                                       </span>
                                       {focusedConnected.deliveryFeePrepaid ? (
                                         <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                                          Delivery paid via Moolre · GH¢0 at drop
+                                          {focusedConnected.paymentProvider === "wallet"
+                                            ? "Delivery paid via Chopify Wallet · GH¢0 at drop"
+                                            : "Delivery prepaid online · GH¢0 at drop"}
                                         </span>
                                       ) : (
                                         <span className="inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
@@ -1679,7 +1759,7 @@ function Orders() {
                                             }))
                                           }
                                           fallbackPending={tippingOrderId === focusedConnected.id}
-                                          fallbackLabel={`Send ${money(tipPesewas)} tip on Moolre page`}
+                                          fallbackLabel={`Send ${money(tipPesewas)} tip online`}
                                           korapayError={tipErrors[focusedConnected.id] ?? null}
                                           onFallbackCheckout={async (email) => {
                                             if (tippingOrderId === focusedConnected.id) return;

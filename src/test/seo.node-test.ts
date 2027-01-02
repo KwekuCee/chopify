@@ -138,7 +138,10 @@ describe("Schema.org JSON-LD builders", () => {
     assert.ok(!raw.includes("priceRange"));
     assert.ok(!raw.includes("openingHoursSpecification"));
     const areas = service["areaServed"] as Array<{ name: string }>;
-    assert.deepEqual(areas.map((area) => area.name), ["Parliament House, Accra"]);
+    assert.deepEqual(
+      areas.map((area) => area.name),
+      ["Parliament House, Accra"],
+    );
   });
 
   it("builds valid FAQPage JSON-LD aligned with live Web Push, SMS, and email tracking", () => {

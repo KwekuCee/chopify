@@ -70,7 +70,7 @@ export type ConnectedOrderItem = {
 };
 
 export type DeliveryProofMethod = "pin" | "photo";
-export type OrderPaymentProvider = "korapay" | "moolre" | "manual_momo" | "cash";
+export type OrderPaymentProvider = "korapay" | "moolre" | "manual_momo" | "cash" | "wallet";
 export type VendorPayoutMode = "instant_momo" | "korapay_next_day";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
 
@@ -400,7 +400,7 @@ export type BlueGatePickupRecord = {
   pickupGate: "Blue Gate";
   deliveryDestination: string;
   deliveryFeePesewas: number;
-  feePaymentMode?: "cash_on_delivery" | "korapay";
+  feePaymentMode?: "cash_on_delivery" | "korapay" | "wallet";
   feePaymentStatus?: "unpaid" | "awaiting_korapay" | "paid";
   feePaymentReference?: string;
   pickupProofPhotoUrl?: string | null;
@@ -565,6 +565,7 @@ export type RegisteredDispatchCourier = {
   ratingAverage?: number | null;
   ratingCount?: number;
   status: "active" | "pending" | "suspended";
+  rejectionReason?: string;
   source: "signup" | "admin";
   updatedAt: string;
 };
@@ -607,6 +608,7 @@ export type RegisteredVendorSummary = {
   autoPauseMinutes?: number | null;
   compactReceiptMode?: "a6" | "80mm" | "58mm";
   hygieneCertUrl?: string;
+  rejectionReason?: string;
 };
 
 export type PublicVendorShopMeta = {
@@ -849,6 +851,7 @@ export type CourierSecuritySnapshot = {
 export type CourierPortalData = {
   authenticated: boolean;
   courierStatus?: "active" | "pending" | "suspended";
+  rejectionReason?: string;
   isOnline?: boolean;
   isOnSiteToday?: boolean;
   onSiteCheckedInAt?: string;
@@ -896,6 +899,7 @@ export type VendorPortalData = {
   kitchenControls?: VendorKitchenControlState;
   myMenuItems?: Database["public"]["Tables"]["menu_items"]["Row"][];
   auditTrail?: OpsAuditEntry[];
+  rejectionReason?: string;
   orders: ConnectedOrder[];
 };
 
@@ -917,4 +921,32 @@ export type MarketingCampaignRecord = {
   emailChannel: "resend" | "preview";
   sentBy: string;
   createdAt: string;
+};
+
+export type CustomerWalletTransactionType =
+  "deposit" | "order_payment" | "dispatch_payment" | "refund";
+
+export type CustomerWalletTransaction = {
+  id: string;
+  accountId: string;
+  type: CustomerWalletTransactionType;
+  amountPesewas: number; // positive for deposits/refunds, negative for order/dispatch debits
+  balanceAfterPesewas: number;
+  reference: string;
+  description: string;
+  status: "completed" | "pending" | "failed";
+  createdAt: string;
+};
+
+export type CustomerWalletSummary = {
+  accountId: string;
+  balancePesewas: number;
+  totalDepositedPesewas: number;
+  totalSpentPesewas: number;
+  transactions: CustomerWalletTransaction[];
+  pendingTopups: Array<{
+    reference: string;
+    amountPesewas: number;
+    createdAt: string;
+  }>;
 };

@@ -1318,8 +1318,12 @@ export function AdminSettingsSection({
         <AdminSurface className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
             <div>
-              <h2 className="text-[15px] font-bold text-foreground">{activeMeta?.label ?? "Settings"}</h2>
-              <p className="text-xs text-muted-foreground">{activeMeta?.description ?? "Manage operational settings"}</p>
+              <h2 className="text-[15px] font-bold text-foreground">
+                {activeMeta?.label ?? "Settings"}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {activeMeta?.description ?? "Manage operational settings"}
+              </p>
             </div>
             {section === "messaging" && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -1443,7 +1447,7 @@ export function AdminSettingsSection({
                 </SettingsRow>
                 <SettingsRow
                   label="EOD payout unlock hour"
-                  hint="Hour in Ghana time (GMT, 0–23) when daily Moolre withdrawals open."
+                  hint="Hour in Ghana time (GMT, 0–23) when daily payouts open."
                 >
                   <UnitInput
                     type="number"

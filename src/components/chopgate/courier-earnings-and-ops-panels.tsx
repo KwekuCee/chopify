@@ -129,7 +129,7 @@ export function CourierMoolreWithdrawalCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
           <Wallet size={16} className="text-primary" />
-          Moolre Payouts
+          Payouts
         </h2>
         <span
           className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
@@ -234,7 +234,7 @@ export function CourierMoolreWithdrawalCard({
         onClick={() => void handleWithdraw()}
       >
         {withdrawing
-          ? "Sending via Moolre…"
+          ? "Sending payout…"
           : summary.canWithdraw
             ? `Withdraw ${money(summary.netWithdrawablePesewas)}`
             : !summary.eodUnlockedForToday
@@ -345,7 +345,7 @@ export function CourierMoolreWithdrawalCard({
               <span>{money(activeReceipt.deliveryFeesPesewas)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Moolre tips</span>
+              <span className="text-muted-foreground">Online tips</span>
               <span>{money(activeReceipt.tipsPesewas)}</span>
             </div>
             <div className="flex justify-between">
@@ -489,16 +489,26 @@ export function CourierRunOpsTools({
   onMutated: () => Promise<void> | void;
 }) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const checklist = order.courierPickupChecklist ?? {};
+  const [optimisticChecklist, setOptimisticChecklist] = useState<Record<string, boolean>>({});
+  const serverChecklist = order.courierPickupChecklist ?? {};
+  const checklist: Record<string, boolean> = { ...serverChecklist, ...optimisticChecklist };
 
   const toggleItem = async (itemKey: string) => {
+    const nextChecked = !checklist[itemKey];
+    setOptimisticChecklist((prev) => ({ ...prev, [itemKey]: nextChecked }));
     setBusyKey(itemKey);
     try {
-      await updateCourierOrderChecklistFn({
-        data: { orderId: order.id, itemKey, checked: !checklist[itemKey] },
+      const updated = await updateCourierOrderChecklistFn({
+        data: { orderId: order.id, itemKey, checked: nextChecked },
       });
+      setOptimisticChecklist(updated);
       await onMutated();
     } catch (err) {
+      setOptimisticChecklist((prev) => {
+        const reverted = { ...prev };
+        delete reverted[itemKey];
+        return reverted;
+      });
       toast.error(err instanceof Error ? err.message : "Could not update checklist.");
     } finally {
       setBusyKey(null);
@@ -510,7 +520,7 @@ export function CourierRunOpsTools({
     try {
       await reportCourierOrderIncidentFn({ data: { orderId: order.id, type, note: label } });
       await onMutated();
-      toast.success(`Reported: ${label}`);
+      toast.success(`Delay reported & emailed to Admin: ${label}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not report delay.");
     } finally {
@@ -544,18 +554,26 @@ export function CourierRunOpsTools({
               <button
                 key={item.key}
                 type="button"
+                role="checkbox"
+                aria-checked={checked}
                 disabled={busyKey === item.key}
-                onClick={() => void toggleItem(item.key)}
-                className={`flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition ${
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleItem(item.key);
+                }}
+                className={`flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-2 text-left text-[11px] font-medium transition ${
                   checked
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
                     : "border-border bg-background text-foreground hover:bg-muted/40"
                 }`}
               >
                 {checked ? (
-                  <CheckSquare size={13} className="shrink-0" />
+                  <CheckSquare
+                    size={14}
+                    className="shrink-0 text-emerald-600 dark:text-emerald-400"
+                  />
                 ) : (
-                  <Square size={13} className="shrink-0" />
+                  <Square size={14} className="shrink-0 text-muted-foreground" />
                 )}
                 <span className="truncate">{item.label}</span>
               </button>

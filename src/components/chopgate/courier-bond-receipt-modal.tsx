@@ -81,7 +81,7 @@ export function CourierBondReceiptModal({
           <div className="flex items-start justify-between gap-3">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary-foreground/80 block">
-                CHOPIFY · MOOLRE SECURITY BOND RECEIPT
+                CHOPIFY · SECURITY BOND RECEIPT
               </span>
               <h2
                 id="courier-bond-receipt-title"
@@ -105,7 +105,7 @@ export function CourierBondReceiptModal({
           </div>
           <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-white">
             <CheckCircle2 size={13} />
-            Verified via {receipt.paymentProvider || "Moolre"}
+            Verified via {receipt.paymentProvider || "Verified Payment"}
           </div>
         </div>
 
@@ -149,7 +149,7 @@ export function CourierBondReceiptModal({
               </dd>
             </div>
             <div className="border-b border-border/70 pb-2">
-              <dt className="text-muted-foreground">Moolre reference</dt>
+              <dt className="text-muted-foreground">Payment reference</dt>
               <dd className="mt-0.5 font-semibold cg-mono-num text-foreground break-all">
                 {receipt.reference}
               </dd>

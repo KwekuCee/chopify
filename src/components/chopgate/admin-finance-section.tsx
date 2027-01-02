@@ -177,7 +177,7 @@ export function AdminFinanceSection({
 
         {moolrePayoutHealth && moolrePayoutHealth.issues.length > 0 && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
-            <strong>Moolre config:</strong> {moolrePayoutHealth.issues[0]}
+            <strong>Payout gateway config:</strong> {moolrePayoutHealth.issues[0]}
           </div>
         )}
 

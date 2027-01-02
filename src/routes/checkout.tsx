@@ -20,6 +20,7 @@ import {
   LocateFixed,
   Footprints,
   Bike,
+  Wallet,
 } from "lucide-react";
 import { useChopGate } from "@/components/chopgate/provider";
 import { DataLoadGate } from "@/components/chopgate/loading-veil";
@@ -70,6 +71,7 @@ import { selectSingleOrderDiscount, type SavedDeliverySpot } from "@/lib/growth"
 import {
   beginCustomerOrderKorapayFn,
   checkKorapayOrderPaymentStatusFn,
+  getCustomerWalletFn,
   getMyReferralSummaryFn,
   getMySavedDeliverySpotsFn,
   getPublicOpsConfigFn,
@@ -96,7 +98,7 @@ type CheckoutDraft = {
   selectedHandoverId?: string;
   officeAddress?: string;
   deliveryContactPhone?: string;
-  mode?: "momo" | "cash";
+  mode?: "wallet" | "momo" | "cash";
   deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
   korapayEmail?: string;
   promoInput?: string;
@@ -274,7 +276,14 @@ function Checkout() {
     );
   };
 
-  const [mode, setMode] = useState<"momo" | "cash">("momo");
+  const [mode, setMode] = useState<"wallet" | "momo" | "cash">("momo");
+  const { data: customerWallet } = useQuery({
+    queryKey: ["customer-wallet", account?.id],
+    queryFn: () => getCustomerWalletFn(),
+    enabled: Boolean(account?.id && account.role === "customer"),
+    staleTime: 10_000,
+  });
+  const walletBalancePesewas = customerWallet?.balancePesewas ?? 0;
   const [deliveryFeePaymentMode, setDeliveryFeePaymentMode] = useState<
     "moolre" | "cash_on_delivery"
   >("moolre");
@@ -483,7 +492,7 @@ function Checkout() {
         if (!cancelled && res.settled) {
           setPlacedMomoConfirmed(true);
           setOrder((prev) => (prev ? { ...prev, status: "placed" } : prev));
-          toast.success(res.message || "Payment verified via Moolre!");
+          toast.success(res.message || "Payment verified!");
           await Promise.all([
             qc.invalidateQueries({ queryKey: ["orders"] }),
             qc.invalidateQueries({ queryKey: ["connected-orders"] }),
@@ -546,7 +555,13 @@ function Checkout() {
       setOrderSubmitError(null);
 
       const requestedProvider: OrderPaymentProvider =
-        mode === "cash" ? "cash" : isInstantMomoVendor ? "manual_momo" : "korapay";
+        mode === "wallet"
+          ? "wallet"
+          : mode === "cash"
+            ? "cash"
+            : isInstantMomoVendor
+              ? "manual_momo"
+              : "korapay";
       const effectiveDeliveryType: "handover_point" | "office" =
         dispatchTier === "direct_outside" ? "office" : deliveryType;
       const effectiveOfficeAddress =
@@ -564,10 +579,14 @@ function Checkout() {
             price_pesewas: i.price_pesewas,
             ...(i.isCustom ? { isCustom: true } : {}),
           })),
-          paymentMode: mode,
+          paymentMode: mode === "cash" ? "cash" : "momo",
           paymentProvider: requestedProvider,
           deliveryFeePaymentMode:
-            mode === "momo" && !isInstantMomoVendor ? deliveryFeePaymentMode : "cash_on_delivery",
+            mode === "wallet"
+              ? "moolre"
+              : mode === "momo" && !isInstantMomoVendor
+                ? deliveryFeePaymentMode
+                : "cash_on_delivery",
           notes,
           deliveryType: effectiveDeliveryType,
           dispatchTier,
@@ -673,6 +692,7 @@ function Checkout() {
       clear();
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["connected-orders"] });
+      void qc.invalidateQueries({ queryKey: ["customer-wallet"] });
       void qc.invalidateQueries({ queryKey: ["my-referral-summary"] });
       void qc.invalidateQueries({ queryKey: ["public-ops-config"] });
       void qc.invalidateQueries({ queryKey: ["courier-portal-data"] });
@@ -686,9 +706,16 @@ function Checkout() {
         return;
       }
 
+      if (paymentProvider === "wallet") {
+        toast.success(
+          `Order ${placedOrder.order_number} placed & paid from your Chopify Wallet! The kitchen has been notified.`,
+        );
+        return;
+      }
+
       if (paymentProvider === "korapay") {
         toast.success(
-          `Order ${placedOrder.order_number} saved! Pay via Moolre below — the kitchen receives your order as soon as payment is confirmed.`,
+          `Order ${placedOrder.order_number} saved! Complete payment below — the kitchen receives your order as soon as payment is confirmed.`,
         );
         return;
       }
@@ -720,7 +747,7 @@ function Checkout() {
 
   const retryKorapayMutation = useMutation({
     mutationFn: async (emailOverride?: string) => {
-      if (!order) throw new Error("Place the order before starting Moolre checkout.");
+      if (!order) throw new Error("Place the order before starting online checkout.");
       const resolvedEmail = (
         emailOverride ||
         korapayEmail ||
@@ -729,7 +756,7 @@ function Checkout() {
         ""
       ).trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)) {
-        throw new Error("Enter a valid receipt email address to pay via Moolre.");
+        throw new Error("Enter a valid receipt email address to continue to payment.");
       }
       return beginCustomerOrderKorapayFn({
         data: {
@@ -744,14 +771,14 @@ function Checkout() {
       setPlacedKorapayReference(checkout.reference);
       setKorapayError(null);
       setKorapayRedirecting(true);
-      toast.success("Redirecting to Moolre checkout…");
+      toast.success("Redirecting to secure checkout…");
       window.location.assign(checkout.checkoutUrl);
     },
     onError: (error) => {
       const message = reportAndFormatError(
         "checkout-moolre-start",
         error,
-        "We couldn't open Moolre checkout right now. Check your internet connection and tap Open Moolre checkout to try again.",
+        "We couldn't open online checkout right now. Check your internet connection and tap to try again.",
         "payment",
       );
       setKorapayError(message);
@@ -815,7 +842,7 @@ function Checkout() {
           {isAwaitingCustomQuote
             ? "CUSTOM ORDER SENT · WAITING FOR KITCHEN PRICE"
             : isAwaitingKorapay
-              ? "ORDER SAVED · PAY VIA MOOLRE TO SEND TO KITCHEN"
+              ? "ORDER SAVED · PAY TO SEND TO KITCHEN"
               : isAwaitingDirectMomo
                 ? markedPaidAt
                   ? "MARKED PAID · AWAITING VENDOR APPROVAL"
@@ -826,7 +853,7 @@ function Checkout() {
           {isAwaitingCustomQuote
             ? "Waiting for kitchen to price your items."
             : isAwaitingKorapay
-              ? `Pay ${confirmedVendor} via Moolre.`
+              ? `Complete payment for ${confirmedVendor}.`
               : isAwaitingDirectMomo && !markedPaidAt
                 ? `Send Instant MoMo to ${confirmedVendor}.`
                 : isAwaitingDirectMomo && markedPaidAt
@@ -855,8 +882,8 @@ function Checkout() {
           <div className="pay-vendor-card">
             <span className="eyebrow">
               {placedDeliveryPrepaid
-                ? "VERIFIED MOOLRE CHECKOUT · FOOD + DELIVERY INCLUDED"
-                : "VERIFIED MOOLRE CHECKOUT · FOOD ONLY"}
+                ? "VERIFIED CHECKOUT · FOOD + DELIVERY INCLUDED"
+                : "VERIFIED CHECKOUT · FOOD ONLY"}
             </span>
             <h2 className="tabular-nums">{money(payableFoodPesewas)}</h2>
             {placedDeliveryPrepaid && (
@@ -879,7 +906,7 @@ function Checkout() {
               onEmailChange={setKorapayEmail}
               korapayError={korapayError}
               fallbackPending={retryKorapayMutation.isPending || korapayRedirecting}
-              fallbackLabel={`Pay ${money(payableFoodPesewas)} on Moolre page`}
+              fallbackLabel={`Pay ${money(payableFoodPesewas)} online`}
               onFallbackCheckout={(email) => retryKorapayMutation.mutate(email)}
               onSettled={async () => {
                 setPlacedMomoConfirmed(true);
@@ -1018,13 +1045,18 @@ function Checkout() {
               ? ` (from ${money(order.food_total_pesewas)})`
               : ""}{" "}
             (
-            {placedPaymentProvider === "korapay"
-              ? "Moolre verified checkout"
-              : placedPaymentProvider === "manual_momo"
-                ? "Instant MoMo to vendor"
-                : "Cash to courier"}
-            ) · Delivery {money(order.delivery_fee_pesewas)} cash to courier · Total{" "}
-            {money(totalPesewas)}
+            {placedPaymentProvider === "wallet"
+              ? "Paid via Chopify Wallet"
+              : placedPaymentProvider === "korapay"
+                ? "Verified online checkout"
+                : placedPaymentProvider === "manual_momo"
+                  ? "Instant MoMo to vendor"
+                  : "Cash to courier"}
+            ) · Delivery{" "}
+            {placedDeliveryPrepaid
+              ? `${money(order.delivery_fee_pesewas)} prepaid`
+              : `${money(order.delivery_fee_pesewas)} cash to courier`}{" "}
+            · Total {money(totalPesewas)}
           </span>
         </div>
         <div className="w-full max-w-xl text-left">
@@ -1687,6 +1719,44 @@ function Checkout() {
 
         <section className="checkout-section">
           <h2>2. How you’ll pay for food</h2>
+          {isSignedIn && (
+            <div className="mb-2.5">
+              <button
+                type="button"
+                className={`payment-choice ${mode === "wallet" ? "selected" : ""}`}
+                disabled={walletBalancePesewas < effectiveFoodTotalPesewas + deliveryFeePesewas}
+                onClick={() => setMode("wallet")}
+              >
+                <Wallet size={22} />
+                <span>
+                  <strong className="inline-flex flex-wrap items-center gap-2">
+                    Chopify Wallet
+                    <span className="subtle-tag tabular-nums">
+                      Balance: {money(walletBalancePesewas)}
+                    </span>
+                  </strong>
+                  <small>
+                    {walletBalancePesewas >= effectiveFoodTotalPesewas + deliveryFeePesewas
+                      ? `Instant checkout · Food + delivery ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)} · GH¢0 cash`
+                      : `Need ${money(Math.max(0, effectiveFoodTotalPesewas + deliveryFeePesewas - walletBalancePesewas))} more to cover food + delivery`}
+                  </small>
+                </span>
+                <span className="radio-dot" />
+              </button>
+              {walletBalancePesewas < effectiveFoodTotalPesewas + deliveryFeePesewas && (
+                <div className="mt-1.5 flex items-center justify-end">
+                  <Link
+                    to="/account"
+                    search={{ section: "wallet" } as never}
+                    className="text-xs font-semibold text-primary underline underline-offset-2"
+                  >
+                    Deposit to Chopify Wallet →
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             className={`payment-choice ${mode === "momo" ? "selected" : ""}`}
@@ -1695,19 +1765,17 @@ function Checkout() {
             <Smartphone size={22} />
             <span>
               <strong className="inline-flex flex-wrap items-center gap-2">
-                {isInstantMomoVendor
-                  ? `Instant MoMo to ${vendorName}`
-                  : `Pay to ${vendorName} via Moolre MoMo`}
+                {isInstantMomoVendor ? `Instant MoMo to ${vendorName}` : `Mobile Money / Card`}
                 <span className="subtle-tag">
-                  {isInstantMomoVendor ? "Instant MoMo · Vendor approves" : "Moolre verified"}
+                  {isInstantMomoVendor ? "Instant MoMo · Vendor approves" : "Verified checkout"}
                 </span>
               </strong>
               <small>
                 {isInstantMomoVendor
                   ? `Direct MoMo · Delivery ${money(deliveryFeePesewas)} cash`
                   : deliveryFeePaymentMode === "moolre"
-                    ? `Moolre checkout · Food + delivery ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)}`
-                    : `Moolre prompt · Delivery ${money(deliveryFeePesewas)} cash at drop`}
+                    ? `Online checkout · Food + delivery ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)}`
+                    : `MoMo prompt · Delivery ${money(deliveryFeePesewas)} cash at drop`}
               </small>
             </span>
             <span className="radio-dot" />
@@ -1717,7 +1785,7 @@ function Checkout() {
             <div className="mt-2.5 space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="block text-[11px] font-bold uppercase tracking-wide text-foreground">
-                  Moolre Escrow
+                  Protected Escrow
                 </span>
                 <span className="text-[10.5px] font-semibold text-primary tabular-nums">
                   {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} total
@@ -1734,7 +1802,7 @@ function Checkout() {
                   }`}
                 >
                   <strong className="block text-xs font-bold text-foreground">
-                    All via Moolre
+                    Pay all online
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
                     {money(effectiveFoodTotalPesewas + deliveryFeePesewas)} · GH¢0 cash
@@ -1753,7 +1821,7 @@ function Checkout() {
                     Cash delivery fee
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground tabular-nums">
-                    {money(effectiveFoodTotalPesewas)} Moolre · {money(deliveryFeePesewas)} cash
+                    {money(effectiveFoodTotalPesewas)} online · {money(deliveryFeePesewas)} cash
                   </span>
                 </button>
               </div>
@@ -1952,21 +2020,25 @@ function Checkout() {
           }}
         >
           {mutation.isPending
-            ? mode === "momo" && !isInstantMomoVendor
-              ? "Saving order for MoMo PIN / Moolre…"
-              : "Placing order…"
+            ? mode === "wallet"
+              ? "Paying from Chopify Wallet…"
+              : mode === "momo" && !isInstantMomoVendor
+                ? "Saving order for checkout…"
+                : "Placing order…"
             : maintenanceMode
               ? "Paused for maintenance"
               : !slotOpen
                 ? "Slot closed"
                 : isSignedIn
-                  ? mode === "momo"
-                    ? isInstantMomoVendor
-                      ? `Place order & pay ${money(effectiveFoodTotalPesewas)} via MoMo`
-                      : deliveryFeePaymentMode === "moolre"
-                        ? `Place order & pay ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)}`
-                        : `Place order & pay ${money(effectiveFoodTotalPesewas)}`
-                    : "Place cash order"
+                  ? mode === "wallet"
+                    ? `Pay ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)} with Chopify Wallet`
+                    : mode === "momo"
+                      ? isInstantMomoVendor
+                        ? `Place order & pay ${money(effectiveFoodTotalPesewas)} via MoMo`
+                        : deliveryFeePaymentMode === "moolre"
+                          ? `Place order & pay ${money(effectiveFoodTotalPesewas + deliveryFeePesewas)}`
+                          : `Place order & pay ${money(effectiveFoodTotalPesewas)}`
+                      : "Place cash order"
                   : isWrongRole
                     ? "Switch to Customer account to order"
                     : "Sign in to place lunch order"}
@@ -1983,9 +2055,11 @@ function Checkout() {
             : `${activeInstitution.shortName} · ${activeGate.name}`
         }
         deliveryFeePaymentLabel={
-          mode === "momo" && !isInstantMomoVendor && deliveryFeePaymentMode === "moolre"
-            ? "Moolre escrow"
-            : "Cash to courier"
+          mode === "wallet"
+            ? "Chopify Wallet"
+            : mode === "momo" && !isInstantMomoVendor && deliveryFeePaymentMode === "moolre"
+              ? "Prepaid online"
+              : "Cash to courier"
         }
         handoverLabel={
           deliveryWindow === "outside_break"

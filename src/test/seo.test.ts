@@ -12,15 +12,26 @@ describe("Search foundations", () => {
   });
 
   it("keeps private and unavailable pages out of search results", () => {
-    const head = buildPageHead({ title: "Account", description: "Your account", path: "/account", noindex: true });
+    const head = buildPageHead({
+      title: "Account",
+      description: "Your account",
+      path: "/account",
+      noindex: true,
+    });
     expect(head.links).toBeUndefined();
     expect(head.meta).toContainEqual({ name: "robots", content: "noindex, nofollow" });
   });
 
   it("escapes script-closing text in structured data", () => {
-    const head = buildPageHead({ title: "Kitchen", description: "Menu", jsonLd: [{ name: "</script><script>alert(1)</script>" }] });
+    const head = buildPageHead({
+      title: "Kitchen",
+      description: "Menu",
+      jsonLd: [{ name: "</script><script>alert(1)</script>" }],
+    });
     expect(head.scripts?.[0]?.children).not.toContain("</script>");
-    expect(JSON.parse(head.scripts?.[0]?.children ?? "{}")).toEqual({ name: "</script><script>alert(1)</script>" });
+    expect(JSON.parse(head.scripts?.[0]?.children ?? "{}")).toEqual({
+      name: "</script><script>alert(1)</script>",
+    });
   });
 
   it("does not invent business premises, hours, prices or coverage", () => {
@@ -32,13 +43,21 @@ describe("Search foundations", () => {
     expect(raw).not.toContain("openingHoursSpecification");
     expect(raw).not.toContain("PostalAddress");
     expect(raw).not.toContain("Ministries");
-    expect(CHOPIFY_FAQ_ITEMS.find((item) => item.question.includes("track"))?.answer).toContain("depend on");
+    expect(CHOPIFY_FAQ_ITEMS.find((item) => item.question.includes("track"))?.answer).toContain(
+      "depend on",
+    );
   });
 
   it("lists only known public pages, with no sample kitchens or fabricated timestamps", () => {
     const xml = readFileSync("public/sitemap.xml", "utf8");
     const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
-    expect(urls).toEqual(["https://chopify.shop/", "https://chopify.shop/how-it-works", "https://chopify.shop/help", "https://chopify.shop/privacy", "https://chopify.shop/terms"]);
+    expect(urls).toEqual([
+      "https://chopify.shop/",
+      "https://chopify.shop/how-it-works",
+      "https://chopify.shop/help",
+      "https://chopify.shop/privacy",
+      "https://chopify.shop/terms",
+    ]);
     expect(xml).not.toContain("<lastmod>");
   });
 

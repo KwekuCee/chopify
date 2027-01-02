@@ -270,7 +270,13 @@ export function ContactSupportModal() {
                     className="outline-button text-xs py-1.5 px-3"
                     onClick={() => {
                       setSubject(topic.subject);
-                      setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.subject; return next; })()));
+                      setFieldErrors((prev) =>
+                        (() => {
+                          const next = { ...prev };
+                          delete next.subject;
+                          return next;
+                        })(),
+                      );
                       if (topic.category && !supportDefaultCategory) {
                         setCategory(topic.category);
                       }
@@ -296,7 +302,7 @@ export function ContactSupportModal() {
                   <option value="customer">Customer Orders &amp; Delivery</option>
                   <option value="vendor">Vendor Kitchen Partner</option>
                   <option value="courier">Courier Dispatch &amp; Bond</option>
-                  <option value="payment">MoMo / Moolre / Billing</option>
+                  <option value="payment">MoMo / Wallet / Billing</option>
                   <option value="general">General / Legal / Privacy</option>
                 </select>
               </div>
@@ -357,7 +363,13 @@ export function ContactSupportModal() {
                 onChange={(e) => {
                   setSenderEmail(e.target.value);
                   if (fieldErrors.senderEmail) {
-                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.senderEmail; return next; })()));
+                    setFieldErrors((prev) =>
+                      (() => {
+                        const next = { ...prev };
+                        delete next.senderEmail;
+                        return next;
+                      })(),
+                    );
                   }
                 }}
               />
@@ -383,7 +395,13 @@ export function ContactSupportModal() {
                 onChange={(e) => {
                   setSubject(e.target.value);
                   if (fieldErrors.subject) {
-                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.subject; return next; })()));
+                    setFieldErrors((prev) =>
+                      (() => {
+                        const next = { ...prev };
+                        delete next.subject;
+                        return next;
+                      })(),
+                    );
                   }
                 }}
               />
@@ -411,7 +429,13 @@ export function ContactSupportModal() {
                 onChange={(e) => {
                   setMessage(e.target.value);
                   if (fieldErrors.message) {
-                    setFieldErrors((prev) => ((() => { const next = { ...prev }; delete next.message; return next; })()));
+                    setFieldErrors((prev) =>
+                      (() => {
+                        const next = { ...prev };
+                        delete next.message;
+                        return next;
+                      })(),
+                    );
                   }
                 }}
               />

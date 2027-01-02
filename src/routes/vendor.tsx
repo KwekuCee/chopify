@@ -281,6 +281,7 @@ function VendorPortal() {
   const [settledCashIds, setSettledCashIds] = useState<Record<string, boolean>>({});
   const [verifyingMoolreOrderId, setVerifyingMoolreOrderId] = useState<string | null>(null);
   const lastVendorMoolreVerifyAtRef = useRef<Record<string, number>>({});
+  const [payoutsCardOpen, setPayoutsCardOpen] = useState(true);
   const [orderFilter, setOrderFilter] = useState<
     "all" | "action" | "cooking" | "ready" | "delivered"
   >("all");
@@ -556,7 +557,7 @@ function VendorPortal() {
     mutationFn: () => beginVendorCommissionPaymentFn(),
     onSuccess: ({ checkoutUrl }) => window.location.assign(checkoutUrl),
     onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not start Moolre checkout."),
+      toast.error(error instanceof Error ? error.message : "Could not start online checkout."),
   });
 
   useEffect(() => {
@@ -1076,7 +1077,7 @@ function VendorPortal() {
       return;
     }
     if (order.paymentProvider === "korapay" && !order.momoConfirmed && next !== "rejected") {
-      toast.error("Wait for Moolre to verify this customer's food payment before preparing it.");
+      toast.error("Wait for this customer's online payment to be verified before preparing it.");
       return;
     }
     const previousOverride = statusOverrides[order.id];
@@ -1124,8 +1125,8 @@ function VendorPortal() {
       );
       return;
     }
-    if (order.paymentProvider === "korapay") {
-      toast.error("Moolre orders are verified automatically when payment settles.");
+    if (order.paymentProvider === "korapay" || order.paymentProvider === "wallet") {
+      toast.error("Online and wallet orders are verified automatically when payment settles.");
       return;
     }
     setConfirmedMomoIds((prev) => ({ ...prev, [order.id]: true }));
@@ -1521,91 +1522,95 @@ function VendorPortal() {
           submitting={savingSurvey}
           onSubmit={(score) => void handleSaveTechSurvey(score)}
         />
-        <VendorCurvedHeader
-          kitchenTitle={kitchenTitle}
-          ownerName={account.fullName}
-          verified={vendorIsActive}
-          isPending={vendorIsPending}
-          cuisineLabel={account.vendorProfile?.cuisine || vendor?.cuisine}
-          slotLabel={vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL}
-          ratingAverage={vendorPortalData?.ratingAverage ?? null}
-          ratingCount={vendorPortalData?.ratingCount ?? 0}
-          soundEnabled={soundEnabled}
-          onToggleSound={() => void toggleSound()}
-          togglingKitchen={actionLock.isBusy("vendor-toggle-open")}
-          onToggleKitchen={() => {
-            if (vendorIsPending) {
-              toast.info("Your kitchen is awaiting Admin approval before going live to customers.");
-              return;
-            }
-            void actionLock.runLocked("vendor-toggle-open", async () => {
-              try {
-                const res = await toggleVendorOwnOpenStatusFn({
-                  data: { vendorId, active: !vendorIsActive },
-                });
-                await Promise.all([
-                  queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                  queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                  queryClient.invalidateQueries({ queryKey: ["catalog"] }),
-                ]);
-                toast.success(
-                  res.status === "active"
-                    ? "Kitchen is now OPEN to customers."
-                    : "Kitchen paused for today's slot.",
+        {tab !== "statements" && (
+          <VendorCurvedHeader
+            kitchenTitle={kitchenTitle}
+            ownerName={account.fullName}
+            verified={vendorIsActive}
+            isPending={vendorIsPending}
+            cuisineLabel={account.vendorProfile?.cuisine || vendor?.cuisine}
+            slotLabel={vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL}
+            ratingAverage={vendorPortalData?.ratingAverage ?? null}
+            ratingCount={vendorPortalData?.ratingCount ?? 0}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => void toggleSound()}
+            togglingKitchen={actionLock.isBusy("vendor-toggle-open")}
+            onToggleKitchen={() => {
+              if (vendorIsPending) {
+                toast.info(
+                  "Your kitchen is awaiting Admin approval before going live to customers.",
                 );
-              } catch (err) {
-                toast.error(
-                  reportAndFormatError(
-                    "vendor.toggle-kitchen",
-                    err,
-                    "We couldn't update your kitchen status right now. Please try again.",
-                    "general",
-                  ),
-                );
+                return;
               }
-            });
-          }}
-          walletDisplayPesewas={
-            walletAvailablePesewas > 0
-              ? walletAvailablePesewas
-              : walletPendingPesewas > 0
-                ? walletPendingPesewas
-                : walletSummary || moolreBucketAll
-                  ? 0
-                  : batchFoodPesewas
-          }
-          walletLabel={
-            walletAvailablePesewas > 0
-              ? "Available balance"
-              : walletPendingPesewas > 0
-                ? "Pending payout"
-                : walletSummary || moolreBucketAll
-                  ? "Available balance"
-                  : "Batch value"
-          }
-          pendingOrdersCount={
-            batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment")
-              .length
-          }
-          searchQuery={orderQuery}
-          onSearchChange={setOrderQuery}
-          showSearch={tab === "orders"}
-          onOpenWallet={() => setTab("statements")}
-          onOpenOrders={() => setTab("orders")}
-          onOpenSupport={() => openSupportModal("vendor")}
-          onOpenProfile={() => setTab("profile")}
-          activeTabLabel={
-            tab === "orders"
-              ? "Live Orders"
-              : tab === "menu"
-                ? "Shop & Menu"
-                : tab === "statements"
-                  ? "Wallet & Payouts"
-                  : tab === "profile"
-                    ? "Settings"
-                    : "Audit Trail"
-          }
-        />
+              void actionLock.runLocked("vendor-toggle-open", async () => {
+                try {
+                  const res = await toggleVendorOwnOpenStatusFn({
+                    data: { vendorId, active: !vendorIsActive },
+                  });
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
+                    queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
+                    queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                  ]);
+                  toast.success(
+                    res.status === "active"
+                      ? "Kitchen is now OPEN to customers."
+                      : "Kitchen paused for today's slot.",
+                  );
+                } catch (err) {
+                  toast.error(
+                    reportAndFormatError(
+                      "vendor.toggle-kitchen",
+                      err,
+                      "We couldn't update your kitchen status right now. Please try again.",
+                      "general",
+                    ),
+                  );
+                }
+              });
+            }}
+            walletDisplayPesewas={
+              walletAvailablePesewas > 0
+                ? walletAvailablePesewas
+                : walletPendingPesewas > 0
+                  ? walletPendingPesewas
+                  : walletSummary || moolreBucketAll
+                    ? 0
+                    : batchFoodPesewas
+            }
+            walletLabel={
+              walletAvailablePesewas > 0
+                ? "Available balance"
+                : walletPendingPesewas > 0
+                  ? "Pending payout"
+                  : walletSummary || moolreBucketAll
+                    ? "Available balance"
+                    : "Batch value"
+            }
+            pendingOrdersCount={
+              batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment")
+                .length
+            }
+            searchQuery={orderQuery}
+            onSearchChange={setOrderQuery}
+            showSearch={tab === "orders"}
+            onOpenWallet={() => setTab("statements")}
+            onOpenOrders={() => setTab("orders")}
+            onOpenSupport={() => openSupportModal("vendor")}
+            onOpenProfile={() => setTab("profile")}
+            activeTabLabel={
+              tab === "orders"
+                ? "Live Orders"
+                : tab === "menu"
+                  ? "Shop & Menu"
+                  : tab === "statements"
+                    ? "Wallet & Payouts"
+                    : tab === "profile"
+                      ? "Settings"
+                      : "Audit Trail"
+            }
+          />
+        )}
 
         <div className="cg-vendor-body space-y-4">
           {vendorPortalError && !vendorPortalData && (
@@ -1629,7 +1634,31 @@ function VendorPortal() {
             </div>
           )}
 
-          {vendorIsPending && (
+          {vendorPortalData?.rejectionReason && (
+            <div
+              className="rounded-2xl border border-red-300 bg-red-50/90 p-3.5 text-red-900 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-200"
+              role="alert"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600 dark:text-red-400" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <strong className="block text-xs font-extrabold uppercase tracking-wide">
+                    Registration requires attention
+                  </strong>
+                  <p className="text-xs leading-relaxed">
+                    <span className="font-semibold">Reason from Admin:</span>{" "}
+                    {vendorPortalData.rejectionReason}
+                  </p>
+                  <p className="text-[11px] opacity-85">
+                    Update your details in Settings or contact Chopify Support so your kitchen can
+                    be approved.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {vendorIsPending && !vendorPortalData?.rejectionReason && (
             <div className="cg-vendor-alert-banner" role="status">
               <ShieldCheck size={16} className="shrink-0" />
               <strong>Pending Admin approval — your kitchen is not public yet</strong>
@@ -1722,7 +1751,7 @@ function VendorPortal() {
                 momoNetwork={momoNetwork}
                 momoAccountName={momoAccountName}
                 payoutModeLabel={
-                  activePayoutMode === "instant_momo" ? "Instant MoMo" : "Moolre Auto-Verified"
+                  activePayoutMode === "instant_momo" ? "Instant MoMo" : "Auto-Verified"
                 }
                 commissionBps={rateBps}
                 dashboardMode={vendorPortalData?.dashboardMode === "simple" ? "simple" : "full"}
@@ -2286,20 +2315,26 @@ function VendorPortal() {
 
                             <p className="small">
                               {order.paymentMode === "momo" ? (
-                                order.paymentProvider === "korapay" ? (
+                                order.paymentProvider === "korapay" ||
+                                order.paymentProvider === "wallet" ? (
                                   <>
                                     <ShieldCheck size={14} className="inline mr-1 text-primary" />
-                                    <strong>Moolre checkout</strong> ·{" "}
+                                    <strong>
+                                      {order.paymentProvider === "wallet"
+                                        ? "Chopify Wallet"
+                                        : "Verified checkout"}
+                                    </strong>{" "}
+                                    ·{" "}
                                     {order.momoConfirmed
                                       ? order.vendorNetPesewas != null
                                         ? order.vendorPayoutStatus === "paid" ||
                                           order.vendorPayoutStatus === "processing"
-                                          ? `Verified · Net ${money(order.vendorNetPesewas)} sent straight to your MoMo${order.vendorPayoutDestination ? ` (${order.vendorPayoutDestination})` : ""} (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                          ? `Verified · Net ${money(order.vendorNetPesewas)} sent to your MoMo${order.vendorPayoutDestination ? ` (${order.vendorPayoutDestination})` : ""} (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
                                           : order.settlesAt &&
                                               order.korapayPaidAt &&
                                               order.settlesAt <= order.korapayPaidAt
-                                            ? `Verified · Net ${money(order.vendorNetPesewas)} available immediately in your wallet (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
-                                            : `Verified · Net ${money(order.vendorNetPesewas)} settles tomorrow (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                            ? `Verified · Net ${money(order.vendorNetPesewas)} available in your Kitchen Wallet (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
+                                            : `Verified · Net ${money(order.vendorNetPesewas)} credited to your Kitchen Wallet (${money(order.commissionPesewas ?? 0)} commission retained; fees borne by Chopify)`
                                         : "Food verified & settled via Chopify"
                                       : "Awaiting verified customer payment"}
                                     {order.korapayReference ? (
@@ -2324,7 +2359,7 @@ function VendorPortal() {
                                             if (res.settled) {
                                               toast.success(
                                                 res.message ||
-                                                  "Moolre payment verified and sent straight to your MoMo!",
+                                                  "Payment verified and credited to your Kitchen Wallet!",
                                               );
                                               await Promise.all([
                                                 queryClient.invalidateQueries({
@@ -2340,14 +2375,14 @@ function VendorPortal() {
                                             } else {
                                               toast.info(
                                                 res.message ||
-                                                  "Moolre has not confirmed this payment yet.",
+                                                  "This payment has not been confirmed yet.",
                                               );
                                             }
                                           } catch (err) {
                                             toast.error(
                                               err instanceof Error
                                                 ? err.message
-                                                : "Could not verify Moolre payment yet.",
+                                                : "Could not verify payment yet.",
                                             );
                                           } finally {
                                             setVerifyingMoolreOrderId(null);
@@ -2363,8 +2398,8 @@ function VendorPortal() {
                                           }
                                         />
                                         {verifyingMoolreOrderId === order.id
-                                          ? "Checking Moolre…"
-                                          : "Verify Moolre payment"}
+                                          ? "Checking payment…"
+                                          : "Verify payment"}
                                       </button>
                                     )}
                                   </>
@@ -2503,7 +2538,7 @@ function VendorPortal() {
                                           : "Send itemized prices to the customer first."
                                         : order.paymentProvider === "korapay" &&
                                             !order.momoConfirmed
-                                          ? "Unlocked automatically when Moolre confirms customer payment."
+                                          ? "Unlocked automatically when customer payment is confirmed."
                                           : order.paymentMode === "momo" && !order.momoConfirmed
                                             ? "Tap Confirm MoMo received first once you verify payment on your phone."
                                             : undefined
@@ -3219,684 +3254,754 @@ function VendorPortal() {
               </section>
             </VendorShopHub>
           ) : tab === "statements" ? (
-            <div className="space-y-4">
-              <VendorReconciliationCard
-                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
-                commissionBps={rateBps}
-              />
-              <VendorInsightsCard
-                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
-                dishRatings={vendorPortalData?.dishRatings ?? []}
-              />
-              <section className="cg-vendor-card space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="flex items-center gap-2 text-sm font-extrabold text-foreground">
-                    <Wallet size={17} className="text-primary" />
-                    Payout method
-                  </h2>
-                  <span className="rounded-full bg-[var(--vendor-yellow)] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[var(--vendor-yellow-ink)]">
-                    {activePayoutMode === "instant_momo" ? "INSTANT MOMO" : "MOOLRE VERIFIED"}
-                  </span>
-                </div>
-                <div className="cg-vendor-seg-tabs" role="tablist" aria-label="Payout method">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activePayoutMode === "korapay_next_day"}
-                    disabled={savingPayoutMode}
-                    className={`cg-vendor-seg-btn ${activePayoutMode === "korapay_next_day" ? "is-active" : ""}`}
-                    onClick={async () => {
-                      if (activePayoutMode === "korapay_next_day") return;
-                      setSavingPayoutMode(true);
-                      try {
-                        await updateVendorPayoutModeFn({
-                          data: { vendorId, payoutMode: "korapay_next_day" },
-                        });
-                        setShopPayoutMode("korapay_next_day");
-                        await Promise.all([
-                          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                          queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-                        ]);
-                        toast.success(
-                          "Switched to Moolre payment. Orders will appear on your dashboard once payment is verified.",
-                        );
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not update payout mode.",
-                        );
-                      } finally {
-                        setSavingPayoutMode(false);
-                      }
-                    }}
-                  >
-                    <CreditCard size={15} />
-                    Moolre Auto-Verified
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activePayoutMode === "instant_momo"}
-                    disabled={savingPayoutMode}
-                    className={`cg-vendor-seg-btn ${activePayoutMode === "instant_momo" ? "is-active" : ""}`}
-                    onClick={async () => {
-                      if (activePayoutMode === "instant_momo") return;
-                      setSavingPayoutMode(true);
-                      try {
-                        await updateVendorPayoutModeFn({
-                          data: { vendorId, payoutMode: "instant_momo" },
-                        });
-                        setShopPayoutMode("instant_momo");
-                        await Promise.all([
-                          queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] }),
-                          queryClient.invalidateQueries({ queryKey: ["public-ops-config"] }),
-                          queryClient.invalidateQueries({ queryKey: ["admin-dashboard-data"] }),
-                        ]);
-                        toast.success(
-                          "Switched to Instant MoMo. Customers pay straight to your MoMo and you confirm payment received on your dashboard.",
-                        );
-                      } catch (err) {
-                        toast.error(
-                          err instanceof Error ? err.message : "Could not update payout mode.",
-                        );
-                      } finally {
-                        setSavingPayoutMode(false);
-                      }
-                    }}
-                  >
-                    <Smartphone size={15} />
-                    Instant MoMo
-                  </button>
-                </div>
-              </section>
-
+            <div className="space-y-4 pt-2">
+              {/* 1. Kitchen Wallet Card (replaces top banner on Payouts tab) */}
               {showWalletSection && (
-                <section className="space-y-4">
-                  <div className="cg-vendor-wallet-hero">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">
-                          Moolre Kitchen Wallet · Keep {keepPct}%
-                        </span>
-                        <div className="mt-1 text-3xl sm:text-4xl font-extrabold text-white tabular-nums tracking-tight">
-                          {money(
-                            walletAvailablePesewas > 0
-                              ? walletAvailablePesewas
-                              : walletPendingPesewas,
-                          )}
-                        </div>
-                        <span className="mt-1 block text-xs font-medium text-[var(--vendor-yellow)]">
-                          {walletAvailablePesewas > 0
-                            ? "Available to withdraw · 0% transfer fee"
-                            : walletPendingPesewas > 0
-                              ? "Pending payout · releases after delivery / 6:00 PM GMT"
-                              : "Available to withdraw · 0% transfer fee"}
-                        </span>
+                <section className="cg-vendor-wallet-hero" aria-label="Kitchen Wallet">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">
+                        Kitchen Wallet · Keep {keepPct}%
+                      </span>
+                      <div className="mt-1 text-3xl sm:text-4xl font-extrabold text-white tabular-nums tracking-tight">
+                        {money(
+                          walletAvailablePesewas > 0
+                            ? walletAvailablePesewas
+                            : walletPendingPesewas,
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        className="cg-vendor-cta-gold-sm shrink-0"
-                        onClick={() => {
-                          const csv = buildCsvDocument(
-                            [
-                              "Order Number",
-                              "Date",
-                              "Entry Type",
-                              "Gross Food (GHS)",
-                              "Commission (GHS)",
-                              "Net Vendor Share (GHS)",
-                              "Reference",
-                              "Note",
-                            ],
-                            (vendorPortalData?.walletEntries ?? []).map((entry) => [
-                              entry.orderNumber,
-                              entry.createdAt,
-                              entry.entryType,
-                              pesewasToCsvGhs(entry.grossFoodPesewas),
-                              pesewasToCsvGhs(entry.commissionPesewas),
-                              pesewasToCsvGhs(entry.netAmountPesewas),
-                              entry.reference,
-                              entry.note,
-                            ]),
-                          );
-                          downloadCsvFile(
-                            `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
-                            csv,
-                          );
-                          toast.success("Vendor earnings CSV exported.");
-                        }}
-                      >
-                        <Download size={14} /> Export CSV
-                      </button>
+                      <span className="mt-1 block text-xs font-medium text-[var(--vendor-yellow)]">
+                        {walletAvailablePesewas > 0
+                          ? "Available to withdraw · 0% transfer fee"
+                          : walletPendingPesewas > 0
+                            ? "Pending payout · releases after delivery / 6:00 PM GMT"
+                            : "Available to withdraw · 0% transfer fee"}
+                      </span>
                     </div>
-
-                    <div className="mt-4 grid grid-cols-3 gap-2">
-                      <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
-                        <span className="block text-[10px] font-semibold text-white/70">
-                          {walletAvailablePesewas === 0 && walletPendingPesewas > 0
-                            ? "Ready now"
-                            : "Pending"}
-                        </span>
-                        <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
-                          {money(
-                            walletAvailablePesewas === 0 && walletPendingPesewas > 0
-                              ? 0
-                              : walletPendingPesewas,
-                          )}
-                        </strong>
-                      </div>
-                      <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
-                        <span className="block text-[10px] font-semibold text-white/70">
-                          Fee ({ratePct}%)
-                        </span>
-                        <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-[var(--vendor-yellow)] tabular-nums">
-                          {money(walletCommissionRetainedPesewas)}
-                        </strong>
-                      </div>
-                      <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
-                        <span className="block text-[10px] font-semibold text-white/70">
-                          Withdrawn
-                        </span>
-                        <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
-                          {money(walletSummary?.totalWithdrawnPesewas ?? 0)}
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="cg-vendor-card">
-                    {(() => {
-                      const unlockHourGhana =
-                        vendorPortalData?.settings.eodWithdrawalUnlockHourGhana ?? 18;
-                      const buckets =
-                        vendorPortalData?.moolreWithdrawalBuckets ??
-                        computeAllVendorWithdrawalBuckets(
-                          vendorPortalData?.orders ?? [],
-                          rateBps,
-                          new Date().toISOString(),
-                          vendorId,
-                          { enforceEodEscrow: true, unlockHourGhana },
+                    <button
+                      type="button"
+                      className="cg-vendor-cta-gold-sm shrink-0"
+                      onClick={() => {
+                        const csv = buildCsvDocument(
+                          [
+                            "Order Number",
+                            "Date",
+                            "Entry Type",
+                            "Gross Food (GHS)",
+                            "Commission (GHS)",
+                            "Net Vendor Share (GHS)",
+                            "Reference",
+                            "Note",
+                          ],
+                          (vendorPortalData?.walletEntries ?? []).map((entry) => [
+                            entry.orderNumber,
+                            entry.createdAt,
+                            entry.entryType,
+                            pesewasToCsvGhs(entry.grossFoodPesewas),
+                            pesewasToCsvGhs(entry.commissionPesewas),
+                            pesewasToCsvGhs(entry.netAmountPesewas),
+                            entry.reference,
+                            entry.note,
+                          ]),
                         );
-                      const activeBucket = buckets[withdrawPeriod];
-                      const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
-                      const keepPctLabel =
-                        Math.round(((10000 - activeBucket.commissionBps) / 100) * 10) / 10;
-                      const unlockLabel =
-                        unlockHourGhana > 12
-                          ? `${unlockHourGhana - 12}:00 PM`
-                          : `${unlockHourGhana}:00 AM`;
-                      const isWindowOpen = activeBucket.eodUnlockedForToday;
-                      const canWithdrawNow =
-                        isWindowOpen && activeBucket.netWithdrawablePesewas >= 100;
-                      const displayOrderCount = isWindowOpen
-                        ? activeBucket.orderCount
-                        : (activeBucket.lockedDeliveredOrderCount ?? activeBucket.orderCount);
-                      const displayGrossPesewas = isWindowOpen
-                        ? activeBucket.grossFoodPesewas
-                        : (activeBucket.lockedDeliveredGrossPesewas ??
-                          activeBucket.grossFoodPesewas);
-                      const displayCommissionPesewas = isWindowOpen
-                        ? activeBucket.commissionPesewas
-                        : (activeBucket.lockedDeliveredCommissionPesewas ??
-                          activeBucket.commissionPesewas);
-                      const displayNetPesewas = isWindowOpen
-                        ? activeBucket.netWithdrawablePesewas
-                        : activeBucket.earnedTodayLockedUntilEodPesewas;
+                        downloadCsvFile(
+                          `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
+                          csv,
+                        );
+                        toast.success("Vendor earnings CSV exported.");
+                      }}
+                    >
+                      <Download size={14} /> Export CSV
+                    </button>
+                  </div>
 
-                      return (
-                        <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-50/40 p-4 space-y-4 dark:bg-emerald-950/15">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <strong className="block text-sm font-extrabold text-foreground">
-                                Moolre Payouts
-                              </strong>
-                              <span className="text-xs text-muted-foreground">
-                                {account.vendorProfile?.momoNumber ||
-                                  account.phone ||
-                                  "MoMo not set"}
-                                {account.vendorProfile?.momoAccountName
-                                  ? ` · ${account.vendorProfile.momoAccountName}`
-                                  : ""}
-                              </span>
-                            </div>
-                            <span
-                              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                                isWindowOpen
-                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                  : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                              }`}
-                            >
-                              {isWindowOpen
-                                ? "Open · 6 PM – 12 AM GMT"
-                                : `Opens ${unlockLabel} GMT`}
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2 text-xs">
-                            <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between">
-                              <span className="text-muted-foreground">In Escrow</span>
-                              <strong className="tabular-nums text-foreground">
-                                {money(activeBucket.escrowInProgressPesewas)}
-                              </strong>
-                            </div>
-                            <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 flex items-center justify-between">
-                              <span className="text-amber-900 dark:text-amber-200">
-                                {isWindowOpen ? "Ready Now" : `Locked (${unlockLabel})`}
-                              </span>
-                              <strong className="tabular-nums text-amber-900 dark:text-amber-200">
-                                {money(
-                                  isWindowOpen
-                                    ? activeBucket.netWithdrawablePesewas
-                                    : activeBucket.earnedTodayLockedUntilEodPesewas,
-                                )}
-                              </strong>
-                            </div>
-                          </div>
-
-                          <div
-                            className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-                            role="group"
-                            aria-label="Withdrawal period"
-                          >
-                            {[
-                              { id: "daily" as const, label: "Today", data: buckets.daily },
-                              { id: "weekly" as const, label: "7 Days", data: buckets.weekly },
-                              { id: "all" as const, label: "All", data: buckets.all },
-                            ].map((opt) => {
-                              const selected = withdrawPeriod === opt.id;
-                              const unlockedOrLocked = opt.data.eodUnlockedForToday
-                                ? opt.data.netWithdrawablePesewas
-                                : opt.data.earnedTodayLockedUntilEodPesewas;
-                              const bucketAmt =
-                                unlockedOrLocked > 0
-                                  ? unlockedOrLocked
-                                  : opt.data.escrowInProgressPesewas;
-                              const bucketOrders = opt.data.eodUnlockedForToday
-                                ? opt.data.orderCount
-                                : (opt.data.lockedDeliveredOrderCount ?? opt.data.orderCount);
-                              const showingEscrowOnly =
-                                unlockedOrLocked === 0 && opt.data.escrowInProgressPesewas > 0;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => setWithdrawPeriod(opt.id)}
-                                  className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
-                                    selected
-                                      ? "border-[#14532d] bg-[#14532d] text-white shadow-sm"
-                                      : "border-[#e2ebe5] bg-white text-[#0f172a] hover:border-[#16a34a]/50 hover:bg-[#f4f8f5]"
-                                  }`}
-                                >
-                                  <span
-                                    className={`block text-[11px] font-bold uppercase tracking-wide ${
-                                      selected ? "text-[var(--vendor-yellow)]" : "text-[#64748b]"
-                                    }`}
-                                  >
-                                    {opt.label}
-                                  </span>
-                                  <strong className="mt-0.5 block text-base font-extrabold tabular-nums">
-                                    {money(bucketAmt)}
-                                  </strong>
-                                  <span
-                                    className={`block text-[11px] ${
-                                      selected ? "text-white/80" : "text-[#64748b]"
-                                    }`}
-                                  >
-                                    {showingEscrowOnly
-                                      ? "In escrow"
-                                      : `${bucketOrders} ${bucketOrders === 1 ? "order" : "orders"}`}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 text-xs sm:grid-cols-4">
-                            <div>
-                              <span className="block text-muted-foreground">Orders</span>
-                              <strong className="text-sm tabular-nums">{displayOrderCount}</strong>
-                            </div>
-                            <div>
-                              <span className="block text-muted-foreground">Gross Sales</span>
-                              <strong className="text-sm tabular-nums">
-                                {money(displayGrossPesewas)}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="block text-muted-foreground">
-                                Platform Fee ({feePct}%)
-                              </span>
-                              <strong className="text-sm tabular-nums text-[#854d0e]">
-                                −{money(displayCommissionPesewas)}
-                              </strong>
-                            </div>
-                            <div>
-                              <span className="block text-emerald-700 dark:text-emerald-300 font-semibold">
-                                You Withdraw ({keepPctLabel}%)
-                              </span>
-                              <strong className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                                {money(displayNetPesewas)}
-                              </strong>
-                            </div>
-                          </div>
-
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <div>
-                              <label className="auth-phone-label" htmlFor="vendor-withdraw-network">
-                                MoMo network
-                              </label>
-                              <select
-                                id="vendor-withdraw-network"
-                                className="auth-text-input mt-1"
-                                value={withdrawNetwork}
-                                onChange={(e) => setWithdrawNetwork(e.target.value as MomoNetwork)}
-                              >
-                                <option value="mtn">MTN MoMo</option>
-                                <option value="telecel">Telecel Cash</option>
-                                <option value="airteltigo">AT Money (AirtelTigo)</option>
-                              </select>
-                            </div>
-                            <div className="flex items-end">
-                              <button
-                                type="button"
-                                className="primary-button w-full !bg-[#14532d] hover:!bg-[#0f3f22]"
-                                disabled={!canWithdrawNow || requestingPayout}
-                                onClick={async () => {
-                                  if (requestingPayout) return;
-                                  if (!canWithdrawNow) {
-                                    setPayoutError(
-                                      "Minimum withdrawal is GH¢1.00 from verified Moolre orders.",
-                                    );
-                                    return;
-                                  }
-                                  setPayoutError(null);
-                                  setRequestingPayout(true);
-                                  try {
-                                    const payout = await requestVendorPayoutFn({
-                                      data: {
-                                        vendorId,
-                                        momoNetwork: withdrawNetwork,
-                                        period: withdrawPeriod,
-                                        withdrawAll: true,
-                                        idempotencyKey: createClientIdempotencyKey("vendor_payout"),
-                                      },
-                                    });
-                                    queryClient.setQueriesData<VendorPortalData>(
-                                      { queryKey: ["vendor-portal-data"] },
-                                      (prev) => {
-                                        if (!prev) return prev;
-                                        const existing = prev.payouts ?? [];
-                                        if (existing.some((item) => item.id === payout.id))
-                                          return prev;
-                                        return { ...prev, payouts: [payout, ...existing] };
-                                      },
-                                    );
-                                    await Promise.all([
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["vendor-portal-data"],
-                                      }),
-                                      queryClient.invalidateQueries({
-                                        queryKey: ["admin-dashboard-data"],
-                                      }),
-                                    ]);
-                                    if (payout.status === "paid") {
-                                      toast.success(
-                                        `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`,
-                                      );
-                                    } else if (payout.status === "processing") {
-                                      if (payout.failureReason) {
-                                        toast.warning(
-                                          `${money(payout.amountPesewas)} pending check (${payout.reference}): ${payout.failureReason}`,
-                                        );
-                                      } else {
-                                        toast.success(
-                                          `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} via Moolre (ref ${payout.reference}).`,
-                                        );
-                                      }
-                                    } else {
-                                      toast.warning(
-                                        payout.failureReason
-                                          ? `Withdrawal ${payout.reference} queued: ${payout.failureReason}`
-                                          : `Withdrawal for ${money(payout.amountPesewas)} queued for release (ref ${payout.reference}).`,
-                                      );
-                                    }
-                                  } catch (err) {
-                                    await queryClient.invalidateQueries({
-                                      queryKey: ["vendor-portal-data"],
-                                    });
-                                    const msg = reportAndFormatError(
-                                      "vendor.request-payout",
-                                      err,
-                                      "We couldn't complete your withdrawal right now. Check your payout history before trying again.",
-                                      "payment",
-                                    );
-                                    setPayoutError(msg);
-                                    toast.error(msg);
-                                  } finally {
-                                    setRequestingPayout(false);
-                                  }
-                                }}
-                              >
-                                <ArrowUpRight size={16} />
-                                {requestingPayout
-                                  ? "Sending via Moolre…"
-                                  : canWithdrawNow
-                                    ? `Withdraw ${money(activeBucket.netWithdrawablePesewas)}`
-                                    : !isWindowOpen
-                                      ? `Locked · Opens ${unlockLabel} GMT`
-                                      : activeBucket.orderCount === 0
-                                        ? "Nothing withdrawable yet"
-                                        : `Min GH¢1.00 (${money(activeBucket.netWithdrawablePesewas)})`}
-                              </button>
-                            </div>
-                          </div>
-                          {payoutError && (
-                            <div className="cg-payment-error-banner mt-3" role="alert">
-                              <AlertCircle size={15} className="shrink-0 mt-0.5" />
-                              <div>
-                                <strong>Withdrawal didn&apos;t go through</strong>
-                                <p className="mt-0.5">{payoutError}</p>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    <div className="mt-5 rounded-2xl border border-[#e2ebe5] bg-[#f6faf7] p-3.5 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="cg-vendor-seg-tabs flex-1 min-w-[240px]" role="tablist">
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={vendorStatementsSection === "withdrawals"}
-                            className={`cg-vendor-seg-btn ${vendorStatementsSection === "withdrawals" ? "is-active" : ""}`}
-                            onClick={() => setVendorStatementsSection("withdrawals")}
-                          >
-                            Withdrawals ({vendorPayouts.length})
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={vendorStatementsSection === "settlements"}
-                            className={`cg-vendor-seg-btn ${vendorStatementsSection === "settlements" ? "is-active" : ""}`}
-                            onClick={() => setVendorStatementsSection("settlements")}
-                          >
-                            Settlements ({walletEntries.length})
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          className="outline-button !min-h-[38px] !py-1.5 !px-3 !text-xs"
-                          onClick={async () => {
-                            await queryClient.invalidateQueries({
-                              queryKey: ["vendor-portal-data"],
-                            });
-                            toast.success("Refreshed payout and settlement records.");
-                          }}
-                        >
-                          <RefreshCw size={12} /> Refresh
-                        </button>
-                      </div>
-
-                      {vendorStatementsSection === "withdrawals" ? (
-                        <div className="mt-4">
-                          <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
-                          {vendorPayouts.length === 0 ? (
-                            <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                              No withdrawals yet.
-                            </p>
-                          ) : (
-                            <div className="overflow-x-auto">
-                              <table className="ops-table">
-                                <thead>
-                                  <tr>
-                                    <th>Reference</th>
-                                    <th>Destination</th>
-                                    <th>Amount (full share)</th>
-                                    <th>Status</th>
-                                    <th>Requested</th>
-                                    <th className="text-right">Receipt</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {vendorPayouts.map((p) => {
-                                    const badgeClass =
-                                      p.status === "paid"
-                                        ? "status-pill !bg-[#dcfce7] !text-[#14532d]"
-                                        : p.status === "failed" || p.status === "cancelled"
-                                          ? "status-pill !bg-[#f1f5f9] !text-[#475569]"
-                                          : p.status === "processing"
-                                            ? "status-pill !bg-[#fef9c3] !text-[#1a2e05]"
-                                            : "status-pill";
-                                    return (
-                                      <tr key={p.id}>
-                                        <td className="font-mono text-xs">{p.reference}</td>
-                                        <td className="text-xs">
-                                          {p.destinationMomoNumber}
-                                          {p.destinationNetwork
-                                            ? ` · ${p.destinationNetwork.toUpperCase()}`
-                                            : ""}
-                                        </td>
-                                        <td className="tabular-nums font-semibold">
-                                          {money(p.amountPesewas)}
-                                        </td>
-                                        <td>
-                                          <span className={badgeClass}>
-                                            {p.status.toUpperCase()}
-                                          </span>
-                                          {p.failureReason && (
-                                            <span className="block text-[11px] text-amber-800 mt-0.5 max-w-xs">
-                                              {p.failureReason}
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="text-xs muted">
-                                          {new Date(p.requestedAt).toLocaleDateString("en-GB", {
-                                            day: "numeric",
-                                            month: "short",
-                                            timeZone: "UTC",
-                                          })}
-                                        </td>
-                                        <td className="text-right">
-                                          <button
-                                            type="button"
-                                            className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
-                                            onClick={() => setSelectedReceiptPayout(p)}
-                                          >
-                                            View receipt
-                                          </button>
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="mt-4">
-                          <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
-                          {walletEntries.length === 0 ? (
-                            <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
-                              No settlements yet.
-                            </p>
-                          ) : (
-                            <div className="overflow-x-auto">
-                              <table className="ops-table">
-                                <thead>
-                                  <tr>
-                                    <th>Entry</th>
-                                    <th>Gross food</th>
-                                    <th>Commission</th>
-                                    <th>Net wallet</th>
-                                    <th>Availability</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {walletEntries.slice(0, 20).map((entry) => {
-                                    const isSettled = Date.parse(entry.settlesAt) <= Date.now();
-                                    return (
-                                      <tr key={entry.id}>
-                                        <td className="text-xs">
-                                          <strong>
-                                            {entry.entryType === "order_credit"
-                                              ? `Order ${entry.orderNumber || entry.reference}`
-                                              : entry.entryType === "payout_debit"
-                                                ? `Withdrawal ${entry.reference}`
-                                                : `Refund ${entry.reference}`}
-                                          </strong>
-                                          <span className="block text-[11px] muted">
-                                            {entry.note}
-                                          </span>
-                                        </td>
-                                        <td className="tabular-nums text-xs">
-                                          {entry.entryType === "order_credit"
-                                            ? money(entry.grossFoodPesewas)
-                                            : "—"}
-                                        </td>
-                                        <td className="tabular-nums text-xs">
-                                          {entry.entryType === "order_credit"
-                                            ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
-                                            : "—"}
-                                        </td>
-                                        <td className="tabular-nums font-semibold text-xs">
-                                          {entry.netAmountPesewas >= 0 ? "+" : "-"}
-                                          {money(Math.abs(entry.netAmountPesewas))}
-                                        </td>
-                                        <td className="text-xs">
-                                          {entry.entryType !== "order_credit"
-                                            ? "Posted"
-                                            : isSettled
-                                              ? "Available"
-                                              : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                  <div className="mt-4 grid grid-cols-3 gap-2">
+                    <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                      <span className="block text-[10px] font-semibold text-white/70">
+                        {walletAvailablePesewas === 0 && walletPendingPesewas > 0
+                          ? "Ready now"
+                          : "Pending"}
+                      </span>
+                      <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
+                        {money(
+                          walletAvailablePesewas === 0 && walletPendingPesewas > 0
+                            ? 0
+                            : walletPendingPesewas,
+                        )}
+                      </strong>
                     </div>
-
-                    <VendorKitchenInsightsCard
-                      orders={vendorPortalData?.orders ?? []}
-                      commissionBps={rateBps}
-                    />
-
-                    <VendorPayoutReceiptModal
-                      payout={selectedReceiptPayout}
-                      walletEntries={walletEntries}
-                      vendorName={kitchenTitle}
-                      onClose={() => setSelectedReceiptPayout(null)}
-                    />
+                    <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                      <span className="block text-[10px] font-semibold text-white/70">
+                        Fee ({ratePct}%)
+                      </span>
+                      <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-[var(--vendor-yellow)] tabular-nums">
+                        {money(walletCommissionRetainedPesewas)}
+                      </strong>
+                    </div>
+                    <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                      <span className="block text-[10px] font-semibold text-white/70">
+                        Withdrawn
+                      </span>
+                      <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
+                        {money(walletSummary?.totalWithdrawnPesewas ?? 0)}
+                      </strong>
+                    </div>
                   </div>
                 </section>
               )}
 
+              {/* 2. Collapsible Payouts Card (with Today / 7 Days / All on one horizontal line) */}
+              {showWalletSection && (
+                <section className="cg-vendor-card" aria-label="Payouts">
+                  {(() => {
+                    const unlockHourGhana =
+                      vendorPortalData?.settings.eodWithdrawalUnlockHourGhana ?? 18;
+                    const buckets =
+                      vendorPortalData?.moolreWithdrawalBuckets ??
+                      computeAllVendorWithdrawalBuckets(
+                        vendorPortalData?.orders ?? [],
+                        rateBps,
+                        new Date().toISOString(),
+                        vendorId,
+                        { enforceEodEscrow: true, unlockHourGhana },
+                      );
+                    const activeBucket = buckets[withdrawPeriod];
+                    const feePct = Math.round((activeBucket.commissionBps / 100) * 10) / 10;
+                    const keepPctLabel =
+                      Math.round(((10000 - activeBucket.commissionBps) / 100) * 10) / 10;
+                    const unlockLabel =
+                      unlockHourGhana > 12
+                        ? `${unlockHourGhana - 12}:00 PM`
+                        : `${unlockHourGhana}:00 AM`;
+                    const isWindowOpen = activeBucket.eodUnlockedForToday;
+                    const canWithdrawNow =
+                      isWindowOpen && activeBucket.netWithdrawablePesewas >= 100;
+                    const displayOrderCount = isWindowOpen
+                      ? activeBucket.orderCount
+                      : (activeBucket.lockedDeliveredOrderCount ?? activeBucket.orderCount);
+                    const displayGrossPesewas = isWindowOpen
+                      ? activeBucket.grossFoodPesewas
+                      : (activeBucket.lockedDeliveredGrossPesewas ?? activeBucket.grossFoodPesewas);
+                    const displayCommissionPesewas = isWindowOpen
+                      ? activeBucket.commissionPesewas
+                      : (activeBucket.lockedDeliveredCommissionPesewas ??
+                        activeBucket.commissionPesewas);
+                    const displayNetPesewas = isWindowOpen
+                      ? activeBucket.netWithdrawablePesewas
+                      : activeBucket.earnedTodayLockedUntilEodPesewas;
+
+                    return (
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-50/35 p-3.5 sm:p-4 dark:bg-emerald-950/15">
+                        <button
+                          type="button"
+                          onClick={() => setPayoutsCardOpen((open) => !open)}
+                          aria-expanded={payoutsCardOpen}
+                          className="flex w-full items-center justify-between gap-2 text-left"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong className="text-sm font-extrabold text-foreground">
+                                Payouts
+                              </strong>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                  isWindowOpen
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                                }`}
+                              >
+                                {isWindowOpen
+                                  ? "Open · 6 PM – 12 AM GMT"
+                                  : `Opens ${unlockLabel} GMT`}
+                              </span>
+                            </div>
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                              {account.vendorProfile?.momoNumber || account.phone || "MoMo not set"}
+                              {account.vendorProfile?.momoAccountName
+                                ? ` · ${account.vendorProfile.momoAccountName}`
+                                : ""}
+                            </span>
+                          </div>
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
+                            <ChevronDown
+                              size={16}
+                              className={`transition-transform duration-200 ${
+                                payoutsCardOpen ? "rotate-180" : ""
+                              }`}
+                            />
+                          </span>
+                        </button>
+
+                        {payoutsCardOpen && (
+                          <div className="mt-3.5 space-y-3.5">
+                            <div className="grid grid-cols-2 gap-2 text-xs">
+                              <div className="rounded-lg border border-border bg-card px-3 py-2 flex items-center justify-between gap-1">
+                                <span className="text-muted-foreground">In Escrow</span>
+                                <strong className="tabular-nums text-foreground">
+                                  {money(activeBucket.escrowInProgressPesewas)}
+                                </strong>
+                              </div>
+                              <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 flex items-center justify-between gap-1">
+                                <span className="text-amber-900 dark:text-amber-200">
+                                  {isWindowOpen ? "Ready Now" : `Locked (${unlockLabel})`}
+                                </span>
+                                <strong className="tabular-nums text-amber-900 dark:text-amber-200">
+                                  {money(
+                                    isWindowOpen
+                                      ? activeBucket.netWithdrawablePesewas
+                                      : activeBucket.earnedTodayLockedUntilEodPesewas,
+                                  )}
+                                </strong>
+                              </div>
+                            </div>
+
+                            {/* Today / 7 Days / All on ONE horizontal line */}
+                            <div
+                              className="grid grid-cols-3 gap-1.5 sm:gap-2"
+                              role="group"
+                              aria-label="Withdrawal period"
+                            >
+                              {[
+                                { id: "daily" as const, label: "Today", data: buckets.daily },
+                                { id: "weekly" as const, label: "7 Days", data: buckets.weekly },
+                                { id: "all" as const, label: "All", data: buckets.all },
+                              ].map((opt) => {
+                                const selected = withdrawPeriod === opt.id;
+                                const unlockedOrLocked = opt.data.eodUnlockedForToday
+                                  ? opt.data.netWithdrawablePesewas
+                                  : opt.data.earnedTodayLockedUntilEodPesewas;
+                                const bucketAmt =
+                                  unlockedOrLocked > 0
+                                    ? unlockedOrLocked
+                                    : opt.data.escrowInProgressPesewas;
+                                const bucketOrders = opt.data.eodUnlockedForToday
+                                  ? opt.data.orderCount
+                                  : (opt.data.lockedDeliveredOrderCount ?? opt.data.orderCount);
+                                const showingEscrowOnly =
+                                  unlockedOrLocked === 0 && opt.data.escrowInProgressPesewas > 0;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => setWithdrawPeriod(opt.id)}
+                                    className={`min-w-0 rounded-xl border px-2.5 py-2 text-left transition ${
+                                      selected
+                                        ? "border-[#14532d] bg-[#14532d] text-white shadow-sm"
+                                        : "border-[#e2ebe5] bg-white text-[#0f172a] hover:border-[#16a34a]/50 hover:bg-[#f4f8f5]"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`block text-[10px] font-bold uppercase tracking-wide ${
+                                        selected ? "text-[var(--vendor-yellow)]" : "text-[#64748b]"
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </span>
+                                    <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold tabular-nums">
+                                      {money(bucketAmt)}
+                                    </strong>
+                                    <span
+                                      className={`block truncate text-[10px] ${
+                                        selected ? "text-white/80" : "text-[#64748b]"
+                                      }`}
+                                    >
+                                      {showingEscrowOnly
+                                        ? "In escrow"
+                                        : `${bucketOrders} ${bucketOrders === 1 ? "order" : "orders"}`}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Orders / Gross Sales / Platform Fee / You Withdraw directly underneath */}
+                            <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-border bg-card p-3 text-xs sm:grid-cols-4">
+                              <div>
+                                <span className="block text-[11px] text-muted-foreground">
+                                  Orders
+                                </span>
+                                <strong className="text-sm tabular-nums">
+                                  {displayOrderCount}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="block text-[11px] text-muted-foreground">
+                                  Gross Sales
+                                </span>
+                                <strong className="text-sm tabular-nums">
+                                  {money(displayGrossPesewas)}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="block text-[11px] text-muted-foreground">
+                                  Platform Fee ({feePct}%)
+                                </span>
+                                <strong className="text-sm tabular-nums text-[#854d0e]">
+                                  −{money(displayCommissionPesewas)}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="block text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                                  You Withdraw ({keepPctLabel}%)
+                                </span>
+                                <strong className="text-sm sm:text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                  {money(displayNetPesewas)}
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <div>
+                                <label
+                                  className="auth-phone-label"
+                                  htmlFor="vendor-withdraw-network"
+                                >
+                                  MoMo network
+                                </label>
+                                <select
+                                  id="vendor-withdraw-network"
+                                  className="auth-text-input mt-1"
+                                  value={withdrawNetwork}
+                                  onChange={(e) =>
+                                    setWithdrawNetwork(e.target.value as MomoNetwork)
+                                  }
+                                >
+                                  <option value="mtn">MTN MoMo</option>
+                                  <option value="telecel">Telecel Cash</option>
+                                  <option value="airteltigo">AT Money (AirtelTigo)</option>
+                                </select>
+                              </div>
+                              <div className="flex items-end">
+                                <button
+                                  type="button"
+                                  className="primary-button w-full !bg-[#14532d] hover:!bg-[#0f3f22]"
+                                  disabled={!canWithdrawNow || requestingPayout}
+                                  onClick={async () => {
+                                    if (requestingPayout) return;
+                                    if (!canWithdrawNow) {
+                                      setPayoutError(
+                                        "Minimum withdrawal is GH¢1.00 from verified paid orders.",
+                                      );
+                                      return;
+                                    }
+                                    setPayoutError(null);
+                                    setRequestingPayout(true);
+                                    try {
+                                      const payout = await requestVendorPayoutFn({
+                                        data: {
+                                          vendorId,
+                                          momoNetwork: withdrawNetwork,
+                                          period: withdrawPeriod,
+                                          withdrawAll: true,
+                                          idempotencyKey:
+                                            createClientIdempotencyKey("vendor_payout"),
+                                        },
+                                      });
+                                      queryClient.setQueriesData<VendorPortalData>(
+                                        { queryKey: ["vendor-portal-data"] },
+                                        (prev) => {
+                                          if (!prev) return prev;
+                                          const existing = prev.payouts ?? [];
+                                          if (existing.some((item) => item.id === payout.id))
+                                            return prev;
+                                          return { ...prev, payouts: [payout, ...existing] };
+                                        },
+                                      );
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["vendor-portal-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["admin-dashboard-data"],
+                                        }),
+                                      ]);
+                                      if (payout.status === "paid") {
+                                        toast.success(
+                                          `Sent ${money(payout.amountPesewas)} straight to ${payout.destinationMomoNumber} (ref ${payout.reference})!`,
+                                        );
+                                      } else if (payout.status === "processing") {
+                                        if (payout.failureReason) {
+                                          toast.warning(
+                                            `${money(payout.amountPesewas)} pending check (${payout.reference}): ${payout.failureReason}`,
+                                          );
+                                        } else {
+                                          toast.success(
+                                            `Withdrawing ${money(payout.amountPesewas)} to ${payout.destinationMomoNumber} (ref ${payout.reference}).`,
+                                          );
+                                        }
+                                      } else {
+                                        toast.warning(
+                                          payout.failureReason
+                                            ? `Withdrawal ${payout.reference} queued: ${payout.failureReason}`
+                                            : `Withdrawal for ${money(payout.amountPesewas)} queued for release (ref ${payout.reference}).`,
+                                        );
+                                      }
+                                    } catch (err) {
+                                      await queryClient.invalidateQueries({
+                                        queryKey: ["vendor-portal-data"],
+                                      });
+                                      const msg = reportAndFormatError(
+                                        "vendor.request-payout",
+                                        err,
+                                        "We couldn't complete your withdrawal right now. Check your payout history before trying again.",
+                                        "payment",
+                                      );
+                                      setPayoutError(msg);
+                                      toast.error(msg);
+                                    } finally {
+                                      setRequestingPayout(false);
+                                    }
+                                  }}
+                                >
+                                  <ArrowUpRight size={16} />
+                                  {requestingPayout
+                                    ? "Sending payout…"
+                                    : canWithdrawNow
+                                      ? `Withdraw ${money(activeBucket.netWithdrawablePesewas)}`
+                                      : !isWindowOpen
+                                        ? `Locked · Opens ${unlockLabel} GMT`
+                                        : activeBucket.orderCount === 0
+                                          ? "Nothing withdrawable yet"
+                                          : `Min GH¢1.00 (${money(activeBucket.netWithdrawablePesewas)})`}
+                                </button>
+                              </div>
+                            </div>
+
+                            {payoutError && (
+                              <div className="cg-payment-error-banner mt-2" role="alert">
+                                <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                                <div>
+                                  <strong>Withdrawal didn&apos;t go through</strong>
+                                  <p className="mt-0.5">{payoutError}</p>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Compact Payout Method toggle inside Payouts card */}
+                            <div className="border-t border-border/70 pt-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                                  <Wallet size={14} className="text-primary" />
+                                  Payout method
+                                </span>
+                                <span className="rounded-full bg-[var(--vendor-yellow)] px-2 py-0.5 text-[10px] font-extrabold text-[var(--vendor-yellow-ink)]">
+                                  {activePayoutMode === "instant_momo"
+                                    ? "INSTANT MOMO"
+                                    : "AUTO-VERIFIED"}
+                                </span>
+                              </div>
+                              <div
+                                className="cg-vendor-seg-tabs"
+                                role="tablist"
+                                aria-label="Payout method"
+                              >
+                                <button
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={activePayoutMode === "korapay_next_day"}
+                                  disabled={savingPayoutMode}
+                                  className={`cg-vendor-seg-btn ${activePayoutMode === "korapay_next_day" ? "is-active" : ""}`}
+                                  onClick={async () => {
+                                    if (activePayoutMode === "korapay_next_day") return;
+                                    setSavingPayoutMode(true);
+                                    try {
+                                      await updateVendorPayoutModeFn({
+                                        data: { vendorId, payoutMode: "korapay_next_day" },
+                                      });
+                                      setShopPayoutMode("korapay_next_day");
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["vendor-portal-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["public-ops-config"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["admin-dashboard-data"],
+                                        }),
+                                      ]);
+                                      toast.success(
+                                        "Switched to Auto-Verified payouts. Orders appear on your dashboard as soon as payment is confirmed.",
+                                      );
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not update payout mode.",
+                                      );
+                                    } finally {
+                                      setSavingPayoutMode(false);
+                                    }
+                                  }}
+                                >
+                                  <CreditCard size={15} />
+                                  Auto-Verified
+                                </button>
+                                <button
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={activePayoutMode === "instant_momo"}
+                                  disabled={savingPayoutMode}
+                                  className={`cg-vendor-seg-btn ${activePayoutMode === "instant_momo" ? "is-active" : ""}`}
+                                  onClick={async () => {
+                                    if (activePayoutMode === "instant_momo") return;
+                                    setSavingPayoutMode(true);
+                                    try {
+                                      await updateVendorPayoutModeFn({
+                                        data: { vendorId, payoutMode: "instant_momo" },
+                                      });
+                                      setShopPayoutMode("instant_momo");
+                                      await Promise.all([
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["vendor-portal-data"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["public-ops-config"],
+                                        }),
+                                        queryClient.invalidateQueries({
+                                          queryKey: ["admin-dashboard-data"],
+                                        }),
+                                      ]);
+                                      toast.success(
+                                        "Switched to Instant MoMo. Customers pay straight to your MoMo and you confirm payment received on your dashboard.",
+                                      );
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not update payout mode.",
+                                      );
+                                    } finally {
+                                      setSavingPayoutMode(false);
+                                    }
+                                  }}
+                                >
+                                  <Smartphone size={15} />
+                                  Instant MoMo
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </section>
+              )}
+
+              {/* 3. Automated payout reconciliation */}
+              <VendorReconciliationCard
+                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+                commissionBps={rateBps}
+              />
+
+              {/* 4. Top dishes & repeat customer insights */}
+              <VendorInsightsCard
+                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+                dishRatings={vendorPortalData?.dishRatings ?? []}
+              />
+
+              {/* 5. Withdrawal history & settlement entries */}
+              {showWalletSection && (
+                <section className="cg-vendor-card">
+                  <div className="rounded-2xl border border-[#e2ebe5] bg-[#f6faf7] p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="cg-vendor-seg-tabs flex-1 min-w-[240px]" role="tablist">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={vendorStatementsSection === "withdrawals"}
+                          className={`cg-vendor-seg-btn ${vendorStatementsSection === "withdrawals" ? "is-active" : ""}`}
+                          onClick={() => setVendorStatementsSection("withdrawals")}
+                        >
+                          Withdrawals ({vendorPayouts.length})
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={vendorStatementsSection === "settlements"}
+                          className={`cg-vendor-seg-btn ${vendorStatementsSection === "settlements" ? "is-active" : ""}`}
+                          onClick={() => setVendorStatementsSection("settlements")}
+                        >
+                          Settlements ({walletEntries.length})
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="outline-button !min-h-[38px] !py-1.5 !px-3 !text-xs"
+                        onClick={async () => {
+                          await queryClient.invalidateQueries({
+                            queryKey: ["vendor-portal-data"],
+                          });
+                          toast.success("Refreshed payout and settlement records.");
+                        }}
+                      >
+                        <RefreshCw size={12} /> Refresh
+                      </button>
+                    </div>
+
+                    {vendorStatementsSection === "withdrawals" ? (
+                      <div className="mt-4">
+                        <h3 className="text-sm font-bold mb-2">Withdrawal history</h3>
+                        {vendorPayouts.length === 0 ? (
+                          <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                            No withdrawals yet.
+                          </p>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="ops-table">
+                              <thead>
+                                <tr>
+                                  <th>Reference</th>
+                                  <th>Destination</th>
+                                  <th>Amount (full share)</th>
+                                  <th>Status</th>
+                                  <th>Requested</th>
+                                  <th className="text-right">Receipt</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {vendorPayouts.map((p) => {
+                                  const badgeClass =
+                                    p.status === "paid"
+                                      ? "status-pill !bg-[#dcfce7] !text-[#14532d]"
+                                      : p.status === "failed" || p.status === "cancelled"
+                                        ? "status-pill !bg-[#f1f5f9] !text-[#475569]"
+                                        : p.status === "processing"
+                                          ? "status-pill !bg-[#fef9c3] !text-[#1a2e05]"
+                                          : "status-pill";
+                                  return (
+                                    <tr key={p.id}>
+                                      <td className="font-mono text-xs">{p.reference}</td>
+                                      <td className="text-xs">
+                                        {p.destinationMomoNumber}
+                                        {p.destinationNetwork
+                                          ? ` · ${p.destinationNetwork.toUpperCase()}`
+                                          : ""}
+                                      </td>
+                                      <td className="tabular-nums font-semibold">
+                                        {money(p.amountPesewas)}
+                                      </td>
+                                      <td>
+                                        <span className={badgeClass}>{p.status.toUpperCase()}</span>
+                                        {p.failureReason && (
+                                          <span className="block text-[11px] text-amber-800 mt-0.5 max-w-xs">
+                                            {p.failureReason}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="text-xs muted">
+                                        {new Date(p.requestedAt).toLocaleDateString("en-GB", {
+                                          day: "numeric",
+                                          month: "short",
+                                          timeZone: "UTC",
+                                        })}
+                                      </td>
+                                      <td className="text-right">
+                                        <button
+                                          type="button"
+                                          className="outline-button !py-1 !px-2.5 !text-xs whitespace-nowrap"
+                                          onClick={() => setSelectedReceiptPayout(p)}
+                                        >
+                                          View receipt
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="mt-4">
+                        <h3 className="text-sm font-bold mb-2">Recent settlement entries</h3>
+                        {walletEntries.length === 0 ? (
+                          <p className="small muted rounded-lg border border-border bg-card px-3 py-2.5">
+                            No settlements yet.
+                          </p>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="ops-table">
+                              <thead>
+                                <tr>
+                                  <th>Entry</th>
+                                  <th>Gross food</th>
+                                  <th>Commission</th>
+                                  <th>Net wallet</th>
+                                  <th>Availability</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {walletEntries.slice(0, 20).map((entry) => {
+                                  const isSettled = Date.parse(entry.settlesAt) <= Date.now();
+                                  return (
+                                    <tr key={entry.id}>
+                                      <td className="text-xs">
+                                        <strong>
+                                          {entry.entryType === "order_credit"
+                                            ? `Order ${entry.orderNumber || entry.reference}`
+                                            : entry.entryType === "payout_debit"
+                                              ? `Withdrawal ${entry.reference}`
+                                              : `Refund ${entry.reference}`}
+                                        </strong>
+                                        <span className="block text-[11px] muted">
+                                          {entry.note}
+                                        </span>
+                                      </td>
+                                      <td className="tabular-nums text-xs">
+                                        {entry.entryType === "order_credit"
+                                          ? money(entry.grossFoodPesewas)
+                                          : "—"}
+                                      </td>
+                                      <td className="tabular-nums text-xs">
+                                        {entry.entryType === "order_credit"
+                                          ? `-${money(entry.commissionPesewas)} (${Number((entry.commissionBps / 100).toFixed(2))}%)`
+                                          : "—"}
+                                      </td>
+                                      <td className="tabular-nums font-semibold text-xs">
+                                        {entry.netAmountPesewas >= 0 ? "+" : "-"}
+                                        {money(Math.abs(entry.netAmountPesewas))}
+                                      </td>
+                                      <td className="text-xs">
+                                        {entry.entryType !== "order_credit"
+                                          ? "Posted"
+                                          : isSettled
+                                            ? "Available"
+                                            : `Settles ${new Date(entry.settlesAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <VendorPayoutReceiptModal
+                    payout={selectedReceiptPayout}
+                    walletEntries={walletEntries}
+                    vendorName={kitchenTitle}
+                    onClose={() => setSelectedReceiptPayout(null)}
+                  />
+                </section>
+              )}
+
+              {/* 6. Dish performance */}
+              {showWalletSection && (
+                <section className="cg-vendor-card">
+                  <VendorKitchenInsightsCard
+                    orders={vendorPortalData?.orders ?? []}
+                    commissionBps={rateBps}
+                  />
+                </section>
+              )}
+
+              {/* 7. Weekly commission statement */}
               <section className="checkout-section">
                 <div className="section-heading">
                   <h2>
@@ -3965,7 +4070,7 @@ function VendorPortal() {
                     <strong>Payment instructions:</strong>{" "}
                     {weeklySurplusCreditPesewas > 0
                       ? `You owe GH¢0.00 this week. Chopify owes your kitchen ${money(weeklySurplusCreditPesewas)} in excess promo/referral reimbursement credit.`
-                      : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} through Moolre before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
+                      : `Statements are issued Friday at 17:30 and available here. Pay ${money(weeklyCommissionPesewas)} online before Monday 10:00 (grace period until Monday 10:30) to stay open for the next week.`}
                   </span>
                 </div>
 
@@ -3983,8 +4088,8 @@ function VendorPortal() {
                     {isPaidStatement
                       ? "Weekly statement paid"
                       : commissionPaymentMutation.isPending
-                        ? "Opening Moolre…"
-                        : `Pay ${money(weeklyCommissionPesewas)} with Moolre`}
+                        ? "Opening checkout…"
+                        : `Pay ${money(weeklyCommissionPesewas)} online`}
                   </button>
                   <button
                     className="outline-button"

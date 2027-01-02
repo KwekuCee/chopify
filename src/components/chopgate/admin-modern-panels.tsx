@@ -283,8 +283,8 @@ export function AdminUnitEconomicsCard({
       "Delivery Fee Pool (GHS)",
       "Promo & Referral Burn (GHS)",
       "Net Platform Contribution (GHS)",
-      "Moolre Payouts Paid (GHS)",
-      "Moolre Payouts Pending (GHS)",
+      "Payouts Paid (GHS)",
+      "Payouts Pending (GHS)",
     ];
     const rows = [
       [

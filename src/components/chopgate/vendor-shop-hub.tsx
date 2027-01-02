@@ -95,7 +95,11 @@ export function VendorShopHub({
   const [saving, setSaving] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [localBannerUrl, setLocalBannerUrl] = useState<string | null>(null);
+  const [localLogoUrl, setLocalLogoUrl] = useState<string | null>(null);
   const [prepOpen, setPrepOpen] = useState(false);
+  const effectiveBannerUrl = localBannerUrl ?? controls.bannerUrl ?? "";
+  const effectiveLogoUrl = localLogoUrl ?? controls.logoUrl ?? "";
 
   // Prep & capacity drafts
   const [maxActiveDraft, setMaxActiveDraft] = useState(
@@ -213,8 +217,11 @@ export function VendorShopHub({
       if (!res?.imageUrl) {
         throw new Error("Banner upload returned no image URL.");
       }
-      await saveControls({ bannerUrl: res.imageUrl }, "Storefront banner updated.");
+      setLocalBannerUrl(res.imageUrl);
+      const ok = await saveControls({ bannerUrl: res.imageUrl }, "Storefront banner updated.");
+      if (!ok) setLocalBannerUrl(null);
     } catch (err) {
+      setLocalBannerUrl(null);
       toast.error(err instanceof Error ? err.message : "Banner upload failed.");
     } finally {
       setUploadingBanner(false);
@@ -244,8 +251,11 @@ export function VendorShopHub({
       if (!res?.imageUrl) {
         throw new Error("Logo upload returned no image URL.");
       }
-      await saveControls({ logoUrl: res.imageUrl }, "Shop logo updated.");
+      setLocalLogoUrl(res.imageUrl);
+      const ok = await saveControls({ logoUrl: res.imageUrl }, "Shop logo updated.");
+      if (!ok) setLocalLogoUrl(null);
     } catch (err) {
+      setLocalLogoUrl(null);
       toast.error(err instanceof Error ? err.message : "Logo upload failed.");
     } finally {
       setUploadingLogo(false);
@@ -347,10 +357,10 @@ export function VendorShopHub({
     <div className="space-y-4">
       {/* 1. Storefront Identity + 2. Kitchen Status + 10. Preview Shop */}
       <section className="cg-vendor-card space-y-4">
-        {controls.bannerUrl ? (
-          <div className="relative h-28 w-full overflow-hidden rounded-2xl border border-[#e2ebe5]">
+        {effectiveBannerUrl ? (
+          <div className="relative h-32 sm:h-36 w-full overflow-hidden rounded-2xl border border-[#e2ebe5] bg-muted">
             <img
-              src={controls.bannerUrl}
+              src={effectiveBannerUrl}
               alt={`${shopName} banner`}
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
@@ -377,11 +387,11 @@ export function VendorShopHub({
           <div className="flex items-center gap-3 min-w-0">
             <label
               className="group relative flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-2xl border border-[#dce7df] bg-[var(--vendor-green)] text-[var(--vendor-yellow)]"
-              title={controls.logoUrl ? "Change shop logo" : "Upload shop logo"}
+              title={effectiveLogoUrl ? "Change shop logo" : "Upload shop logo"}
             >
-              {controls.logoUrl ? (
+              {effectiveLogoUrl ? (
                 <img
-                  src={controls.logoUrl}
+                  src={effectiveLogoUrl}
                   alt={`${shopName} logo`}
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
@@ -423,7 +433,7 @@ export function VendorShopHub({
           <div className="flex flex-wrap items-center gap-2">
             <label className="outline-button min-h-[38px] cursor-pointer px-3 text-xs font-bold">
               <Upload size={13} />
-              {uploadingLogo ? "Uploading…" : controls.logoUrl ? "Change logo" : "Logo"}
+              {uploadingLogo ? "Uploading…" : effectiveLogoUrl ? "Change logo" : "Logo"}
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -436,7 +446,7 @@ export function VendorShopHub({
                 }}
               />
             </label>
-            {!controls.bannerUrl && (
+            {!effectiveBannerUrl && (
               <label className="outline-button min-h-[38px] cursor-pointer px-3 text-xs font-bold">
                 <Upload size={13} />
                 {uploadingBanner ? "Uploading…" : "Banner"}

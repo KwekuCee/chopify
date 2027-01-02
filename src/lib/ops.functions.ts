@@ -34,7 +34,7 @@ const placeOrderSchema = z.object({
     .min(1)
     .max(50),
   paymentMode: z.enum(["momo", "cash"]),
-  paymentProvider: z.enum(["moolre", "korapay", "manual_momo", "cash"]).optional(),
+  paymentProvider: z.enum(["moolre", "korapay", "manual_momo", "cash", "wallet"]).optional(),
   deliveryFeePaymentMode: z.enum(["moolre", "cash_on_delivery"]).optional(),
   paymentScreenshotUrl: z.string().max(2_000_000).optional(),
   momoPaymentReference: z.string().max(160).optional(),
@@ -231,7 +231,7 @@ export const placeConnectedOrderAndNotifyFn = createServerFn({ method: "POST" })
         isCustom?: boolean;
       }>;
       paymentMode: "momo" | "cash";
-      paymentProvider?: "moolre" | "korapay" | "manual_momo" | "cash";
+      paymentProvider?: "moolre" | "korapay" | "manual_momo" | "cash" | "wallet";
       deliveryFeePaymentMode?: "moolre" | "cash_on_delivery";
       paymentScreenshotUrl?: string;
       momoPaymentReference?: string;
@@ -729,6 +729,7 @@ export const updatePartnerManagementFn = createServerFn({ method: "POST" })
       partnerKind: "vendor" | "courier";
       status?: "active" | "paused" | "suspended" | "pending";
       commissionBps?: number;
+      rejectionReason?: string;
     }) => data,
   )
   .handler(async ({ data }) => {
@@ -915,7 +916,7 @@ export const createBlueGatePickupFn = createServerFn({ method: "POST" })
       deliveryDestination: string;
       customerPhone?: string;
       notes?: string;
-      feePaymentMode?: "cash_on_delivery" | "korapay";
+      feePaymentMode?: "cash_on_delivery" | "korapay" | "wallet";
       outsideRiderEtaMinutes?: number;
       idempotencyKey?: string;
     }) => data,
@@ -1543,4 +1544,42 @@ export const updateCourierBondAlertThresholdFn = createServerFn({ method: "POST"
   .handler(async ({ data }) => {
     const { updateCourierBondAlertThreshold } = await import("./ops.server");
     return updateCourierBondAlertThreshold(extractBearerToken(), data);
+  });
+
+export const getCustomerWalletFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getCustomerWallet } = await import("./ops.server");
+  return getCustomerWallet(extractBearerToken());
+});
+
+export const initiateCustomerWalletDepositFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { amountPesewas: number; customerEmail?: string }) => {
+    z.object({
+      amountPesewas: z.number().int().min(500).max(500_000),
+      customerEmail: z.string().email().optional(),
+    }).parse(data);
+    return data;
+  })
+  .handler(async ({ data }) => {
+    const { initiateCustomerWalletDeposit } = await import("./ops.server");
+    return initiateCustomerWalletDeposit(extractBearerToken(), data);
+  });
+
+export const verifyCustomerWalletDepositFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { reference: string }) => {
+    z.object({ reference: z.string().min(4).max(120) }).parse(data);
+    return data;
+  })
+  .handler(async ({ data }) => {
+    const { verifyCustomerWalletDeposit } = await import("./ops.server");
+    return verifyCustomerWalletDeposit(extractBearerToken(), data);
+  });
+
+export const payOrderWithCustomerWalletFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { orderId: string }) => {
+    orderIdSchema.parse(data);
+    return data;
+  })
+  .handler(async ({ data }) => {
+    const { payOrderWithCustomerWallet } = await import("./ops.server");
+    return payOrderWithCustomerWallet(extractBearerToken(), data);
   });

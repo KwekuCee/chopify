@@ -336,7 +336,7 @@ export function CourierPortal() {
                 ? { ghanaCardId: account?.courierProfile?.ghanaCardId || ghanaCardId }
                 : {}),
               ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-              paymentProvider: "Moolre",
+              paymentProvider: "Verified Payment",
             });
           }
           return true;
@@ -347,18 +347,16 @@ export function CourierPortal() {
             // ignore storage errors
           }
           setPendingBondRef(null);
-          toast.error(res.message || "Moolre did not confirm this security bond deposit.");
+          toast.error(res.message || "Could not confirm this security bond deposit.");
           return false;
         } else {
           setPendingBondRef(cleanRef);
-          toast.info(res.message || "Your Moolre bond deposit is still confirming…");
+          toast.info(res.message || "Your bond deposit is still confirming…");
           return false;
         }
       } catch (err) {
         setPendingBondRef(cleanRef);
-        toast.error(
-          err instanceof Error ? err.message : "Could not verify your Moolre bond deposit yet.",
-        );
+        toast.error(err instanceof Error ? err.message : "Could not verify your bond deposit yet.");
         return false;
       } finally {
         setVerifyingBondReturn(false);
@@ -871,7 +869,7 @@ export function CourierPortal() {
         await queryClient.invalidateQueries({ queryKey: ["courier-portal-data"] });
         await queryClient.refetchQueries({ queryKey: ["courier-portal-data"] });
         toast.success(
-          "Wallet refreshed. Once Moolre confirms your MoMo prompt, your credit updates automatically.",
+          "Wallet refreshed. Once your MoMo prompt is confirmed, your credit updates automatically.",
         );
         setActiveMoolreCheckout(null);
       }
@@ -1198,9 +1196,23 @@ export function CourierPortal() {
           }`}
         >
           {isSuspendedCourier && (
-            <div className="cg-courier-alert-banner is-danger mb-4" role="alert">
-              <ShieldAlert size={16} className="shrink-0" />
-              <strong>Courier account suspended — contact support to resolve.</strong>
+            <div
+              className="cg-courier-alert-banner is-danger mb-4 flex-col items-start gap-1"
+              role="alert"
+            >
+              <div className="flex items-center gap-2">
+                <ShieldAlert size={16} className="shrink-0" />
+                <strong>
+                  {portalData?.rejectionReason
+                    ? "Registration rejected / account suspended"
+                    : "Courier account suspended — contact support to resolve."}
+                </strong>
+              </div>
+              {portalData?.rejectionReason && (
+                <p className="text-xs font-medium opacity-95 pl-6">
+                  Reason from Admin: {portalData.rejectionReason}
+                </p>
+              )}
             </div>
           )}
 
@@ -2388,7 +2400,7 @@ export function CourierPortal() {
                                   </span>
                                   {order.deliveryFeePrepaid ? (
                                     <strong className="text-emerald-700 tabular-nums">
-                                      GH¢0.00 (Prepaid via Moolre)
+                                      GH¢0.00 (Prepaid online)
                                     </strong>
                                   ) : (
                                     <strong className="text-foreground tabular-nums">
@@ -2457,19 +2469,6 @@ export function CourierPortal() {
                                                 {deriveKitchenPickupPin(order.orderNumber)}
                                               </strong>
                                             </span>
-                                            <a
-                                              href={buildGoogleMapsNavUrl(
-                                                order.vendorAddress || order.vendorName,
-                                                order.vendorLat,
-                                                order.vendorLng,
-                                              )}
-                                              target="_blank"
-                                              rel="noreferrer"
-                                              className="outline-button min-h-[34px] px-2.5 text-xs whitespace-nowrap"
-                                            >
-                                              <MapPin size={13} />
-                                              Navigate to kitchen
-                                            </a>
                                           </div>
                                           <SlideToConfirmControl
                                             label="Slide to confirm package picked up →"

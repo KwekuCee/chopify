@@ -309,8 +309,8 @@ export function buildTrackingTimeline(order: TrackingOrderView) {
       text: `Order placed with ${order.vendorName} (${
         order.paymentProvider === "korapay"
           ? order.momoConfirmed
-            ? "Moolre verified"
-            : "Moolre food checkout"
+            ? "Verified online payment"
+            : "Online food checkout"
           : order.paymentMode === "momo"
             ? "MoMo to kitchen"
             : "Cash on delivery"

@@ -38,8 +38,7 @@ export function CourierMoolreCheckoutDialog({
 
   if (!session || typeof document === "undefined") return null;
 
-  const title =
-    session.kind === "bond" ? "Security Bond · Moolre Checkout" : "Courier Credit · Moolre Top-up";
+  const title = session.kind === "bond" ? "Security Bond · Deposit" : "Courier Credit · Top-up";
 
   return createPortal(
     <div
@@ -54,7 +53,7 @@ export function CourierMoolreCheckoutDialog({
           <div className="min-w-0">
             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--dashboard-gold)]">
               <ShieldCheck size={12} />
-              Secured by Moolre
+              Secure Checkout
             </span>
             <h2 className="truncate text-sm font-extrabold text-white">
               {title} · {money(session.amountPesewas)}
@@ -66,7 +65,7 @@ export function CourierMoolreCheckoutDialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Moolre checkout"
+            aria-label="Close checkout"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
           >
             <X size={18} />
@@ -78,14 +77,14 @@ export function CourierMoolreCheckoutDialog({
             <div className="cg-moolre-modal-loader" role="status">
               <Loader2 size={24} className="animate-spin text-primary" />
               <span className="text-xs font-semibold text-muted-foreground">
-                Loading Moolre payment gateway…
+                Loading secure payment checkout…
               </span>
             </div>
           )}
           <iframe
             key={session.checkoutUrl}
             src={session.checkoutUrl}
-            title="Moolre Mobile Money Checkout"
+            title="Secure Mobile Money Checkout"
             allow="payment *"
             referrerPolicy="no-referrer-when-downgrade"
             onLoad={() => setIframeLoaded(true)}

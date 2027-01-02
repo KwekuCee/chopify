@@ -143,8 +143,8 @@ export function AdminOrderRow({
               <strong className="text-foreground">
                 {order.paymentProvider === "korapay"
                   ? order.momoConfirmed
-                    ? "Moolre paid"
-                    : "Moolre pending"
+                    ? "Paid online"
+                    : "Payment pending"
                   : `${order.paymentMode.toUpperCase()}${
                       order.paymentMode === "momo"
                         ? order.momoConfirmed

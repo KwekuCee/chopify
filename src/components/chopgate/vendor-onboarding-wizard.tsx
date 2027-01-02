@@ -563,7 +563,7 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
                     >
                       <CreditCard size={20} />
                       <span>
-                        <strong>Moolre · Auto-verified</strong>
+                        <strong>Auto-verified payouts</strong>
                       </span>
                       <span className="radio-dot" />
                     </button>

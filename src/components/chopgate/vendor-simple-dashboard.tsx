@@ -482,7 +482,7 @@ export function VendorSimpleDashboard({
                           ? "Waiting for customer payment…"
                           : "Set item prices above first"
                         : awaitingKorapay
-                          ? "Waiting for Moolre payment…"
+                          ? "Waiting for payment…"
                           : busyOrderId === order.id
                             ? "Accepting…"
                             : order.paymentMode === "momo" && !order.momoConfirmed
@@ -633,7 +633,7 @@ export function VendorSimpleDashboard({
               </div>
               <div className="cg-vendor-card">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-[#64748b]">
-                  Moolre net earned
+                  Net earned (online)
                 </div>
                 <div className="mt-1 text-xl font-extrabold tabular-nums text-[#14532d]">
                   {money(walletEarnedNetPesewas + summary.korapayFallbackPesewas)}
@@ -694,7 +694,7 @@ export function VendorSimpleDashboard({
                         <div className="font-bold tabular-nums">{order.orderNumber}</div>
                         <div className="truncate text-xs text-muted-foreground">
                           {order.paymentProvider === "korapay"
-                            ? "Moolre online"
+                            ? "Paid online"
                             : order.paymentMode === "momo"
                               ? "Direct MoMo"
                               : "Cash"}{" "}

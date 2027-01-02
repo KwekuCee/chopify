@@ -18,6 +18,7 @@ import {
   beginBlueGateFeeKorapayFn,
   cancelBlueGatePickupFn,
   createBlueGatePickupFn,
+  getCustomerWalletFn,
   listMyBlueGatePickupsFn,
 } from "@/lib/ops.functions";
 import type { BlueGateItemPaymentStatus } from "@/lib/ops-types";
@@ -36,7 +37,7 @@ type BlueGateDraft = {
   itemPaymentStatus: BlueGateItemPaymentStatus;
   deliveryDestination: string;
   customerPhone: string;
-  feePaymentMode: "cash_on_delivery" | "korapay";
+  feePaymentMode: "cash_on_delivery" | "korapay" | "wallet";
   notes: string;
   outsideRiderEtaMinutes: number;
 };
@@ -92,7 +93,7 @@ export function BlueGateBookingSection({
   const [customerPhone, setCustomerPhone] = useState(
     initialDraft?.customerPhone || defaultPhone || "",
   );
-  const [feePaymentMode, setFeePaymentMode] = useState<"cash_on_delivery" | "korapay">(
+  const [feePaymentMode, setFeePaymentMode] = useState<"cash_on_delivery" | "korapay" | "wallet">(
     initialDraft?.feePaymentMode ?? "cash_on_delivery",
   );
   const [payingPickupId, setPayingPickupId] = useState<string | null>(null);
@@ -157,6 +158,15 @@ export function BlueGateBookingSection({
     refetchInterval: 10_000,
   });
 
+  const { data: customerWallet } = useQuery({
+    queryKey: ["customer-wallet", accountId],
+    queryFn: () => getCustomerWalletFn(),
+    enabled: Boolean(accountId),
+    staleTime: 10_000,
+  });
+  const walletBalancePesewas = customerWallet?.balancePesewas ?? 0;
+  const canPayWithWallet = walletBalancePesewas >= BLUE_GATE_PICKUP_FEE_PESEWAS;
+
   const bookMutation = useMutation({
     mutationFn: () => {
       const parsedCost = Number(itemCostGhs);
@@ -194,6 +204,7 @@ export function BlueGateBookingSection({
       setItemCostGhs("");
       setNotes("");
       void queryClient.invalidateQueries({ queryKey: ["my-blue-gate-pickups", accountId] });
+      void queryClient.invalidateQueries({ queryKey: ["customer-wallet", accountId] });
     },
     onError: (err) => {
       const msg = reportAndFormatError(
@@ -301,7 +312,13 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setOutsideRiderName(e.target.value);
               setFieldErrors((prev) =>
-                prev.outsideRiderName ? (() => { const next = { ...prev }; delete next.outsideRiderName; return next; })() : prev,
+                prev.outsideRiderName
+                  ? (() => {
+                      const next = { ...prev };
+                      delete next.outsideRiderName;
+                      return next;
+                    })()
+                  : prev,
               );
             }}
           />
@@ -323,7 +340,13 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setOutsideRiderPhone(e.target.value);
               setFieldErrors((prev) =>
-                prev.outsideRiderPhone ? (() => { const next = { ...prev }; delete next.outsideRiderPhone; return next; })() : prev,
+                prev.outsideRiderPhone
+                  ? (() => {
+                      const next = { ...prev };
+                      delete next.outsideRiderPhone;
+                      return next;
+                    })()
+                  : prev,
               );
             }}
           />
@@ -365,7 +388,13 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setItemDescription(e.target.value);
               setFieldErrors((prev) =>
-                prev.itemDescription ? (() => { const next = { ...prev }; delete next.itemDescription; return next; })() : prev,
+                prev.itemDescription
+                  ? (() => {
+                      const next = { ...prev };
+                      delete next.itemDescription;
+                      return next;
+                    })()
+                  : prev,
               );
             }}
           />
@@ -399,7 +428,13 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setCustomerPhone(e.target.value);
               setFieldErrors((prev) =>
-                prev.customerPhone ? (() => { const next = { ...prev }; delete next.customerPhone; return next; })() : prev,
+                prev.customerPhone
+                  ? (() => {
+                      const next = { ...prev };
+                      delete next.customerPhone;
+                      return next;
+                    })()
+                  : prev,
               );
             }}
           />
@@ -420,7 +455,13 @@ export function BlueGateBookingSection({
             onChange={(e) => {
               setDeliveryDestination(e.target.value);
               setFieldErrors((prev) =>
-                prev.deliveryDestination ? (() => { const next = { ...prev }; delete next.deliveryDestination; return next; })() : prev,
+                prev.deliveryDestination
+                  ? (() => {
+                      const next = { ...prev };
+                      delete next.deliveryDestination;
+                      return next;
+                    })()
+                  : prev,
               );
             }}
           />
@@ -460,12 +501,19 @@ export function BlueGateBookingSection({
           <select
             className="auth-text-input mt-1"
             value={feePaymentMode}
-            onChange={(e) =>
-              setFeePaymentMode(e.target.value === "korapay" ? "korapay" : "cash_on_delivery")
-            }
+            onChange={(e) => {
+              const v = e.target.value;
+              setFeePaymentMode(
+                v === "wallet" ? "wallet" : v === "korapay" ? "korapay" : "cash_on_delivery",
+              );
+            }}
           >
             <option value="cash_on_delivery">Pay GH¢7.00 cash on delivery</option>
-            <option value="korapay">Prepay GH¢7.00 online via Moolre (MoMo / Card)</option>
+            <option value="wallet" disabled={!canPayWithWallet}>
+              Pay GH¢7.00 with Chopify Wallet (Bal: {money(walletBalancePesewas)}
+              {!canPayWithWallet ? " · deposit needed" : ""})
+            </option>
+            <option value="korapay">Prepay GH¢7.00 online (MoMo / Card)</option>
           </select>
         </label>
         {bookingError && (
@@ -565,9 +613,11 @@ export function BlueGateBookingSection({
                 {PAYMENT_STATUS_LABEL[booking.itemPaymentStatus]} ·{" "}
                 <strong className="text-foreground">
                   {booking.feePaymentStatus === "paid"
-                    ? "GH¢7.00 fee paid"
+                    ? booking.feePaymentMode === "wallet"
+                      ? "GH¢7.00 paid via Chopify Wallet"
+                      : "GH¢7.00 fee paid"
                     : booking.feePaymentMode === "korapay"
-                      ? "GH¢7.00 fee awaiting Moolre"
+                      ? "GH¢7.00 fee awaiting payment"
                       : "GH¢7.00 fee due on delivery"}
                 </strong>
               </p>
@@ -626,7 +676,7 @@ export function BlueGateBookingSection({
                             const msg = reportAndFormatError(
                               "blue-gate.moolre-checkout",
                               err,
-                              "We couldn't open Moolre checkout right now. Try again or use the MoMo PIN prompt.",
+                              "We couldn't open online checkout right now. Try again or use the MoMo PIN prompt.",
                               "payment",
                             );
                             setPaymentErrors((prev) => ({ ...prev, [booking.id]: msg }));
@@ -635,7 +685,7 @@ export function BlueGateBookingSection({
                         }}
                       >
                         <CreditCard size={13} />
-                        {payingPickupId === booking.id ? "Opening Moolre…" : "Pay GH¢7.00 online"}
+                        {payingPickupId === booking.id ? "Opening checkout…" : "Pay GH¢7.00 online"}
                       </button>
                     </>
                   )}
@@ -673,7 +723,7 @@ export function BlueGateBookingSection({
                     defaultEmail={account?.email ?? ""}
                     showEmailInput={!account?.email}
                     fallbackPending={payingPickupId === booking.id}
-                    fallbackLabel="Pay GH¢7.00 on Moolre page"
+                    fallbackLabel="Pay GH¢7.00 online"
                     korapayError={paymentErrors[booking.id] ?? null}
                     onFallbackCheckout={async (email) => {
                       if (payingPickupId === booking.id) return;
@@ -696,7 +746,7 @@ export function BlueGateBookingSection({
                         const msg = reportAndFormatError(
                           "blue-gate.moolre-fallback",
                           err,
-                          "We couldn't open Moolre checkout right now. Please try again.",
+                          "We couldn't open online checkout right now. Please try again.",
                           "payment",
                         );
                         setPaymentErrors((prev) => ({ ...prev, [booking.id]: msg }));

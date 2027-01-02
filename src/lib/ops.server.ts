@@ -200,6 +200,12 @@ import {
   type PromoDiscountType,
   type SavedDeliverySpot,
 } from "./growth";
+import {
+  applyCustomerWalletDebit,
+  applyCustomerWalletDeposit,
+  summarizeCustomerWallet,
+  validateCustomerWalletDeposit,
+} from "./customer-wallet";
 import type {
   AccountDeletionRequestRecord,
   AccountDeletionStatus,
@@ -220,6 +226,8 @@ import type {
   CourierSecurityBondStatus,
   CourierSecuritySnapshot,
   CourierTipRecord,
+  CustomerWalletSummary,
+  CustomerWalletTransaction,
   CustomQuoteBreakdownItem,
   DeliveryProofMethod,
   DishRatingRecord,
@@ -298,6 +306,7 @@ type OpsDatabase = {
   incidents: OpsIncident[];
   vendorRatesBps: Record<string, number>;
   partnerStatuses: Record<string, "active" | "paused" | "suspended" | "pending">;
+  partnerRejectionReasons: Record<string, string>;
   extraCouriers: RegisteredDispatchCourier[];
   courierSecurity: Record<string, CourierSecurityRecord>;
   courierBondLedger: CourierBondEntry[];
@@ -330,6 +339,17 @@ type OpsDatabase = {
     string,
     {
       courierId: string;
+      amountPesewas: number;
+      provider: "moolre";
+      createdAt: string;
+    }
+  >;
+  customerWallets: Record<string, number>;
+  customerWalletTransactions: CustomerWalletTransaction[];
+  pendingCustomerWalletTopups: Record<
+    string,
+    {
+      accountId: string;
       amountPesewas: number;
       provider: "moolre";
       createdAt: string;
@@ -429,6 +449,7 @@ function defaultOpsDatabase(): OpsDatabase {
     incidents: [],
     vendorRatesBps: {},
     partnerStatuses: {},
+    partnerRejectionReasons: {},
     extraCouriers: [],
     courierSecurity: {},
     courierBondLedger: [],
@@ -458,6 +479,9 @@ function defaultOpsDatabase(): OpsDatabase {
     redeemedReferrals: {},
     pendingSignUpReferrals: {},
     pendingCourierBondPayments: {},
+    customerWallets: {},
+    customerWalletTransactions: [],
+    pendingCustomerWalletTopups: {},
     vendorTechSurveys: {},
     deletedVendorIds: [],
     deletedMenuItemIds: [],
@@ -489,6 +513,10 @@ function readOpsDb(): OpsDatabase {
         partnerStatuses:
           parsed.partnerStatuses && typeof parsed.partnerStatuses === "object"
             ? parsed.partnerStatuses
+            : {},
+        partnerRejectionReasons:
+          parsed.partnerRejectionReasons && typeof parsed.partnerRejectionReasons === "object"
+            ? parsed.partnerRejectionReasons
             : {},
         extraCouriers: Array.isArray(parsed.extraCouriers)
           ? parsed.extraCouriers
@@ -568,6 +596,18 @@ function readOpsDb(): OpsDatabase {
           parsed.pendingCourierBondPayments && typeof parsed.pendingCourierBondPayments === "object"
             ? parsed.pendingCourierBondPayments
             : {},
+        customerWallets:
+          parsed.customerWallets && typeof parsed.customerWallets === "object"
+            ? parsed.customerWallets
+            : {},
+        customerWalletTransactions: Array.isArray(parsed.customerWalletTransactions)
+          ? parsed.customerWalletTransactions
+          : [],
+        pendingCustomerWalletTopups:
+          parsed.pendingCustomerWalletTopups &&
+          typeof parsed.pendingCustomerWalletTopups === "object"
+            ? parsed.pendingCustomerWalletTopups
+            : {},
         vendorTechSurveys:
           parsed.vendorTechSurveys && typeof parsed.vendorTechSurveys === "object"
             ? parsed.vendorTechSurveys
@@ -594,21 +634,23 @@ function buildOpsSnapshotPayload(db: OpsDatabase): Json {
   return JSON.parse(JSON.stringify(rest)) as Json;
 }
 
-function persistOpsSnapshotSupabase(db: OpsDatabase): void {
+async function persistOpsSnapshotSupabaseAsync(db: OpsDatabase): Promise<void> {
   const client = getSupabaseAdminClient();
   if (!client) return;
   const payload = buildOpsSnapshotPayload(db);
-  void client
+  const { error } = await client
     .from("ops_state_snapshots")
     .upsert(
       { key: "primary", payload, updated_at: new Date().toISOString() },
       { onConflict: "key" },
-    )
-    .then(({ error }) => {
-      if (error && !isSupabaseMissingTableError(error)) {
-        console.error("[Chopify] Could not sync ops_state_snapshots:", error.message);
-      }
-    });
+    );
+  if (error && !isSupabaseMissingTableError(error)) {
+    console.error("[Chopify] Could not sync ops_state_snapshots:", error.message);
+  }
+}
+
+function persistOpsSnapshotSupabase(db: OpsDatabase): void {
+  void persistOpsSnapshotSupabaseAsync(db).catch(() => undefined);
 }
 
 async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
@@ -641,6 +683,21 @@ async function hydrateOpsSnapshotSupabase(db: OpsDatabase): Promise<void> {
     }
     if (parsed.partnerStatuses && typeof parsed.partnerStatuses === "object") {
       db.partnerStatuses = parsed.partnerStatuses;
+    }
+    if (parsed.partnerRejectionReasons && typeof parsed.partnerRejectionReasons === "object") {
+      db.partnerRejectionReasons = parsed.partnerRejectionReasons;
+    }
+    if (parsed.customerWallets && typeof parsed.customerWallets === "object") {
+      db.customerWallets = parsed.customerWallets;
+    }
+    if (Array.isArray(parsed.customerWalletTransactions)) {
+      db.customerWalletTransactions = parsed.customerWalletTransactions;
+    }
+    if (
+      parsed.pendingCustomerWalletTopups &&
+      typeof parsed.pendingCustomerWalletTopups === "object"
+    ) {
+      db.pendingCustomerWalletTopups = parsed.pendingCustomerWalletTopups;
     }
     if (Array.isArray(parsed.extraCouriers)) db.extraCouriers = parsed.extraCouriers;
     if (parsed.courierSecurity && typeof parsed.courierSecurity === "object") {
@@ -1589,7 +1646,7 @@ function creditVendorWalletForKorapayOrderLocal(
       platformFeePesewas: 0,
       settlesAt,
       reference,
-      note: `Moolre food order ${order.orderNumber} (${(split.commissionBps / 100).toFixed(0)}% commission retained; fees borne by platform)`,
+      note: `Paid food order ${order.orderNumber} (${(split.commissionBps / 100).toFixed(0)}% commission retained; transfer fees covered by platform)`,
       createdAt: paidAtIso,
     });
   }
@@ -2021,6 +2078,9 @@ function getMergedCouriers(
         ratingAverage: ratingStats.average,
         ratingCount: ratingStats.count,
         status: toCourierStatus(db.partnerStatuses[a.id], "pending"),
+        ...(db.partnerRejectionReasons?.[a.id]
+          ? { rejectionReason: db.partnerRejectionReasons[a.id] }
+          : {}),
         source: "signup",
         updatedAt: a.updatedAt,
       };
@@ -2046,6 +2106,9 @@ function getMergedCouriers(
       ratingAverage: ratingStats.average,
       ratingCount: ratingStats.count,
       status: toCourierStatus(db.partnerStatuses[c.id], c.status),
+      ...(db.partnerRejectionReasons?.[c.id]
+        ? { rejectionReason: db.partnerRejectionReasons[c.id] }
+        : {}),
     };
   });
 
@@ -2098,6 +2161,9 @@ function getMergedVendors(
         status:
           (db.partnerStatuses[a.id] as "active" | "paused" | "pending") ??
           (a.profileCompleted ? "active" : "pending"),
+        ...(db.partnerRejectionReasons?.[a.id]
+          ? { rejectionReason: db.partnerRejectionReasons[a.id] }
+          : {}),
         source: "signup",
         prepMinutes: ctrl?.prepMinutes ?? 25,
         busyMode: Boolean(ctrl?.busyMode),
@@ -2271,8 +2337,8 @@ function buildPublicVendorShopMeta(
   const controlsMap = db.vendorKitchenControls ?? {};
   const result: Record<string, PublicVendorShopMeta> = {};
   for (const v of vendors) {
-    if (v.status !== "active") continue;
     const ctrl = controlsMap[v.id];
+    if (v.status !== "active" && !ctrl?.bannerUrl && !ctrl?.logoUrl) continue;
     result[v.id] = {
       ...(ctrl?.bannerUrl && isSafeVendorMediaUrl(ctrl.bannerUrl)
         ? { bannerUrl: ctrl.bannerUrl }
@@ -2362,6 +2428,9 @@ export async function placeConnectedOrderAndNotify(
   smsAlert: SmsDispatchAlert;
 }> {
   const db = readOpsDb();
+  if (input.paymentProvider === "wallet") {
+    await hydrateOpsSnapshotSupabase(db);
+  }
   await loadLiveOrders(db);
   if (db.settings.maintenanceMode) {
     throw new Error(db.settings.maintenanceBanner || "Platform is in scheduled maintenance.");
@@ -2744,6 +2813,41 @@ export async function placeConnectedOrderAndNotify(
   }
 
   const nowIso = new Date().toISOString();
+  const isCustomerWalletPayment = !hasCustomOrderItem && input.paymentProvider === "wallet";
+  let customerWalletDebitRef: string | null = null;
+  if (isCustomerWalletPayment) {
+    if (!customerAccountId) {
+      throw new Error("Sign in to pay with your Chopify Wallet.");
+    }
+    const walletFoodPayablePesewas = Math.max(
+      0,
+      foodTotalPesewas - promoDiscountPesewas - referralCreditUsedPesewas,
+    );
+    const walletTotalChargePesewas = walletFoodPayablePesewas + orderDeliveryFeePesewas;
+    const debitRes = applyCustomerWalletDebit({
+      currentBalancePesewas: db.customerWallets[customerAccountId] ?? 0,
+      existingTransactions: db.customerWalletTransactions,
+      accountId: customerAccountId,
+      amountPesewas: walletTotalChargePesewas,
+      reference: orderNumber,
+      type: "order_payment",
+      description: `Order ${orderNumber} · ${vendorName} (food + delivery)`,
+      nowIso,
+      idFactory: () => `cwtx-${randomUUID()}`,
+    });
+    if (!debitRes.ok) {
+      throw new Error(debitRes.reason);
+    }
+    db.customerWallets[customerAccountId] = debitRes.nextBalancePesewas;
+    if (debitRes.transaction) {
+      db.customerWalletTransactions.unshift(debitRes.transaction);
+      if (db.customerWalletTransactions.length > 2000) {
+        db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
+      }
+    }
+    customerWalletDebitRef = `WALLET-${orderNumber}`;
+  }
+
   const order: ConnectedOrder = {
     id: `ord-${randomUUID()}`,
     orderNumber,
@@ -2789,18 +2893,20 @@ export async function placeConnectedOrderAndNotify(
     items: resolvedItems,
     foodTotalPesewas,
     deliveryFeePesewas: orderDeliveryFeePesewas,
-    paymentMode: input.paymentMode,
-    paymentProvider:
-      input.paymentMode === "cash"
+    paymentMode: isCustomerWalletPayment ? "momo" : input.paymentMode,
+    paymentProvider: isCustomerWalletPayment
+      ? "wallet"
+      : input.paymentMode === "cash"
         ? "cash"
         : (vendorMatch?.payoutMode ?? "korapay_next_day") === "instant_momo"
           ? "manual_momo"
           : "korapay",
-    // Unified Moolre escrow: by default all Moolre/MoMo orders collect food + delivery upfront
+    // Unified payment escrow: online & Chopify Wallet orders collect food + delivery upfront
     // and hold courier earnings in escrow until delivered (unlocked daily at 6:00 PM GMT).
-    ...(input.paymentMode === "momo" &&
-    (vendorMatch?.payoutMode ?? "korapay_next_day") !== "instant_momo" &&
-    input.deliveryFeePaymentMode !== "cash_on_delivery"
+    ...(isCustomerWalletPayment ||
+    (input.paymentMode === "momo" &&
+      (vendorMatch?.payoutMode ?? "korapay_next_day") !== "instant_momo" &&
+      input.deliveryFeePaymentMode !== "cash_on_delivery")
       ? {
           deliveryFeePrepaid: true,
           deliveryFeePaymentMode: "moolre" as const,
@@ -2813,7 +2919,18 @@ export async function placeConnectedOrderAndNotify(
           deliveryFeePrepaid: false,
           deliveryFeePaymentMode: "cash_on_delivery" as const,
         }),
-    momoConfirmed: hasCustomOrderItem ? false : input.paymentMode === "cash",
+    momoConfirmed: hasCustomOrderItem
+      ? false
+      : isCustomerWalletPayment
+        ? true
+        : input.paymentMode === "cash",
+    ...(isCustomerWalletPayment && customerWalletDebitRef
+      ? {
+          korapayPaidAt: nowIso,
+          korapayReference: customerWalletDebitRef,
+          commissionDeductedAtSource: true,
+        }
+      : {}),
     ...(cleanedMomoRef ? { momoPaymentReference: cleanedMomoRef } : {}),
     ...(cleanedScreenshot
       ? { paymentScreenshotUrl: cleanedScreenshot, paymentScreenshotUploadedAt: nowIso }
@@ -2825,10 +2942,13 @@ export async function placeConnectedOrderAndNotify(
     ...(appliedPromoCode ? { promoCode: appliedPromoCode } : {}),
     ...(promoDiscountPesewas > 0 ? { discountPesewas: promoDiscountPesewas } : {}),
     ...(referralCreditUsedPesewas > 0 ? { referralCreditUsedPesewas } : {}),
-    vendorCashSettled: input.paymentMode === "momo",
+    vendorCashSettled: isCustomerWalletPayment || input.paymentMode === "momo",
     notes: input.notes.slice(0, 180),
     handoverCode,
-    status: hasCustomOrderItem || input.paymentMode === "momo" ? "awaiting_payment" : "placed",
+    status:
+      hasCustomOrderItem || (!isCustomerWalletPayment && input.paymentMode === "momo")
+        ? "awaiting_payment"
+        : "placed",
     assignedCourierId: null,
     assignedCourierName: null,
     assignedCourierPhone: null,
@@ -2840,6 +2960,20 @@ export async function placeConnectedOrderAndNotify(
     createdAt: nowIso,
     updatedAt: nowIso,
   };
+
+  if (isCustomerWalletPayment) {
+    const walletCredit = creditVendorWalletForKorapayOrderLocal(
+      db,
+      order,
+      nowIso,
+      commissionBpsSnapshot,
+      customerWalletDebitRef || `WALLET-${order.orderNumber}`,
+      computeNextDaySettlementIso(nowIso),
+    );
+    order.commissionPesewas = walletCredit.commissionPesewas;
+    order.vendorNetPesewas = walletCredit.vendorNetPesewas;
+    order.settlesAt = walletCredit.settlesAt;
+  }
 
   if (awardedReferrerId) {
     void sendWebPushToAccount(awardedReferrerId, {
@@ -2887,11 +3021,13 @@ export async function placeConnectedOrderAndNotify(
   const windowLabel =
     deliveryWindow === "outside_break" ? requestedDeliveryTime : "Lunch break (12:30 PM)";
   const paymentLabel =
-    order.paymentMode === "momo"
-      ? order.momoConfirmed
-        ? "Paid via MoMo"
-        : "Awaiting MoMo verification"
-      : "Cash on delivery";
+    order.paymentProvider === "wallet"
+      ? "Paid via Chopify Wallet"
+      : order.paymentMode === "momo"
+        ? order.momoConfirmed
+          ? "Paid via MoMo"
+          : "Awaiting MoMo verification"
+        : "Cash on delivery";
 
   let smsAlert: SmsDispatchAlert;
   if (hasCustomOrderItem) {
@@ -2944,12 +3080,12 @@ export async function placeConnectedOrderAndNotify(
       id: `sms-${randomUUID().slice(0, 8)}`,
       orderId: order.id,
       orderNumber: order.orderNumber,
-      title: `Awaiting Moolre · ${order.orderNumber}`,
-      message: "Kitchen SMS will be sent automatically as soon as Moolre confirms food payment.",
+      title: `Awaiting payment · ${order.orderNumber}`,
+      message: "Kitchen alert will be sent automatically as soon as payment is confirmed.",
       recipientCount: 0,
       recipientsMasked: [],
       channel: "preview",
-      providerMessage: "Waiting for verified Moolre food payment before alerting kitchen.",
+      providerMessage: "Waiting for verified payment before alerting kitchen.",
       createdAt: order.createdAt,
     };
   } else {
@@ -3019,7 +3155,7 @@ export async function placeConnectedOrderAndNotify(
 
   const smsAuditNote =
     order.paymentProvider === "korapay" && !order.momoConfirmed
-      ? "vendor SMS held awaiting Moolre payment"
+      ? "vendor SMS held awaiting online payment"
       : `vendor SMS ${smsAlert.channel === "notify" ? "sent" : "not confirmed"} (${smsAlert.recipientCount} recipient(s))`;
 
   appendAudit(
@@ -3031,6 +3167,9 @@ export async function placeConnectedOrderAndNotify(
   );
 
   writeOpsDb(db);
+  if (isCustomerWalletPayment) {
+    await persistOpsSnapshotSupabaseAsync(db);
+  }
   return { order, smsAlert };
 }
 
@@ -3645,13 +3784,15 @@ export async function notifyVendorAfterKorapayOrderPaid(
     vendor?.momoNumber || vendorAccount?.vendorProfile?.momoNumber || vendorAccount?.phone || "";
   const vendorMomoNetwork =
     normalizeMomoNetwork(vendorAccount?.vendorProfile?.momoNetwork) || "mtn";
+  // Credit vendor proceeds into their Kitchen Wallet without unsolicited automatic withdrawal;
+  // vendors explicitly withdraw on their own schedule from the Payouts tab.
   const settlementPlan = resolveVendorSettlementPlan({
     payoutMode: vendorPayoutMode,
     paidAtIso,
     vendorMomoNumber,
     vendorMomoNetwork,
-    autoPayoutsEnabled: isMoolreAutoPayoutsEnabled(),
-    directToVendorOnMoolre: true,
+    autoPayoutsEnabled: false,
+    directToVendorOnMoolre: false,
   });
 
   const walletCredit = creditVendorWalletForKorapayOrderLocal(
@@ -4661,6 +4802,9 @@ export async function getCourierPortalData(
   return {
     authenticated: true,
     courierStatus,
+    ...(claims.role === "courier" && db.partnerRejectionReasons?.[claims.sub]
+      ? { rejectionReason: db.partnerRejectionReasons[claims.sub] }
+      : {}),
     isOnline,
     isOnSiteToday,
     ...(onSiteCheckedInAt ? { onSiteCheckedInAt } : {}),
@@ -5670,7 +5814,9 @@ async function completeDeliveredOrderForCourier(
               orderNumber: updatedOrder.orderNumber,
               title: "Low security bond",
               recipientCount: courierAcc?.phone ? 1 : 0,
-              recipientsMasked: courierAcc?.phone ? [`${courierAcc.phone.slice(0, 6)}•••${courierAcc.phone.slice(-3)}`] : [],
+              recipientsMasked: courierAcc?.phone
+                ? [`${courierAcc.phone.slice(0, 6)}•••${courierAcc.phone.slice(-3)}`]
+                : [],
               channel: "preview",
               message: `Low Security Bond alert: GH¢${(nextBalancePesewas / 100).toFixed(2)} left (threshold GH¢${(alertThreshold / 100).toFixed(2)}). Top up via Moolre to keep taking drops.`,
               createdAt: completedAt,
@@ -6390,6 +6536,9 @@ export async function getVendorPortalData(
             soldOutItemIds: [],
             cutoffReminderMinutes: 15,
           },
+          ...(db.partnerRejectionReasons?.[claims.sub]
+            ? { rejectionReason: db.partnerRejectionReasons[claims.sub] }
+            : {}),
         }
       : {}),
     orders,
@@ -7960,16 +8109,20 @@ export async function updatePartnerManagement(
     partnerKind: "vendor" | "courier";
     status?: "active" | "paused" | "suspended" | "pending";
     commissionBps?: number;
+    rejectionReason?: string;
   },
 ): Promise<{ ok: true }> {
   requireAdmin(token);
   const db = readOpsDb();
-  const accounts = input.partnerKind === "courier" ? await listRegisteredAccountsInternal() : [];
+  await hydrateOpsSnapshotSupabase(db);
+  const accounts = await listRegisteredAccountsInternal();
   if (input.partnerKind === "courier") {
     await syncCourierStateFromSupabase(db, accounts);
   }
   const previousStatus = db.partnerStatuses[input.partnerId];
+  const cleanRejectionReason = (input.rejectionReason ?? "").trim().slice(0, 240);
   const courierAcc = accounts.find((a) => a.id === input.partnerId && a.role === "courier");
+  const vendorAcc = accounts.find((a) => a.id === input.partnerId && a.role === "vendor");
   if (input.partnerKind === "courier" && input.status === "active") {
     if (!courierAcc) throw new Error("Courier account was not found.");
     const security = getCourierSecurityRecord(db, input.partnerId);
@@ -7979,6 +8132,13 @@ export async function updatePartnerManagement(
   }
   if (input.status) {
     db.partnerStatuses[input.partnerId] = input.status;
+    if (input.status === "active") {
+      delete db.partnerRejectionReasons[input.partnerId];
+    } else if (cleanRejectionReason) {
+      db.partnerRejectionReasons[input.partnerId] = cleanRejectionReason;
+    }
+  } else if (cleanRejectionReason) {
+    db.partnerRejectionReasons[input.partnerId] = cleanRejectionReason;
   }
   if (
     input.partnerKind === "vendor" &&
@@ -8008,11 +8168,8 @@ export async function updatePartnerManagement(
           .eq("id", input.partnerId);
       }
     }
+    const shopName = vendorAcc?.vendorProfile?.shopName || vendorAcc?.fullName || "Partner Kitchen";
     if (input.status === "active" && previousStatus !== "active") {
-      const vendorAccounts = await listRegisteredAccountsInternal();
-      const vendorAcc = vendorAccounts.find((a) => a.id === input.partnerId && a.role === "vendor");
-      const shopName =
-        vendorAcc?.vendorProfile?.shopName || vendorAcc?.fullName || "Partner Kitchen";
       if (vendorAcc?.phone) {
         await sendNotifySmsBatch({
           recipients: [vendorAcc.phone],
@@ -8035,6 +8192,22 @@ export async function updatePartnerManagement(
           url: "/vendor",
           tag: `vendor-approved-${vendorAcc.id}`,
         });
+      }
+    } else if (input.status === "suspended" && cleanRejectionReason) {
+      if (vendorAcc?.phone) {
+        await sendNotifySmsBatch({
+          recipients: [vendorAcc.phone],
+          message: `Chopify: Your kitchen registration for ${shopName} needs attention. Reason: ${cleanRejectionReason}. Sign in to your Vendor portal to update and contact support.`,
+          senderId: db.settings.notifySenderId,
+        }).catch(() => undefined);
+      }
+      if (vendorAcc?.email) {
+        await sendTransactionalEmail({
+          to: vendorAcc.email,
+          subject: `Action Required: ${shopName} Registration Update`,
+          html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("Kitchen Registration Update", true)}</div><div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;"><p>Hello ${escapeTicketHtml(vendorAcc.fullName || shopName)},</p><p>Your kitchen registration for <strong>${escapeTicketHtml(shopName)}</strong> could not be approved at this time.</p><div style="margin:14px 0;padding:12px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;"><strong>Reason from Admin:</strong> ${escapeTicketHtml(cleanRejectionReason)}</div><p>Please sign in to your Vendor portal to update your details or contact Chopify Support.</p></div></div>`,
+          text: `Hello ${vendorAcc.fullName || shopName}, your kitchen registration could not be approved. Reason: ${cleanRejectionReason}.`,
+        }).catch(() => undefined);
       }
     }
   }
@@ -8072,6 +8245,23 @@ export async function updatePartnerManagement(
       }
     } else if (courierAcc) {
       await persistCourierState(db, input.partnerId, courierAcc);
+      if (input.status === "suspended" && cleanRejectionReason) {
+        if (courierAcc.phone) {
+          await sendNotifySmsBatch({
+            recipients: [courierAcc.phone],
+            message: `Chopify: Your courier registration was not approved. Reason: ${cleanRejectionReason}. Sign in to Courier Portal to check details or contact support.`,
+            senderId: db.settings.notifySenderId,
+          }).catch(() => undefined);
+        }
+        if (courierAcc.email) {
+          await sendTransactionalEmail({
+            to: courierAcc.email,
+            subject: "Action Required: Chopify Courier Registration Update",
+            html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:22px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("Courier Registration Update", true)}</div><div style="padding:24px;font-size:14px;line-height:1.65;color:#1f1614;"><p>Hello ${escapeTicketHtml(courierAcc.fullName || "Courier")},</p><p>Your Chopify courier registration could not be approved at this time.</p><div style="margin:14px 0;padding:12px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;"><strong>Reason from Admin:</strong> ${escapeTicketHtml(cleanRejectionReason)}</div><p>Please sign in to your Courier Portal to update your details or contact Chopify Support.</p></div></div>`,
+            text: `Hello ${courierAcc.fullName || "Courier"}, your courier registration could not be approved. Reason: ${cleanRejectionReason}.`,
+          }).catch(() => undefined);
+        }
+      }
     }
   }
 
@@ -8080,9 +8270,10 @@ export async function updatePartnerManagement(
     "Admin",
     input.partnerId,
     `Updated ${input.partnerKind} partner status`,
-    `Status: ${input.status ?? "unchanged"}${input.commissionBps ? ` · Rate: ${input.commissionBps / 100}%` : ""}`,
+    `Status: ${input.status ?? "unchanged"}${input.commissionBps ? ` · Rate: ${input.commissionBps / 100}%` : ""}${cleanRejectionReason ? ` · Reason: ${cleanRejectionReason}` : ""}`,
   );
   writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
   return { ok: true };
 }
 
@@ -9795,7 +9986,7 @@ export async function verifyCourierBondPayment(
           reference: txRef,
           message: duplicate
             ? `Security Bond deposit of GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} is already reflected on your account.`
-            : `Security Bond topped up by GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} via Moolre.`,
+            : `Security Bond topped up by GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)}.`,
         };
       }
     } catch (rpcError) {
@@ -9819,7 +10010,7 @@ export async function verifyCourierBondPayment(
     reference: txRef,
     message: creditRes.duplicate
       ? `Security Bond deposit of GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} is already reflected on your account.`
-      : `Security Bond topped up by GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)} via Moolre.`,
+      : `Security Bond topped up by GH¢${(moolreVerified.amountPesewas / 100).toFixed(2)}.`,
   };
 }
 
@@ -10919,7 +11110,7 @@ export async function settleCourierTipAfterKorapayPaid(input: {
   writeOpsDb(db);
   void sendWebPushToAccount(tip.courierAccountId, {
     title: `You received a GH¢${(tip.amountPesewas / 100).toFixed(2)} tip!`,
-    body: `Order ${tip.orderNumber} customer tipped you via Moolre${disbursed ? " — sent to your MoMo!" : " — queued for MoMo release."}`,
+    body: `Order ${tip.orderNumber} customer tipped you${disbursed ? " — sent to your MoMo!" : " — queued for MoMo release."}`,
     url: "/courier",
     tag: `courier-tip-${tip.orderNumber}`,
   });
@@ -10980,7 +11171,7 @@ export async function createBlueGatePickup(
     deliveryDestination: string;
     customerPhone?: string;
     notes?: string;
-    feePaymentMode?: "cash_on_delivery" | "korapay";
+    feePaymentMode?: "cash_on_delivery" | "korapay" | "wallet";
     outsideRiderEtaMinutes?: number;
   },
 ): Promise<BlueGatePickupRecord> {
@@ -11021,11 +11212,50 @@ export async function createBlueGatePickup(
       : "prepaid";
 
   const db = readOpsDb();
+  if (input.feePaymentMode === "wallet") {
+    await hydrateOpsSnapshotSupabase(db);
+  }
   const nowIso = new Date().toISOString();
   const alertTiming = computeBlueGateAlertTiming(input.outsideRiderEtaMinutes, nowIso);
+  const bookingNumber = `BG-${randomInt(1000, 9999)}-${randomBytes(1).toString("hex").toUpperCase()}`;
+
+  let feePaymentMode: "cash_on_delivery" | "korapay" | "wallet" = "cash_on_delivery";
+  let feePaymentStatus: BlueGatePickupRecord["feePaymentStatus"] = "unpaid";
+  let feePaymentReference: string | undefined;
+
+  if (input.feePaymentMode === "wallet") {
+    const debitRes = applyCustomerWalletDebit({
+      currentBalancePesewas: db.customerWallets[caller.account.id] ?? 0,
+      existingTransactions: db.customerWalletTransactions,
+      accountId: caller.account.id,
+      amountPesewas: BLUE_GATE_PICKUP_FEE_PESEWAS,
+      reference: bookingNumber,
+      type: "dispatch_payment",
+      description: `Blue Gate courier pickup ${bookingNumber}`,
+      nowIso,
+      idFactory: () => `cwtx-${randomUUID()}`,
+    });
+    if (!debitRes.ok) {
+      throw new Error(debitRes.reason);
+    }
+    db.customerWallets[caller.account.id] = debitRes.nextBalancePesewas;
+    if (debitRes.transaction) {
+      db.customerWalletTransactions.unshift(debitRes.transaction);
+      if (db.customerWalletTransactions.length > 2000) {
+        db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
+      }
+    }
+    feePaymentMode = "wallet";
+    feePaymentStatus = "paid";
+    feePaymentReference = `WALLET-${bookingNumber}`;
+  } else if (input.feePaymentMode === "korapay") {
+    feePaymentMode = "korapay";
+    feePaymentStatus = "awaiting_korapay";
+  }
+
   const booking: BlueGatePickupRecord = {
     id: `bg-${randomUUID()}`,
-    bookingNumber: `BG-${randomInt(1000, 9999)}-${randomBytes(1).toString("hex").toUpperCase()}`,
+    bookingNumber,
     customerAccountId: caller.account.id,
     customerName: caller.account.fullName || "Customer",
     customerPhone,
@@ -11039,8 +11269,9 @@ export async function createBlueGatePickup(
     deliveryDestination,
     // Strictly server-enforced flat fee: GH¢7.00 (700 pesewas)
     deliveryFeePesewas: BLUE_GATE_PICKUP_FEE_PESEWAS,
-    feePaymentMode: input.feePaymentMode === "korapay" ? "korapay" : "cash_on_delivery",
-    feePaymentStatus: input.feePaymentMode === "korapay" ? "awaiting_korapay" : "unpaid",
+    feePaymentMode,
+    feePaymentStatus,
+    ...(feePaymentReference ? { feePaymentReference } : {}),
     pickupProofPhotoUrl: null,
     pickupProofUploadedAt: null,
     handoverCode: String(randomInt(0, 10000)).padStart(4, "0"),
@@ -11066,12 +11297,17 @@ export async function createBlueGatePickup(
     db,
     booking.customerName,
     booking.bookingNumber,
-    "Blue Gate pickup booked",
+    feePaymentMode === "wallet"
+      ? "Blue Gate pickup booked (Chopify Wallet)"
+      : "Blue Gate pickup booked",
     alertTiming.shouldAlertNow
       ? `${itemDescription} from ${outsideRiderName} -> ${deliveryDestination} (ETA ${alertTiming.clampedEtaMinutes}m, couriers alerted now).`
       : `${itemDescription} from ${outsideRiderName} -> ${deliveryDestination} (ETA ${alertTiming.clampedEtaMinutes}m, alert scheduled at ${alertTiming.alertScheduledAt}).`,
   );
   writeOpsDb(db);
+  if (feePaymentMode === "wallet") {
+    await persistOpsSnapshotSupabaseAsync(db);
+  }
 
   if (alertTiming.shouldAlertNow) {
     const accounts = await listRegisteredAccountsInternal();
@@ -11890,7 +12126,7 @@ export async function beginBlueGateFeeKorapay(
     throw new Error("Sign in as a Customer to prepay the Blue Gate pickup fee.");
   }
   if (!isMoolreConfigured()) {
-    throw new Error("Online Moolre payment is not enabled yet. Pay GH¢7.00 on delivery instead.");
+    throw new Error("Online payment is not enabled yet. Pay GH¢7.00 on delivery instead.");
   }
   const db = readOpsDb();
   const pickup = db.blueGatePickups.find((p) => p.id === pickupId);
@@ -12439,7 +12675,7 @@ export async function initiateDirectMomoStkCharge(
     throw new Error("Sign in as a Customer to send a Mobile Money PIN prompt.");
   }
   if (!isMoolreConfigured()) {
-    throw new Error("Moolre online MoMo gateway is not configured on the server yet.");
+    throw new Error("Online Mobile Money payment is not configured on the server yet.");
   }
 
   const moolreChannel = mapNetworkToMoolreChannel(input.momoNetwork);
@@ -12661,7 +12897,7 @@ export async function checkKorapayOrderPaymentStatus(
       ? [reference]
       : [];
   if (candidateReferences.length === 0) {
-    throw new Error("No Moolre transaction reference found yet. Send a MoMo prompt first.");
+    throw new Error("No transaction reference found yet. Send a MoMo prompt first.");
   }
   const primaryReference = candidateReferences[0]!;
 
@@ -12683,7 +12919,7 @@ export async function checkKorapayOrderPaymentStatus(
       settled: true,
       message:
         payoutStatus === "paid" || payoutStatus === "processing"
-          ? `Payment confirmed via Moolre and sent straight to the vendor's MoMo${payoutDest ? ` (${payoutDest})` : ""}!`
+          ? `Payment confirmed and credited to the kitchen${payoutDest ? ` (${payoutDest})` : ""}!`
           : "Payment verified and confirmed!",
     };
   }
@@ -12765,7 +13001,7 @@ export async function checkKorapayOrderPaymentStatus(
             message:
               notified?.vendorPayoutStatus === "paid" ||
               notified?.vendorPayoutStatus === "processing"
-                ? `Payment verified via Moolre and sent straight to the vendor's MoMo${notified.vendorPayoutDestination ? ` (${notified.vendorPayoutDestination})` : ""}!`
+                ? `Payment verified and credited to the kitchen${notified.vendorPayoutDestination ? ` (${notified.vendorPayoutDestination})` : ""}!`
                 : "Payment verified and confirmed!",
           };
         }
@@ -12805,7 +13041,7 @@ export async function checkKorapayOrderPaymentStatus(
           settled: true,
           message:
             fallback.vendorPayoutStatus === "paid" || fallback.vendorPayoutStatus === "processing"
-              ? `Payment verified via Moolre and sent straight to the vendor's MoMo${fallback.vendorPayoutDestination ? ` (${fallback.vendorPayoutDestination})` : ""}!`
+              ? `Payment verified and credited to the kitchen${fallback.vendorPayoutDestination ? ` (${fallback.vendorPayoutDestination})` : ""}!`
               : "Payment verified and confirmed!",
         };
       }
@@ -12840,7 +13076,7 @@ export async function withdrawCourierMoolreEarnings(
 ): Promise<CourierPayoutRecord> {
   const caller = await getAccountFromToken(token);
   if (!caller || caller.role !== "courier" || !caller.account) {
-    throw new Error("Sign in as a Courier to withdraw your Moolre earnings.");
+    throw new Error("Sign in as a Courier to withdraw your earnings.");
   }
 
   const db = readOpsDb();
@@ -12875,7 +13111,7 @@ export async function withdrawCourierMoolreEarnings(
     }
     if (summary.escrowInProgressPesewas > 0 && summary.grossWithdrawablePesewas === 0) {
       throw new Error(
-        `GH¢${(summary.escrowInProgressPesewas / 100).toFixed(2)} is in Moolre escrow until delivery is completed.`,
+        `GH¢${(summary.escrowInProgressPesewas / 100).toFixed(2)} is in escrow until delivery is completed.`,
       );
     }
     throw new Error(`Minimum withdrawal is GH¢${(MIN_COURIER_PAYOUT_PESEWAS / 100).toFixed(2)}.`);
@@ -12950,10 +13186,14 @@ export async function withdrawCourierMoolreEarnings(
       lockedOrderUpdatedAt.set(order.id, stamp);
       return true;
     } catch {
-      if (prevFoot !== undefined) order.footCourierPayoutStatus = prevFoot; else delete order.footCourierPayoutStatus;
-      if (prevDelivery !== undefined) order.deliveryFeePayoutStatus = prevDelivery; else delete order.deliveryFeePayoutStatus;
-      if (prevRef !== undefined) order.deliveryFeePayoutRef = prevRef; else delete order.deliveryFeePayoutRef;
-      if (prevOrderUpdated !== undefined) order.updatedAt = prevOrderUpdated; else delete order.updatedAt;
+      if (prevFoot !== undefined) order.footCourierPayoutStatus = prevFoot;
+      else delete order.footCourierPayoutStatus;
+      if (prevDelivery !== undefined) order.deliveryFeePayoutStatus = prevDelivery;
+      else delete order.deliveryFeePayoutStatus;
+      if (prevRef !== undefined) order.deliveryFeePayoutRef = prevRef;
+      else delete order.deliveryFeePayoutRef;
+      if (prevOrderUpdated !== undefined) order.updatedAt = prevOrderUpdated;
+      else delete order.updatedAt;
       return false;
     }
   };
@@ -13438,10 +13678,14 @@ export async function retryCourierPayout(
       lockedUpdatedAt.set(order.id, stamp);
       return true;
     } catch {
-      if (prevFoot !== undefined) order.footCourierPayoutStatus = prevFoot; else delete order.footCourierPayoutStatus;
-      if (prevDeliv !== undefined) order.deliveryFeePayoutStatus = prevDeliv; else delete order.deliveryFeePayoutStatus;
-      if (prevRef !== undefined) order.deliveryFeePayoutRef = prevRef; else delete order.deliveryFeePayoutRef;
-      if (prevUpd !== undefined) order.updatedAt = prevUpd; else delete order.updatedAt;
+      if (prevFoot !== undefined) order.footCourierPayoutStatus = prevFoot;
+      else delete order.footCourierPayoutStatus;
+      if (prevDeliv !== undefined) order.deliveryFeePayoutStatus = prevDeliv;
+      else delete order.deliveryFeePayoutStatus;
+      if (prevRef !== undefined) order.deliveryFeePayoutRef = prevRef;
+      else delete order.deliveryFeePayoutRef;
+      if (prevUpd !== undefined) order.updatedAt = prevUpd;
+      else delete order.updatedAt;
       return false;
     }
   };
@@ -13623,12 +13867,16 @@ export async function updateCourierOrderChecklist(
   const db = readOpsDb();
   await loadLiveOrders(db);
   const order = db.orders.find(
-    (o) => o.id === input.orderId && o.assignedCourierId === caller.account!.id,
+    (o) =>
+      o.id === input.orderId &&
+      (o.assignedCourierId === caller.account!.id || o.footCourierId === caller.account!.id),
   );
   if (!order) throw new Error("Assigned order not found.");
+  const expectedUpdatedAt = order.updatedAt;
   const next = { ...(order.courierPickupChecklist ?? {}), [input.itemKey]: Boolean(input.checked) };
   order.courierPickupChecklist = next;
   order.updatedAt = new Date().toISOString();
+  await persistLiveOrderAfterServerSettlement(order, expectedUpdatedAt);
   writeOpsDb(db);
   return next;
 }
@@ -13648,17 +13896,22 @@ export async function reportCourierOrderIncident(
   const db = readOpsDb();
   await loadLiveOrders(db);
   const order = db.orders.find(
-    (o) => o.id === input.orderId && o.assignedCourierId === caller.account!.id,
+    (o) =>
+      o.id === input.orderId &&
+      (o.assignedCourierId === caller.account!.id || o.footCourierId === caller.account!.id),
   );
   if (!order) throw new Error("Assigned order not found.");
 
+  const expectedUpdatedAt = order.updatedAt;
   const nowIso = new Date().toISOString();
+  const courierName = caller.account.fullName || "Courier";
+  const courierPhone = caller.account.phone || "—";
   const detail = (input.note?.trim() || validType.label).slice(0, 180);
   const incident: OpsIncident = {
     id: `inc-${randomUUID().slice(0, 8)}`,
     ticket: order.orderNumber,
     category: "delay",
-    summary: `${validType.label}: ${detail} (reported by ${caller.account.fullName || "Courier"})`,
+    summary: `${validType.label}: ${detail} (reported by ${courierName})`,
     status: "open",
     createdAt: nowIso,
   };
@@ -13669,18 +13922,29 @@ export async function reportCourierOrderIncident(
       id: `note-${randomUUID().slice(0, 8)}`,
       text: `Delay update: ${detail}`,
       createdAt: nowIso,
-      by: caller.account.fullName || "Courier",
+      by: courierName,
     },
   ].slice(-12);
   order.updatedAt = nowIso;
-  appendAudit(
-    db,
-    caller.account.fullName || "Courier",
-    order.orderNumber,
-    `Courier reported: ${validType.label}`,
-    detail,
-  );
+  appendAudit(db, courierName, order.orderNumber, `Courier reported: ${validType.label}`, detail);
+  await persistLiveOrderAfterServerSettlement(order, expectedUpdatedAt);
   writeOpsDb(db);
+
+  // Email Admin via Resend so operations sees delivery delays immediately
+  const adminEmail =
+    db.settings.adminNotificationEmail?.trim() ||
+    process.env["ADMIN_EMAIL"]?.trim() ||
+    "ops@chopify.shop";
+  if (adminEmail) {
+    await sendTransactionalEmail({
+      to: adminEmail,
+      subject: `[Chopify Delay Alert] ${order.orderNumber} · ${validType.label}`,
+      html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #eadfd9;border-radius:14px;overflow:hidden;"><div style="background:#9e2a2b;padding:20px 24px;color:#ffffff;">${buildEmailLogoHeaderHtml("Courier Delay / Issue Report", true)}</div><div style="padding:22px 24px;font-size:14px;line-height:1.6;color:#1f1614;"><p style="margin:0 0 12px;">A courier reported a delivery delay or issue on order <strong>${escapeTicketHtml(order.orderNumber)}</strong>.</p><table style="width:100%;border-collapse:collapse;font-size:13px;margin:12px 0;"><tr><td style="padding:6px 0;color:#64748b;width:130px;">Issue</td><td style="padding:6px 0;font-weight:700;">${escapeTicketHtml(validType.label)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Details</td><td style="padding:6px 0;">${escapeTicketHtml(detail)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Courier</td><td style="padding:6px 0;">${escapeTicketHtml(courierName)} (${escapeTicketHtml(courierPhone)})</td></tr><tr><td style="padding:6px 0;color:#64748b;">Kitchen</td><td style="padding:6px 0;">${escapeTicketHtml(order.vendorName)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Customer</td><td style="padding:6px 0;">${escapeTicketHtml(order.customerName)} (${escapeTicketHtml(order.customerPhone || "—")})</td></tr><tr><td style="padding:6px 0;color:#64748b;">Destination</td><td style="padding:6px 0;">${escapeTicketHtml(order.dropPoint || order.officeAddress || "—")}</td></tr></table><p style="margin:12px 0 0;font-size:12px;color:#64748b;">Incident ID: ${escapeTicketHtml(incident.id)} · Logged at ${escapeTicketHtml(nowIso)}</p></div></div>`,
+      text: `Chopify Courier Delay Report\nOrder: ${order.orderNumber}\nIssue: ${validType.label}\nDetails: ${detail}\nCourier: ${courierName} (${courierPhone})\nKitchen: ${order.vendorName}\nCustomer: ${order.customerName} (${order.customerPhone || "—"})\nDestination: ${order.dropPoint || order.officeAddress || "—"}\nIncident ID: ${incident.id}`,
+    }).catch((err) => {
+      console.error("[Chopify] Could not email admin about courier delay incident:", err);
+    });
+  }
   return incident;
 }
 
@@ -13698,10 +13962,13 @@ export async function sendCourierQuickTemplate(
   const db = readOpsDb();
   await loadLiveOrders(db);
   const order = db.orders.find(
-    (o) => o.id === input.orderId && o.assignedCourierId === caller.account!.id,
+    (o) =>
+      o.id === input.orderId &&
+      (o.assignedCourierId === caller.account!.id || o.footCourierId === caller.account!.id),
   );
   if (!order) throw new Error("Assigned order not found.");
 
+  const expectedUpdatedAt = order.updatedAt;
   const nowIso = new Date().toISOString();
   const nextNotes = [
     ...(order.courierQuickNotes ?? []),
@@ -13721,6 +13988,7 @@ export async function sendCourierQuickTemplate(
     "Courier quick update sent",
     cleanMsg,
   );
+  await persistLiveOrderAfterServerSettlement(order, expectedUpdatedAt);
   writeOpsDb(db);
   return { ok: true, notes: nextNotes };
 }
@@ -13789,7 +14057,7 @@ function isSafeVendorMediaUrl(raw: string | undefined): boolean {
   if (!raw) return true;
   const trimmed = raw.trim();
   if (!trimmed) return true;
-  if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) return trimmed.length <= 250_000;
+  if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) return trimmed.length <= 600_000;
   if (trimmed.startsWith("/")) return !trimmed.startsWith("//");
   try {
     const parsed = new URL(trimmed);
@@ -13838,6 +14106,7 @@ export async function updateVendorKitchenControls(
     throw new Error("Sign in as a Vendor to update kitchen controls.");
   }
   const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
   const prev = db.vendorKitchenControls[caller.account.id] ?? {
     prepMinutes: 25,
     ordersPaused: false,
@@ -14080,6 +14349,7 @@ export async function updateVendorKitchenControls(
     `Prep ${updated.prepMinutes}m · ${updated.holidayMode ? "Holiday" : updated.ordersPaused ? "Paused" : updated.busyMode ? "Busy" : "Open"} · Cap ${updated.maxPlatesPerBatch ?? "Unlimited"}.`,
   );
   writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
   return updated;
 }
 
@@ -14516,4 +14786,437 @@ export async function updateCourierBondAlertThreshold(
   };
   writeOpsDb(db);
   return { lowBondAlertThresholdPesewas: safeThreshold };
+}
+
+function buildCustomerWalletResponse(db: OpsDatabase, accountId: string): CustomerWalletSummary {
+  const pendingDeposits = Object.values(db.pendingCustomerWalletTopups)
+    .filter((entry) => entry.accountId === accountId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5)
+    .map((entry) => ({
+      reference: entry.reference,
+      amountPesewas: entry.amountPesewas,
+      createdAt: entry.createdAt,
+    }));
+  const summary = summarizeCustomerWallet({
+    accountId,
+    balancePesewas: db.customerWallets[accountId] ?? 0,
+    transactions: db.customerWalletTransactions,
+    pendingDeposits,
+  });
+  return {
+    ...summary,
+    onlineDepositConfigured: isMoolreConfigured(),
+  };
+}
+
+export async function getCustomerWallet(
+  token: string | null | undefined,
+): Promise<CustomerWalletSummary> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to view your Chopify Wallet.");
+  }
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  return buildCustomerWalletResponse(db, caller.account.id);
+}
+
+export async function initiateCustomerWalletDeposit(
+  token: string | null | undefined,
+  input: { amountPesewas: number; customerEmail?: string },
+): Promise<{ reference: string; checkoutUrl: string; amountPesewas: number }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to deposit funds into your Chopify Wallet.");
+  }
+  const validation = validateCustomerWalletDeposit(input.amountPesewas);
+  if (!validation.ok) {
+    throw new Error(validation.reason);
+  }
+  if (!isMoolreConfigured()) {
+    throw new Error("Online deposits are temporarily unavailable. Please try again later.");
+  }
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+
+  const accountEmail =
+    input.customerEmail?.trim().toLowerCase() ||
+    caller.account.email?.trim().toLowerCase() ||
+    resolveCustomerEmailForOrder(caller.account);
+  const checkout = await createMoolreCheckout({
+    accountId: caller.account.id,
+    purpose: "customer_wallet",
+    amountPesewas: validation.amountPesewas,
+    customerName: caller.account.fullName || "Chopify Customer",
+    customerEmail: accountEmail,
+    returnPath: "/account",
+    narration: "Chopify Wallet deposit",
+  });
+  const nowIso = new Date().toISOString();
+  db.pendingCustomerWalletTopups[checkout.reference] = {
+    reference: checkout.reference,
+    accountId: caller.account.id,
+    amountPesewas: validation.amountPesewas,
+    createdAt: nowIso,
+  };
+  appendAudit(
+    db,
+    caller.account.fullName || "Customer",
+    checkout.reference,
+    "Chopify Wallet deposit initiated",
+    `GH¢${(validation.amountPesewas / 100).toFixed(2)} deposit checkout opened.`,
+  );
+  writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
+  return {
+    reference: checkout.reference,
+    checkoutUrl: checkout.checkoutUrl,
+    amountPesewas: validation.amountPesewas,
+  };
+}
+
+export async function verifyCustomerWalletDeposit(
+  token: string | null | undefined,
+  input: { reference: string },
+): Promise<{
+  ok: boolean;
+  status: "success" | "pending" | "failed";
+  credited: boolean;
+  duplicate: boolean;
+  amountPesewas: number;
+  wallet: CustomerWalletSummary;
+  message: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to verify your Chopify Wallet deposit.");
+  }
+  const cleanRef = (input.reference ?? "").trim();
+  if (!cleanRef || cleanRef.length < 6 || cleanRef.length > 80) {
+    throw new Error("Invalid deposit reference.");
+  }
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  const accountId = caller.account.id;
+  const existingTx = db.customerWalletTransactions.find(
+    (tx) => tx.accountId === accountId && tx.type === "deposit" && tx.reference === cleanRef,
+  );
+  if (existingTx) {
+    return {
+      ok: true,
+      status: "success",
+      credited: false,
+      duplicate: true,
+      amountPesewas: existingTx.amountPesewas,
+      wallet: buildCustomerWalletResponse(db, accountId),
+      message: `GH¢${(existingTx.amountPesewas / 100).toFixed(2)} is already in your Chopify Wallet.`,
+    };
+  }
+
+  const pending = db.pendingCustomerWalletTopups[cleanRef];
+  if (pending && pending.accountId !== accountId) {
+    throw new Error("This deposit reference belongs to a different account.");
+  }
+
+  const verified = await verifyMoolreTransaction(cleanRef);
+  if (verified.status === "pending") {
+    return {
+      ok: false,
+      status: "pending",
+      credited: false,
+      duplicate: false,
+      amountPesewas: pending?.amountPesewas ?? verified.amountPesewas ?? 0,
+      wallet: buildCustomerWalletResponse(db, accountId),
+      message: "Your deposit is still being confirmed. Tap Verify again in a moment.",
+    };
+  }
+  if (verified.status === "failed") {
+    if (pending) {
+      delete db.pendingCustomerWalletTopups[cleanRef];
+      writeOpsDb(db);
+      await persistOpsSnapshotSupabaseAsync(db);
+    }
+    return {
+      ok: false,
+      status: "failed",
+      credited: false,
+      duplicate: false,
+      amountPesewas: pending?.amountPesewas ?? 0,
+      wallet: buildCustomerWalletResponse(db, accountId),
+      message: "This deposit was not completed. No funds were charged.",
+    };
+  }
+
+  const amountPesewas =
+    verified.amountPesewas && verified.amountPesewas > 0
+      ? Math.round(verified.amountPesewas)
+      : (pending?.amountPesewas ?? 0);
+  if (amountPesewas <= 0) {
+    throw new Error("Unable to confirm deposit amount. Contact support with your receipt.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const credit = applyCustomerWalletDeposit({
+    currentBalancePesewas: db.customerWallets[accountId] ?? 0,
+    existingTransactions: db.customerWalletTransactions,
+    accountId,
+    amountPesewas,
+    reference: cleanRef,
+    description: "Chopify Wallet deposit",
+    nowIso,
+    idFactory: () => `cwtx-${randomUUID()}`,
+  });
+  db.customerWallets[accountId] = credit.nextBalancePesewas;
+  if (credit.transaction) {
+    db.customerWalletTransactions.unshift(credit.transaction);
+    if (db.customerWalletTransactions.length > 2000) {
+      db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
+    }
+  }
+  delete db.pendingCustomerWalletTopups[cleanRef];
+  appendAudit(
+    db,
+    caller.account.fullName || "Customer",
+    cleanRef,
+    "Chopify Wallet credited",
+    `GH¢${(amountPesewas / 100).toFixed(2)} deposited into Chopify Wallet.`,
+  );
+  writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
+  return {
+    ok: true,
+    status: "success",
+    credited: credit.applied,
+    duplicate: credit.duplicate,
+    amountPesewas,
+    wallet: buildCustomerWalletResponse(db, accountId),
+    message: `GH¢${(amountPesewas / 100).toFixed(2)} added to your Chopify Wallet.`,
+  };
+}
+
+export async function settleCustomerWalletDepositFromWebhook(input: {
+  reference: string;
+  amountPesewas?: number | null;
+}): Promise<{ ok: boolean; credited: boolean; duplicate: boolean }> {
+  const cleanRef = (input.reference ?? "").trim();
+  if (!cleanRef) return { ok: false, credited: false, duplicate: false };
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  const pending = db.pendingCustomerWalletTopups[cleanRef];
+  if (!pending) {
+    const existing = db.customerWalletTransactions.find(
+      (tx) => tx.type === "deposit" && tx.reference === cleanRef,
+    );
+    return { ok: Boolean(existing), credited: false, duplicate: Boolean(existing) };
+  }
+  const amountPesewas =
+    typeof input.amountPesewas === "number" && input.amountPesewas > 0
+      ? Math.round(input.amountPesewas)
+      : pending.amountPesewas;
+  const nowIso = new Date().toISOString();
+  const credit = applyCustomerWalletDeposit({
+    currentBalancePesewas: db.customerWallets[pending.accountId] ?? 0,
+    existingTransactions: db.customerWalletTransactions,
+    accountId: pending.accountId,
+    amountPesewas,
+    reference: cleanRef,
+    description: "Chopify Wallet deposit",
+    nowIso,
+    idFactory: () => `cwtx-${randomUUID()}`,
+  });
+  db.customerWallets[pending.accountId] = credit.nextBalancePesewas;
+  if (credit.transaction) {
+    db.customerWalletTransactions.unshift(credit.transaction);
+    if (db.customerWalletTransactions.length > 2000) {
+      db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
+    }
+  }
+  delete db.pendingCustomerWalletTopups[cleanRef];
+  appendAudit(
+    db,
+    "Payment Webhook",
+    cleanRef,
+    "Chopify Wallet credited",
+    `GH¢${(amountPesewas / 100).toFixed(2)} credited to customer wallet.`,
+  );
+  writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
+  return { ok: true, credited: credit.applied, duplicate: credit.duplicate };
+}
+
+export async function payOrderWithCustomerWallet(
+  token: string | null | undefined,
+  input: { orderId: string },
+): Promise<{ order: ConnectedOrder; wallet: CustomerWalletSummary }> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to pay with your Chopify Wallet.");
+  }
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  await loadLiveOrders(db);
+  const order = db.orders.find((candidate) => candidate.id === input.orderId);
+  if (!order) {
+    throw new Error("Order not found.");
+  }
+  if (order.customerAccountId && order.customerAccountId !== caller.account.id) {
+    throw new Error("You can only pay for your own order.");
+  }
+  if (order.momoConfirmed && order.status !== "awaiting_payment") {
+    return {
+      order,
+      wallet: buildCustomerWalletResponse(db, caller.account.id),
+    };
+  }
+  if (order.status === "cancelled" || order.status === "delivered") {
+    throw new Error("This order can no longer be paid.");
+  }
+  if (order.isCustomOrder && order.customQuoteStatus === "pending_vendor") {
+    throw new Error("Wait for the kitchen to send your custom order price quote first.");
+  }
+
+  const expectedUpdatedAt = order.updatedAt ?? order.createdAt;
+  const nowIso = new Date().toISOString();
+  if (
+    order.isCustomOrder &&
+    order.customQuoteStatus === "quoted" &&
+    typeof order.customQuotePesewas === "number" &&
+    order.customQuotePesewas > 0
+  ) {
+    order.foodTotalPesewas = Math.round(order.customQuotePesewas);
+    order.customQuoteStatus = "approved";
+    order.customQuoteUpdatedAt = nowIso;
+  }
+
+  const foodPayable = Math.max(
+    0,
+    order.foodTotalPesewas - (order.discountPesewas ?? 0) - (order.referralCreditUsedPesewas ?? 0),
+  );
+  const totalChargePesewas = foodPayable + order.deliveryFeePesewas;
+  const debitRes = applyCustomerWalletDebit({
+    currentBalancePesewas: db.customerWallets[caller.account.id] ?? 0,
+    existingTransactions: db.customerWalletTransactions,
+    accountId: caller.account.id,
+    amountPesewas: totalChargePesewas,
+    reference: order.orderNumber,
+    type: "order_payment",
+    description: `Order ${order.orderNumber} · ${order.vendorName} (food + delivery)`,
+    nowIso,
+    idFactory: () => `cwtx-${randomUUID()}`,
+  });
+  if (!debitRes.ok) {
+    throw new Error(debitRes.reason);
+  }
+  db.customerWallets[caller.account.id] = debitRes.nextBalancePesewas;
+  if (debitRes.transaction) {
+    db.customerWalletTransactions.unshift(debitRes.transaction);
+    if (db.customerWalletTransactions.length > 2000) {
+      db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
+    }
+  }
+
+  const walletRef = `WALLET-${order.orderNumber}`;
+  order.paymentMode = "momo";
+  order.paymentProvider = "wallet";
+  order.momoConfirmed = true;
+  order.vendorCashSettled = true;
+  order.korapayPaidAt = nowIso;
+  order.korapayReference = walletRef;
+  order.commissionDeductedAtSource = true;
+  order.deliveryFeePrepaid = true;
+  order.deliveryFeePaymentMode = "moolre";
+  order.deliveryFeePayoutStatus = "unpaid";
+  if ((order.footCourierGrossPesewas ?? 0) > 0) {
+    order.footCourierPayoutStatus = "unpaid";
+  }
+  if (order.status === "awaiting_payment") {
+    order.status = "placed";
+  }
+  order.updatedAt = nowIso;
+
+  const rateBps = order.commissionBpsSnapshot ?? db.vendorRatesBps[order.vendorId] ?? 800;
+  const walletCredit = creditVendorWalletForKorapayOrderLocal(
+    db,
+    order,
+    nowIso,
+    rateBps,
+    walletRef,
+    computeNextDaySettlementIso(nowIso),
+  );
+  order.commissionPesewas = walletCredit.commissionPesewas;
+  order.vendorNetPesewas = walletCredit.vendorNetPesewas;
+  order.settlesAt = walletCredit.settlesAt;
+
+  appendAudit(
+    db,
+    caller.account.fullName || "Customer",
+    order.orderNumber,
+    "Order paid via Chopify Wallet",
+    `GH¢${(totalChargePesewas / 100).toFixed(2)} debited from Chopify Wallet (food + delivery).`,
+  );
+  writeOpsDb(db);
+  await Promise.all([
+    persistLiveOrderAfterServerSettlement(order, expectedUpdatedAt),
+    persistOpsSnapshotSupabaseAsync(db),
+  ]);
+
+  const accounts = await listRegisteredAccountsInternal();
+  const vendor = getMergedVendors(db, accounts).find((v) => v.id === order.vendorId);
+  const itemsSummary = order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ");
+  if (vendor?.phone) {
+    const vendorOrderUrl = buildWhatsappActionUrl(
+      resolvePublicAppUrl(),
+      `/vendor?order=${encodeURIComponent(order.orderNumber)}`,
+    );
+    const smsMessage = `Chopify: Paid order ${order.orderNumber} for ${order.vendorName}. ${itemsSummary}. Food total GH¢${(order.foodTotalPesewas / 100).toFixed(2)} (Paid via Chopify Wallet). Open Vendor Portal to accept and prepare.`;
+    void sendNotifySmsBatch({
+      recipients: [vendor.phone],
+      message: smsMessage,
+      whatsappMessage: formatBrandedWhatsappMessage({
+        recipientName: order.vendorName,
+        body: `order ${order.orderNumber} is paid and ready for your kitchen queue.`,
+        fields: [
+          { label: "Customer", value: order.customerName },
+          { label: "Items", value: itemsSummary },
+          { label: "Payment", value: "Paid via Chopify Wallet" },
+          { label: "Drop Point", value: order.dropPoint },
+        ],
+        actionLabel: "Accept order",
+        actionUrl: vendorOrderUrl,
+      }),
+      preferWhatsapp: true,
+      senderId: db.settings.notifySenderId,
+    });
+  }
+  if (vendor?.id) {
+    void sendWebPushToAccount(
+      vendor.id,
+      buildVendorOrderAlertPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "new",
+        itemsSummary,
+        foodTotalPesewas: order.foodTotalPesewas,
+        customerName: order.customerName,
+        paidLabel: "Paid (Wallet)",
+      }),
+    );
+  }
+  if (order.customerAccountId) {
+    void sendWebPushToAccount(
+      order.customerAccountId,
+      buildOrderTrackingPushPayload({
+        orderNumber: order.orderNumber,
+        stage: "placed",
+        vendorName: order.vendorName,
+        dropPoint: order.dropPoint,
+        handoverCode: order.handoverCode,
+      }),
+    );
+  }
+
+  return {
+    order,
+    wallet: buildCustomerWalletResponse(db, caller.account.id),
+  };
 }

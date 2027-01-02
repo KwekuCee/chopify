@@ -23,8 +23,10 @@ import {
   Shield,
   HelpCircle,
   Laptop,
+  Wallet,
 } from "lucide-react";
 import { BRAND_NAME, pageHead } from "@/lib/catalog";
+import { money } from "@/lib/money";
 import {
   formatSavedOfficeAddress,
   formatSavedOfficeDetails,
@@ -44,9 +46,11 @@ import {
   SavedOfficesSection,
 } from "@/components/chopgate/saved-offices-and-referrals";
 import { CustomerFavouritesPanel } from "@/components/chopgate/customer-modern-widgets";
+import { CustomerWalletCard } from "@/components/chopgate/customer-wallet-card";
 import { saveAccountOnboardingFn } from "@/lib/auth.functions";
 import { prepareLowDataWebpUpload } from "@/lib/image-upload";
 import {
+  getCustomerWalletFn,
   getMyAccountDeletionRequestFn,
   getMyConnectedOrdersFn,
   getMySavedDeliverySpotsFn,
@@ -89,6 +93,7 @@ export const Route = createFileRoute("/account")({
 
 type AccountSection =
   | "hub"
+  | "wallet"
   | "setup"
   | "devices"
   | "reorder"
@@ -99,7 +104,15 @@ type AccountSection =
   | "privacy";
 
 function Account() {
-  const [accountSection, setAccountSection] = useState<AccountSection>("hub");
+  const [accountSection, setAccountSection] = useState<AccountSection>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("walletRef") || params.get("section") === "wallet") {
+        return "wallet";
+      }
+    }
+    return "hub";
+  });
   const {
     user,
     account,
@@ -129,6 +142,13 @@ function Account() {
     queryFn: () => getMySavedDeliverySpotsFn(),
     enabled: Boolean(isSignedIn && account?.id),
     staleTime: 0,
+  });
+
+  const { data: customerWallet } = useQuery({
+    queryKey: ["customer-wallet", account?.id],
+    queryFn: () => getCustomerWalletFn(),
+    enabled: Boolean(isSignedIn && account?.id),
+    staleTime: 10_000,
   });
 
   const savedSpots = fetchedSavedSpots ?? account?.customerPreferences?.savedDeliverySpots ?? [];
@@ -400,6 +420,34 @@ function Account() {
             className="mt-4"
           >
             <div>
+              {/* Chopify Wallet quick balance card */}
+              <button
+                type="button"
+                onClick={() => setAccountSection("wallet")}
+                className="mb-4 flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#064e3b] via-[#065f46] to-[#047857] p-4 text-left text-white shadow-sm transition hover:brightness-105"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white">
+                    <Wallet size={20} />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block text-[10.5px] font-bold uppercase tracking-[0.1em] text-emerald-200/90">
+                      Chopify Wallet
+                    </span>
+                    <strong className="mt-0.5 block text-xl font-extrabold tracking-tight tabular-nums text-white">
+                      {money(customerWallet?.balancePesewas ?? 0)}
+                    </strong>
+                    <span className="block text-[11px] text-emerald-100/90">
+                      Deposit funds &amp; pay for orders or deliveries
+                    </span>
+                  </div>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white">
+                  Deposit
+                  <ChevronRight size={14} />
+                </span>
+              </button>
+
               {/* Manage section */}
               <section aria-label="Manage">
                 <h2 className="mb-1 text-[12.5px] font-bold tracking-tight text-foreground">
@@ -659,6 +707,15 @@ function Account() {
               <ArrowLeft size={13} />
               Back to MyChopify
             </button>
+          </div>
+        )}
+
+        {isSignedIn && account && accountSection === "wallet" && (
+          <div className="mt-3">
+            <CustomerWalletCard
+              accountId={account.id}
+              defaultEmail={account.email || user?.email || ""}
+            />
           </div>
         )}
 

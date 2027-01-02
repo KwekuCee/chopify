@@ -388,7 +388,7 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
                   Top-ups &amp; Bond Receipts
                 </strong>
                 <span className="block truncate text-[11px] text-muted-foreground">
-                  Moolre credit top-ups &amp; security bond PDFs
+                  Credit deposits &amp; security bond PDFs
                 </span>
               </span>
               <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-foreground tabular-nums">
@@ -975,7 +975,7 @@ export function CourierProfileHub(props: CourierProfileHubProps) {
                                       ? { ghanaCardId: sec?.ghanaCardId || ghanaCardId }
                                       : {}),
                                     ...(vehicleSummary ? { vehicleLabel: vehicleSummary } : {}),
-                                    paymentProvider: "Moolre",
+                                    paymentProvider: "Verified Payment",
                                   })
                                 }
                               >

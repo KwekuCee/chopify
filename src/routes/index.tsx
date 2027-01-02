@@ -741,15 +741,21 @@ function Home() {
 
       <section className="simple-page faq-list" aria-label="Lunch delivery answers">
         <h2>Lunch delivery, clearly explained</h2>
-        <p>Chopify connects you with partner kitchens for scheduled Ghanaian lunch delivery in Accra.</p>
+        <p>
+          Chopify connects you with partner kitchens for scheduled Ghanaian lunch delivery in Accra.
+        </p>
         {CHOPIFY_FAQ_ITEMS.map(({ question, answer }) => (
           <details key={question}>
             <summary>{question}</summary>
             <p>{answer}</p>
           </details>
         ))}
-        <Link to="/how-it-works" className="text-button">How Chopify works <ArrowRight size={16} /></Link>
-        <Link to="/help" className="text-button">Help and contact support <ArrowRight size={16} /></Link>
+        <Link to="/how-it-works" className="text-button">
+          How Chopify works <ArrowRight size={16} />
+        </Link>
+        <Link to="/help" className="text-button">
+          Help and contact support <ArrowRight size={16} />
+        </Link>
       </section>
 
       <DishDetailSheet

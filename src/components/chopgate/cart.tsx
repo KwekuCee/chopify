@@ -173,7 +173,7 @@ export function Basket({
               Delivery fee{" "}
               <span className="cash-label">
                 {deliveryFeePaymentLabel ||
-                  (isOutsideBreak ? "Outside break · Moolre" : "Moolre escrow")}
+                  (isOutsideBreak ? "Outside break · Prepaid" : "Prepaid online")}
               </span>
             </span>
             <strong className="tabular-nums">{money(activeDeliveryFee)}</strong>
