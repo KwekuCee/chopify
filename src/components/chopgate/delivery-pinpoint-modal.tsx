@@ -3,17 +3,19 @@ import {
   APIProvider,
   AdvancedMarker,
   Map as GoogleMap,
-  Pin,
   useMap,
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
-import { Crosshair, MapPin, Search, X } from "lucide-react";
+import { Crosshair, Loader2, MapPin, RefreshCw, Search, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { VendorLocationValue } from "@/components/chopgate/vendor-location-picker";
-
-type LatLngLiteral = { lat: number; lng: number };
-
-const ACCRA_CENTER: LatLngLiteral = { lat: 5.5602, lng: -0.1818 };
+import {
+  ACCRA_DEFAULT_KITCHEN,
+  GMP_LIBRARIES,
+  isMapsQuotaError,
+  type LatLngLiteral,
+} from "@/lib/live-tracking";
+import { reverseGeocodeCoordsFn } from "@/lib/ops.functions";
 
 type PlaceResult = {
   id?: string;
@@ -44,48 +46,84 @@ type PlacesLibraryShape = {
 
 function PinpointMapInner({
   pin,
+  mapId,
   onMovePin,
   onPickPlace,
 }: {
   pin: LatLngLiteral;
-  onMovePin: (next: LatLngLiteral) => void;
+  mapId: string;
+  onMovePin: (next: LatLngLiteral, shouldReverseGeocode?: boolean) => void;
   onPickPlace: (val: VendorLocationValue) => void;
 }) {
   const map = useMap();
   const placesLib = useMapsLibrary("places") as PlacesLibraryShape | null;
   const sessionTokenRef = useRef<unknown>(null);
+  const lastFetchedKeyRef = useRef<string | null>(null);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<AutocompleteSuggestionItem[]>([]);
+  const [searchError, setSearchError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const trimmed = query.trim();
+
+  // Pan map whenever pin moves externally (e.g. "Use my GPS")
+  const pinLat = pin.lat;
+  const pinLng = pin.lng;
+  useEffect(() => {
+    if (!map) return;
+    map.panTo({ lat: pinLat, lng: pinLng });
+  }, [map, pinLat, pinLng]);
 
   useEffect(() => {
     if (!placesLib) return;
-    const trimmed = query.trim();
     if (trimmed.length < 2) {
+      lastFetchedKeyRef.current = null;
       setSuggestions([]);
+      setSearchError(false);
       return;
     }
+
+    const requestKey = `${trimmed}::${retryCount}`;
+    if (lastFetchedKeyRef.current === requestKey) return;
+
     let cancelled = false;
+    let completed = false;
     const t = window.setTimeout(() => {
+      if (cancelled) return;
+      lastFetchedKeyRef.current = requestKey;
       if (!sessionTokenRef.current) {
         sessionTokenRef.current = new placesLib.AutocompleteSessionToken();
       }
+      setSearchError(false);
       placesLib.AutocompleteSuggestion.fetchAutocompleteSuggestions({
         input: trimmed,
         includedRegionCodes: ["gh"],
         sessionToken: sessionTokenRef.current,
       })
         .then((res) => {
-          if (!cancelled) setSuggestions(res.suggestions ?? []);
+          if (cancelled) return;
+          completed = true;
+          setSuggestions(res?.suggestions ?? []);
         })
-        .catch(() => {
-          if (!cancelled) setSuggestions([]);
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          completed = true;
+          if (isMapsQuotaError(err)) {
+            window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+          }
+          setSuggestions([]);
+          setSearchError(true);
         });
-    }, 220);
+    }, 250);
+
     return () => {
       cancelled = true;
       window.clearTimeout(t);
+      if (!completed && lastFetchedKeyRef.current === requestKey) {
+        lastFetchedKeyRef.current = null;
+      }
     };
-  }, [placesLib, query]);
+  }, [placesLib, trimmed, retryCount]);
 
   const handleSelectSuggestion = useCallback(
     async (item: AutocompleteSuggestionItem) => {
@@ -99,10 +137,10 @@ function PinpointMapInner({
         const lat = place.location?.lat() ?? null;
         const lng = place.location?.lng() ?? null;
         const address =
-          place.formattedAddress || place.displayName || prediction.text.text || query.trim();
+          place.formattedAddress || place.displayName || prediction.text.text || trimmed;
         if (lat != null && lng != null) {
           const nextPin = { lat, lng };
-          onMovePin(nextPin);
+          onMovePin(nextPin, false);
           map?.panTo(nextPin);
           map?.setZoom(16);
         }
@@ -115,11 +153,15 @@ function PinpointMapInner({
         setQuery(address);
         setSuggestions([]);
         sessionTokenRef.current = null;
-      } catch {
+        lastFetchedKeyRef.current = null;
+      } catch (err: unknown) {
+        if (isMapsQuotaError(err)) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
         setSuggestions([]);
       }
     },
-    [map, onMovePin, onPickPlace, query],
+    [map, onMovePin, onPickPlace, trimmed],
   );
 
   return (
@@ -130,6 +172,7 @@ function PinpointMapInner({
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
         />
         <input
+          aria-label="Search street, landmark, or building in Accra"
           className="auth-text-input !h-10 !pl-9 !pr-8 !text-xs"
           placeholder="Search street, landmark, or building in Accra…"
           value={query}
@@ -142,14 +185,35 @@ function PinpointMapInner({
             onClick={() => {
               setQuery("");
               setSuggestions([]);
+              setSearchError(false);
+              lastFetchedKeyRef.current = null;
             }}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
           >
             <X size={14} />
           </button>
         )}
+        {searchError && (
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-destructive" role="alert">
+            <span>Place search temporarily unavailable.</span>
+            <button
+              type="button"
+              onClick={() => {
+                lastFetchedKeyRef.current = null;
+                setRetryCount((c) => c + 1);
+              }}
+              className="inline-flex items-center gap-1 font-semibold underline"
+            >
+              <RefreshCw size={10} /> Retry
+            </button>
+          </div>
+        )}
         {suggestions.length > 0 && (
-          <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-xl border border-border bg-card shadow-lg divide-y divide-border/60">
+          <ul
+            role="listbox"
+            aria-label="Google Places suggestions"
+            className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-xl border border-border bg-card shadow-lg divide-y divide-border/60"
+          >
             {suggestions.map((s, idx) => {
               const label = s.placePrediction?.text.text ?? "";
               if (!label) return null;
@@ -170,9 +234,12 @@ function PinpointMapInner({
         )}
       </div>
 
-      <div className="relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-xl border border-emerald-900/15 bg-emerald-50/40">
+      <div
+        className="relative h-[280px] sm:h-[320px] w-full overflow-hidden rounded-xl border border-emerald-900/15 bg-emerald-50/40"
+        data-testid="delivery-pinpoint-google-map"
+      >
         <GoogleMap
-          mapId="DEMO_MAP_ID"
+          mapId={mapId}
           internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
           defaultCenter={pin}
           defaultZoom={15}
@@ -184,7 +251,7 @@ function PinpointMapInner({
           onClick={(e) => {
             const ll = e.detail?.latLng;
             if (!ll) return;
-            onMovePin({ lat: ll.lat, lng: ll.lng });
+            onMovePin({ lat: ll.lat, lng: ll.lng }, true);
           }}
         >
           <AdvancedMarker
@@ -197,11 +264,16 @@ function PinpointMapInner({
               const lat = typeof ll.lat === "function" ? ll.lat() : Number(ll.lat);
               const lng = typeof ll.lng === "function" ? ll.lng() : Number(ll.lng);
               if (Number.isFinite(lat) && Number.isFinite(lng)) {
-                onMovePin({ lat, lng });
+                onMovePin({ lat, lng }, true);
               }
             }}
           >
-            <Pin background="#166534" borderColor="#eab308" glyphColor="#ffffff" />
+            <div className="flex flex-col items-center">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#eab308] bg-[#166534] text-white shadow-lg">
+                <MapPin size={18} strokeWidth={2.5} />
+              </div>
+              <span className="mt-0.5 h-2 w-2 rounded-full bg-[#166534]/50 shadow-sm" />
+            </div>
           </AdvancedMarker>
         </GoogleMap>
       </div>
@@ -214,40 +286,85 @@ export function DeliveryPinpointModal({
   onOpenChange,
   value,
   onConfirm,
+  title = "Pinpoint your delivery location",
+  subtitle = "Search via Google Maps or tap / drag the green pin directly onto your gate or building.",
+  addressLabel = "Delivery address / landmark",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   value: VendorLocationValue;
   onConfirm: (next: VendorLocationValue) => void;
+  title?: string;
+  subtitle?: string;
+  addressLabel?: string;
 }) {
   const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
+  const mapId = import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() || "DEMO_MAP_ID";
   const [pin, setPin] = useState<LatLngLiteral>(() =>
-    value.lat != null && value.lng != null ? { lat: value.lat, lng: value.lng } : ACCRA_CENTER,
+    value.lat != null && value.lng != null
+      ? { lat: value.lat, lng: value.lng }
+      : ACCRA_DEFAULT_KITCHEN,
   );
   const [draftAddress, setDraftAddress] = useState(value.address);
   const [draftPlaceId, setDraftPlaceId] = useState(value.placeId);
   const [locating, setLocating] = useState(false);
+  const [resolvingAddress, setResolvingAddress] = useState(false);
+  const geocodeSeqRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     setPin(
-      value.lat != null && value.lng != null ? { lat: value.lat, lng: value.lng } : ACCRA_CENTER,
+      value.lat != null && value.lng != null
+        ? { lat: value.lat, lng: value.lng }
+        : ACCRA_DEFAULT_KITCHEN,
     );
     setDraftAddress(value.address);
     setDraftPlaceId(value.placeId);
   }, [open, value.lat, value.lng, value.address, value.placeId]);
 
+  const resolvePinAddress = useCallback(async (coords: LatLngLiteral) => {
+    const seq = ++geocodeSeqRef.current;
+    setResolvingAddress(true);
+    try {
+      const res = await reverseGeocodeCoordsFn({
+        data: { lat: coords.lat, lng: coords.lng },
+      });
+      if (seq !== geocodeSeqRef.current) return;
+      if (res.quotaExceeded) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
+      if (res.address) {
+        setDraftAddress(res.address);
+        setDraftPlaceId(res.placeId ?? "");
+      }
+    } catch {
+      // Keep user's existing or fallback address silently
+    } finally {
+      if (seq === geocodeSeqRef.current) {
+        setResolvingAddress(false);
+      }
+    }
+  }, []);
+
+  const handleMovePin = useCallback(
+    (next: LatLngLiteral, shouldReverseGeocode = true) => {
+      setPin(next);
+      if (shouldReverseGeocode) {
+        void resolvePinAddress(next);
+      }
+    },
+    [resolvePinAddress],
+  );
+
   const handleUseCurrentGps = () => {
-    if (!navigator.geolocation) return;
+    if (typeof navigator === "undefined" || !navigator.geolocation) return;
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
         const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         setPin(next);
-        if (!draftAddress.trim()) {
-          setDraftAddress(`Pinned GPS (${next.lat.toFixed(5)}, ${next.lng.toFixed(5)})`);
-        }
+        void resolvePinAddress(next);
       },
       () => setLocating(false),
       { enableHighAccuracy: true, timeout: 8000 },
@@ -257,18 +374,15 @@ export function DeliveryPinpointModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg rounded-2xl p-4 sm:p-5 space-y-3">
-        <DialogTitle className="text-base font-extrabold text-foreground">
-          Pinpoint your delivery location
-        </DialogTitle>
-        <p className="text-xs text-muted-foreground -mt-1">
-          Search via Google Maps or tap / drag the green pin directly onto your gate or building.
-        </p>
+        <DialogTitle className="text-base font-extrabold text-foreground">{title}</DialogTitle>
+        <p className="text-xs text-muted-foreground -mt-1">{subtitle}</p>
 
         {apiKey ? (
-          <APIProvider apiKey={apiKey} libraries={["places", "marker"]} language="en" region="GH">
+          <APIProvider apiKey={apiKey} libraries={GMP_LIBRARIES} language="en" region="GH">
             <PinpointMapInner
               pin={pin}
-              onMovePin={(next) => setPin(next)}
+              mapId={mapId}
+              onMovePin={handleMovePin}
               onPickPlace={(picked) => {
                 setDraftAddress(picked.address);
                 setDraftPlaceId(picked.placeId);
@@ -284,7 +398,7 @@ export function DeliveryPinpointModal({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="pinpoint-addr-label" className="text-[11px] font-bold text-foreground">
-              Delivery address / landmark
+              {addressLabel}
             </label>
             <button
               type="button"
@@ -292,19 +406,29 @@ export function DeliveryPinpointModal({
               disabled={locating}
               className="inline-flex items-center gap-1 text-[11px] font-bold text-[#166534] hover:underline"
             >
-              <Crosshair size={12} />
+              {locating ? <Loader2 size={12} className="animate-spin" /> : <Crosshair size={12} />}
               {locating ? "Locating…" : "Use my GPS"}
             </button>
           </div>
-          <input
-            id="pinpoint-addr-label"
-            className="auth-text-input !h-10 !text-xs"
-            placeholder="e.g. House 14, Oxford St, near total station"
-            value={draftAddress}
-            onChange={(e) => setDraftAddress(e.target.value)}
-          />
+          <div className="relative">
+            <input
+              id="pinpoint-addr-label"
+              className="auth-text-input !h-10 !text-xs !pr-8"
+              placeholder="e.g. House 14, Oxford St, near Total station"
+              value={draftAddress}
+              onChange={(e) => setDraftAddress(e.target.value)}
+            />
+            {resolvingAddress && (
+              <Loader2
+                size={13}
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 animate-spin text-muted-foreground"
+              />
+            )}
+          </div>
           <p className="text-[10.5px] text-muted-foreground tabular-nums">
-            Pin coordinates: {pin.lat.toFixed(5)}, {pin.lng.toFixed(5)}
+            {resolvingAddress
+              ? "Looking up street address…"
+              : `Pin coordinates: ${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`}
           </p>
         </div>
 

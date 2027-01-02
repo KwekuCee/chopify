@@ -89,6 +89,8 @@ export type TrackingOrderView = {
     "vendor_to_gate" | "arrived_at_gate" | "foot_courier_claimed" | "delivered" | undefined;
   footCourierName?: string | null | undefined;
   footCourierPhone?: string | null | undefined;
+  vendorLat?: number | null | undefined;
+  vendorLng?: number | null | undefined;
   customerLat?: number | null | undefined;
   customerLng?: number | null | undefined;
   courierLiveLat?: number | null | undefined;
@@ -966,5 +968,20 @@ export function connectedToTrackingOrder(order: ConnectedOrder): TrackingOrderVi
     customQuoteBreakdown: order.customQuoteBreakdown,
     customQuoteNote: order.customQuoteNote,
     customQuoteStatus: order.customQuoteStatus,
+    dispatchTier: order.dispatchTier,
+    institutionId: order.institutionId,
+    institutionName: order.institutionName ?? undefined,
+    gateId: order.gateId,
+    gateName: order.gateName ?? undefined,
+    handoffStage: order.handoffStage,
+    footCourierName: order.footCourierName,
+    footCourierPhone: order.footCourierPhone,
+    vendorLat: order.vendorLat,
+    vendorLng: order.vendorLng,
+    customerLat: order.customerLat,
+    customerLng: order.customerLng,
+    courierLiveLat: order.courierLiveLat,
+    courierLiveLng: order.courierLiveLng,
+    courierLocationUpdatedAt: order.courierLocationUpdatedAt,
   };
 }

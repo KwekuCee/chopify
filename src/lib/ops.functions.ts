@@ -1599,3 +1599,16 @@ export const withdrawCustomerWalletFn = createServerFn({ method: "POST" })
     const { withdrawCustomerWallet } = await import("./ops.server");
     return withdrawCustomerWallet(extractBearerToken(), data);
   });
+
+export const reverseGeocodeCoordsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { lat: number; lng: number }) => {
+    z.object({
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
+    }).parse(data);
+    return data;
+  })
+  .handler(async ({ data }) => {
+    const { reverseGeocodeCoords } = await import("./ops.server");
+    return reverseGeocodeCoords(data);
+  });

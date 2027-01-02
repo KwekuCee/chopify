@@ -183,7 +183,11 @@ function Orders() {
     queryKey: ["connected-orders", account?.id ?? user?.id],
     enabled: isCustomerSession,
     queryFn: () => getMyConnectedOrdersFn(),
-    refetchInterval: 30_000,
+    refetchInterval: (query) => {
+      const list = query.state.data ?? [];
+      const hasActive = list.some((o) => !["delivered", "cancelled", "locked"].includes(o.status));
+      return hasActive ? 10_000 : 30_000;
+    },
     refetchOnMount: "always",
   });
   const [ordersVisitSettled, setOrdersVisitSettled] = useState(
@@ -285,6 +289,21 @@ function Orders() {
         customQuoteBreakdown: connected?.customQuoteBreakdown,
         customQuoteNote: connected?.customQuoteNote,
         customQuoteStatus: connected?.customQuoteStatus,
+        dispatchTier: connected?.dispatchTier,
+        institutionId: connected?.institutionId,
+        institutionName: connected?.institutionName ?? undefined,
+        gateId: connected?.gateId,
+        gateName: connected?.gateName ?? undefined,
+        handoffStage: connected?.handoffStage,
+        footCourierName: connected?.footCourierName,
+        footCourierPhone: connected?.footCourierPhone,
+        vendorLat: connected?.vendorLat,
+        vendorLng: connected?.vendorLng,
+        customerLat: connected?.customerLat,
+        customerLng: connected?.customerLng,
+        courierLiveLat: connected?.courierLiveLat,
+        courierLiveLng: connected?.courierLiveLng,
+        courierLocationUpdatedAt: connected?.courierLocationUpdatedAt,
       });
     }
 
@@ -336,6 +355,21 @@ function Orders() {
           customQuoteBreakdown: co.customQuoteBreakdown,
           customQuoteNote: co.customQuoteNote,
           customQuoteStatus: co.customQuoteStatus,
+          dispatchTier: co.dispatchTier,
+          institutionId: co.institutionId,
+          institutionName: co.institutionName ?? undefined,
+          gateId: co.gateId,
+          gateName: co.gateName ?? undefined,
+          handoffStage: co.handoffStage,
+          footCourierName: co.footCourierName,
+          footCourierPhone: co.footCourierPhone,
+          vendorLat: co.vendorLat,
+          vendorLng: co.vendorLng,
+          customerLat: co.customerLat,
+          customerLng: co.customerLng,
+          courierLiveLat: co.courierLiveLat,
+          courierLiveLng: co.courierLiveLng,
+          courierLocationUpdatedAt: co.courierLocationUpdatedAt,
         });
       }
     }
@@ -405,6 +439,14 @@ function Orders() {
       !dismissedVendorRatingIds.includes(o.id),
   );
   const promptVendorOrder = !promptCourierOrder ? (unratedVendorOrders[0] ?? null) : null;
+
+  const userCollapsedOrderRef = useRef(false);
+  const firstActiveOrderNumber = activeOrders[0]?.orderNumber ?? "";
+
+  useEffect(() => {
+    if (selectedOrderNumber || userCollapsedOrderRef.current || !firstActiveOrderNumber) return;
+    setSelectedOrderNumber(firstActiveOrderNumber);
+  }, [selectedOrderNumber, firstActiveOrderNumber]);
 
   const focusedOrder = selectedOrderNumber
     ? (visibleOrders.find((o) => o.orderNumber === selectedOrderNumber) ??
@@ -517,7 +559,11 @@ function Orders() {
   ]);
 
   const toggleSelectOrder = (orderNumber: string) => {
-    setSelectedOrderNumber((prev) => (prev === orderNumber ? "" : orderNumber));
+    setSelectedOrderNumber((prev) => {
+      const next = prev === orderNumber ? "" : orderNumber;
+      userCollapsedOrderRef.current = next === "";
+      return next;
+    });
   };
 
   const submitCourierRating = async (order: TrackingOrderView) => {
@@ -844,7 +890,10 @@ function Orders() {
                     <button
                       type="button"
                       className="outline-button"
-                      onClick={() => setSelectedOrderNumber("")}
+                      onClick={() => {
+                        userCollapsedOrderRef.current = true;
+                        setSelectedOrderNumber("");
+                      }}
                     >
                       <X size={15} />
                       Collapse

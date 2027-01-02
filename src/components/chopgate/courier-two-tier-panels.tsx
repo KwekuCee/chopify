@@ -26,6 +26,7 @@ import {
   updateCourierOrderLiveLocationFn,
 } from "@/lib/ops.functions";
 import type { ConnectedOrder } from "@/lib/ops-types";
+import { shouldBroadcastCourierGps, type LatLngLiteral } from "@/lib/live-tracking";
 
 export function CourierTierProfileFields({
   idPrefix,
@@ -381,10 +382,21 @@ export function OutsideRiderGateAndGpsControls({
   );
   const [alertingGate, setAlertingGate] = useState(false);
   const [sharingGps, setSharingGps] = useState(false);
+  const [pingingGps, setPingingGps] = useState(false);
   const [lastGpsLabel, setLastGpsLabel] = useState<string | null>(
-    order.courierLocationUpdatedAt ? "Live GPS active" : null,
+    order.courierLocationUpdatedAt
+      ? `Updated ${new Date(order.courierLocationUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+      : null,
   );
   const watchIdRef = useRef<number | null>(null);
+  const lastSentCoordsRef = useRef<LatLngLiteral | null>(
+    typeof order.courierLiveLat === "number" && typeof order.courierLiveLng === "number"
+      ? { lat: order.courierLiveLat, lng: order.courierLiveLng }
+      : null,
+  );
+  const lastSentAtMsRef = useRef<number>(
+    order.courierLocationUpdatedAt ? Date.parse(order.courierLocationUpdatedAt) || 0 : 0,
+  );
 
   useEffect(() => {
     return () => {
@@ -398,13 +410,30 @@ export function OutsideRiderGateAndGpsControls({
     };
   }, []);
 
-  const pushCoords = async (lat: number, lng: number) => {
+  const pushCoords = async (lat: number, lng: number, force = false) => {
+    const nowMs = Date.now();
+    const nextCoords = { lat, lng };
+    if (
+      !force &&
+      !shouldBroadcastCourierGps({
+        lastSentCoords: lastSentCoordsRef.current,
+        lastSentAtMs: lastSentAtMsRef.current,
+        nextCoords,
+        nowMs,
+      })
+    ) {
+      return;
+    }
     try {
       const res = await updateCourierOrderLiveLocationFn({
         data: { orderId: order.id, lat, lng },
       });
+      lastSentCoordsRef.current = nextCoords;
+      lastSentAtMsRef.current = nowMs;
       setLastGpsLabel(
-        `Updated ${new Date(res.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+        `Updated ${new Date(res.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${
+          res.distanceMeters != null ? ` · ${res.distanceMeters}m to gate` : ""
+        }`,
       );
       if (res.nearGate && order.handoffStage !== "arrived_at_gate" && !order.footCourierId) {
         toast.info(
@@ -414,6 +443,27 @@ export function OutsideRiderGateAndGpsControls({
     } catch {
       // Non-fatal; retry on next position tick
     }
+  };
+
+  const handleSingleGpsPing = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      toast.error("GPS geolocation is not supported on this device.");
+      return;
+    }
+    setPingingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        void pushCoords(pos.coords.latitude, pos.coords.longitude, true).finally(() => {
+          setPingingGps(false);
+          toast.success("Location sent to customer's live tracking map.");
+        });
+      },
+      () => {
+        setPingingGps(false);
+        toast.error("Allow browser location permission to share your GPS position.");
+      },
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
   };
 
   const toggleLiveGps = () => {
@@ -435,10 +485,9 @@ export function OutsideRiderGateAndGpsControls({
     toast.success("Live GPS sharing started — customer map updates automatically.");
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
-        void pushCoords(pos.coords.latitude, pos.coords.longitude);
+        void pushCoords(pos.coords.latitude, pos.coords.longitude, false);
       },
       () => {
-        // Fallback single-point broadcast using selected gate / Accra center if permission blocked in test env
         setSharingGps(false);
         toast.error("Allow location permission to share live GPS with the customer.");
       },
@@ -472,25 +521,40 @@ export function OutsideRiderGateAndGpsControls({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-bold text-foreground">
           <Navigation size={14} className="text-primary" />
-          Live GPS &amp; Gate Handoff
+          Live GPS Tracking
         </span>
-        <button
-          type="button"
-          onClick={toggleLiveGps}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-            sharingGps
-              ? "border-emerald-600 bg-emerald-600 text-white"
-              : "border-border bg-muted/50 text-foreground hover:border-foreground/30"
-          }`}
-        >
-          {sharingGps ? <Radio size={12} className="animate-pulse" /> : <LocateFixed size={12} />}
-          {sharingGps ? "Sharing Live GPS" : "Share Live GPS"}
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={pingingGps}
+            onClick={handleSingleGpsPing}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted transition"
+          >
+            <LocateFixed size={12} />
+            {pingingGps ? "Sending…" : "Ping now"}
+          </button>
+          <button
+            type="button"
+            onClick={toggleLiveGps}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+              sharingGps
+                ? "border-emerald-600 bg-emerald-600 text-white"
+                : "border-border bg-muted/50 text-foreground hover:border-foreground/30"
+            }`}
+          >
+            {sharingGps ? <Radio size={12} className="animate-pulse" /> : <LocateFixed size={12} />}
+            {sharingGps ? "Live GPS On" : "Share Live GPS"}
+          </button>
+        </div>
       </div>
 
-      {lastGpsLabel && (
+      {lastGpsLabel ? (
         <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
           {lastGpsLabel} — visible on customer Google Map
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted-foreground">
+          Turn on Live GPS so the customer can follow your ride in real time on Google Maps.
         </p>
       )}
 

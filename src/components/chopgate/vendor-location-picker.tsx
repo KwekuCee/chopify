@@ -8,6 +8,7 @@ import {
 import { MapPin, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { reportAndFormatError } from "@/lib/user-errors";
+import { GMP_LIBRARIES } from "@/lib/live-tracking";
 
 export type VendorLocationValue = {
   address: string;
@@ -193,6 +194,10 @@ function VendorLocationAutocompleteInner({ value, onChange, placeholder, selecte
         setSearchInput(address);
         resetSession();
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err ?? "");
+        if (/RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT|Quota|429/i.test(msg)) {
+          window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+        }
         console.error("Place detail fetch halted:", err);
         toast.error("Could not load details for that location. Please choose another suggestion.");
       }
@@ -346,7 +351,7 @@ export function VendorLocationPicker({ value, onChange, placeholder, selectedLab
   }
 
   return (
-    <APIProvider apiKey={apiKey} libraries={["places"]} language="en" region="GH">
+    <APIProvider apiKey={apiKey} libraries={GMP_LIBRARIES} language="en" region="GH">
       <VendorLocationAutocompleteInner
         value={value}
         onChange={onChange}

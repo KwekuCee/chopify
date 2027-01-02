@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BadgeCheck, ChevronDown, CreditCard, PencilLine, Smartphone } from "lucide-react";
+import { BadgeCheck, ChevronDown, CreditCard, MapPin, PencilLine, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import type { AccountProfile } from "@/lib/auth-types";
 import type { MomoNetwork } from "@/lib/ops-types";
@@ -8,6 +8,7 @@ import {
   VendorLocationPicker,
   type VendorLocationValue,
 } from "@/components/chopgate/vendor-location-picker";
+import { DeliveryPinpointModal } from "@/components/chopgate/delivery-pinpoint-modal";
 import { WebPushCard } from "@/components/chopgate/web-push-controls";
 import { OnboardingWizardShell } from "@/components/chopgate/onboarding-wizard";
 
@@ -63,6 +64,7 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
   const [step, setStep] = useState(0);
   const [open, setOpen] = useState(!isVerified);
   const [editing, setEditing] = useState(false);
+  const [pinpointOpen, setPinpointOpen] = useState(false);
 
   const step1Done = Boolean(props.fullName.trim() && props.phone.trim() && props.shopName.trim());
   const step2Done = Boolean(props.momoNumber.trim() && props.momoAccountName.trim());
@@ -330,6 +332,24 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
                         value={props.shopLocation}
                         onChange={props.setShopLocation}
                       />
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setPinpointOpen(true)}
+                          className="outline-button min-h-[36px] px-3 text-xs font-bold"
+                        >
+                          <MapPin size={14} className="text-[#166534]" />
+                          {props.shopLocation.lat != null && props.shopLocation.lng != null
+                            ? "Adjust kitchen pin on map"
+                            : "Pinpoint kitchen on Google Maps"}
+                        </button>
+                        {props.shopLocation.lat != null && props.shopLocation.lng != null && (
+                          <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                            GPS: {props.shopLocation.lat.toFixed(5)},{" "}
+                            {props.shopLocation.lng.toFixed(5)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <label className="consent-line">
                       <input
@@ -356,6 +376,15 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
             )}
           </div>
         )}
+        <DeliveryPinpointModal
+          open={pinpointOpen}
+          onOpenChange={setPinpointOpen}
+          value={props.shopLocation}
+          onConfirm={(next) => props.setShopLocation(next)}
+          title="Pinpoint your kitchen location"
+          subtitle="Search or drag the green pin onto your exact kitchen entrance so couriers and customers see accurate live routes."
+          addressLabel="Kitchen street address / landmark"
+        />
       </div>
     );
   }
@@ -615,6 +644,24 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
                     value={props.shopLocation}
                     onChange={props.setShopLocation}
                   />
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPinpointOpen(true)}
+                      className="outline-button min-h-[36px] px-3 text-xs font-bold"
+                    >
+                      <MapPin size={14} className="text-[#166534]" />
+                      {props.shopLocation.lat != null && props.shopLocation.lng != null
+                        ? "Adjust kitchen pin on map"
+                        : "Pinpoint kitchen on Google Maps"}
+                    </button>
+                    {props.shopLocation.lat != null && props.shopLocation.lng != null && (
+                      <span className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                        GPS: {props.shopLocation.lat.toFixed(5)},{" "}
+                        {props.shopLocation.lng.toFixed(5)}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <label className="consent-line">
                   <input
@@ -629,6 +676,15 @@ export function VendorOnboardingWizard(props: VendorOnboardingWizardProps) {
           </OnboardingWizardShell>
         </div>
       )}
+      <DeliveryPinpointModal
+        open={pinpointOpen}
+        onOpenChange={setPinpointOpen}
+        value={props.shopLocation}
+        onConfirm={(next) => props.setShopLocation(next)}
+        title="Pinpoint your kitchen location"
+        subtitle="Search or drag the green pin onto your exact kitchen entrance so couriers and customers see accurate live routes."
+        addressLabel="Kitchen street address / landmark"
+      />
     </div>
   );
 }

@@ -231,6 +231,8 @@ export type ConnectedOrder = {
   footCourierPayoutStatus?: "unpaid" | "processing" | "paid" | "failed";
   gateArrivedAt?: string | null;
   gateHandoffAlertedCount?: number;
+  vendorLat?: number | null;
+  vendorLng?: number | null;
   customerLat?: number | null;
   customerLng?: number | null;
   customerPlaceId?: string | null;

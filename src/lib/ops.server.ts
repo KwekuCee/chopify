@@ -2870,6 +2870,12 @@ export async function placeConnectedOrderAndNotify(
     outsideRiderGrossPesewas: deliverySplit.outsideRiderGrossPesewas,
     footCourierGrossPesewas: deliverySplit.footCourierGrossPesewas,
     courierCommissionBpsSnapshot,
+    ...(typeof vendorMatch?.shopLat === "number" && Number.isFinite(vendorMatch.shopLat)
+      ? { vendorLat: vendorMatch.shopLat }
+      : {}),
+    ...(typeof vendorMatch?.shopLng === "number" && Number.isFinite(vendorMatch.shopLng)
+      ? { vendorLng: vendorMatch.shopLng }
+      : {}),
     ...(typeof input.customerLat === "number" && Number.isFinite(input.customerLat)
       ? { customerLat: input.customerLat }
       : resolvedGate
@@ -3194,6 +3200,7 @@ function attachCourierPhotos(
 ): ConnectedOrder[] {
   const activeDb = db ?? readOpsDb();
   const mergedCouriersById = new Map(getMergedCouriers(activeDb, accounts).map((c) => [c.id, c]));
+  const mergedVendorsById = new Map(getMergedVendors(activeDb, accounts).map((v) => [v.id, v]));
   const ratingByOrder = new Map(ratings.map((r) => [r.orderId, r]));
   const vendorRatingByOrder = new Map(vendorRatings.map((r) => [r.orderId, r]));
   const dishRatingsByOrder = new Map<string, Record<string, number>>();
@@ -3203,6 +3210,19 @@ function attachCourierPhotos(
     dishRatingsByOrder.set(dr.orderId, existing);
   }
   return orders.map((order) => {
+    const matchedVendor = mergedVendorsById.get(order.vendorId);
+    const resolvedVendorLat =
+      typeof order.vendorLat === "number" && Number.isFinite(order.vendorLat)
+        ? order.vendorLat
+        : typeof matchedVendor?.shopLat === "number" && Number.isFinite(matchedVendor.shopLat)
+          ? matchedVendor.shopLat
+          : null;
+    const resolvedVendorLng =
+      typeof order.vendorLng === "number" && Number.isFinite(order.vendorLng)
+        ? order.vendorLng
+        : typeof matchedVendor?.shopLng === "number" && Number.isFinite(matchedVendor.shopLng)
+          ? matchedVendor.shopLng
+          : null;
     const resolved =
       getCourierPhotoUrlForId(accounts, order.assignedCourierId) ??
       sanitizeCourierPhotoUrl(order.assignedCourierPhotoUrl) ??
@@ -3232,6 +3252,8 @@ function attachCourierPhotos(
       : null;
     return {
       ...order,
+      ...(resolvedVendorLat !== null ? { vendorLat: resolvedVendorLat } : {}),
+      ...(resolvedVendorLng !== null ? { vendorLng: resolvedVendorLng } : {}),
       assignedCourierPhotoUrl: resolved,
       assignedCourierVerified,
       assignedCourierRating: stats.average,
@@ -13612,6 +13634,108 @@ export async function updateCourierOrderLiveLocation(
   writeOpsDb(db);
 
   return { ok: true, nearGate, distanceMeters, updatedAt: nowIso };
+}
+
+/**
+ * Server-side reverse geocoding proxy using Google Maps Platform Geocoding API.
+ * Avoids browser CORS restrictions on maps/geocode REST endpoints.
+ */
+export async function reverseGeocodeCoords(input: { lat: number; lng: number }): Promise<{
+  address: string | null;
+  placeId: string | null;
+  quotaExceeded: boolean;
+}> {
+  if (
+    !Number.isFinite(input.lat) ||
+    !Number.isFinite(input.lng) ||
+    Math.abs(input.lat) > 90 ||
+    Math.abs(input.lng) > 180
+  ) {
+    return { address: null, placeId: null, quotaExceeded: false };
+  }
+
+  const apiKey =
+    process.env["GOOGLE_MAPS_API_KEY"]?.trim() ||
+    process.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ||
+    "";
+  if (!apiKey) {
+    return { address: null, placeId: null, quotaExceeded: false };
+  }
+
+  // Try modern Geocoding API v4 first (https://geocode.googleapis.com/v4/geocode/location)
+  try {
+    const v4Url = new URL("https://geocode.googleapis.com/v4/geocode/location");
+    v4Url.searchParams.set("location.latitude", input.lat.toFixed(6));
+    v4Url.searchParams.set("location.longitude", input.lng.toFixed(6));
+    v4Url.searchParams.set("languageCode", "en");
+    v4Url.searchParams.set("regionCode", "GH");
+
+    const v4Res = await fetch(v4Url.toString(), {
+      method: "GET",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": "results.placeId,results.formattedAddress",
+        "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+      },
+    });
+
+    if (v4Res.status === 429) {
+      return { address: null, placeId: null, quotaExceeded: true };
+    }
+
+    if (v4Res.ok) {
+      const data = (await v4Res.json()) as {
+        results?: Array<{ formattedAddress?: string; placeId?: string }>;
+        error?: { status?: string };
+      };
+      if (data?.error?.status === "RESOURCE_EXHAUSTED") {
+        return { address: null, placeId: null, quotaExceeded: true };
+      }
+      const first = data?.results?.[0];
+      if (first?.formattedAddress) {
+        return {
+          address: first.formattedAddress,
+          placeId: first.placeId ?? null,
+          quotaExceeded: false,
+        };
+      }
+    }
+  } catch {
+    // Fall through to standard Geocoding REST endpoint
+  }
+
+  // Fallback to standard Geocoding REST API (server-side proxy)
+  try {
+    const restUrl = new URL("https://maps.googleapis.com/maps/api/geocode/json");
+    restUrl.searchParams.set("latlng", `${input.lat.toFixed(6)},${input.lng.toFixed(6)}`);
+    restUrl.searchParams.set("language", "en");
+    restUrl.searchParams.set("region", "gh");
+    restUrl.searchParams.set("key", apiKey);
+
+    const restRes = await fetch(restUrl.toString(), { method: "GET" });
+    if (restRes.status === 429) {
+      return { address: null, placeId: null, quotaExceeded: true };
+    }
+    if (!restRes.ok) {
+      return { address: null, placeId: null, quotaExceeded: false };
+    }
+    const payload = (await restRes.json()) as {
+      status?: string;
+      results?: Array<{ formatted_address?: string; place_id?: string }>;
+    };
+    if (payload?.status === "OVER_QUERY_LIMIT" || payload?.status === "RESOURCE_EXHAUSTED") {
+      return { address: null, placeId: null, quotaExceeded: true };
+    }
+    const top = payload?.results?.[0];
+    return {
+      address: top?.formatted_address ?? null,
+      placeId: top?.place_id ?? null,
+      quotaExceeded: false,
+    };
+  } catch {
+    return { address: null, placeId: null, quotaExceeded: false };
+  }
 }
 
 export async function retryCourierPayout(
