@@ -299,7 +299,11 @@ export function DeliveryPinpointModal({
   addressLabel?: string;
 }) {
   const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
-  const mapId = import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() || "DEMO_MAP_ID";
+  const mapId =
+    import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() ||
+    import.meta.env["VITE_GOOGLE_MAP_ID"]?.trim() ||
+    import.meta.env["VITE_GOOGLE_MAPS_ID"]?.trim() ||
+    "DEMO_MAP_ID";
   const [pin, setPin] = useState<LatLngLiteral>(() =>
     value.lat != null && value.lng != null
       ? { lat: value.lat, lng: value.lng }
@@ -336,9 +340,37 @@ export function DeliveryPinpointModal({
       if (res.address) {
         setDraftAddress(res.address);
         setDraftPlaceId(res.placeId ?? "");
+        return;
       }
-    } catch {
-      // Keep user's existing or fallback address silently
+
+      // Fallback to browser Geocoder when Vercel uses an HTTP-referrer-restricted key
+      const g = (
+        window as unknown as {
+          google?: {
+            maps?: {
+              Geocoder?: new () => {
+                geocode: (req: { location: LatLngLiteral }) => Promise<{
+                  results?: Array<{ formatted_address?: string; place_id?: string }>;
+                }>;
+              };
+            };
+          };
+        }
+      ).google;
+      if (g?.maps?.Geocoder) {
+        const geocoder = new g.maps.Geocoder();
+        const geoRes = await geocoder.geocode({ location: coords });
+        if (seq !== geocodeSeqRef.current) return;
+        const first = geoRes.results?.[0];
+        if (first?.formatted_address) {
+          setDraftAddress(first.formatted_address);
+          setDraftPlaceId(first.place_id ?? "");
+        }
+      }
+    } catch (err) {
+      if (isMapsQuotaError(err)) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
     } finally {
       if (seq === geocodeSeqRef.current) {
         setResolvingAddress(false);

@@ -279,7 +279,11 @@ function LiveRouteOverlay({
 
 export function LiveDeliveryMap({ order }: { order: LiveMapOrderData }) {
   const apiKey = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"]?.trim() ?? "";
-  const mapId = import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() || "DEMO_MAP_ID";
+  const mapId =
+    import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"]?.trim() ||
+    import.meta.env["VITE_GOOGLE_MAP_ID"]?.trim() ||
+    import.meta.env["VITE_GOOGLE_MAPS_ID"]?.trim() ||
+    "DEMO_MAP_ID";
   const [routeInfo, setRouteInfo] = useState<{ eta: string | null; distance: string | null }>({
     eta: null,
     distance: null,
