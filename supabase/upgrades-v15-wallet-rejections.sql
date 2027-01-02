@@ -13,13 +13,22 @@ create table if not exists public.customer_wallets (
 create table if not exists public.customer_wallet_transactions (
   id text primary key,
   account_id text not null,
-  type text not null check (type in ('deposit', 'order_payment', 'dispatch_payment', 'refund', 'adjustment')),
+  type text not null check (type in ('deposit', 'withdrawal', 'order_payment', 'dispatch_payment', 'refund', 'adjustment')),
   amount_pesewas integer not null,
   balance_after_pesewas integer not null check (balance_after_pesewas >= 0),
   reference text not null,
   description text not null default '',
   created_at timestamptz not null default now()
 );
+
+do $$
+begin
+  alter table public.customer_wallet_transactions
+    drop constraint if exists customer_wallet_transactions_type_check;
+  alter table public.customer_wallet_transactions
+    add constraint customer_wallet_transactions_type_check
+    check (type in ('deposit', 'withdrawal', 'order_payment', 'dispatch_payment', 'refund', 'adjustment')) not valid;
+end $$;
 
 create unique index if not exists idx_customer_wallet_tx_idempotent
   on public.customer_wallet_transactions (account_id, type, reference);

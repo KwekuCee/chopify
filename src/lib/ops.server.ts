@@ -203,8 +203,10 @@ import {
 import {
   applyCustomerWalletDebit,
   applyCustomerWalletDeposit,
+  applyCustomerWalletRefund,
   summarizeCustomerWallet,
   validateCustomerWalletDeposit,
+  validateCustomerWalletWithdrawal,
 } from "./customer-wallet";
 import type {
   AccountDeletionRequestRecord,
@@ -14800,9 +14802,9 @@ function buildCustomerWalletResponse(db: OpsDatabase, accountId: string): Custom
     }));
   const summary = summarizeCustomerWallet({
     accountId,
-    balancePesewas: db.customerWallets[accountId] ?? 0,
+    storedBalancePesewas: db.customerWallets[accountId] ?? 0,
     transactions: db.customerWalletTransactions,
-    pendingDeposits,
+    pendingTopups: pendingDeposits,
   });
   return {
     ...summary,
@@ -14850,7 +14852,7 @@ export async function initiateCustomerWalletDeposit(
     amountPesewas: validation.amountPesewas,
     customerName: caller.account.fullName || "Chopify Customer",
     customerEmail: accountEmail,
-    returnPath: "/account",
+    returnPath: "/wallet",
     narration: "Chopify Wallet deposit",
   });
   const nowIso = new Date().toISOString();
@@ -15218,5 +15220,177 @@ export async function payOrderWithCustomerWallet(
   return {
     order,
     wallet: buildCustomerWalletResponse(db, caller.account.id),
+  };
+}
+
+export async function withdrawCustomerWallet(
+  token: string | null | undefined,
+  input: { amountPesewas: number; momoNumber: string; momoNetwork: MomoNetwork },
+): Promise<{
+  ok: boolean;
+  status: "completed" | "pending";
+  reference: string;
+  amountPesewas: number;
+  wallet: CustomerWalletSummary;
+  message: string;
+}> {
+  const caller = await getAccountFromToken(token);
+  if (!caller || !caller.account) {
+    throw new Error("Sign in to withdraw from your Chopify Wallet.");
+  }
+
+  const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  const accountId = caller.account.id;
+  const currentBalance = Math.max(0, Math.round(db.customerWallets[accountId] ?? 0));
+
+  const validation = validateCustomerWalletWithdrawal(input.amountPesewas, currentBalance);
+  if (!validation.ok) {
+    throw new Error(validation.reason);
+  }
+
+  const receiverLocalMomo = normalizeGhanaMomoForMoolre(input.momoNumber);
+  const normalizedMomo = normalizeGhanaPhone(input.momoNumber);
+  if (!receiverLocalMomo || !normalizedMomo || normalizedMomo.length < 13) {
+    throw new Error("Enter a valid 10-digit Ghana Mobile Money number (e.g. 024 000 0000).");
+  }
+  const network = normalizeMomoNetwork(input.momoNetwork);
+  if (!network) {
+    throw new Error("Choose MTN MoMo, Telecel Cash, or AirtelTigo Money.");
+  }
+  const networkLabel =
+    network === "mtn" ? "MTN MoMo" : network === "telecel" ? "Telecel Cash" : "AirtelTigo Money";
+
+  const nowIso = new Date().toISOString();
+  const reference = `CWDR${randomUUID().replace(/-/g, "").toUpperCase().slice(0, 18)}`;
+
+  // Debit wallet first so concurrent withdrawal calls cannot double-spend
+  const debitRes = applyCustomerWalletDebit({
+    currentBalancePesewas: currentBalance,
+    existingTransactions: db.customerWalletTransactions,
+    accountId,
+    amountPesewas: validation.amountPesewas,
+    reference,
+    type: "withdrawal",
+    status: "pending",
+    description: `Withdrawal to ${networkLabel} (${receiverLocalMomo})`,
+    nowIso,
+    idFactory: () => `cwtx-${randomUUID()}`,
+  });
+  if (!debitRes.ok) {
+    throw new Error(debitRes.reason);
+  }
+
+  db.customerWallets[accountId] = debitRes.nextBalancePesewas;
+  db.customerWalletTransactions.unshift(debitRes.transaction);
+  if (db.customerWalletTransactions.length > 2000) {
+    db.customerWalletTransactions = db.customerWalletTransactions.slice(0, 2000);
+  }
+  writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
+
+  if (isMoolreAutoPayoutsEnabled()) {
+    const res = await disburseMoolreMobileMoney({
+      reference,
+      amountPesewas: validation.amountPesewas,
+      mobileNumber: receiverLocalMomo,
+      network,
+      customerName: caller.account.fullName || "Chopify Customer",
+      customerEmail: caller.account.email || "payouts@chopify.shop",
+      narration: `Chopify Wallet withdrawal (${reference})`,
+    });
+
+    const txEntry = db.customerWalletTransactions.find((tx) => tx.id === debitRes.transaction.id);
+
+    if (res.ok) {
+      const completed = res.status === "success" || res.status === "paid";
+      if (txEntry) {
+        txEntry.status = completed ? "completed" : "pending";
+      }
+      appendAudit(
+        db,
+        caller.account.fullName || "Customer",
+        reference,
+        completed ? "Chopify Wallet withdrawal paid" : "Chopify Wallet withdrawal processing",
+        `GH¢${(validation.amountPesewas / 100).toFixed(2)} to ${networkLabel} ${receiverLocalMomo}.`,
+      );
+      writeOpsDb(db);
+      await persistOpsSnapshotSupabaseAsync(db);
+      return {
+        ok: true,
+        status: completed ? "completed" : "pending",
+        reference,
+        amountPesewas: validation.amountPesewas,
+        wallet: buildCustomerWalletResponse(db, accountId),
+        message: completed
+          ? `GH¢${(validation.amountPesewas / 100).toFixed(2)} sent to ${networkLabel} (${receiverLocalMomo})!`
+          : `Withdrawal of GH¢${(validation.amountPesewas / 100).toFixed(2)} is processing to ${networkLabel} (${receiverLocalMomo}).`,
+      };
+    }
+
+    // Transfer failed — mark failed and refund immediately so balance is never lost
+    if (txEntry) {
+      txEntry.status = "failed";
+    }
+    const refundRes = applyCustomerWalletRefund({
+      currentBalancePesewas: db.customerWallets[accountId] ?? 0,
+      existingTransactions: db.customerWalletTransactions,
+      accountId,
+      amountPesewas: validation.amountPesewas,
+      reference,
+      description: `Refund · failed withdrawal (${reference})`,
+      nowIso: new Date().toISOString(),
+      idFactory: () => `cwtx-${randomUUID()}`,
+    });
+    if (refundRes.ok && !refundRes.duplicate) {
+      db.customerWallets[accountId] = refundRes.nextBalancePesewas;
+      db.customerWalletTransactions.unshift(refundRes.transaction);
+    }
+    appendAudit(
+      db,
+      caller.account.fullName || "Customer",
+      reference,
+      "Chopify Wallet withdrawal failed & refunded",
+      `GH¢${(validation.amountPesewas / 100).toFixed(2)} refunded after payout failure.`,
+    );
+    writeOpsDb(db);
+    await persistOpsSnapshotSupabaseAsync(db);
+    throw new Error(
+      "Could not complete the Mobile Money withdrawal right now. Your balance has been refunded automatically.",
+    );
+  }
+
+  // Instant payouts not enabled: queue pending withdrawal and email admin ops
+  const adminEmail =
+    db.settings.adminNotificationEmail?.trim() ||
+    process.env["ADMIN_EMAIL"]?.trim() ||
+    "ops@chopify.shop";
+  appendAudit(
+    db,
+    caller.account.fullName || "Customer",
+    reference,
+    "Chopify Wallet withdrawal requested",
+    `GH¢${(validation.amountPesewas / 100).toFixed(2)} requested to ${networkLabel} ${receiverLocalMomo}.`,
+  );
+  writeOpsDb(db);
+  await persistOpsSnapshotSupabaseAsync(db);
+
+  void sendTransactionalEmail({
+    to: adminEmail,
+    subject: `[Chopify] Wallet withdrawal request · GH¢${(validation.amountPesewas / 100).toFixed(2)}`,
+    html: `<p><strong>Customer:</strong> ${escapeTicketHtml(caller.account.fullName || "Customer")} (${escapeTicketHtml(caller.account.email || caller.account.phone || accountId)})</p>
+<p><strong>Amount:</strong> GH¢${(validation.amountPesewas / 100).toFixed(2)}</p>
+<p><strong>Destination:</strong> ${escapeTicketHtml(networkLabel)} · ${escapeTicketHtml(receiverLocalMomo)}</p>
+<p><strong>Reference:</strong> ${escapeTicketHtml(reference)}</p>`,
+    text: `Customer ${caller.account.fullName || "Customer"} requested a Chopify Wallet withdrawal of GH¢${(validation.amountPesewas / 100).toFixed(2)} to ${networkLabel} ${receiverLocalMomo} (Ref: ${reference}).`,
+  }).catch(() => undefined);
+
+  return {
+    ok: true,
+    status: "pending",
+    reference,
+    amountPesewas: validation.amountPesewas,
+    wallet: buildCustomerWalletResponse(db, accountId),
+    message: `Withdrawal request for GH¢${(validation.amountPesewas / 100).toFixed(2)} submitted to ${networkLabel} (${receiverLocalMomo}).`,
   };
 }

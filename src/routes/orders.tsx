@@ -1350,8 +1350,7 @@ function Orders() {
                                             </button>
                                           ) : (
                                             <Link
-                                              to="/account"
-                                              search={{ section: "wallet" } as never}
+                                              to="/wallet"
                                               className="text-xs font-semibold text-emerald-700 underline dark:text-emerald-300"
                                             >
                                               Deposit funds

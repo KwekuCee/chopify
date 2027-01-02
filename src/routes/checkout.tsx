@@ -1746,8 +1746,7 @@ function Checkout() {
               {walletBalancePesewas < effectiveFoodTotalPesewas + deliveryFeePesewas && (
                 <div className="mt-1.5 flex items-center justify-end">
                   <Link
-                    to="/account"
-                    search={{ section: "wallet" } as never}
+                    to="/wallet"
                     className="text-xs font-semibold text-primary underline underline-offset-2"
                   >
                     Deposit to Chopify Wallet →

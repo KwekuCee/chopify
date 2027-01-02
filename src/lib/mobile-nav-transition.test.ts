@@ -26,6 +26,18 @@ test("customer lower nav routes map left-to-right and produce matching slide dir
     courierTab: "runs",
     vendorTab: "orders",
   });
+  const history = getNavPosition({
+    path: "/history",
+    adminTab: "board",
+    courierTab: "runs",
+    vendorTab: "orders",
+  });
+  const wallet = getNavPosition({
+    path: "/wallet",
+    adminTab: "board",
+    courierTab: "runs",
+    vendorTab: "orders",
+  });
   const checkout = getNavPosition({
     path: "/checkout",
     adminTab: "board",
@@ -44,9 +56,13 @@ test("customer lower nav routes map left-to-right and produce matching slide dir
   assert.equal(getSlideDirection(home, vendorDetail), 1);
   assert.equal(getSlideDirection(vendorDetail, home), -1);
   assert.equal(getSlideDirection(home, orders), 1);
+  assert.equal(getSlideDirection(orders, history), 1);
+  assert.equal(getSlideDirection(history, wallet), 1);
+  assert.equal(getSlideDirection(wallet, account), 1);
   assert.equal(getSlideDirection(orders, checkout), 1);
   assert.equal(getSlideDirection(checkout, account), 1);
   assert.equal(getSlideDirection(account, home), -1);
+  assert.equal(getSlideDirection(account, wallet), -1);
   assert.equal(getSlideDirection(checkout, orders), -1);
 });
 

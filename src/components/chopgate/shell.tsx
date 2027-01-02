@@ -191,7 +191,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // Warm primary mobile tab route chunks in the background so tapping any tab opens instantly.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const targets = ["/", "/orders", "/history", "/checkout", "/account"] as const;
+    const targets = ["/", "/orders", "/history", "/wallet", "/account"] as const;
     const warm = () => {
       for (const to of targets) {
         void router.preloadRoute({ to }).catch(() => {});
@@ -374,22 +374,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
       ariaLabel: "Order history",
     },
     {
-      key: "basket",
-      to: "/checkout" as const,
-      label: "Basket",
-      icon: ShoppingBag,
-      active: path === "/checkout",
-      badge: basketCount,
-      ariaLabel: `Basket, ${basketCount} items`,
+      key: "wallet",
+      to: "/wallet" as const,
+      label: "Wallet",
+      icon: Wallet,
+      active: path === "/wallet",
+      badge: 0,
+      ariaLabel: "My Wallet",
     },
     {
       key: "account",
       to: "/account" as const,
-      label: "MyChopify",
+      label: "Account",
       icon: UserRound,
       active: path === "/account",
       badge: 0,
-      ariaLabel: "MyChopify",
+      ariaLabel: "My Account",
     },
   ];
 
@@ -893,6 +893,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   <History size={20} />
                   History
                 </Link>
+                <Link to="/wallet" className={path === "/wallet" ? "active" : ""}>
+                  <Wallet size={20} />
+                  My Wallet
+                </Link>
                 <Link to="/account" className={path === "/account" ? "active" : ""}>
                   <UserRound size={20} />
                   My account
@@ -977,6 +981,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
                             <Link to="/history">
                               <History size={15} className="mr-2 text-primary" />
                               Order History
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild className="cursor-pointer">
+                            <Link to="/wallet">
+                              <Wallet size={15} className="mr-2 text-primary" />
+                              My Wallet
                             </Link>
                           </DropdownMenuItem>
                           <DropdownMenuItem asChild className="cursor-pointer">
@@ -1111,10 +1121,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     </DropdownMenuContent>
                   </DropdownMenu>
 
-                  {/* Desktop-only basket icon; on mobile basket lives in lower navbar & floating FAB */}
+                  {/* Basket icon visible across desktop & mobile topbar */}
                   <Link
                     to="/checkout"
-                    className="cg-ref-icon-btn cg-ref-desktop-only-basket"
+                    className="cg-ref-icon-btn"
                     aria-label={`Basket, ${basketCount} items`}
                   >
                     <ShoppingBag size={20} />

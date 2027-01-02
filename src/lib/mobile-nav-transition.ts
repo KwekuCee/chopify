@@ -124,10 +124,19 @@ export function getNavPosition(input: {
     };
   }
 
-  if (path.startsWith("/checkout")) {
+  if (path.startsWith("/wallet")) {
     return {
       group: "customer",
       index: 3,
+      routeKey: path,
+      transitionKey: path,
+    };
+  }
+
+  if (path.startsWith("/checkout")) {
+    return {
+      group: "customer",
+      index: 3.5,
       routeKey: path,
       transitionKey: path,
     };

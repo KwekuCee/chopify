@@ -1583,3 +1583,19 @@ export const payOrderWithCustomerWalletFn = createServerFn({ method: "POST" })
     const { payOrderWithCustomerWallet } = await import("./ops.server");
     return payOrderWithCustomerWallet(extractBearerToken(), data);
   });
+
+export const withdrawCustomerWalletFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { amountPesewas: number; momoNumber: string; momoNetwork: MomoNetwork }) => {
+      z.object({
+        amountPesewas: z.number().int().min(500).max(500_000),
+        momoNumber: z.string().trim().min(9).max(20),
+        momoNetwork: z.enum(["mtn", "telecel", "airteltigo"]),
+      }).parse(data);
+      return data;
+    },
+  )
+  .handler(async ({ data }) => {
+    const { withdrawCustomerWallet } = await import("./ops.server");
+    return withdrawCustomerWallet(extractBearerToken(), data);
+  });

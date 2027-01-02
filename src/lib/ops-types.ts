@@ -924,13 +924,13 @@ export type MarketingCampaignRecord = {
 };
 
 export type CustomerWalletTransactionType =
-  "deposit" | "order_payment" | "dispatch_payment" | "refund";
+  "deposit" | "withdrawal" | "order_payment" | "dispatch_payment" | "refund";
 
 export type CustomerWalletTransaction = {
   id: string;
   accountId: string;
   type: CustomerWalletTransactionType;
-  amountPesewas: number; // positive for deposits/refunds, negative for order/dispatch debits
+  amountPesewas: number; // positive for deposits/refunds, negative for withdrawals/order/dispatch debits
   balanceAfterPesewas: number;
   reference: string;
   description: string;
@@ -943,6 +943,8 @@ export type CustomerWalletSummary = {
   balancePesewas: number;
   totalDepositedPesewas: number;
   totalSpentPesewas: number;
+  totalWithdrawnPesewas: number;
+  onlineDepositConfigured?: boolean;
   transactions: CustomerWalletTransaction[];
   pendingTopups: Array<{
     reference: string;
