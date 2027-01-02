@@ -42,29 +42,54 @@ create policy "Customers can view own wallet transactions"
   for select
   using (auth.uid()::text = account_id);
 
--- 3. Allow 'customer_wallet' purpose in payment intents table if it exists
+-- 3. Allow 'customer_wallet' purpose in Moolre's payment intents ledger table (legacy table name preserved to keep existing payment history)
 do $$
+declare
+  v_con record;
 begin
   if exists (
     select 1
     from information_schema.tables
     where table_schema = 'public' and table_name = 'korapay_payment_intents'
   ) then
-    alter table public.korapay_payment_intents
-      drop constraint if exists korapay_payment_intents_purpose_check;
+    for v_con in
+      select conname
+      from pg_constraint
+      where conrelid = 'public.korapay_payment_intents'::regclass
+        and contype = 'c'
+        and (
+          conname in ('korapay_payment_intents_purpose_check', 'korapay_payment_intents_scope_check')
+          or pg_get_constraintdef(oid) ilike '%purpose%'
+        )
+    loop
+      execute format(
+        'alter table public.korapay_payment_intents drop constraint if exists %I',
+        v_con.conname
+      );
+    end loop;
+
     alter table public.korapay_payment_intents
       add constraint korapay_payment_intents_purpose_check
       check (
         purpose in (
-          'courier_credit',
           'vendor_commission',
           'courier_bond',
+          'courier_credit_topup',
+          'courier_credit',
           'customer_order',
           'courier_tip',
           'blue_gate_fee',
           'customer_wallet'
         )
-      );
+      ) not valid;
+
+    alter table public.korapay_payment_intents
+      add constraint korapay_payment_intents_scope_check
+      check (
+        (purpose = 'vendor_commission' and vendor_id is not null and period_start is not null and order_id is null)
+        or (purpose in ('customer_order', 'courier_tip', 'blue_gate_fee') and order_id is not null and period_start is null)
+        or (purpose in ('courier_bond', 'courier_credit_topup', 'courier_credit', 'customer_wallet') and vendor_id is null and period_start is null and order_id is null)
+      ) not valid;
   end if;
 end $$;
 
