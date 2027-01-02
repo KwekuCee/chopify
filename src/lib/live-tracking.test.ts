@@ -98,37 +98,55 @@ test("computeBearingDegrees and interpolateLatLng smoothly track rider direction
   assert.ok(Math.abs(mid.lng - -0.19) < 1e-6);
 });
 
-test("computePrepCountdown counts down vendor prepMinutes and triggers ready-due at zero", () => {
+test("computePrepCountdown starts strictly on preparing status and triggers ready-due at zero", () => {
   const startMs = 1_700_000_000_000;
   const createdAt = new Date(startMs).toISOString();
+  const prepStartedAt = new Date(startMs + 2 * 60_000).toISOString();
 
-  // 10 minutes into a 25-minute prep window -> 15:00 remaining
+  // Accepted (not yet preparing) -> inactive
+  const accepted = computePrepCountdown({
+    status: "accepted",
+    createdAt,
+    updatedAt: createdAt,
+    prepMinutes: 25,
+    nowMs: startMs + 5 * 60_000,
+  });
+  assert.equal(accepted.active, false);
+
+  // 10 minutes 15 seconds into a 25-minute prep window -> 14:45 remaining
   const mid = computePrepCountdown({
     status: "preparing",
     createdAt,
+    updatedAt: prepStartedAt,
     prepMinutes: 25,
-    nowMs: startMs + 10 * 60_000,
+    nowMs: startMs + 2 * 60_000 + 10 * 60_000 + 15_000,
   });
   assert.equal(mid.active, true);
-  assert.equal(mid.remainingLabel, "15:00");
-  assert.equal(mid.progressPercent, 40);
+  assert.equal(mid.remainingLabel, "14:45");
+  assert.equal(mid.remainingMinutes, 14);
+  assert.equal(mid.remainingSecondsPart, 45);
+  assert.equal(mid.progressPercent, 41);
   assert.equal(mid.isReadyDue, false);
 
   // 26 minutes into a 25-minute prep window -> 00:00 and isReadyDue = true
   const done = computePrepCountdown({
-    status: "accepted",
+    status: "preparing",
     createdAt,
+    updatedAt: prepStartedAt,
     prepMinutes: 25,
-    nowMs: startMs + 26 * 60_000,
+    nowMs: startMs + 2 * 60_000 + 26 * 60_000,
   });
   assert.equal(done.active, true);
   assert.equal(done.remainingLabel, "00:00");
+  assert.equal(done.remainingMinutes, 0);
+  assert.equal(done.remainingSecondsPart, 0);
   assert.equal(done.isReadyDue, true);
 
   // Already picked_up -> inactive
   const shipped = computePrepCountdown({
     status: "picked_up",
     createdAt,
+    updatedAt: prepStartedAt,
     prepMinutes: 25,
     nowMs: startMs + 5 * 60_000,
   });

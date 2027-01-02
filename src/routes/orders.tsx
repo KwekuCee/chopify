@@ -63,6 +63,7 @@ import {
   type TrackingOrderView,
 } from "@/components/chopgate/delivery-tracker";
 import { OrderRatingSheet } from "@/components/chopgate/order-rating-sheet";
+import { FloatingPrepCountdownCircle } from "@/components/chopgate/prep-countdown-strip";
 import { createClientIdempotencyKey, useActionLock } from "@/lib/idempotency";
 import { reportAndFormatError } from "@/lib/user-errors";
 import { useEffect, useRef, useState } from "react";
@@ -2168,6 +2169,22 @@ function Orders() {
             return next;
           })
         }
+      />
+
+      <FloatingPrepCountdownCircle
+        orders={activeOrders.map((o) => ({
+          id: o.id,
+          orderNumber: o.orderNumber,
+          status: o.status,
+          createdAt: o.createdAt,
+          updatedAt: o.updatedAt,
+          prepMinutes: o.vendorPrepMinutes ?? 25,
+          subtitle: o.vendorName || "Kitchen preparing",
+        }))}
+        perspective="customer"
+        onOrderCountdownComplete={() => {
+          void queryClient.invalidateQueries({ queryKey: ["customer-connected-orders"] });
+        }}
       />
     </div>
   );

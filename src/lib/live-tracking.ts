@@ -98,12 +98,14 @@ export type PrepCountdownState = {
   active: boolean;
   totalMinutes: number;
   remainingSeconds: number;
+  remainingMinutes: number;
+  remainingSecondsPart: number;
   remainingLabel: string;
   progressPercent: number;
   isReadyDue: boolean;
 };
 
-/** Computes live kitchen preparation countdown for accepted/preparing orders based on vendor prepMinutes. */
+/** Computes live kitchen preparation countdown once an order is marked preparing based on vendor prepMinutes. */
 export function computePrepCountdown(params: {
   status: string;
   createdAt: string;
@@ -115,14 +117,15 @@ export function computePrepCountdown(params: {
     typeof params.prepMinutes === "number" &&
     Number.isFinite(params.prepMinutes) &&
     params.prepMinutes >= 5
-      ? Math.round(params.prepMinutes)
+      ? Math.min(120, Math.round(params.prepMinutes))
       : 25;
-  const activeStatuses = new Set(["accepted", "preparing"]);
-  if (!activeStatuses.has(params.status)) {
+  if (params.status !== "preparing") {
     return {
       active: false,
       totalMinutes,
       remainingSeconds: 0,
+      remainingMinutes: 0,
+      remainingSecondsPart: 0,
       remainingLabel: "00:00",
       progressPercent:
         params.status === "ready" ||
@@ -153,6 +156,8 @@ export function computePrepCountdown(params: {
     active: true,
     totalMinutes,
     remainingSeconds,
+    remainingMinutes: mins,
+    remainingSecondsPart: secs,
     remainingLabel,
     progressPercent,
     isReadyDue: remainingSeconds === 0,

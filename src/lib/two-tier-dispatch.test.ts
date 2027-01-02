@@ -100,15 +100,16 @@ test("two-tier delivery fee split deducts GH¢5 break / GH¢7 off-break for foot
   assert.equal(directSplit.outsideRiderNetPesewas, 1700);
 });
 
-test("6:00 PM – 12:00 AM Ghana time daily withdrawal window unlocks at 18:00 GMT and locks again at midnight", () => {
+test("6:00 PM – 10:00 PM Ghana time daily withdrawal window unlocks at 18:00 GMT and closes at 22:00 GMT", () => {
   const deliveredAtLunch = "2026-05-12T12:35:00.000Z";
   assert.equal(computeEodUnlockIsoForGhanaDay(deliveredAtLunch), "2026-05-12T18:00:00.000Z");
 
-  // Daily window checks
+  // Daily window checks (open strictly 18:00:00 – 21:59:59 GMT)
   assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T17:59:59.000Z"), false);
   assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T18:00:00.000Z"), true);
-  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T23:59:59.000Z"), true);
-  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-13T00:00:00.000Z"), false);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T21:59:59.000Z"), true);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T22:00:00.000Z"), false);
+  assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-12T23:59:59.000Z"), false);
   assert.equal(isDailyWithdrawalWindowOpenGhana("2026-05-13T09:00:00.000Z"), false);
 
   // 17:59:59 GMT -> locked
@@ -118,6 +119,13 @@ test("6:00 PM – 12:00 AM Ghana time daily withdrawal window unlocks at 18:00 G
   );
   // 18:00:00 GMT -> unlocked!
   assert.equal(isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-12T18:00:00.000Z"), true);
+  // 21:45:00 GMT -> still unlocked!
+  assert.equal(isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-12T21:45:00.000Z"), true);
+  // 22:00:00 GMT -> window closed again until next day 6:00 PM GMT
+  assert.equal(
+    isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-12T22:00:00.000Z"),
+    false,
+  );
   // Next morning at 09:00 GMT -> locked again until 6:00 PM GMT!
   assert.equal(
     isOrderUnlockedForEodWithdrawal(deliveredAtLunch, "2026-05-13T09:00:00.000Z"),
@@ -133,6 +141,9 @@ test("6:00 PM – 12:00 AM Ghana time daily withdrawal window unlocks at 18:00 G
   const eveningStatus = getGhanaEodWindowStatus("2026-05-12T18:05:00.000Z");
   assert.equal(eveningStatus.isOpenForToday, true);
   assert.equal(eveningStatus.remainingMinutes, 0);
+
+  const lateNightStatus = getGhanaEodWindowStatus("2026-05-12T22:15:00.000Z");
+  assert.equal(lateNightStatus.isOpenForToday, false);
 });
 
 test("20% platform fee deducts from GH¢15 Security Bond and triggers custom low-bond alert", () => {

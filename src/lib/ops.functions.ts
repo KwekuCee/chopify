@@ -1244,7 +1244,7 @@ export const recordCourierCashSettlementFn = createServerFn({ method: "POST" })
   });
 
 const updateVendorKitchenControlsSchema = z.object({
-  prepMinutes: z.number().int().min(15).max(60).optional(),
+  prepMinutes: z.number().int().min(5).max(120).optional(),
   ordersPaused: z.boolean().optional(),
   busyMode: z.boolean().optional(),
   maxPlatesPerBatch: z.number().int().min(1).max(500).nullable().optional(),
@@ -1320,6 +1320,7 @@ const updateVendorKitchenControlsSchema = z.object({
     )
     .max(20)
     .optional(),
+  payoutFrequency: z.enum(["daily", "weekly"]).optional(),
 });
 
 export const updateVendorKitchenControlsFn = createServerFn({ method: "POST" })
@@ -1354,6 +1355,7 @@ export const updateVendorKitchenControlsFn = createServerFn({ method: "POST" })
       logoUrl?: string;
       hygieneCertUrl?: string;
       staffMembers?: VendorStaffMember[];
+      payoutFrequency?: "daily" | "weekly";
     }) => {
       updateVendorKitchenControlsSchema.parse(data);
       return data;

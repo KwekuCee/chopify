@@ -62,6 +62,7 @@ import { getWasenderStatus, sendWasenderWhatsappMessage } from "./whatsapp.serve
 import { buildWhatsappActionUrl, formatBrandedWhatsappMessage } from "./whatsapp";
 import {
   computeAllVendorWithdrawalBuckets,
+  computeVendorAutoPayoutSchedule,
   computeVendorMoolreWithdrawalBreakdown,
   findOrphanedVendorWithdrawalGroups,
   type VendorWithdrawalPeriod,
@@ -74,6 +75,7 @@ import {
 } from "./courier-withdrawal";
 import {
   calculateDistanceDeliveryFeePesewas,
+  computePrepCountdown,
   DEFAULT_DISTANCE_PRICING_PRESET_ID,
   toValidLatLng,
 } from "./live-tracking";
@@ -89,6 +91,7 @@ import {
   DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS,
   DEFAULT_VENDOR_COMMISSION_BPS,
   detectInstitutionFromCoords,
+  EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
   getGateById,
   getInstitutionById,
   haversineMeters,
@@ -3302,6 +3305,77 @@ function attachCourierPhotos(
   });
 }
 
+async function autoPromoteExpiredPreparingOrders(
+  db: OpsDatabase,
+  accounts: AccountProfile[],
+): Promise<boolean> {
+  const nowMs = Date.now();
+  let promotedAny = false;
+  for (const order of db.orders) {
+    if (order.status !== "preparing") continue;
+    const configuredPrep =
+      order.vendorPrepMinutes ?? db.vendorKitchenControls?.[order.vendorId]?.prepMinutes ?? 25;
+    order.vendorPrepMinutes = configuredPrep;
+    const timer = computePrepCountdown({
+      status: order.status,
+      createdAt: order.createdAt,
+      updatedAt: order.updatedAt,
+      prepMinutes: configuredPrep,
+      nowMs,
+    });
+    if (!timer.active || !timer.isReadyDue) continue;
+    const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+    order.status = "ready";
+    order.updatedAt = new Date(nowMs).toISOString();
+    appendAudit(
+      db,
+      "Kitchen Timer",
+      order.orderNumber,
+      "Order auto-marked ready",
+      `Prep countdown (${configuredPrep} min) reached 00:00 — couriers alerted for pickup.`,
+    );
+    await updateLiveOrder(order, prevUpdatedAt).catch(() => {});
+    await notifyCustomerOrderStatus(db, accounts, order, "ready").catch(() => {});
+    await syncCourierStateFromSupabase(db, accounts).catch(() => {});
+    await dispatchReadyForDeliverySmsToCouriers(db, accounts, order).catch(() => {});
+    promotedAny = true;
+  }
+  if (promotedAny) {
+    writeOpsDb(db);
+  }
+  return promotedAny;
+}
+
+async function recalculateVendorUnpaidOrdersCommission(
+  db: OpsDatabase,
+  vendorId: string,
+  newCommissionBps: number,
+): Promise<void> {
+  await loadLiveOrders(db).catch(() => {});
+  await loadVendorWalletAndPayouts(db, vendorId).catch(() => {});
+  const unpaidOrderIds = new Set<string>();
+  for (const order of db.orders) {
+    if (order.vendorId !== vendorId) continue;
+    if (order.status === "cancelled") continue;
+    if (order.vendorPayoutStatus === "paid" || order.vendorPayoutStatus === "processing") continue;
+    const prevUpdatedAt = order.updatedAt ?? order.createdAt;
+    order.commissionBpsSnapshot = newCommissionBps;
+    unpaidOrderIds.add(order.id);
+    if (hasSupabaseAdminConfig()) {
+      await updateLiveOrder(order, prevUpdatedAt).catch(() => {});
+    }
+  }
+  // Recalculate unsettled order_credit wallet entries so wallet summary reflects the updated tier immediately
+  for (const entry of db.vendorWalletEntries) {
+    if (entry.vendorId !== vendorId || entry.entryType !== "order_credit") continue;
+    if (entry.orderId && !unpaidOrderIds.has(entry.orderId)) continue;
+    const split = computeKorapayVendorSplit(entry.grossFoodPesewas, newCommissionBps);
+    entry.commissionBps = newCommissionBps;
+    entry.commissionPesewas = split.commissionPesewas;
+    entry.netAmountPesewas = split.vendorNetPesewas;
+  }
+}
+
 export async function getMyConnectedOrders(
   token: string | null | undefined,
 ): Promise<ConnectedOrder[]> {
@@ -3310,6 +3384,7 @@ export async function getMyConnectedOrders(
   const db = readOpsDb();
   await Promise.all([loadLiveOrders(db), loadCourierRatings(db), loadVendorAndDishRatings(db)]);
   const accounts = await listRegisteredAccountsInternal();
+  await autoPromoteExpiredPreparingOrders(db, accounts).catch(() => {});
   const matching =
     caller.role === "admin"
       ? db.orders
@@ -3320,8 +3395,13 @@ export async function getMyConnectedOrders(
               caller.account?.phone &&
               order.customerPhone === caller.account.phone),
         );
+  const enriched = matching.map((o) => ({
+    ...o,
+    vendorPrepMinutes:
+      o.vendorPrepMinutes ?? db.vendorKitchenControls?.[o.vendorId]?.prepMinutes ?? 25,
+  }));
   return attachCourierPhotos(
-    matching,
+    enriched,
     accounts,
     db.courierRatings,
     db.vendorRatings,
@@ -4584,6 +4664,7 @@ export async function getCourierPortalData(
       claims?.role === "courier" ? [claims.sub] : undefined,
     ),
   ]);
+  await autoPromoteExpiredPreparingOrders(db, accounts).catch(() => {});
   const isCourierOrAdmin = claims?.role === "courier" || claims?.role === "admin";
   const vendors = getMergedVendors(db, accounts, {
     includeCourierFields: isCourierOrAdmin,
@@ -6422,6 +6503,8 @@ export async function getVendorPortalData(
     }
   }
 
+  await autoPromoteExpiredPreparingOrders(db, accounts).catch(() => {});
+
   const isVendorOrAdmin = claims?.role === "vendor" || claims?.role === "admin";
   const mergedVendors = getMergedVendors(db, accounts);
   const myVendor =
@@ -6441,6 +6524,8 @@ export async function getVendorPortalData(
         db.dishRatings,
       ).map((o) => ({
         ...o,
+        vendorPrepMinutes:
+          o.vendorPrepMinutes ?? db.vendorKitchenControls?.[o.vendorId]?.prepMinutes ?? 25,
         customerEmailRegistered: Boolean(findCustomerAccountForOrder(o, accounts)?.email),
       }))
     : [];
@@ -6476,17 +6561,92 @@ export async function getVendorPortalData(
         db.settings.defaultVendorCommissionBps ??
         DEFAULT_VENDOR_COMMISSION_BPS)
       : (db.settings.defaultVendorCommissionBps ?? DEFAULT_VENDOR_COMMISSION_BPS);
+  const nowPortalIso = new Date().toISOString();
+  const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
+  const myControls = claims?.role === "vendor" ? db.vendorKitchenControls?.[claims.sub] : undefined;
+  let autoPayoutSchedule =
+    claims?.role === "vendor"
+      ? computeVendorAutoPayoutSchedule({
+          frequency: myControls?.payoutFrequency ?? "daily",
+          nowIso: nowPortalIso,
+          cycleAnchorIso: myControls?.payoutCycleAnchorIso ?? null,
+          lastAutoPayoutPeriodKey: myControls?.lastAutoPayoutPeriodKey ?? null,
+          unlockHourGhana,
+          closeHourGhana: EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
+        })
+      : undefined;
+
+  // Automatic scheduled disbursement: when Daily 6:00 PM GMT or Weekly Day 7 12:00 PM GMT is due,
+  // auto-disburse eligible verified delivered orders once per cycle period (idempotent).
+  if (
+    claims?.role === "vendor" &&
+    token &&
+    autoPayoutSchedule?.isAutoPayoutDueNow &&
+    isMoolreConfigured()
+  ) {
+    const preBuckets = computeAllVendorWithdrawalBuckets(
+      db.orders,
+      vendorCommissionBps,
+      nowPortalIso,
+      claims.sub,
+      { enforceEodEscrow: autoPayoutSchedule.frequency === "daily", unlockHourGhana },
+    );
+    const dueBucket =
+      autoPayoutSchedule.frequency === "weekly" ? preBuckets.weekly : preBuckets.all;
+    if (dueBucket.netWithdrawablePesewas >= MIN_VENDOR_PAYOUT_PESEWAS && dueBucket.orderCount > 0) {
+      try {
+        const nextControls: VendorKitchenControlState = {
+          prepMinutes: 25,
+          ordersPaused: false,
+          maxPlatesPerBatch: null,
+          soldOutItemIds: [],
+          cutoffReminderMinutes: 15,
+          ...myControls,
+          lastAutoPayoutPeriodKey: autoPayoutSchedule.periodKey,
+          updatedAt: nowPortalIso,
+        };
+        db.vendorKitchenControls[claims.sub] = nextControls;
+        writeOpsDb(db);
+        const vendorAccount = accounts.find((a) => a.id === claims.sub);
+        const resolvedNetwork = normalizeMomoNetwork(
+          vendorAccount?.vendorProfile?.momoNetwork || "mtn",
+        );
+        if (resolvedNetwork) {
+          const autoPayout = await requestVendorPayout(token, {
+            vendorId: claims.sub,
+            momoNetwork: resolvedNetwork,
+            period: autoPayoutSchedule.frequency === "weekly" ? "weekly" : "all",
+            withdrawAll: true,
+            bypassWindowForScheduledWeekly: autoPayoutSchedule.frequency === "weekly",
+          });
+          if (autoPayout) {
+            myPayouts.unshift(autoPayout);
+          }
+        }
+        autoPayoutSchedule = computeVendorAutoPayoutSchedule({
+          frequency: nextControls.payoutFrequency ?? "daily",
+          nowIso: nowPortalIso,
+          cycleAnchorIso: nextControls.payoutCycleAnchorIso ?? null,
+          lastAutoPayoutPeriodKey: nextControls.lastAutoPayoutPeriodKey ?? null,
+          unlockHourGhana,
+          closeHourGhana: EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
+        });
+      } catch {
+        // Non-fatal: vendor can still manually withdraw during the 6:00 PM – 10:00 PM GMT window.
+      }
+    }
+  }
+
   const moolreWithdrawalBuckets =
     claims?.role === "vendor"
       ? computeAllVendorWithdrawalBuckets(
           db.orders,
           vendorCommissionBps,
-          new Date().toISOString(),
+          nowPortalIso,
           claims.sub,
           {
             enforceEodEscrow: true,
-            unlockHourGhana:
-              db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA,
+            unlockHourGhana,
           },
         )
       : undefined;
@@ -6569,6 +6729,7 @@ export async function getVendorPortalData(
       : {}),
     ...(walletSummary ? { walletSummary } : {}),
     ...(moolreWithdrawalBuckets ? { moolreWithdrawalBuckets } : {}),
+    ...(autoPayoutSchedule ? { autoPayoutSchedule } : {}),
     ...(claims?.role === "vendor"
       ? { walletEntries: myWalletEntries.slice(0, 50), payouts: myPayouts.slice(0, 50) }
       : {}),
@@ -6916,6 +7077,7 @@ export async function requestVendorPayout(
     momoNetwork: MomoNetwork;
     period?: VendorWithdrawalPeriod;
     withdrawAll?: boolean;
+    bypassWindowForScheduledWeekly?: boolean;
   },
 ): Promise<VendorPayoutRecord> {
   const caller = await getAccountFromToken(token);
@@ -6984,11 +7146,17 @@ export async function requestVendorPayout(
   const nowIso = new Date().toISOString();
   const unlockHourGhana = db.settings.eodWithdrawalUnlockHourGhana ?? DEFAULT_EOD_UNLOCK_HOUR_GHANA;
 
-  // Daily withdrawal window: active strictly 6:00 PM – 12:00 AM Ghana time, locks again at midnight.
-  if (!isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana)) {
+  // Daily manual withdrawal window: strictly 6:00 PM – 10:00 PM Ghana time (UTC+0).
+  const allowWeeklyNoonBypass = Boolean(
+    (input as { bypassWindowForScheduledWeekly?: boolean }).bypassWindowForScheduledWeekly,
+  );
+  if (
+    !allowWeeklyNoonBypass &&
+    !isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana, EOD_WITHDRAWAL_CLOSE_HOUR_GHANA)
+  ) {
     const h12 = unlockHourGhana > 12 ? unlockHourGhana - 12 : unlockHourGhana;
     const ampm = unlockHourGhana >= 12 ? "PM" : "AM";
-    throw new Error(`Withdrawals open daily from ${h12}:00 ${ampm} to 12:00 AM Ghana time.`);
+    throw new Error(`Withdrawals open daily from ${h12}:00 ${ampm} to 10:00 PM Ghana time.`);
   }
 
   const usePeriodFlow = Boolean(input.period || input.withdrawAll);
@@ -6999,7 +7167,7 @@ export async function requestVendorPayout(
     vendorRateBps,
     nowIso,
     caller.account.id,
-    { enforceEodEscrow: true, unlockHourGhana },
+    { enforceEodEscrow: !allowWeeklyNoonBypass, unlockHourGhana },
   );
 
   let requestedAmount = 0;
@@ -8195,16 +8363,19 @@ export async function updatePartnerManagement(
   if (
     input.partnerKind === "vendor" &&
     typeof input.commissionBps === "number" &&
-    input.commissionBps >= 800 &&
-    input.commissionBps <= 1500
+    Number.isFinite(input.commissionBps) &&
+    input.commissionBps >= 0 &&
+    input.commissionBps <= 5000
   ) {
-    db.vendorRatesBps[input.partnerId] = input.commissionBps;
+    const cleanBps = Math.round(input.commissionBps);
+    db.vendorRatesBps[input.partnerId] = cleanBps;
+    await recalculateVendorUnpaidOrdersCommission(db, input.partnerId, cleanBps);
     if (hasSupabaseAdminConfig()) {
       const supabase = getSupabaseAdminClient();
       if (supabase) {
         await supabase
           .from("vendors")
-          .update({ commission_bps: input.commissionBps })
+          .update({ commission_bps: cleanBps })
           .eq("id", input.partnerId);
       }
     }
@@ -14253,6 +14424,7 @@ export async function updateVendorKitchenControls(
     logoUrl?: string;
     hygieneCertUrl?: string;
     staffMembers?: VendorStaffMember[];
+    payoutFrequency?: "daily" | "weekly";
   },
 ): Promise<VendorKitchenControlState> {
   const caller = await getAccountFromToken(token);
@@ -14269,8 +14441,8 @@ export async function updateVendorKitchenControls(
     cutoffReminderMinutes: 15,
   };
   const nextPrep =
-    typeof input.prepMinutes === "number" && [15, 25, 40, 60].includes(input.prepMinutes)
-      ? input.prepMinutes
+    typeof input.prepMinutes === "number" && Number.isFinite(input.prepMinutes)
+      ? Math.max(5, Math.min(120, Math.round(input.prepMinutes)))
       : prev.prepMinutes;
   const nextMaxPlates =
     input.maxPlatesPerBatch === null
@@ -14492,6 +14664,17 @@ export async function updateVendorKitchenControls(
       ? { hygieneCertUrl: input.hygieneCertUrl.trim() }
       : {}),
     ...(nextStaff !== undefined ? { staffMembers: nextStaff } : {}),
+    ...(input.payoutFrequency === "daily" || input.payoutFrequency === "weekly"
+      ? {
+          payoutFrequency: input.payoutFrequency,
+          payoutCycleAnchorIso:
+            input.payoutFrequency === "weekly"
+              ? prev.payoutFrequency === "weekly" && prev.payoutCycleAnchorIso
+                ? prev.payoutCycleAnchorIso
+                : new Date().toISOString()
+              : null,
+        }
+      : {}),
     updatedAt: new Date().toISOString(),
   };
   db.vendorKitchenControls[caller.account.id] = updated;
@@ -14500,7 +14683,7 @@ export async function updateVendorKitchenControls(
     caller.account.vendorProfile?.shopName || caller.account.fullName || "Vendor",
     caller.account.id,
     "Kitchen controls updated",
-    `Prep ${updated.prepMinutes}m · ${updated.holidayMode ? "Holiday" : updated.ordersPaused ? "Paused" : updated.busyMode ? "Busy" : "Open"} · Cap ${updated.maxPlatesPerBatch ?? "Unlimited"}.`,
+    `Prep ${updated.prepMinutes}m · Payout ${updated.payoutFrequency ?? "daily"} · ${updated.holidayMode ? "Holiday" : updated.ordersPaused ? "Paused" : updated.busyMode ? "Busy" : "Open"} · Cap ${updated.maxPlatesPerBatch ?? "Unlimited"}.`,
   );
   writeOpsDb(db);
   await persistOpsSnapshotSupabaseAsync(db);
@@ -14560,12 +14743,17 @@ export async function adminEditVendor(
   if (!cleanId) throw new Error("Vendor ID is required.");
 
   const db = readOpsDb();
+  await hydrateOpsSnapshotSupabase(db);
+  let updatedCommissionBps: number | null = null;
   if (
     typeof input.commissionBps === "number" &&
-    input.commissionBps >= 800 &&
-    input.commissionBps <= 1500
+    Number.isFinite(input.commissionBps) &&
+    input.commissionBps >= 0 &&
+    input.commissionBps <= 5000
   ) {
-    db.vendorRatesBps[cleanId] = input.commissionBps;
+    updatedCommissionBps = Math.round(input.commissionBps);
+    db.vendorRatesBps[cleanId] = updatedCommissionBps;
+    await recalculateVendorUnpaidOrdersCommission(db, cleanId, updatedCommissionBps);
   }
   if (input.payoutMode) {
     db.vendorPayoutModes[cleanId] = normalizeVendorPayoutMode(input.payoutMode);
@@ -14596,12 +14784,8 @@ export async function adminEditVendor(
     const vendorPatch: Database["public"]["Tables"]["vendors"]["Update"] = {};
     if (input.shopName?.trim()) vendorPatch["name"] = input.shopName.trim().slice(0, 120);
     if (input.cuisine?.trim()) vendorPatch["cuisine"] = input.cuisine.trim().slice(0, 80);
-    if (
-      typeof input.commissionBps === "number" &&
-      input.commissionBps >= 800 &&
-      input.commissionBps <= 1500
-    ) {
-      vendorPatch["commission_bps"] = input.commissionBps;
+    if (updatedCommissionBps !== null) {
+      vendorPatch["commission_bps"] = updatedCommissionBps;
     }
     if (input.status) vendorPatch["is_open"] = input.status === "active";
     if (Object.keys(vendorPatch).length > 0) {

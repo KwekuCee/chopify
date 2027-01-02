@@ -274,9 +274,9 @@ export function VendorKdsBoard({
                   updatedAt={order.updatedAt}
                   prepMinutes={order.vendorPrepMinutes}
                   perspective="vendor"
-                  onCountdownComplete={(id) => {
-                    if (busyOrderId !== id) {
-                      onAdvanceStatus(id, "ready");
+                  onCountdownComplete={() => {
+                    if (busyOrderId !== order.id) {
+                      onAdvanceStatus(order.id, "ready");
                     }
                   }}
                 />

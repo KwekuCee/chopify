@@ -108,6 +108,8 @@ import {
   VENDOR_FILTERED_ORDERS_CSV_HEADERS,
   buildVendorFilteredOrdersCsvRows,
   computeAllVendorWithdrawalBuckets,
+  computeVendorAutoPayoutSchedule,
+  computeVendorDashboardFinancials,
   type VendorWithdrawalPeriod,
 } from "@/lib/vendor-withdrawal";
 import {
@@ -115,8 +117,12 @@ import {
   VendorTechSurveyModal,
 } from "@/components/chopgate/vendor-simple-dashboard";
 import { VendorCustomQuoteComposer } from "@/components/chopgate/vendor-custom-quote-composer";
-import { OrderPrepCountdownStrip } from "@/components/chopgate/prep-countdown-strip";
 import {
+  FloatingPrepCountdownCircle,
+  OrderPrepCountdownStrip,
+} from "@/components/chopgate/prep-countdown-strip";
+import {
+  ThermalKitchenReceipt,
   VendorInsightsCard,
   VendorKitchenControlBar,
   VendorKitchenPrepTicketCard,
@@ -897,8 +903,8 @@ function VendorPortal() {
 
   const commissionStatement = vendorPortalData?.commissionStatement;
   const rateBps =
-    commissionStatement?.commissionBps ??
     mergedVendorRecord?.commissionBps ??
+    commissionStatement?.commissionBps ??
     vendor?.commission_bps ??
     800;
   const weeklyOrdersCount = commissionStatement?.orderCount ?? 0;
@@ -906,6 +912,21 @@ function VendorPortal() {
     (total, order) => total + order.foodTotalPesewas,
     0,
   );
+  const unlockHourGhana = vendorPortalData?.settings.eodWithdrawalUnlockHourGhana ?? 18;
+  const vendorFinancials = computeVendorDashboardFinancials({
+    orders: (vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId),
+    commissionBps: rateBps,
+    vendorId,
+    unlockHourGhana,
+  });
+  const autoPayoutSchedule =
+    vendorPortalData?.autoPayoutSchedule ??
+    computeVendorAutoPayoutSchedule({
+      frequency: vendorPortalData?.kitchenControls?.payoutFrequency ?? "daily",
+      cycleAnchorIso: vendorPortalData?.kitchenControls?.payoutCycleAnchorIso ?? null,
+      lastAutoPayoutPeriodKey: vendorPortalData?.kitchenControls?.lastAutoPayoutPeriodKey ?? null,
+      unlockHourGhana,
+    });
   const weeklyFoodPesewas = commissionStatement?.foodSubtotalPesewas ?? 0;
   const weeklyCommissionPesewas = commissionStatement?.amountDuePesewas ?? 0;
   const weeklyGrossCommissionPesewas =
@@ -920,25 +941,17 @@ function VendorPortal() {
   const walletEntries = vendorPortalData?.walletEntries ?? [];
   const vendorPayouts = vendorPortalData?.payouts ?? [];
   const moolreBucketAll = vendorPortalData?.moolreWithdrawalBuckets?.all;
-  const walletAvailablePesewas = Math.max(
-    walletSummary?.availablePesewas ?? 0,
-    moolreBucketAll?.netWithdrawablePesewas ?? 0,
-  );
-  const walletPendingPesewas = Math.max(
-    walletSummary?.pendingPesewas ?? 0,
-    (moolreBucketAll?.earnedTodayLockedUntilEodPesewas ?? 0) +
-      (moolreBucketAll?.escrowInProgressPesewas ?? 0),
-  );
-  const walletCommissionRetainedPesewas = Math.max(
-    walletSummary?.totalCommissionRetainedPesewas ?? 0,
-    moolreBucketAll?.commissionPesewas ?? 0,
-  );
+  // Single source of truth for Pending Payouts & Revenue across Orders and Payouts tabs:
+  const walletAvailablePesewas = vendorFinancials.readyNowPesewas;
+  const walletPendingPesewas =
+    vendorFinancials.lockedUntilWindowPesewas + vendorFinancials.inEscrowPesewas;
+  const totalPendingPayoutPesewas = vendorFinancials.totalPendingPayoutPesewas;
+  const walletCommissionRetainedPesewas = vendorFinancials.commissionPesewas;
   const ratePct = Number((rateBps / 100).toFixed(2));
   const keepPct = Number((100 - ratePct).toFixed(2));
   const showWalletSection =
     activePayoutMode === "korapay_next_day" ||
-    walletAvailablePesewas > 0 ||
-    walletPendingPesewas > 0 ||
+    totalPendingPayoutPesewas > 0 ||
     vendorPayouts.length > 0;
 
   const openAndPrintA6Ticket = (singleOrderId: string) => {
@@ -1577,24 +1590,8 @@ function VendorPortal() {
                 }
               });
             }}
-            walletDisplayPesewas={
-              walletAvailablePesewas > 0
-                ? walletAvailablePesewas
-                : walletPendingPesewas > 0
-                  ? walletPendingPesewas
-                  : walletSummary || moolreBucketAll
-                    ? 0
-                    : batchFoodPesewas
-            }
-            walletLabel={
-              walletAvailablePesewas > 0
-                ? "Available balance"
-                : walletPendingPesewas > 0
-                  ? "Pending payout"
-                  : walletSummary || moolreBucketAll
-                    ? "Available balance"
-                    : "Batch value"
-            }
+            walletDisplayPesewas={totalPendingPayoutPesewas}
+            walletLabel={walletAvailablePesewas > 0 ? "Pending payouts · Ready" : "Pending payouts"}
             pendingOrdersCount={
               batchOrders.filter((o) => o.status === "placed" || o.status === "awaiting_payment")
                 .length
@@ -1692,48 +1689,58 @@ function VendorPortal() {
           )}
 
           {tab === "orders" && showTicket && ticketOrders.length > 0 && (
-            <section id="printable-a6-ticket" className="a6-ticket-card a6-ticket-print-only">
-              <div className="a6-ticket-header">
+            <section
+              id="printable-a6-ticket"
+              className="a6-ticket-card rounded-2xl border border-border bg-card/95 p-4 space-y-3"
+              aria-label="Kitchen thermal receipt preview"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                 <div>
-                  <span className="eyebrow mb-1">{BRAND_NAME} · A6 ORDER TICKET</span>
-                  <h2 className="text-sm font-bold leading-tight">{kitchenTitle}</h2>
-                  <p className="text-[10px] muted">
-                    Handover {SLOT_HANDOVER_LABEL} · Cut-off {SLOT_CUTOFF_LABEL}
+                  <strong className="text-sm font-extrabold text-foreground">
+                    Kitchen Receipt Preview
+                  </strong>
+                  <p className="text-[11px] text-muted-foreground">
+                    Thermal paper format · {ticketOrders.length}{" "}
+                    {ticketOrders.length === 1 ? "order" : "orders"}
                   </p>
                 </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="primary-button !min-h-[34px] !py-1.5 !px-3 text-xs"
+                    onClick={() => window.print()}
+                  >
+                    <Printer size={13} /> Print receipt
+                  </button>
+                  <button
+                    type="button"
+                    className="outline-button !min-h-[34px] !py-1.5 !px-3 text-xs"
+                    onClick={() => {
+                      setShowTicket(false);
+                      setTicketOrderId(null);
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
-              <div>
-                {ticketOrders.map((o) => (
-                  <div className="a6-ticket-row" key={o.id}>
-                    <div className="flex items-center justify-between gap-2 font-semibold">
-                      <span>
-                        {o.orderNumber} · {o.customerLabel}
-                      </span>
-                      <span className="tabular-nums">{money(o.foodTotalPesewas)}</span>
-                    </div>
-                    <div className="mt-1">
-                      {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
-                    </div>
-                    <div className="mt-1 text-[10px] muted flex flex-wrap justify-between gap-2">
-                      <span>Drop: {o.dropPoint || PILOT_SITE}</span>
-                      <span>
-                        {o.paymentMode === "momo"
-                          ? o.momoConfirmed
-                            ? "MoMo Paid"
-                            : "MoMo Pending"
-                          : o.vendorCashSettled
-                            ? "Cash Settled"
-                            : "Cash on delivery"}
-                      </span>
-                    </div>
-                    {o.notes && (
-                      <div className="mt-1 text-[10px] font-medium text-primary">
-                        Note: {o.notes}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <ThermalKitchenReceipt
+                kitchenName={kitchenTitle}
+                slotLabel={`Handover ${SLOT_HANDOVER_LABEL} · Cut-off ${SLOT_CUTOFF_LABEL}`}
+                orders={ticketOrders.map((o) => ({
+                  id: o.id,
+                  orderNumber: o.orderNumber,
+                  customerLabel: o.customerLabel,
+                  dropPoint: o.dropPoint || PILOT_SITE,
+                  items: o.items,
+                  foodTotalPesewas: o.foodTotalPesewas,
+                  notes: o.notes,
+                  paymentMode: o.paymentMode,
+                  momoConfirmed: o.momoConfirmed,
+                  vendorCashSettled: o.vendorCashSettled,
+                  createdAt: o.createdAt,
+                }))}
+              />
             </section>
           )}
 
@@ -1943,7 +1950,10 @@ function VendorPortal() {
                 />
               )}
 
-              <section className="cg-vendor-card space-y-3" aria-label="Today's batch summary">
+              <section
+                className="cg-vendor-card space-y-3"
+                aria-label="Kitchen performance summary"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-secondary text-primary">
@@ -1951,11 +1961,11 @@ function VendorPortal() {
                     </span>
                     <div className="min-w-0">
                       <h2 className="text-sm font-extrabold text-foreground">
-                        Today&apos;s lunch batch
+                        Kitchen overview &amp; payouts
                       </h2>
                       <p className="text-[11px] text-muted-foreground tabular-nums">
-                        {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} · MoMo{" "}
-                        {vendorMomo}
+                        {vendorPortalData?.settings.handoverLabel ?? SLOT_HANDOVER_LABEL} · Keep{" "}
+                        {keepPct}% ({ratePct}% fee)
                       </p>
                     </div>
                   </div>
@@ -1965,31 +1975,50 @@ function VendorPortal() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div className="cg-vendor-stat-tile">
                     <span className="block text-[10.5px] font-semibold text-muted-foreground">
-                      Orders
+                      Orders · Plates
                     </span>
                     <strong className="mt-0.5 block text-lg font-extrabold text-foreground tabular-nums">
-                      {activeBatchOrders.length}
+                      {activeBatchOrders.length}{" "}
+                      <span className="text-xs font-bold text-muted-foreground">
+                        ({[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)} pl)
+                      </span>
                     </strong>
                   </div>
                   <div className="cg-vendor-stat-tile">
                     <span className="block text-[10.5px] font-semibold text-muted-foreground">
-                      Plates
+                      Gross Sales
                     </span>
                     <strong className="mt-0.5 block text-lg font-extrabold text-foreground tabular-nums">
-                      {[...prepCounts.values()].reduce((s, x) => s + x.quantity, 0)}
+                      {money(
+                        vendorFinancials.grossRevenuePesewas > 0
+                          ? vendorFinancials.grossRevenuePesewas
+                          : batchFoodPesewas,
+                      )}
                     </strong>
                   </div>
                   <div className="cg-vendor-stat-tile">
                     <span className="block text-[10.5px] font-semibold text-muted-foreground">
-                      Batch value
+                      Net Revenue ({keepPct}%)
+                    </span>
+                    <strong className="mt-0.5 block text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {money(vendorFinancials.netRevenuePesewas)}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab("statements")}
+                    className="cg-vendor-stat-tile text-left transition hover:border-primary/50"
+                  >
+                    <span className="block text-[10.5px] font-semibold text-muted-foreground">
+                      Pending Payouts
                     </span>
                     <strong className="mt-0.5 block text-lg font-extrabold text-primary tabular-nums">
-                      {money(batchFoodPesewas)}
+                      {money(totalPendingPayoutPesewas)}
                     </strong>
-                  </div>
+                  </button>
                 </div>
               </section>
 
@@ -3292,78 +3321,85 @@ function VendorPortal() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">
-                        Kitchen Wallet · Keep {keepPct}%
+                        Pending Payouts · Keep {keepPct}% ({ratePct}% fee)
                       </span>
                       <div className="mt-1 text-3xl sm:text-4xl font-extrabold text-white tabular-nums tracking-tight">
-                        {money(
-                          walletAvailablePesewas > 0
-                            ? walletAvailablePesewas
-                            : walletPendingPesewas,
-                        )}
+                        {money(totalPendingPayoutPesewas)}
                       </div>
                       <span className="mt-1 block text-xs font-medium text-[var(--vendor-yellow)]">
-                        {walletAvailablePesewas > 0
-                          ? "Available to withdraw · 0% transfer fee"
-                          : walletPendingPesewas > 0
-                            ? "Pending payout · releases after delivery / 6:00 PM GMT"
-                            : "Available to withdraw · 0% transfer fee"}
+                        {autoPayoutSchedule.frequency === "weekly"
+                          ? `Weekly auto-payout · Next: ${autoPayoutSchedule.nextAutoPayoutLabel}`
+                          : walletAvailablePesewas > 0
+                            ? `${money(walletAvailablePesewas)} ready now · Daily window 6:00 PM – 10:00 PM GMT`
+                            : `Daily auto-payout at 6:00 PM GMT · Window 6:00 PM – 10:00 PM GMT`}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className="cg-vendor-cta-gold-sm shrink-0"
-                      onClick={() => {
-                        const csv = buildCsvDocument(
-                          [
-                            "Order Number",
-                            "Date",
-                            "Entry Type",
-                            "Gross Food (GHS)",
-                            "Commission (GHS)",
-                            "Net Vendor Share (GHS)",
-                            "Reference",
-                            "Note",
-                          ],
-                          (vendorPortalData?.walletEntries ?? []).map((entry) => [
-                            entry.orderNumber,
-                            entry.createdAt,
-                            entry.entryType,
-                            pesewasToCsvGhs(entry.grossFoodPesewas),
-                            pesewasToCsvGhs(entry.commissionPesewas),
-                            pesewasToCsvGhs(entry.netAmountPesewas),
-                            entry.reference,
-                            entry.note,
-                          ]),
-                        );
-                        downloadCsvFile(
-                          `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
-                          csv,
-                        );
-                        toast.success("Vendor earnings CSV exported.");
-                      }}
-                    >
-                      <Download size={14} /> Export CSV
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        className="rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 transition"
+                        onClick={() => setTab("profile")}
+                      >
+                        {autoPayoutSchedule.frequency === "weekly" ? "Weekly" : "Daily"} schedule
+                      </button>
+                      <button
+                        type="button"
+                        className="cg-vendor-cta-gold-sm shrink-0"
+                        onClick={() => {
+                          const csv = buildCsvDocument(
+                            [
+                              "Order Number",
+                              "Date",
+                              "Entry Type",
+                              "Gross Food (GHS)",
+                              "Commission (GHS)",
+                              "Net Vendor Share (GHS)",
+                              "Reference",
+                              "Note",
+                            ],
+                            (vendorPortalData?.walletEntries ?? []).map((entry) => [
+                              entry.orderNumber,
+                              entry.createdAt,
+                              entry.entryType,
+                              pesewasToCsvGhs(entry.grossFoodPesewas),
+                              pesewasToCsvGhs(entry.commissionPesewas),
+                              pesewasToCsvGhs(entry.netAmountPesewas),
+                              entry.reference,
+                              entry.note,
+                            ]),
+                          );
+                          downloadCsvFile(
+                            `chopify-vendor-earnings-${new Date().toISOString().slice(0, 10)}.csv`,
+                            csv,
+                          );
+                          toast.success("Vendor earnings CSV exported.");
+                        }}
+                      >
+                        <Download size={14} /> Export CSV
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-3 gap-2">
+                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
                       <span className="block text-[10px] font-semibold text-white/70">
-                        {walletAvailablePesewas === 0 && walletPendingPesewas > 0
-                          ? "Ready now"
-                          : "Pending"}
+                        Ready to withdraw
                       </span>
                       <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
-                        {money(
-                          walletAvailablePesewas === 0 && walletPendingPesewas > 0
-                            ? 0
-                            : walletPendingPesewas,
-                        )}
+                        {money(walletAvailablePesewas)}
                       </strong>
                     </div>
                     <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
                       <span className="block text-[10px] font-semibold text-white/70">
-                        Fee ({ratePct}%)
+                        Locked / In progress
+                      </span>
+                      <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-white tabular-nums">
+                        {money(walletPendingPesewas)}
+                      </strong>
+                    </div>
+                    <div className="rounded-xl bg-white/10 p-2.5 backdrop-blur-xs">
+                      <span className="block text-[10px] font-semibold text-white/70">
+                        Commission ({ratePct}%)
                       </span>
                       <strong className="mt-0.5 block truncate text-xs sm:text-sm font-extrabold text-[var(--vendor-yellow)] tabular-nums">
                         {money(walletCommissionRetainedPesewas)}
@@ -3442,8 +3478,13 @@ function VendorPortal() {
                                 }`}
                               >
                                 {isWindowOpen
-                                  ? "Open · 6 PM – 12 AM GMT"
+                                  ? "Open · 6 PM – 10 PM GMT"
                                   : `Opens ${unlockLabel} GMT`}
+                              </span>
+                              <span className="rounded-full bg-secondary px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
+                                {autoPayoutSchedule.frequency === "weekly"
+                                  ? `Weekly auto · Day ${autoPayoutSchedule.cycleDayNumber ?? 1}/7`
+                                  : "Daily auto · 6:00 PM"}
                               </span>
                             </div>
                             <span className="mt-0.5 block truncate text-xs text-muted-foreground">
@@ -3820,13 +3861,7 @@ function VendorPortal() {
                 </section>
               )}
 
-              {/* 3. Automated payout reconciliation */}
-              <VendorReconciliationCard
-                orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
-                commissionBps={rateBps}
-              />
-
-              {/* 4. Top dishes & repeat customer insights */}
+              {/* 3. Top dishes & repeat customer insights (Payout reconciliation moved to Audit Trail) */}
               <VendorInsightsCard
                 orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
                 dishRatings={vendorPortalData?.dishRatings ?? []}
@@ -4148,121 +4183,130 @@ function VendorPortal() {
                 : allVendorAudit;
               const pagedVendorAudit = paginateItems(filteredVendorAudit, vendorAuditPage, 8);
               return (
-                <section className="cg-vendor-card space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="cg-vendor-audit-icon">
-                        <FileSpreadsheet size={16} />
-                      </div>
-                      <h2 className="text-base font-extrabold text-[#0f172a]">
-                        Kitchen audit trail
-                      </h2>
-                    </div>
-                    <span className="status-pill">{filteredVendorAudit.length} events</span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[220px]">
-                      <Search
-                        size={15}
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#64748b]"
-                      />
-                      <input
-                        type="search"
-                        value={vendorAuditSearch}
-                        onChange={(e) => {
-                          setVendorAuditSearch(e.target.value);
-                          setVendorAuditPage(1);
-                        }}
-                        placeholder="Filter by order number, status, actor, or note…"
-                        aria-label="Filter kitchen audit trail"
-                        className="w-full rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] py-2 pl-9 pr-3 text-sm focus:border-[#14532d] focus:bg-white focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="outline-button !py-2 !px-3 !text-xs whitespace-nowrap"
-                      onClick={async () => {
-                        await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
-                        toast.success("Kitchen audit trail refreshed.");
-                      }}
-                    >
-                      <RefreshCw size={13} /> Refresh
-                    </button>
-                  </div>
-
-                  {pagedVendorAudit.items.length === 0 ? (
-                    <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-6 text-center">
-                      <p className="text-sm font-semibold text-[#0f172a]">
-                        {q ? "No matching audit events" : "No kitchen audit events recorded yet"}
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="divide-y divide-[#eef3ef]">
-                        {pagedVendorAudit.items.map((entry) => (
-                          <div key={entry.id} className="cg-vendor-audit-row">
-                            <div className="cg-vendor-audit-icon">
-                              <FileSpreadsheet size={15} />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <strong className="text-sm font-bold text-[#0f172a]">
-                                  {entry.event}
-                                </strong>
-                                <span className="font-mono text-[11px] font-bold text-[#14532d]">
-                                  {entry.orderNumber}
-                                </span>
-                              </div>
-                              <p className="mt-0.5 text-xs text-[#475569]">{entry.reason}</p>
-                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#64748b] tabular-nums">
-                                <span>{entry.actor}</span>
-                                <span>·</span>
-                                <span>{entry.timestamp}</span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {pagedVendorAudit.totalPages > 1 && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#e2ebe5]">
-                          <span className="small muted tabular-nums">
-                            Showing {pagedVendorAudit.startIndex}–{pagedVendorAudit.endIndex} of{" "}
-                            {pagedVendorAudit.totalItems} events (8 per page)
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              className="outline-button !py-1.5 !px-3 !text-xs"
-                              disabled={pagedVendorAudit.page <= 1}
-                              onClick={() =>
-                                setVendorAuditPage(Math.max(1, pagedVendorAudit.page - 1))
-                              }
-                            >
-                              Previous
-                            </button>
-                            <span className="text-xs font-semibold tabular-nums">
-                              Page {pagedVendorAudit.page} of {pagedVendorAudit.totalPages}
-                            </span>
-                            <button
-                              type="button"
-                              className="outline-button !py-1.5 !px-3 !text-xs"
-                              disabled={pagedVendorAudit.page >= pagedVendorAudit.totalPages}
-                              onClick={() =>
-                                setVendorAuditPage(
-                                  Math.min(pagedVendorAudit.totalPages, pagedVendorAudit.page + 1),
-                                )
-                              }
-                            >
-                              Next
-                            </button>
-                          </div>
+                <div className="space-y-4">
+                  <VendorReconciliationCard
+                    orders={(vendorPortalData?.orders ?? []).filter((o) => o.vendorId === vendorId)}
+                    commissionBps={rateBps}
+                  />
+                  <section className="cg-vendor-card space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="cg-vendor-audit-icon">
+                          <FileSpreadsheet size={16} />
                         </div>
-                      )}
-                    </>
-                  )}
-                </section>
+                        <h2 className="text-base font-extrabold text-[#0f172a]">
+                          Kitchen audit trail
+                        </h2>
+                      </div>
+                      <span className="status-pill">{filteredVendorAudit.length} events</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[220px]">
+                        <Search
+                          size={15}
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#64748b]"
+                        />
+                        <input
+                          type="search"
+                          value={vendorAuditSearch}
+                          onChange={(e) => {
+                            setVendorAuditSearch(e.target.value);
+                            setVendorAuditPage(1);
+                          }}
+                          placeholder="Filter by order number, status, actor, or note…"
+                          aria-label="Filter kitchen audit trail"
+                          className="w-full rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] py-2 pl-9 pr-3 text-sm focus:border-[#14532d] focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="outline-button !py-2 !px-3 !text-xs whitespace-nowrap"
+                        onClick={async () => {
+                          await queryClient.invalidateQueries({ queryKey: ["vendor-portal-data"] });
+                          toast.success("Kitchen audit trail refreshed.");
+                        }}
+                      >
+                        <RefreshCw size={13} /> Refresh
+                      </button>
+                    </div>
+
+                    {pagedVendorAudit.items.length === 0 ? (
+                      <div className="rounded-xl border border-[#e2ebe5] bg-[#f4f8f5] p-6 text-center">
+                        <p className="text-sm font-semibold text-[#0f172a]">
+                          {q ? "No matching audit events" : "No kitchen audit events recorded yet"}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="divide-y divide-[#eef3ef]">
+                          {pagedVendorAudit.items.map((entry) => (
+                            <div key={entry.id} className="cg-vendor-audit-row">
+                              <div className="cg-vendor-audit-icon">
+                                <FileSpreadsheet size={15} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <strong className="text-sm font-bold text-[#0f172a]">
+                                    {entry.event}
+                                  </strong>
+                                  <span className="font-mono text-[11px] font-bold text-[#14532d]">
+                                    {entry.orderNumber}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-xs text-[#475569]">{entry.reason}</p>
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#64748b] tabular-nums">
+                                  <span>{entry.actor}</span>
+                                  <span>·</span>
+                                  <span>{entry.timestamp}</span>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {pagedVendorAudit.totalPages > 1 && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#e2ebe5]">
+                            <span className="small muted tabular-nums">
+                              Showing {pagedVendorAudit.startIndex}–{pagedVendorAudit.endIndex} of{" "}
+                              {pagedVendorAudit.totalItems} events (8 per page)
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                className="outline-button !py-1.5 !px-3 !text-xs"
+                                disabled={pagedVendorAudit.page <= 1}
+                                onClick={() =>
+                                  setVendorAuditPage(Math.max(1, pagedVendorAudit.page - 1))
+                                }
+                              >
+                                Previous
+                              </button>
+                              <span className="text-xs font-semibold tabular-nums">
+                                Page {pagedVendorAudit.page} of {pagedVendorAudit.totalPages}
+                              </span>
+                              <button
+                                type="button"
+                                className="outline-button !py-1.5 !px-3 !text-xs"
+                                disabled={pagedVendorAudit.page >= pagedVendorAudit.totalPages}
+                                onClick={() =>
+                                  setVendorAuditPage(
+                                    Math.min(
+                                      pagedVendorAudit.totalPages,
+                                      pagedVendorAudit.page + 1,
+                                    ),
+                                  )
+                                }
+                              >
+                                Next
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </section>
+                </div>
               );
             })()
           ) : null}
@@ -4342,6 +4386,29 @@ function VendorPortal() {
             </AlertDialogContent>
           </AlertDialog>
         </div>
+
+        <FloatingPrepCountdownCircle
+          orders={activeBatchOrders.map((o) => ({
+            id: o.id,
+            orderNumber: o.orderNumber,
+            status: o.status,
+            createdAt: o.createdAt ?? new Date().toISOString(),
+            updatedAt: o.updatedAt,
+            prepMinutes:
+              o.vendorPrepMinutes ?? vendorPortalData?.kitchenControls?.prepMinutes ?? 25,
+            subtitle: o.customerLabel,
+          }))}
+          perspective="vendor"
+          onOrderCountdownComplete={(completedOrderId) => {
+            const target = activeBatchOrders.find((o) => o.id === completedOrderId);
+            if (!target || target.status !== "preparing") return;
+            void updateOrderStatus(
+              target,
+              "ready",
+              `${target.orderNumber} prep timer hit 00:00 — marked ready for dispatch riders!`,
+            );
+          }}
+        />
       </div>
     </DataLoadGate>
   );

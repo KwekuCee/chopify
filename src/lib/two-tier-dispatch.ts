@@ -28,6 +28,7 @@ export const DEFAULT_FOOT_COURIER_OFF_BREAK_FEE_PESEWAS = 700; // GH¢7.00
 export const DEFAULT_TWO_TIER_MIN_DELIVERY_FEE_PESEWAS = 1500; // GH¢15.00
 export const DEFAULT_OUTSIDE_DELIVERY_FEE_PESEWAS = 2000; // GH¢20.00
 export const EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA = 18; // 6:00 PM Ghana time (UTC+0)
+export const EOD_WITHDRAWAL_CLOSE_HOUR_GHANA = 22; // 10:00 PM Ghana time (UTC+0)
 export const DEFAULT_EOD_UNLOCK_HOUR_GHANA = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA;
 export const GATE_ARRIVAL_GEOFENCE_METERS = 150;
 
@@ -420,18 +421,20 @@ export function computeTwoTierDeliverySplit(params: {
 
 /**
  * Returns true strictly during the daily active withdrawal window in Ghana time
- * (Africa/Accra = UTC+0): from `unlockHourGhana` (default 18 = 6:00 PM) through
- * 23:59:59 (midnight). At 00:00 the next day, withdrawals lock again until 6:00 PM.
+ * (Africa/Accra = UTC+0): from `unlockHourGhana` (default 18 = 6:00 PM) up to
+ * `closeHourGhana` (default 22 = 10:00 PM exclusive, i.e., 18:00:00 through 21:59:59).
  */
 export function isDailyWithdrawalWindowOpenGhana(
   nowIso: string = new Date().toISOString(),
   unlockHourGhana: number = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  closeHourGhana: number = EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
 ): boolean {
-  const safeHour = Math.max(0, Math.min(23, Math.floor(unlockHourGhana)));
+  const safeStart = Math.max(0, Math.min(23, Math.floor(unlockHourGhana)));
+  const safeEnd = Math.max(safeStart + 1, Math.min(24, Math.floor(closeHourGhana)));
   const nowMs = Date.parse(nowIso);
   const ref = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
   const ghanaHour = ref.getUTCHours();
-  return ghanaHour >= safeHour && ghanaHour <= 23;
+  return ghanaHour >= safeStart && ghanaHour < safeEnd;
 }
 
 /**
@@ -452,37 +455,48 @@ export function computeEodUnlockIsoForGhanaDay(
 
 /**
  * Returns true ONLY when the order is completed AND the daily Ghana withdrawal window
- * (6:00 PM – 12:00 AM GMT) is currently open. From midnight until 5:59 PM the next day,
- * the Withdraw button locks again for all unpaid completed orders until 6:00 PM.
+ * (6:00 PM – 10:00 PM GMT) is currently open. Outside 6:00 PM – 10:00 PM GMT,
+ * manual withdrawals stay locked until the next 6:00 PM window.
  */
 export function isOrderUnlockedForEodWithdrawal(
   completedAtIso: string | null | undefined,
   nowIso: string = new Date().toISOString(),
   unlockHourGhana: number = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  closeHourGhana: number = EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
 ): boolean {
   if (!completedAtIso) return false;
   const completedMs = Date.parse(completedAtIso);
   const nowMs = Date.parse(nowIso);
   if (!Number.isFinite(completedMs) || !Number.isFinite(nowMs)) return false;
   if (completedMs > nowMs + 60_000) return false;
-  return isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana);
+  return isDailyWithdrawalWindowOpenGhana(nowIso, unlockHourGhana, closeHourGhana);
+}
+
+function formatHour12Gmt(hour24: number): string {
+  const h = ((Math.floor(hour24) % 24) + 24) % 24;
+  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  const meridiem = h >= 12 ? "PM" : "AM";
+  return `${hour12}:00 ${meridiem}`;
 }
 
 export function getGhanaEodWindowStatus(
   nowIso: string = new Date().toISOString(),
   unlockHourGhana: number = EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
+  closeHourGhana: number = EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
 ): {
   isOpenForToday: boolean;
   unlockHourGhana: number;
+  closeHourGhana: number;
   unlockAtIso: string;
   closesAtIso: string;
   remainingMinutes: number;
   label: string;
 } {
   const safeHour = Math.max(0, Math.min(23, Math.floor(unlockHourGhana)));
+  const safeClose = Math.max(safeHour + 1, Math.min(24, Math.floor(closeHourGhana)));
   const nowMs = Date.parse(nowIso);
   const ref = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
-  const unlockMs = Date.UTC(
+  const todayUnlockMs = Date.UTC(
     ref.getUTCFullYear(),
     ref.getUTCMonth(),
     ref.getUTCDate(),
@@ -491,29 +505,33 @@ export function getGhanaEodWindowStatus(
     0,
     0,
   );
-  const closesMs = Date.UTC(
+  const todayCloseMs = Date.UTC(
     ref.getUTCFullYear(),
     ref.getUTCMonth(),
-    ref.getUTCDate() + 1,
-    0,
+    ref.getUTCDate(),
+    safeClose,
     0,
     0,
     0,
   );
-  const isOpenForToday = isDailyWithdrawalWindowOpenGhana(ref.toISOString(), safeHour);
-  const remainingMinutes = isOpenForToday ? 0 : Math.ceil((unlockMs - ref.getTime()) / 60_000);
-  const hour12 = safeHour === 0 ? 12 : safeHour > 12 ? safeHour - 12 : safeHour;
-  const meridiem = safeHour >= 12 ? "PM" : "AM";
-  const timeText = `${hour12}:00 ${meridiem} GMT`;
+  const isOpenForToday = isDailyWithdrawalWindowOpenGhana(ref.toISOString(), safeHour, safeClose);
+  const nextUnlockMs =
+    ref.getTime() >= todayCloseMs ? todayUnlockMs + 24 * 60 * 60 * 1000 : todayUnlockMs;
+  const remainingMinutes = isOpenForToday
+    ? 0
+    : Math.max(1, Math.ceil((nextUnlockMs - ref.getTime()) / 60_000));
+  const openText = formatHour12Gmt(safeHour);
+  const closeText = formatHour12Gmt(safeClose);
 
   if (isOpenForToday) {
     return {
       isOpenForToday: true,
       unlockHourGhana: safeHour,
-      unlockAtIso: new Date(unlockMs).toISOString(),
-      closesAtIso: new Date(closesMs).toISOString(),
+      closeHourGhana: safeClose,
+      unlockAtIso: new Date(todayUnlockMs).toISOString(),
+      closesAtIso: new Date(todayCloseMs).toISOString(),
       remainingMinutes: 0,
-      label: `Open · ${timeText} – 12:00 AM`,
+      label: `Open · ${openText} – ${closeText} GMT`,
     };
   }
 
@@ -523,10 +541,14 @@ export function getGhanaEodWindowStatus(
   return {
     isOpenForToday: false,
     unlockHourGhana: safeHour,
-    unlockAtIso: new Date(unlockMs).toISOString(),
-    closesAtIso: new Date(closesMs).toISOString(),
+    closeHourGhana: safeClose,
+    unlockAtIso: new Date(nextUnlockMs).toISOString(),
+    closesAtIso: new Date(todayCloseMs).toISOString(),
     remainingMinutes,
-    label: `Opens at ${timeText} (${countdown})`,
+    label:
+      ref.getTime() >= todayCloseMs
+        ? `Closed (${openText} – ${closeText} GMT) · Reopens in ${countdown}`
+        : `Opens at ${openText} GMT (${countdown})`,
   };
 }
 

@@ -1,11 +1,40 @@
 import { DEFAULT_VENDOR_COMMISSION_BPS, computeKorapayVendorSplit } from "./money.ts";
 import {
+  EOD_WITHDRAWAL_CLOSE_HOUR_GHANA,
   EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA,
   getGhanaEodWindowStatus,
   isOrderUnlockedForEodWithdrawal,
 } from "./two-tier-dispatch.ts";
 
 export type VendorWithdrawalPeriod = "daily" | "weekly" | "all";
+export type VendorAutoPayoutFrequency = "daily" | "weekly";
+
+export type VendorAutoPayoutScheduleStatus = {
+  frequency: VendorAutoPayoutFrequency;
+  windowOpen: boolean;
+  windowLabel: string;
+  scheduleSummary: string;
+  nextAutoPayoutAtIso: string;
+  nextAutoPayoutLabel: string;
+  periodKey: string;
+  isAutoPayoutDueNow: boolean;
+  cycleDayNumber?: number;
+  cycleTotalDays?: number;
+};
+
+export type VendorDashboardFinancials = {
+  commissionBps: number;
+  grossRevenuePesewas: number;
+  commissionPesewas: number;
+  netRevenuePesewas: number;
+  readyNowPesewas: number;
+  lockedUntilWindowPesewas: number;
+  inEscrowPesewas: number;
+  /** Exact total unpaid withdrawable/pending payout amount matching the Payouts screen. */
+  totalPendingPayoutPesewas: number;
+  validOrderCount: number;
+  deliveredOrderCount: number;
+};
 
 export type MinimalWithdrawalOrder = {
   id: string;
@@ -301,7 +330,7 @@ export function buildVendorFilteredOrdersCsvRows(
     const itemsText = order.items.map((item) => `${item.quantity}x ${item.name}`).join("; ");
     const paymentMethod =
       order.paymentProvider === "korapay" || order.paymentProvider === "moolre"
-        ? "Moolre"
+        ? "Online MoMo"
         : order.paymentMode === "momo"
           ? "Instant MoMo"
           : "Cash";
@@ -373,4 +402,237 @@ export function findOrphanedVendorWithdrawalGroups<T extends OrphanedWithdrawalO
     reference,
     orders: groupedOrders,
   }));
+}
+
+function formatShortUtcDateTime(ms: number): string {
+  const d = new Date(ms);
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const h = d.getUTCHours();
+  const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  const ampm = h >= 12 ? "PM" : "AM";
+  return `${days[d.getUTCDay()]} ${d.getUTCDate()} ${months[d.getUTCMonth()]}, ${h12}:00 ${ampm} GMT`;
+}
+
+/**
+ * Evaluates a vendor's configured automatic payout schedule in Ghana time (UTC+0):
+ * - Daily (default): automatic payout triggers at 6:00 PM GMT every day; manual
+ *   withdrawals stay open from 6:00 PM to 10:00 PM GMT for any extra orders completed
+ *   later in the evening (net after commission).
+ * - Weekly: accumulates verified net earnings over a 7-day cycle and automatically
+ *   pays out on the 7th day at 12:00 PM (noon) GMT.
+ */
+export function computeVendorAutoPayoutSchedule(params: {
+  frequency?: VendorAutoPayoutFrequency | null;
+  nowIso?: string;
+  cycleAnchorIso?: string | null;
+  lastAutoPayoutPeriodKey?: string | null;
+  unlockHourGhana?: number;
+  closeHourGhana?: number;
+}): VendorAutoPayoutScheduleStatus {
+  const frequency: VendorAutoPayoutFrequency = params.frequency === "weekly" ? "weekly" : "daily";
+  const nowMs = Number.isFinite(Date.parse(params.nowIso ?? ""))
+    ? Date.parse(params.nowIso!)
+    : Date.now();
+  const nowDate = new Date(nowMs);
+  const unlockHour = params.unlockHourGhana ?? EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA;
+  const closeHour = params.closeHourGhana ?? EOD_WITHDRAWAL_CLOSE_HOUR_GHANA;
+  const eod = getGhanaEodWindowStatus(nowDate.toISOString(), unlockHour, closeHour);
+  const yyyy = nowDate.getUTCFullYear();
+  const mm = String(nowDate.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(nowDate.getUTCDate()).padStart(2, "0");
+  const todayKey = `${yyyy}-${mm}-${dd}`;
+
+  if (frequency === "daily") {
+    const todayTriggerMs = Date.UTC(
+      yyyy,
+      nowDate.getUTCMonth(),
+      nowDate.getUTCDate(),
+      unlockHour,
+      0,
+      0,
+      0,
+    );
+    const nextTriggerMs =
+      nowMs >= todayTriggerMs && !eod.isOpenForToday
+        ? todayTriggerMs + 24 * 60 * 60 * 1000
+        : nowMs >= todayTriggerMs && params.lastAutoPayoutPeriodKey === `daily:${todayKey}`
+          ? todayTriggerMs + 24 * 60 * 60 * 1000
+          : todayTriggerMs;
+    const periodKey = `daily:${todayKey}`;
+    const isAutoPayoutDueNow =
+      eod.isOpenForToday && nowMs >= todayTriggerMs && params.lastAutoPayoutPeriodKey !== periodKey;
+
+    return {
+      frequency: "daily",
+      windowOpen: eod.isOpenForToday,
+      windowLabel: eod.label,
+      scheduleSummary: "Daily auto-payout at 6:00 PM GMT · Manual window 6:00 PM – 10:00 PM GMT",
+      nextAutoPayoutAtIso: new Date(nextTriggerMs).toISOString(),
+      nextAutoPayoutLabel: formatShortUtcDateTime(nextTriggerMs),
+      periodKey,
+      isAutoPayoutDueNow,
+    };
+  }
+
+  // Weekly: 7-day cycle, auto-pays on Day 7 at 12:00 PM (noon) GMT.
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const CYCLE_MS = 7 * DAY_MS;
+  let anchorDayStartMs: number;
+  const parsedAnchor = params.cycleAnchorIso ? Date.parse(params.cycleAnchorIso) : NaN;
+  if (Number.isFinite(parsedAnchor)) {
+    const a = new Date(parsedAnchor);
+    anchorDayStartMs = Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate());
+  } else {
+    // Default cycle starts Monday 00:00 GMT so Day 7 is Sunday 12:00 PM (noon) GMT
+    const utcDay = nowDate.getUTCDay(); // 0=Sun..6=Sat
+    const daysSinceMonday = (utcDay + 6) % 7;
+    anchorDayStartMs =
+      Date.UTC(yyyy, nowDate.getUTCMonth(), nowDate.getUTCDate()) - daysSinceMonday * DAY_MS;
+  }
+
+  const todayStartMs = Date.UTC(yyyy, nowDate.getUTCMonth(), nowDate.getUTCDate());
+  const elapsedCycles = Math.max(0, Math.floor((todayStartMs - anchorDayStartMs) / CYCLE_MS));
+  const currentCycleStartMs = anchorDayStartMs + elapsedCycles * CYCLE_MS;
+  // Day 7 is 6 full days after Day 1 start, at 12:00 PM (noon) GMT.
+  const cyclePayoutTriggerMs = currentCycleStartMs + 6 * DAY_MS + 12 * 60 * 60 * 1000;
+  const payoutDate = new Date(cyclePayoutTriggerMs);
+  const py = payoutDate.getUTCFullYear();
+  const pm = String(payoutDate.getUTCMonth() + 1).padStart(2, "0");
+  const pd = String(payoutDate.getUTCDate()).padStart(2, "0");
+  const periodKey = `weekly:${py}-${pm}-${pd}`;
+
+  const daysIntoCycle = Math.min(
+    7,
+    Math.max(1, Math.floor((todayStartMs - currentCycleStartMs) / DAY_MS) + 1),
+  );
+  const alreadyDisbursedThisCycle = params.lastAutoPayoutPeriodKey === periodKey;
+  const isWithinDay7Window =
+    nowMs >= cyclePayoutTriggerMs && nowMs < currentCycleStartMs + CYCLE_MS;
+  const isAutoPayoutDueNow = isWithinDay7Window && !alreadyDisbursedThisCycle;
+  const nextAutoMs =
+    nowMs >= cyclePayoutTriggerMs && alreadyDisbursedThisCycle
+      ? cyclePayoutTriggerMs + CYCLE_MS
+      : cyclePayoutTriggerMs;
+
+  return {
+    frequency: "weekly",
+    windowOpen: eod.isOpenForToday,
+    windowLabel: isAutoPayoutDueNow
+      ? "Weekly auto-payout ready (Day 7 · 12:00 PM GMT)"
+      : `Day ${daysIntoCycle} of 7 · Auto-pays ${formatShortUtcDateTime(nextAutoMs)}`,
+    scheduleSummary: "Weekly auto-payout on Day 7 at 12:00 PM GMT (net after commission)",
+    nextAutoPayoutAtIso: new Date(nextAutoMs).toISOString(),
+    nextAutoPayoutLabel: formatShortUtcDateTime(nextAutoMs),
+    periodKey,
+    isAutoPayoutDueNow,
+    cycleDayNumber: daysIntoCycle,
+    cycleTotalDays: 7,
+  };
+}
+
+/**
+ * Single source of truth for Vendor Dashboard Revenue & Pending Payout KPIs.
+ * Guarantees that the Orders page "Pending Payouts" card matches the Payouts page
+ * withdrawable/pending total to the pesewa, and recalculates immediately whenever
+ * Admin updates the vendor's commission percentage.
+ */
+export function computeVendorDashboardFinancials(params: {
+  orders: MinimalWithdrawalOrder[];
+  commissionBps: number;
+  vendorId?: string;
+  nowIso?: string;
+  unlockHourGhana?: number;
+  closeHourGhana?: number;
+}): VendorDashboardFinancials {
+  const safeRateBps = Math.max(0, Math.min(5000, Math.round(params.commissionBps)));
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const unlockHourGhana = params.unlockHourGhana ?? EOD_WITHDRAWAL_UNLOCK_HOUR_GHANA;
+  const closeHourGhana = params.closeHourGhana ?? EOD_WITHDRAWAL_CLOSE_HOUR_GHANA;
+
+  const vendorOrders = params.orders.filter(
+    (o) =>
+      (!params.vendorId || o.vendorId === params.vendorId) &&
+      o.status !== "cancelled" &&
+      o.status !== "rejected" &&
+      o.status !== "locked" &&
+      o.status !== "awaiting_payment",
+  );
+
+  let grossRevenuePesewas = 0;
+  let commissionPesewas = 0;
+  let netRevenuePesewas = 0;
+  let deliveredOrderCount = 0;
+
+  let readyNowPesewas = 0;
+  let lockedUntilWindowPesewas = 0;
+  let inEscrowPesewas = 0;
+
+  for (const order of vendorOrders) {
+    const food = Math.max(0, Math.round(order.foodTotalPesewas || 0));
+    const isPaidOut =
+      order.vendorPayoutStatus === "paid" || order.vendorPayoutStatus === "processing";
+    // Already-paid orders preserve their historical commission snapshot; unpaid orders
+    // immediately reflect the vendor's live commission tier!
+    const effectiveRateBps =
+      isPaidOut &&
+      typeof order.commissionBpsSnapshot === "number" &&
+      Number.isFinite(order.commissionBpsSnapshot)
+        ? order.commissionBpsSnapshot
+        : safeRateBps;
+
+    const split = computeKorapayVendorSplit(food, effectiveRateBps);
+    grossRevenuePesewas += split.grossFoodPesewas;
+    commissionPesewas += split.commissionPesewas;
+    netRevenuePesewas += split.vendorNetPesewas;
+    if (order.status === "delivered") {
+      deliveredOrderCount += 1;
+    }
+
+    const isVerifiedOnline =
+      (order.paymentProvider === "korapay" || order.paymentProvider === "moolre") &&
+      order.momoConfirmed === true;
+    if (isVerifiedOnline && !isPaidOut && food > 0) {
+      if (order.status !== "delivered") {
+        inEscrowPesewas += split.vendorNetPesewas;
+      } else if (
+        isOrderUnlockedForEodWithdrawal(
+          order.deliveredAt || order.updatedAt || order.createdAt,
+          nowIso,
+          unlockHourGhana,
+          closeHourGhana,
+        )
+      ) {
+        readyNowPesewas += split.vendorNetPesewas;
+      } else {
+        lockedUntilWindowPesewas += split.vendorNetPesewas;
+      }
+    }
+  }
+
+  return {
+    commissionBps: safeRateBps,
+    grossRevenuePesewas,
+    commissionPesewas,
+    netRevenuePesewas,
+    readyNowPesewas,
+    lockedUntilWindowPesewas,
+    inEscrowPesewas,
+    totalPendingPayoutPesewas: readyNowPesewas + lockedUntilWindowPesewas + inEscrowPesewas,
+    validOrderCount: vendorOrders.length,
+    deliveredOrderCount,
+  };
 }

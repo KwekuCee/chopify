@@ -123,7 +123,12 @@ export function computeVendorKitchenInsights(
   const dishMap = new Map<string, VendorDishInsight>();
 
   for (const order of validOrders) {
-    const rate = order.commissionBpsSnapshot ?? commissionBps;
+    const isPaidOut =
+      order.vendorPayoutStatus === "paid" || order.vendorPayoutStatus === "processing";
+    const rate =
+      isPaidOut && typeof order.commissionBpsSnapshot === "number"
+        ? order.commissionBpsSnapshot
+        : commissionBps;
     const food = Math.max(0, Math.round(order.foodTotalPesewas || 0));
     const comm = commission(food, rate);
     const net = Math.max(0, food - comm);

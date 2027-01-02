@@ -773,23 +773,63 @@ export function AdminVendorsSection({
                             </label>
                             <label className="space-y-1">
                               <span className="block font-medium text-muted-foreground">
-                                Commission tier
+                                Commission tier (%)
                               </span>
-                              <select
-                                className="h-9 w-full rounded-xl border border-border bg-background px-3 text-xs text-foreground focus:border-primary focus:outline-none"
-                                value={draft.commissionBps}
-                                onChange={(e) =>
-                                  setDraft((d) => ({
-                                    ...d,
-                                    commissionBps: Number(e.target.value),
-                                  }))
-                                }
-                              >
-                                <option value={800}>8% commission</option>
-                                <option value={1000}>10% commission</option>
-                                <option value={1200}>12% commission</option>
-                                <option value={1500}>15% commission</option>
-                              </select>
+                              <div className="flex gap-1.5">
+                                <select
+                                  aria-label="Commission tier presets"
+                                  className="h-9 flex-1 rounded-xl border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                  value={
+                                    [500, 800, 1000, 1200, 1500, 1800, 2000, 2500].includes(
+                                      draft.commissionBps,
+                                    )
+                                      ? draft.commissionBps
+                                      : "custom"
+                                  }
+                                  onChange={(e) => {
+                                    if (e.target.value !== "custom") {
+                                      setDraft((d) => ({
+                                        ...d,
+                                        commissionBps: Number(e.target.value),
+                                      }));
+                                    }
+                                  }}
+                                >
+                                  <option value={500}>5%</option>
+                                  <option value={800}>8%</option>
+                                  <option value={1000}>10%</option>
+                                  <option value={1200}>12%</option>
+                                  <option value={1500}>15%</option>
+                                  <option value={1800}>18%</option>
+                                  <option value={2000}>20%</option>
+                                  <option value={2500}>25%</option>
+                                  <option value="custom">Custom</option>
+                                </select>
+                                <div className="relative w-20">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={50}
+                                    step={0.5}
+                                    aria-label="Custom commission percentage"
+                                    className="h-9 w-full rounded-xl border border-border bg-background pl-2.5 pr-6 text-xs font-semibold tabular-nums text-foreground focus:border-primary focus:outline-none"
+                                    value={Number((draft.commissionBps / 100).toFixed(2))}
+                                    onChange={(e) => {
+                                      const pct = Math.max(
+                                        0,
+                                        Math.min(50, Number(e.target.value) || 0),
+                                      );
+                                      setDraft((d) => ({
+                                        ...d,
+                                        commissionBps: Math.round(pct * 100),
+                                      }));
+                                    }}
+                                  />
+                                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">
+                                    %
+                                  </span>
+                                </div>
+                              </div>
                             </label>
                             <label className="space-y-1">
                               <span className="block font-medium text-muted-foreground">
@@ -806,7 +846,7 @@ export function AdminVendorsSection({
                                 }
                               >
                                 <option value="instant_momo">Instant MoMo</option>
-                                <option value="korapay_next_day">Auto-verified next-day</option>
+                                <option value="korapay_next_day">Auto-verified</option>
                               </select>
                             </label>
                           </div>
@@ -831,9 +871,17 @@ export function AdminVendorsSection({
                                   await Promise.all([
                                     onRefresh(),
                                     queryClient.invalidateQueries({ queryKey: ["catalog"] }),
+                                    queryClient.invalidateQueries({
+                                      queryKey: ["vendor-portal-data"],
+                                    }),
+                                    queryClient.invalidateQueries({
+                                      queryKey: ["public-ops-config"],
+                                    }),
                                   ]);
                                   setEditingId(null);
-                                  toast.success(`${draft.shopName || v.name} saved.`);
+                                  toast.success(
+                                    `${draft.shopName || v.name} saved (${Number((draft.commissionBps / 100).toFixed(2))}% commission applied).`,
+                                  );
                                 } catch (err) {
                                   toast.error(
                                     reportAndFormatError(

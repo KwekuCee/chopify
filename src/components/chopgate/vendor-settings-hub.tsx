@@ -457,7 +457,7 @@ export function VendorSettingsHub({
         </button>
 
         {openKey === "payouts" && (
-          <div className="cg-vendor-settings-panel space-y-2.5">
+          <div className="cg-vendor-settings-panel space-y-3">
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl border border-[#e2ebe5] bg-[#f8fbf9] p-2.5">
                 <span className="block text-[10px] font-bold uppercase text-muted-foreground">
@@ -485,9 +485,64 @@ export function VendorSettingsHub({
                 <span className="block text-[10px] font-bold uppercase text-[#713f12]">
                   Withdrawal window
                 </span>
-                <strong className="mt-0.5 block text-[#1a2e05]">6:00 PM – 12:00 AM</strong>
+                <strong className="mt-0.5 block text-[#1a2e05]">6:00 PM – 10:00 PM GMT</strong>
               </div>
             </div>
+
+            <div className="rounded-xl border border-[#e2ebe5] bg-[#f8fbf9] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-foreground">
+                  Automatic payout schedule
+                </span>
+                <span className="text-[11px] font-bold text-[#14532d]">
+                  {(controls.payoutFrequency ?? "daily") === "weekly"
+                    ? "Weekly (Day 7 · 12 PM)"
+                    : "Daily (6:00 PM)"}
+                </span>
+              </div>
+              <div
+                className="cg-vendor-seg-tabs"
+                role="tablist"
+                aria-label="Automatic payout schedule"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={(controls.payoutFrequency ?? "daily") === "daily"}
+                  disabled={saving}
+                  className={`cg-vendor-seg-btn ${(controls.payoutFrequency ?? "daily") === "daily" ? "is-active" : ""}`}
+                  onClick={() =>
+                    void saveControls(
+                      { payoutFrequency: "daily" },
+                      "Daily auto-payout active (6:00 PM GMT; manual window 6:00 PM – 10:00 PM GMT).",
+                    )
+                  }
+                >
+                  Daily · 6:00 PM
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={controls.payoutFrequency === "weekly"}
+                  disabled={saving}
+                  className={`cg-vendor-seg-btn ${controls.payoutFrequency === "weekly" ? "is-active" : ""}`}
+                  onClick={() =>
+                    void saveControls(
+                      { payoutFrequency: "weekly" },
+                      "Weekly auto-payout active (accumulates 7 days net, pays Day 7 at 12:00 PM GMT).",
+                    )
+                  }
+                >
+                  Weekly · Day 7 Noon
+                </button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {(controls.payoutFrequency ?? "daily") === "weekly"
+                  ? "Verified sales accumulate across 7 days (minus platform commission) and auto-disburse to your MoMo on Day 7 at 12:00 PM GMT."
+                  : "Eligible daily sales auto-disburse at 6:00 PM GMT. Any additional orders delivered between 6:00 PM and 10:00 PM GMT can be withdrawn immediately."}
+              </p>
+            </div>
+
             <button
               type="button"
               className="primary-button min-h-[40px] w-full text-xs font-extrabold"
@@ -1003,7 +1058,7 @@ export function VendorSettingsHub({
               </button>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2ebe5] bg-[#f8fbf9] px-3 py-2 text-[11px] font-bold text-muted-foreground">
-              <span>{feePct}% fee · Withdraw 6 PM – 12 AM</span>
+              <span>{feePct}% fee · Withdraw 6 PM – 10 PM GMT</span>
               <span className="flex items-center gap-3">
                 <Link to="/terms" className="text-[var(--vendor-green)] underline">
                   Terms

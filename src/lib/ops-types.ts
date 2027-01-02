@@ -360,6 +360,9 @@ export type VendorKitchenControlState = {
   logoUrl?: string;
   hygieneCertUrl?: string;
   staffMembers?: VendorStaffMember[];
+  payoutFrequency?: "daily" | "weekly";
+  payoutCycleAnchorIso?: string | null;
+  lastAutoPayoutPeriodKey?: string | null;
   updatedAt?: string;
 };
 
@@ -895,6 +898,18 @@ export type VendorPortalData = {
   walletEntries?: VendorWalletEntry[];
   payouts?: VendorPayoutRecord[];
   moolreWithdrawalBuckets?: VendorMoolreWithdrawalBuckets;
+  autoPayoutSchedule?: {
+    frequency: "daily" | "weekly";
+    windowOpen: boolean;
+    windowLabel: string;
+    scheduleSummary: string;
+    nextAutoPayoutAtIso: string;
+    nextAutoPayoutLabel: string;
+    periodKey: string;
+    isAutoPayoutDueNow: boolean;
+    cycleDayNumber?: number;
+    cycleTotalDays?: number;
+  };
   korapayConfigured?: boolean;
   ratingAverage?: number | null;
   ratingCount?: number;

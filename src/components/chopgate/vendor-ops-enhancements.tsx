@@ -49,6 +49,9 @@ export function VendorKitchenControlBar({
   onMutated: () => Promise<void> | void;
 }) {
   const [saving, setSaving] = useState(false);
+  const [customPrepDraft, setCustomPrepDraft] = useState<string>(
+    String(controls.prepMinutes || 25),
+  );
   const [maxPlatesDraft, setMaxPlatesDraft] = useState<string>(
     controls.maxPlatesPerBatch ? String(controls.maxPlatesPerBatch) : "",
   );
@@ -139,25 +142,52 @@ export function VendorKitchenControlBar({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-muted-foreground mr-1">
-            Prep estimate:
-          </span>
-          {[15, 25, 40].map((mins) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-muted-foreground mr-1">Prep time:</span>
+          {[15, 20, 25, 30, 40].map((mins) => (
             <button
               key={mins}
               type="button"
               disabled={saving}
-              onClick={() => void updateControls({ prepMinutes: mins })}
+              onClick={() => {
+                setCustomPrepDraft(String(mins));
+                void updateControls({ prepMinutes: mins });
+              }}
               className={`min-h-[32px] rounded-lg border px-2.5 text-xs font-bold tabular-nums transition ${
                 controls.prepMinutes === mins
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-background text-foreground hover:bg-muted/40"
               }`}
             >
-              {mins} min
+              {mins}m
             </button>
           ))}
+          <div className="inline-flex items-center gap-1 ml-0.5">
+            <input
+              type="number"
+              min={5}
+              max={120}
+              aria-label="Custom prep minutes"
+              className="h-8 w-16 rounded-lg border border-border bg-background px-2 text-xs font-semibold tabular-nums"
+              value={customPrepDraft}
+              onChange={(e) => setCustomPrepDraft(e.target.value)}
+            />
+            <button
+              type="button"
+              disabled={saving}
+              className="outline-button min-h-[32px] px-2.5 text-xs"
+              onClick={() => {
+                const parsed = Math.max(
+                  5,
+                  Math.min(120, Math.round(Number(customPrepDraft) || 25)),
+                );
+                setCustomPrepDraft(String(parsed));
+                void updateControls({ prepMinutes: parsed });
+              }}
+            >
+              Set min
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -276,6 +306,183 @@ export function VendorSoldOutQuickList({
   );
 }
 
+export type ThermalReceiptOrderLike = {
+  id: string;
+  orderNumber: string;
+  customerLabel: string;
+  dropPoint?: string | undefined;
+  items: Array<{ id?: string; name: string; quantity: number; price_pesewas?: number }>;
+  foodTotalPesewas: number;
+  notes?: string | undefined;
+  paymentMode?: string | undefined;
+  momoConfirmed?: boolean | undefined;
+  vendorCashSettled?: boolean | undefined;
+  handoverCode?: string | undefined;
+  createdAt?: string | undefined;
+};
+
+/**
+ * Authentic thermal paper kitchen receipt with perforated zig-zag edges,
+ * monospace alignment, itemized quantities, payment stamp, and pickup barcode strip.
+ */
+export function ThermalKitchenReceipt({
+  kitchenName,
+  slotLabel,
+  orders,
+  compact = false,
+}: {
+  kitchenName: string;
+  slotLabel?: string;
+  orders: ThermalReceiptOrderLike[];
+  compact?: boolean;
+}) {
+  const totalPesewas = orders.reduce((sum, o) => sum + Math.round(o.foodTotalPesewas || 0), 0);
+  const totalPlates = orders.reduce(
+    (sum, o) => sum + o.items.reduce((s, i) => s + Math.max(1, i.quantity), 0),
+    0,
+  );
+  const printedAt = new Date().toLocaleString("en-GH", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+
+  return (
+    <div
+      className={`cg-thermal-receipt mx-auto w-full font-mono text-[#171717] ${
+        compact ? "max-w-[360px]" : "max-w-[400px]"
+      }`}
+    >
+      <div className="cg-thermal-receipt-edge-top" aria-hidden="true" />
+      <div className="bg-[#fffdf8] px-5 py-4 shadow-[0_10px_28px_rgba(15,23,42,0.12)] border-x border-[#e5dfd2]">
+        {/* Header */}
+        <div className="text-center pb-3 border-b border-dashed border-[#a8a29e]">
+          <p className="text-[10px] font-bold tracking-[0.22em] uppercase text-[#57534e]">
+            CHOPIFY KITCHEN RECEIPT
+          </p>
+          <h3 className="mt-1 text-base font-black uppercase tracking-tight text-[#171717]">
+            {kitchenName}
+          </h3>
+          {slotLabel && <p className="mt-0.5 text-[10px] text-[#57534e]">{slotLabel}</p>}
+          <p className="mt-0.5 text-[10px] text-[#78716c] tabular-nums">{printedAt}</p>
+        </div>
+
+        {/* Orders */}
+        <div className="divide-y divide-dashed divide-[#a8a29e]">
+          {orders.map((order) => {
+            const paymentStamp =
+              order.paymentMode === "momo"
+                ? order.momoConfirmed
+                  ? "PAID · MOMO"
+                  : "PENDING MOMO"
+                : order.vendorCashSettled
+                  ? "CASH SETTLED"
+                  : "CASH ON DELIVERY";
+
+            return (
+              <div key={order.id} className="py-3 space-y-2">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="font-black tracking-tight">#{order.orderNumber}</span>
+                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 border border-[#171717]/40 rounded-sm">
+                    {paymentStamp}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#44403c] space-y-0.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#78716c]">CUSTOMER</span>
+                    <span className="font-bold text-right truncate">{order.customerLabel}</span>
+                  </div>
+                  {order.dropPoint && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#78716c]">DROP</span>
+                      <span className="font-semibold text-right truncate max-w-[200px]">
+                        {order.dropPoint}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Line items */}
+                <div className="border-t border-dotted border-[#c7c0b4] pt-2 space-y-1">
+                  <div className="flex justify-between text-[10px] font-bold uppercase text-[#78716c]">
+                    <span>QTY ITEM</span>
+                    <span>AMT</span>
+                  </div>
+                  {order.items.map((item, idx) => (
+                    <div
+                      key={`${order.id}-${item.id ?? item.name}-${idx}`}
+                      className="flex items-baseline justify-between gap-2 text-xs"
+                    >
+                      <span className="min-w-0 truncate">
+                        <strong className="mr-1.5 tabular-nums">{item.quantity}x</strong>
+                        {item.name}
+                      </span>
+                      <span className="shrink-0 tabular-nums font-semibold">
+                        {typeof item.price_pesewas === "number"
+                          ? money(item.price_pesewas * item.quantity)
+                          : "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {order.notes && (
+                  <div className="border border-dashed border-[#a8a29e] bg-[#f7f3e8] px-2 py-1.5 text-[11px]">
+                    <span className="font-bold uppercase text-[10px]">NOTE: </span>
+                    {order.notes}
+                  </div>
+                )}
+
+                <div className="flex items-baseline justify-between pt-1 text-xs font-black">
+                  <span>ORDER SUBTOTAL</span>
+                  <span className="tabular-nums">{money(order.foodTotalPesewas)}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Grand total + barcode strip */}
+        <div className="border-t-2 border-dashed border-[#171717]/70 pt-3 mt-1 space-y-2">
+          <div className="flex items-baseline justify-between text-xs font-bold">
+            <span>TOTAL PACKS</span>
+            <span className="tabular-nums">{totalPlates}</span>
+          </div>
+          <div className="flex items-baseline justify-between text-sm font-black">
+            <span>TOTAL FOOD VALUE</span>
+            <span className="tabular-nums">{money(totalPesewas)}</span>
+          </div>
+
+          <div className="pt-2 text-center space-y-1.5">
+            <div
+              className="mx-auto flex h-7 w-44 items-stretch justify-center gap-[2px] opacity-80"
+              aria-hidden="true"
+            >
+              {[2, 1, 3, 1, 2, 1, 1, 3, 2, 1, 2, 3, 1, 2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 1, 2].map(
+                (w, idx) => (
+                  <span
+                    key={idx}
+                    style={{ width: `${w}px` }}
+                    className="bg-[#171717] inline-block h-full"
+                  />
+                ),
+              )}
+            </div>
+            <p className="text-[10px] tracking-[0.18em] uppercase text-[#57534e]">
+              {orders.length === 1 && orders[0]?.handoverCode
+                ? `PIN ${orders[0].handoverCode} · THANK YOU`
+                : `${orders.length} ORDER${orders.length === 1 ? "" : "S"} · CHOPIFY ACCRA`}
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="cg-thermal-receipt-edge-bottom" aria-hidden="true" />
+    </div>
+  );
+}
+
 export function VendorKitchenPrepTicketCard({
   vendorName,
   orders,
@@ -283,17 +490,22 @@ export function VendorKitchenPrepTicketCard({
   vendorName: string;
   orders: ConnectedOrder[];
 }) {
+  const [expanded, setExpanded] = useState(false);
   const ticket = useMemo(
     () => buildVendorPrepTicketSummary(orders, vendorName),
     [orders, vendorName],
+  );
+  const activeOrders = useMemo(
+    () => orders.filter((o) => ["placed", "accepted", "preparing", "ready"].includes(o.status)),
+    [orders],
   );
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(ticket.formattedText);
-      toast.success("Kitchen prep ticket copied.");
+      toast.success("Kitchen receipt copied.");
     } catch {
-      toast.info("Select and copy the ticket summary manually.");
+      toast.info("Select and copy the receipt summary manually.");
     }
   };
 
@@ -306,15 +518,28 @@ export function VendorKitchenPrepTicketCard({
   };
 
   return (
-    <section className="checkout-section space-y-2.5">
+    <section className="checkout-section space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-bold text-foreground">Kitchen prep ticket</h2>
-          <p className="text-[11px] text-muted-foreground tabular-nums">
-            {ticket.activeOrderCount} active order(s) · {ticket.totalPlates} total plate(s)
-          </p>
+        <div className="flex items-center gap-2">
+          <ReceiptText size={16} className="text-primary shrink-0" />
+          <div>
+            <h2 className="text-sm font-bold text-foreground">Kitchen receipt</h2>
+            <p className="text-[11px] text-muted-foreground tabular-nums">
+              {ticket.activeOrderCount} active order{ticket.activeOrderCount === 1 ? "" : "s"} ·{" "}
+              {ticket.totalPlates} plate{ticket.totalPlates === 1 ? "" : "s"}
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-1.5">
+          {activeOrders.length > 0 && (
+            <button
+              type="button"
+              className="outline-button min-h-[32px] px-2.5 text-xs"
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {expanded ? "Hide receipt" : "Preview receipt"}
+            </button>
+          )}
           <button
             type="button"
             className="outline-button min-h-[32px] px-2.5 text-xs"
@@ -334,24 +559,44 @@ export function VendorKitchenPrepTicketCard({
 
       {ticket.dishes.length === 0 ? (
         <p className="text-xs text-muted-foreground">No active dishes to prep right now.</p>
+      ) : expanded ? (
+        <ThermalKitchenReceipt
+          kitchenName={vendorName}
+          orders={activeOrders.map((o) => ({
+            id: o.id,
+            orderNumber: o.orderNumber,
+            customerLabel: o.customerName,
+            dropPoint: o.officeAddress || o.dropPoint,
+            items: o.items,
+            foodTotalPesewas: o.foodTotalPesewas,
+            notes: o.notes,
+            paymentMode: o.paymentMode,
+            momoConfirmed: o.momoConfirmed,
+            vendorCashSettled: o.vendorCashSettled,
+            handoverCode: o.handoverCode,
+            createdAt: o.createdAt,
+          }))}
+          compact
+        />
       ) : (
-        <div className="grid gap-1.5 sm:grid-cols-2">
-          {ticket.dishes.map((dish) => (
-            <div
-              key={dish.name}
-              className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs"
-            >
-              <strong className="truncate text-foreground">
-                <span className="mr-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded bg-primary/15 px-1 text-[11px] font-extrabold text-primary tabular-nums">
-                  {dish.totalQuantity}×
+        <div className="mx-auto max-w-[420px] rounded-xl border border-dashed border-[#c7c0b4] bg-[#fffdf8] p-3 font-mono text-xs text-[#171717]">
+          <div className="flex items-center justify-between border-b border-dashed border-[#c7c0b4] pb-1.5 mb-2 text-[10px] font-bold uppercase text-[#57534e]">
+            <span>{vendorName}</span>
+            <span className="tabular-nums">{ticket.totalPlates} PACKS</span>
+          </div>
+          <div className="space-y-1">
+            {ticket.dishes.map((dish) => (
+              <div key={dish.name} className="flex items-baseline justify-between gap-2">
+                <span className="truncate">
+                  <strong className="mr-1.5 tabular-nums">{dish.totalQuantity}x</strong>
+                  {dish.name}
                 </span>
-                {dish.name}
-              </strong>
-              <span className="shrink-0 text-[10px] text-muted-foreground">
-                {dish.orderNumbers.length} order{dish.orderNumbers.length === 1 ? "" : "s"}
-              </span>
-            </div>
-          ))}
+                <span className="shrink-0 text-[10px] text-[#78716c] tabular-nums">
+                  {dish.orderNumbers.length} ord
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </section>
