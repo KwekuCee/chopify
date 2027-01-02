@@ -23,6 +23,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RiderRouteImport } from './routes/rider'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as VendorRouteImport } from './routes/vendor'
+import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as ApiAppVersionRouteImport } from './routes/api.app-version'
 import { Route as VendorsVendorIdRouteImport } from './routes/vendors.$vendorId'
 import { Route as ApiMoolreWebhookRouteImport } from './routes/api.moolre.webhook'
@@ -99,6 +100,11 @@ const VendorRoute = VendorRouteImport.update({
   path: '/vendor',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WalletRoute = WalletRouteImport.update({
+  id: '/wallet',
+  path: '/wallet',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAppVersionRoute = ApiAppVersionRouteImport.update({
   id: '/api/app-version',
   path: '/api/app-version',
@@ -140,6 +146,7 @@ export interface FileRoutesByFullPath {
   '/rider': typeof RiderRoute
   '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
+  '/wallet': typeof WalletRoute
   '/api/app-version': typeof ApiAppVersionRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/moolre/webhook': typeof ApiMoolreWebhookRoute
@@ -161,6 +168,7 @@ export interface FileRoutesByTo {
   '/rider': typeof RiderRoute
   '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
+  '/wallet': typeof WalletRoute
   '/api/app-version': typeof ApiAppVersionRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/moolre/webhook': typeof ApiMoolreWebhookRoute
@@ -183,6 +191,7 @@ export interface FileRoutesById {
   '/rider': typeof RiderRoute
   '/terms': typeof TermsRoute
   '/vendor': typeof VendorRoute
+  '/wallet': typeof WalletRoute
   '/api/app-version': typeof ApiAppVersionRoute
   '/vendors/$vendorId': typeof VendorsVendorIdRoute
   '/api/moolre/webhook': typeof ApiMoolreWebhookRoute
@@ -206,6 +215,7 @@ export interface FileRouteTypes {
     | '/rider'
     | '/terms'
     | '/vendor'
+    | '/wallet'
     | '/api/app-version'
     | '/vendors/$vendorId'
     | '/api/moolre/webhook'
@@ -227,6 +237,7 @@ export interface FileRouteTypes {
     | '/rider'
     | '/terms'
     | '/vendor'
+    | '/wallet'
     | '/api/app-version'
     | '/vendors/$vendorId'
     | '/api/moolre/webhook'
@@ -248,6 +259,7 @@ export interface FileRouteTypes {
     | '/rider'
     | '/terms'
     | '/vendor'
+    | '/wallet'
     | '/api/app-version'
     | '/vendors/$vendorId'
     | '/api/moolre/webhook'
@@ -270,6 +282,7 @@ export interface RootRouteChildren {
   RiderRoute: typeof RiderRoute
   TermsRoute: typeof TermsRoute
   VendorRoute: typeof VendorRoute
+  WalletRoute: typeof WalletRoute
   ApiAppVersionRoute: typeof ApiAppVersionRoute
   VendorsVendorIdRoute: typeof VendorsVendorIdRoute
   ApiMoolreWebhookRoute: typeof ApiMoolreWebhookRoute
@@ -377,6 +390,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VendorRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/wallet': {
+      id: '/wallet'
+      path: '/wallet'
+      fullPath: '/wallet'
+      preLoaderRoute: typeof WalletRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/app-version': {
       id: '/api/app-version'
       path: '/api/app-version'
@@ -430,6 +450,7 @@ const rootRouteChildren: RootRouteChildren = {
   RiderRoute: RiderRoute,
   TermsRoute: TermsRoute,
   VendorRoute: VendorRoute,
+  WalletRoute: WalletRoute,
   ApiAppVersionRoute: ApiAppVersionRoute,
   VendorsVendorIdRoute: VendorsVendorIdRoute,
   ApiMoolreWebhookRoute: ApiMoolreWebhookRoute,
